@@ -125,6 +125,137 @@ section('unconfirmed / incomplete setup')
   check('a meter action opens the matching setup step', !!p.$('#setup-sheet.open') && /daily loss limit/i.test(p.text('setupQuestion')), p.text('setupQuestion'))
 }
 
+section('ledger: opening credit counted once, history reconciled')
+{
+  const p = await boot('ledger-reconciled')
+  const meters = [...p.w.document.querySelectorAll('#challengeBody .meter')]
+  check('still three cards', meters.length === 3)
+  check('target is the real loss, not the opening credit subtracted again', /−\$764\.11/.test(meters[0].textContent) && !/100,763|100,764/.test(p.text('challengeBody')), meters[0].textContent)
+  check('drawdown room is measured from the starting size', /\$9,235\.89 left/.test(meters[2].textContent) && /Within limit/.test(meters[2].textContent) && /\$764\.11 used of \$10,000\.00 \(7\.6%\)/.test(meters[2].textContent), meters[2].textContent)
+  check('nothing reads as unconfirmed', !/Unconfirmed/.test(p.text('challengeBody')))
+  const help = meters[0].querySelector('details.meter-help')
+  check('the ledger arithmetic sits behind a collapsed "How it’s measured"', help && !help.open && /How it’s measured/.test(help.querySelector('summary').textContent))
+  check('details show the opening credit and the reconciliation', help && /Opening balance \$100,000\.00/.test(help.textContent) && /rebuilt from history \$99,235\.89 \(matches\)\. Reconciled\./.test(help.textContent), help && help.textContent)
+  check('no page errors', !p.errors.length, p.errors.join(' | '))
+}
+
+section('ledger: an unrecognised balance entry')
+{
+  const p = await boot('ledger-unconfirmed')
+  const meters = [...p.w.document.querySelectorAll('#challengeBody .meter')]
+  const [t, , o] = meters
+  check('still three cards', meters.length === 3)
+  check('target and drawdown are Unconfirmed and say why', [t, o].every((m) => /Unconfirmed/.test(m.textContent) && /Why unconfirmed: A balance entry of a type TaliTrade doesn't recognise was found\./.test(m.textContent)), t.textContent)
+  check('no apparent breach', !/past the limit/.test(p.text('challengeBody')) && /\$9,235\.89 left/.test(o.textContent), o.textContent)
+  const visible = (m) => [...m.children].filter((c) => c.tagName !== 'DETAILS').map((c) => c.textContent).join(' ')
+  check('no progress or usage percentage on either card', !/%/.test(visible(t)) && !/%/.test(visible(o)), visible(t) + ' | ' + visible(o))
+  check('bars are empty and labelled not confirmed', [t, o].every((m) => m.querySelector('[role="progressbar"]').getAttribute('aria-valuenow') === '0') && /Progress not confirmed/.test(t.textContent) && /Usage not confirmed/.test(o.textContent))
+  check('the payout tile shows no percentage', p.text('ovProgress') === '—', p.text('ovProgress'))
+  const help = t.querySelector('details.meter-help')
+  check('explanation is collapsed by default', help && !help.open)
+  check('details name the possible opening balance and never offer the subtracted-twice figure', help && /\+\$99,999\.80/.test(help.textContent) && /\$100,000\.00 of it was booked when the account opened/.test(help.textContent) &&
+    !/would be|100,763|90,763/.test(help.textContent) && /Not reconciled: the opening balance entry isn’t identified/.test(help.textContent), help && help.textContent)
+  help.open = true
+  p.w.eval('renderChallengeBlock()'); await sleep(100)
+  const again = p.$('#challengeBody details.meter-help')
+  check('a routine refresh keeps the opened details open (same node, no re-render)', again === help && again.open)
+  check('daily loss card is unaffected by an entry before today', /\$5,000\.00 left/.test(meters[1].textContent) && /Within limit/.test(meters[1].textContent), meters[1].textContent)
+  check('no page errors', !p.errors.length, p.errors.join(' | '))
+}
+
+section('daily reset reference: verified, estimated, missing')
+{
+  const v = await boot('reset-verified')
+  const vm = [...v.w.document.querySelectorAll('#challengeBody .meter')]
+  check('still three cards, Charts still gone', vm.length === 3 && ![...v.w.document.querySelectorAll('.bnav-item')].some((n) => n.dataset.page === 'charts'))
+  check('verified: room left with a limit status', /\$1,236\.00 left/.test(vm[1].textContent) && /Within limit/.test(vm[1].textContent) && /\$300\.00 used of \$1,536\.00/.test(vm[1].textContent), vm[1].textContent)
+  const vh = vm[1].querySelector('details.meter-help')
+  check('verified: formula, reference and timestamp are behind a collapsed How it’s measured', vh && !vh.open && /Room = equity now/.test(vh.textContent) && /Opening reference \$51,200\.00/.test(vh.textContent) && /Reference time/.test(vh.textContent), vh && vh.textContent)
+  check('verified: no page errors', !v.errors.length, v.errors.join(' | '))
+
+  const e = await boot('reset-estimated')
+  const ed = e.w.document.querySelectorAll('#challengeBody .meter')[1]
+  const visible = [...ed.children].filter((c) => c.tagName !== 'DETAILS').map((c) => c.textContent).join(' ')
+  check('estimated: room shown, labelled Estimated, no percentage', /\$1,255\.40 left/.test(visible) && /Estimated/.test(visible) && !/%/.test(visible), visible)
+  check('estimated: says it is not used for alerts and the bar is empty', /not used for alerts/.test(visible) && ed.querySelector('[role="progressbar"]').getAttribute('aria-valuenow') === '0')
+  check('estimated: no page errors', !e.errors.length, e.errors.join(' | '))
+
+  const m = await boot('reset-missing')
+  const md = m.w.document.querySelectorAll('#challengeBody .meter')[1]
+  check('missing: a short status, no figure, no bar', /No opening reference/.test(md.textContent) && !md.querySelector('[role="progressbar"]') && !/ left/.test(md.querySelector('.meter-top').textContent + (md.querySelector('.meter-value') ? md.querySelector('.meter-value').textContent : '')), md.textContent)
+  check('missing: why, and when it measures again', /no balance or equity reading from around today's reset/.test(md.textContent) && /Measured again from the next reset/.test(md.textContent), md.textContent)
+  const mh = md.querySelector('details.meter-help')
+  check('missing: the reference details are still available, collapsed', mh && !mh.open && /opening equity unknown/.test(mh.textContent))
+  check('missing: no page errors', !m.errors.length, m.errors.join(' | '))
+}
+
+section('confirm the opening figures: estimated → recorded → confirmed')
+{
+  const p = await boot('reset-confirm')
+  const daily = () => p.w.document.querySelectorAll('#challengeBody .meter')[1]
+  const puts = () => p.requests.filter((r) => r.startsWith('PUT') && r.endsWith('/firm-day-reference'))
+  check('starts Estimated on the main dashboard, which has no form', /Estimated/.test(daily().textContent) && !p.$('#challengeBody .firm-figs') && !p.$('#page-dash input#ffBalance'))
+  p.$('#openRulesRow').click(); await until(() => p.$('#rulesBody .firm-figs'))
+  const sec = () => p.$('#rulesBody .firm-figs')
+  check('Trading Rules shows the firm day, reset and current reference', /Firm day Nov 17, 2026 · reset 00:00 Europe\/Athens/.test(sec().textContent) && /Daily reference: Estimated · \$51,180\.00/.test(sec().textContent), sec().textContent)
+  await p.click('#rulesBody [data-ff="start"]')
+  p.$('#ffBalance').value = '50000.123'; p.$('#ffEquity').value = '0'
+  await p.click('#rulesBody [data-ff="review"]')
+  check('invalid amounts are refused before anything is sent', /at most two decimals/.test(sec().textContent) && /above zero/.test(sec().textContent) && p.$('#ffBalance').getAttribute('aria-invalid') === 'true' && puts().length === 0, sec().textContent)
+  p.$('#ffBalance').value = '50,000.00'; p.$('#ffEquity').value = '51200'; p.$('#ffShown').value = '00:00'
+  await p.click('#rulesBody [data-ff="review"]')
+  const review = sec().querySelector('.ff-review').textContent
+  check('review lists date, reset, source and the values entered', /Firm dayNov 17, 2026/.test(review) && /Reset00:00 Europe\/Athens \(Nov 16, 22:00 UTC\)/.test(review) && /SourceFundingPips dashboard, entered by you \(shown 00:00\)/.test(review) &&
+    /Opening balance\$50,000\.00 · entered/.test(review) && /Opening equity\$51,200\.00 · entered/.test(review) && /floor \$49,664\.00/.test(review), review)
+  check('nothing is saved at review', puts().length === 0)
+  p.$('#rulesBody [data-ff="save"]').click(); p.$('#rulesBody [data-ff="save"]').click()       // a double tap
+  await until(() => /Saved\./.test(sec().textContent))
+  check('a double tap sends one save', puts().length === 1, puts().join())
+  check('the result: confirmed from your figures', /Saved\. Daily reference confirmed: \$51,200\.00 from your figures\./.test(sec().textContent) && /Daily reference: Confirmed from your figures · \$51,200\.00/.test(sec().textContent), sec().textContent)
+  check('the card now measures from it', await until(() => /\$1,236\.00 left/.test(daily().textContent) && /Within limit/.test(daily().textContent)), daily().textContent)
+  const help = daily().querySelector('details.meter-help')
+  check('How it’s measured names your figures as the source', help && /Verified from the opening figures you entered/.test(help.textContent), help && help.textContent)
+  // Correction: the form starts from what was entered; saving replaces it.
+  await p.click('#rulesBody [data-ff="start"]')
+  check('a correction starts from the figures entered', p.$('#ffBalance').value === '50000.00' && p.$('#ffEquity').value === '51200.00')
+  p.$('#ffEquity').value = '51150.00'
+  await p.click('#rulesBody [data-ff="review"]')
+  check('the correction review says it replaces the earlier figures', /Replaces the figures you entered before\./.test(sec().textContent))
+  await p.click('#rulesBody [data-ff="save"]'); await until(() => /Saved\./.test(sec().textContent))
+  check('the corrected figures are used', puts().length === 2 && /\$51,150\.00/.test(sec().textContent) && await until(() => /\$1,284\.50 left/.test(daily().textContent)), daily().textContent)
+  // Switching accounts: a draft never follows you.
+  await p.click('#rulesBody [data-ff="start"]'); p.$('#ffEquity').value = '99999.00'
+  p.w.eval("switchAccount('mtapi:52')"); await until(() => p.w.eval('activeAcct') === 'mtapi:52' && /Estimated/.test(daily().textContent))
+  p.w.eval('renderApiRulesSheet()'); await sleep(100)
+  check('the other account shows its own estimated reference and no draft', /Daily reference: Estimated/.test(sec().textContent) && !p.$('#ffEquity') && p.$('#rulesBody [data-ff="start"]').textContent === 'Enter FundingPips figures', sec().textContent)
+  check('the other account was never written', !p.requests.some((r) => r.includes('/52/firm-day-reference')))
+  check('no page errors', !p.errors.length, p.errors.join(' | '))
+}
+
+section('setup offers the pilot rule only where the server turns it on')
+{
+  const on = await boot('reset-verified')
+  on.w.eval("TaliAccountSetup.open(activeAcct, 'firm', 'firmDaily')"); await until(() => on.$('#setup-sheet.open') && /daily loss limit/i.test(on.text('setupQuestion')))
+  check('pilot account: the option is offered', /Higher of start-of-day balance or equity/.test(on.$('#setup-sheet').textContent))
+  const plain = await boot('challenge')
+  plain.w.eval("TaliAccountSetup.open(activeAcct, 'firm', 'firmDaily')"); await until(() => plain.$('#setup-sheet.open') && /daily loss limit/i.test(plain.text('setupQuestion')))
+  check('any other account: the option is not offered', !/Higher of start-of-day balance or equity/.test(plain.$('#setup-sheet').textContent) && /Start-of-day equity/.test(plain.$('#setup-sheet').textContent), plain.$('#setup-sheet').textContent.slice(0, 300))
+}
+
+section('daily reset: pilot switched off for this account')
+{
+  const p = await boot('reset-off')
+  const d = p.w.document.querySelectorAll('#challengeBody .meter')[1]
+  check('still three cards; the daily card gives a short status and no figure', p.w.document.querySelectorAll('#challengeBody .meter').length === 3 &&
+    /Not available yet/.test(d.textContent) && /limited pilot/.test(d.textContent) && !d.querySelector('[role="progressbar"]') && !/ left/.test(d.querySelector('.meter-top').textContent), d.textContent)
+  p.$('#openRulesRow').click(); await until(() => /Firm rules/.test(p.text('rulesBody')))
+  check('Trading Rules has no opening-figures form', !p.$('#rulesBody .firm-figs') && !p.$('#ffBalance'), p.text('rulesBody'))
+  p.w.eval("closeRules(); TaliAccountSetup.open(activeAcct, 'firm', 'firmDaily')"); await until(() => p.$('#setup-sheet.open') && /daily loss limit/i.test(p.text('setupQuestion')))
+  const offered = p.$('#setup-sheet').textContent
+  check('setup keeps a saved pilot rule visible but the account is still not measured', /daily loss limit/i.test(p.text('setupQuestion')) && /Start-of-day balance/.test(offered), offered.slice(0, 300))
+  check('no page errors', !p.errors.length, p.errors.join(' | '))
+}
+
 section('not set up yet')
 {
   const p = await boot('no-setup')

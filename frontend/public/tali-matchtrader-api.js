@@ -104,6 +104,8 @@
       },
       // Today's realized P&L and the saved targets/limits measured on the server (see progress.py).
       getProgress: function (connectionId, o) { return request('GET', '/connections/' + id(connectionId) + '/progress?tz=' + encodeURIComponent(String((o && o.tz) || 'UTC')), o); },
+      // The firm's own opening figures for one firm day, as the trader copied them (stored in TaliTrade only).
+      putFirmDayReference: function (connectionId, o) { return request('PUT', '/connections/' + id(connectionId) + '/firm-day-reference', { body: o.body, signal: o.signal }); },
       startRecentBackfill: function (connectionId, o) { return request('POST', '/connections/' + id(connectionId) + '/backfill', { body: { from_ms: o.fromMs }, signal: o.signal }); },
       rotate: function (connectionId, o) { return request('POST', '/connections/' + id(connectionId) + '/rotate', { body: { token: o.token }, signal: o.signal }); },
       disconnect: function (connectionId, o) { return request('DELETE', '/connections/' + id(connectionId), o); }
@@ -492,7 +494,8 @@
     [/can't read/i, 'Reconnect with a token that can read deposits and withdrawals.'],
     [/could not be checked/i, 'Part of the history is missing at the broker. Figures stay estimates until it is complete.'],
     [/didn't report when the account opened/i, 'Check the starting size in account setup; TaliTrade measures from it.'],
-    [/before this phase started/i, 'Confirm the balance this phase started from in account setup.']
+    [/before this phase started/i, 'Confirm the balance this phase started from in account setup.'],
+    [/doesn't recognise/i, 'Nothing to change in setup: the entry’s amount and date are under “How it’s measured”.']
   ];
   function unconfirmedNext(reason) {
     for (var i = 0; i < UNCONFIRMED_NEXT.length; i++) if (UNCONFIRMED_NEXT[i][0].test(String(reason || ''))) return UNCONFIRMED_NEXT[i][1];
@@ -509,35 +512,153 @@
     var m = { id: kind, rowId: row ? row.id : null, question: spec.question, title: row ? row.title : spec.question };
     if (!row) return Object.assign(m, { state: 'missing', statusLabel: 'Not set up', tone: 'dim', reason: spec.missing, action: spec.act });
     if (!row.measurable) {
-      var pending = row.status === 'pending';
+      var pending = row.status === 'pending', noRef = row.status === 'missing' || row.status === 'stale';
       return Object.assign(m, { state: pending ? 'pending' : 'unavailable', statusLabel: row.status_label || (pending ? 'Waiting for data' : 'Not measured'), tone: 'dim',
         reason: row.reason || 'This can’t be measured yet.', action: row.action || null,
-        next: row.action ? null : pending ? 'Nothing to do: it fills in when the data arrives.' : null });
+        next: row.action ? null : pending ? 'Nothing to do: it fills in when the data arrives.' : noRef ? 'Measured again from the next reset.' : null,
+        help: referenceHelp(row, cur) });
     }
-    var unconfirmed = row.status === 'unconfirmed';
+    // An estimated daily reference reads like an unconfirmed figure: room shown, no percentage, never a breach.
+    var estimated = row.status === 'estimated';
+    var unconfirmed = row.status === 'unconfirmed' || estimated;
+    // An entry of unknown meaning touches this figure: never a percentage or a bar, never "past the limit".
+    var uncertain = unconfirmed && (!!row.unexplained || estimated);
     var tone = unconfirmed ? 'dim' : TONE_CLASS[row.tone] || 'dim';
-    Object.assign(m, { state: unconfirmed ? 'unconfirmed' : 'ok', statusLabel: unconfirmed ? 'Unconfirmed' : row.stale ? row.status_label + ' · balance delayed' : row.status_label,
-      tone: tone, fraction: Math.max(0, Math.min(1, Number(row.fraction) || 0)), action: row.action || null });
-    if (unconfirmed) { m.reason = row.unconfirmed_reason || 'Part of the history behind this figure is missing.'; m.next = row.action ? null : unconfirmedNext(m.reason); }
+    Object.assign(m, { state: unconfirmed ? 'unconfirmed' : 'ok', statusLabel: estimated ? 'Estimated' : unconfirmed ? 'Unconfirmed' : row.stale ? row.status_label + ' · balance delayed' : row.status_label,
+      tone: tone, fraction: uncertain ? 0 : Math.max(0, Math.min(1, Number(row.fraction) || 0)), action: row.action || null });
+    if (unconfirmed && !estimated) { m.reason = row.unconfirmed_reason || 'Part of the history behind this figure is missing.'; m.next = row.action ? null : unconfirmedNext(m.reason); }
     if (kind === 'target') {
       var current = toNumber(row.current);
       m.headline = formatMoney(row.current, cur, { signed: true });
       m.headlineTone = current > 0 ? 'pos' : current < 0 ? 'neg' : 'zero';
       m.headlineNote = row.current_percent != null ? formatPercent(row.current_percent, { signed: true }) + ' on ' + (row.baseline && row.baseline.kind === 'starting_size' ? 'starting balance' : 'baseline') : '';
-      m.barLabel = formatPercent(row.ratio_percent) + ' of the ' + formatMoney(row.target, cur) + ' target';
-      m.detail = row.status === 'reached' ? (toNumber(row.over_by) ? formatMoney(row.over_by, cur) + ' over the target' : 'Target reached') : formatMoney(row.remaining, cur) + ' to go';
+      m.barLabel = uncertain || row.ratio_percent == null ? 'Progress not confirmed' : formatPercent(row.ratio_percent) + ' of the ' + formatMoney(row.target, cur) + ' target';
+      m.detail = uncertain ? formatMoney(row.target, cur) + ' target' : row.status === 'reached' ? (toNumber(row.over_by) ? formatMoney(row.over_by, cur) + ' over the target' : 'Target reached') : formatMoney(row.remaining, cur) + ' to go';
       m.barKind = 'progress';
     } else {
       var left = toNumber(row.remaining);
-      m.headline = left !== null && left < 0 ? formatMoney(-left, cur) + ' past the limit' : formatMoney(row.remaining, cur) + ' left';
-      m.headlineTone = left !== null && left <= 0 ? 'neg' : 'plain';
-      m.headlineNote = kind === 'daily' ? 'can still be lost today' : 'before the account floor';
-      m.barLabel = formatMoney(row.used, cur) + ' used of ' + formatMoney(row.limit, cur) + ' (' + formatPercent(row.ratio_percent) + ')';
+      // Unconfirmed figures never read as a breach: the history behind them is incomplete or unexplained.
+      var unsure = unconfirmed && (uncertain || (left !== null && left < 0));
+      var hide = unsure && left !== null && left < 0;
+      m.headline = hide ? 'Not confirmed' : left !== null && left < 0 ? formatMoney(-left, cur) + ' past the limit' : formatMoney(row.remaining, cur) + ' left';
+      m.headlineTone = unsure ? 'plain' : left !== null && left <= 0 ? 'neg' : 'plain';
+      m.headlineNote = hide ? 'room left can\u2019t be confirmed yet' : kind === 'daily' ? 'can still be lost today' : 'before the account floor';
+      if (unsure) m.fraction = 0;
+      m.barLabel = estimated ? 'Estimate \u00b7 not used for alerts' : unsure || row.ratio_percent == null ? 'Usage not confirmed' : formatMoney(row.used, cur) + ' used of ' + formatMoney(row.limit, cur) + ' (' + formatPercent(row.ratio_percent) + ')';
       m.detail = kind === 'overall' && row.floor ? 'Floor ' + formatMoney(row.floor, cur) + (row.mode === 'trailing' ? ', trails your highest balance' : ', fixed') : kind === 'daily' && row.reset ? 'Resets at ' + row.reset + ' ' + (row.reset_zone || '') : '';
       m.barKind = 'usage';
     }
+    m.help = ledgerHelp(row, cur).concat(referenceHelp(row, cur));
     return m;
   }
+  // The daily opening reference behind a daily loss figure: formula, reference, source and timestamp.
+  // The status word comes from the reference itself: an uncertain seasonal reset makes any source an estimate.
+  var REF_SOURCE = {
+    history_no_open_positions: ': nothing was open at the reset, so opening equity equals the opening balance rebuilt from history.',
+    firm_record: ' from the opening figures you entered from the firm\u2019s dashboard.',
+    poll_after_reset: ' from a balance reading taken after the reset.',
+    poll_before_reset: ' from a balance reading taken before the reset.'
+  };
+  function utcText(iso) {
+    var d = iso ? new Date(iso) : null;
+    return d && !isNaN(d.getTime()) ? d.toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) + ' UTC' : '—';
+  }
+  function gapText(sec) { sec = Number(sec) || 0; return sec < 90 ? sec + ' s' : sec < 5400 ? Math.round(sec / 60) + ' min' : Math.round(sec / 360) / 10 + ' h'; }
+  function referenceHelp(row, cur) {
+    var r = row && row.reference;
+    if (!r || r.kind !== 'sod_higher') return [];
+    var out = ['Room = equity now \u2212 (opening reference \u2212 limit). Opening reference = the higher of the balance and the equity at the firm\u2019s reset.'];
+    var when = 'the ' + (row.reset || '') + ' ' + (row.reset_zone || '') + ' reset (' + utcText(r.reset_at) + ')';
+    if (r.amount != null) out.push('Opening reference ' + formatMoney(r.amount, cur) + ': balance ' + formatMoney(r.opening_balance, cur) + ', equity ' + formatMoney(r.opening_equity, cur) + ' at ' + when + '.');
+    else out.push('Opening balance ' + formatMoney(r.opening_balance, cur) + ' at ' + when + '; opening equity unknown.');
+    if (r.status === 'verified' || r.status === 'estimated') out.push((r.status === 'verified' ? 'Verified' : 'Estimated') + (REF_SOURCE[r.source] || '.') + (r.at ? ' Reference time ' + utcText(r.at) + (r.gap_seconds ? ', ' + gapText(r.gap_seconds) + ' from the reset' : '') + '.' : ''));
+    if (r.status === 'estimated') out.push('Estimates are never used for alerts.');
+    if (r.status === 'stale') out.push('The nearest balance reading was ' + gapText(r.gap_seconds) + ' from the reset (' + utcText(r.at) + '), too far to stand in for it.');
+    if (r.status === 'missing') out.push(r.positions_open_at_reset == null ? 'TaliTrade can\u2019t tell whether a position was open at the reset, and has no balance reading near it.' : 'A position was open at the reset and there is no balance reading near it.');
+    if (r.reset_uncertain) out.push('FundingPips doesn\u2019t say on which dates its platform time moves between UTC+2 and UTC+3; today the two possible reset times differ, so this is an estimate.');
+    if (row.limit) out.push('Limit ' + formatMoney(row.limit, cur) + (row.limit_percent ? ' (' + formatPercent(row.limit_percent) + ' of the reference)' : '') + '; floor ' + formatMoney(row.floor, cur) + '.');
+    return out;
+  }
+  // The ledger arithmetic behind a figure, for the card's collapsed "How it's measured" details.
+  function ledgerHelp(row, cur) {
+    var out = [], o = row.opening, u = row.unexplained;
+    if (o) out.push('Opening balance ' + formatMoney(o.amount, cur) + ' (' + formatDate(o.at) + ') is your starting point, counted once' +
+      (o.basis === 'starting_size_match' ? ': the broker booked it under a type other than deposit, and it matches the starting size you saved.' : '.'));
+    if (u) {
+      var one = u.count === 1;
+      out.push((one ? 'One balance entry' : u.count + ' balance entries') + ' totalling ' + formatMoney(u.amount, cur, { signed: true }) + ' (' + formatDate(u.first_at) +
+        (u.last_at && u.last_at !== u.first_at ? '\u2013' + formatDate(u.last_at) : '') + ') ' + (one ? 'has a type' : 'have types') + ' TaliTrade doesn\u2019t recognise. ' +
+        (one ? 'It stays' : 'They stay') + ' in the balance, so no percentage or limit status is shown.');
+      if (u.possible_opening) out.push(formatMoney(u.possible_opening.amount, cur) + ' of it was booked when the account opened (' + formatDate(u.possible_opening.at) +
+        ') and may be its opening balance. It isn’t counted either way until its type is confirmed.');
+      var alt = u.if_cash || {};
+      if (alt.current != null) out.push('If ' + (one ? 'it was' : 'they were') + ' a deposit or withdrawal, progress would be ' + formatMoney(alt.current, cur, { signed: true }) + '.');
+      if (alt.remaining != null) out.push('If ' + (one ? 'it was' : 'they were') + ' a deposit or withdrawal, ' + (toNumber(alt.remaining) < 0 ? formatMoney(-toNumber(alt.remaining), cur) + ' would be past the limit.' : formatMoney(alt.remaining, cur) + ' would be left.'));
+    }
+    return out;
+  }
+  // Broker balance against the imported history (the server's /progress "reconciliation").
+  var RECON_GAP = { no_balance: 'no broker balance yet', opening_unknown: 'the broker didn\u2019t report when the account opened', trades_not_imported: 'trade history isn\u2019t imported back to the opening',
+    trades_importing: 'trade history is still importing', trades_gaps: 'part of the trade history is missing', trades_pending: 'trades haven\u2019t synced yet', trades_not_permitted: 'this token can\u2019t read trades',
+    ledger_not_imported: 'cash history isn\u2019t imported back to the opening', ledger_importing: 'cash history is still importing', ledger_gaps: 'part of the cash history is missing',
+    ledger_pending: 'cash history hasn\u2019t synced yet', ledger_not_permitted: 'this token can\u2019t read deposits and withdrawals', history_behind_balance: 'history is syncing behind the balance',
+    ledger_truncated: 'too many cash entries to check here', trades_without_result: 'some trades have no result from the broker', opening_credit_unverified: 'the opening balance entry isn\u2019t identified',
+    unknown_entries: 'some balance entries aren\u2019t recognised' };
+  function reconciliationText(rec, cur) {
+    if (!rec || rec.broker_balance == null) return '';
+    var head = 'Broker balance ' + formatMoney(rec.broker_balance, cur) + '; rebuilt from history ' + formatMoney(rec.reconstructed_balance, cur) +
+      (rec.adds_up ? ' (matches).' : ' (' + formatMoney(rec.difference, cur, { signed: true }) + ' unexplained).');
+    var gaps = (rec.gaps || []).map(function (g) { return RECON_GAP[g] || g; });
+    var count = rec.trade_count ? ' ' + rec.trade_count.closed_entries + ' closed trade entries imported; the broker doesn\u2019t report a total to check them against.' : '';
+    return head + (gaps.length ? ' Not reconciled: ' + gaps.join('; ') + '.' : rec.status === 'reconciled' ? ' Reconciled.' : '') + count;
+  }
+  // ── Confirming the day's opening figures from the firm's dashboard (pure; unit tested) ──
+  // An amount as typed: optional thousands separators and "$", at most two decimals, above zero.
+  function parseAmount(text) {
+    var t = String(text == null ? '' : text).trim().replace(/[$\s]/g, '').replace(/,(?=\d{3}(\D|$))/g, '');
+    if (!t) return { empty: true };
+    if (!/^\d+(\.\d{1,2})?$/.test(t)) return { error: /\.\d{3,}$/.test(t) ? 'Use at most two decimals.' : 'Enter an amount like 50000.00.' };
+    if (Number(t) <= 0) return { error: 'Enter an amount above zero.' };
+    if (Number(t) > 1e12) return { error: 'That amount is too large.' };
+    return { value: (Math.round(Number(t) * 100) / 100).toFixed(2) };
+  }
+  // The daily_loss row this form belongs to, or null when the account's daily rule isn't "higher of balance or equity".
+  function firmFormRow(progress) {
+    var rows = progress && Array.isArray(progress.rows) ? progress.rows : [];
+    var row = rows.filter(function (r) { return r.id === 'daily_loss'; })[0];
+    return row && row.counted_from === 'sod_higher' && row.reference && row.reference.firm_day ? row : null;
+  }
+  // Validates the inputs and builds what the review step shows, before anything is saved.
+  function firmFigureReview(row, input, cur) {
+    var b = parseAmount(input.balance), e = parseAmount(input.equity), errors = {};
+    if (b.error) errors.balance = b.error;
+    if (e.error) errors.equity = e.error;
+    if (b.empty && e.empty) errors.form = 'Enter the opening balance, the opening equity, or both, as FundingPips shows them.';
+    var shown = String(input.shown || '').trim().slice(0, 64);
+    if (Object.keys(errors).length) return { ok: false, errors: errors };
+    var r = row.reference, entered = row.entered || {};
+    var ob = b.value || r.opening_balance, oe = e.value || ob;
+    var base = Math.max(Number(ob), Number(oe));
+    var limit = entered.unit === 'amount' ? Number(entered.value) : Number(entered.value) * base / 100;
+    var lines = [
+      ['Firm day', formatDate(r.firm_day + 'T12:00:00Z')],
+      ['Reset', (row.reset || '') + ' ' + (row.reset_zone || '') + ' (' + utcText(r.reset_at) + ')'],
+      ['Source', 'FundingPips dashboard, entered by you' + (shown ? ' (shown ' + shown + ')' : '')],
+      ['Opening balance', b.value ? formatMoney(b.value, cur) + ' \u00b7 entered' : formatMoney(r.opening_balance, cur) + ' \u00b7 not entered, TaliTrade\u2019s figure'],
+      ['Opening equity', e.value ? formatMoney(e.value, cur) + ' \u00b7 entered' : 'not entered, taken as the opening balance'],
+      ['Reference', formatMoney(base.toFixed(2), cur) + ' (the higher of the two)'],
+      ['Limit and floor', formatMoney(limit.toFixed(2), cur) + ' \u00b7 floor ' + formatMoney((base - limit).toFixed(2), cur)]
+    ];
+    var body = { firm_day: r.firm_day };
+    if (b.value) body.opening_balance = b.value;
+    if (e.value) body.opening_equity = e.value;
+    if (shown) body.firm_shown_at = shown;
+    var current = r.status === 'verified' && r.source === 'firm_record' ? 'Replaces the figures you entered before.' :
+      'Replaces TaliTrade\u2019s ' + (r.status === 'estimated' ? 'estimate' : r.status === 'verified' ? 'verified figure' : 'missing reference') +
+      (r.amount != null ? ' (' + formatMoney(r.amount, cur) + ')' : '') + '.';
+    return { ok: true, lines: lines, body: body, note: current };
+  }
+
   function challengeView(progress, options) {
     options = options || {};
     if (options.setupEnabled === false) return { state: 'disabled', message: 'Targets and limits need account setup, which is not turned on for this server yet.' };
@@ -555,13 +676,15 @@
     var target = meterFromRow('target', targetRow, cur);
     if (!targetRow && o.action) { target.action = o.action; target.reason = o.state === 'setup' || o.state === 'no_type' ? 'Tell TaliTrade what kind of account this is and its starting size first.' : 'No profit target saved for this account.'; }
     if (targetRow) target.title = o.label || targetRow.title;
+    var recon = reconciliationText(progress.reconciliation, cur);
+    if (recon && targetRow && targetRow.measurable) target.help = (target.help || []).concat(recon);
     meters = [target, meterFromRow('daily', byId.daily_loss, cur), meterFromRow('overall', byId.overall_drawdown, cur)];
     var setupState = progress.setup || 'new';
     return { state: 'ready', meters: meters, setup: setupState, stale: !!options.error, error: options.error || null };
   }
 
   var pure = { formatMoney: formatMoney, formatPercent: formatPercent, formatDate: formatDate, formatDateTime: formatDateTime, winRateText: winRateText,
-               challengeView: challengeView, profitFactorHint: profitFactorHint, MINUS: MINUS, analyticsView: analyticsView, coverageText: coverageText, relativeTime: relativeTime, deriveDisplayState: deriveDisplayState, progressTiles: progressTiles, mergeAccounts: mergeAccounts,
+               challengeView: challengeView, reconciliationText: reconciliationText, parseAmount: parseAmount, firmFormRow: firmFormRow, firmFigureReview: firmFigureReview, profitFactorHint: profitFactorHint, MINUS: MINUS, analyticsView: analyticsView, coverageText: coverageText, relativeTime: relativeTime, deriveDisplayState: deriveDisplayState, progressTiles: progressTiles, mergeAccounts: mergeAccounts,
                tradeToHistoryRow: tradeToHistoryRow, interpretSyncRequest: interpretSyncRequest, isApiAccountKey: isApiAccountKey, connectionIdFromKey: connectionIdFromKey,
                toNumber: toNumber, CONNECTION_STATUS_TEXT: CONNECTION_STATUS_TEXT,
                SNAPSHOT_MIN_INTERVAL_MS: SNAPSHOT_MIN_INTERVAL_MS, IMPORT_POLL_MS: IMPORT_POLL_MS, IMPORT_POLL_MAX: IMPORT_POLL_MAX, SYNC_POLL_MS: SYNC_POLL_MS, SYNC_POLL_MAX: SYNC_POLL_MAX, RECENT_BACKFILL_DAYS: RECENT_BACKFILL_DAYS };

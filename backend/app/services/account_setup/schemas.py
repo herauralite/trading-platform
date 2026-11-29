@@ -19,7 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 MAX_DRAFT_BYTES = 4096
 MAX_PROFILE_BYTES = 16384
 
-Base = Literal["starting", "sod_balance", "sod_equity", "high_water", "high_water_equity"]
+Base = Literal["starting", "sod_balance", "sod_equity", "sod_higher", "high_water", "high_water_equity"]
+# sod_higher: the higher of the opening balance and the opening equity at the firm's daily reset (FundingPips 2 Step)
 
 
 class _Doc(BaseModel):

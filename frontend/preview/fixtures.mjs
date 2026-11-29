@@ -11,6 +11,16 @@
 //   no-setup    connected account the trader has not set up yet
 //   empty       signed in, no account connected
 //   rules-error configured account whose targets and limits (and Trading Rules) fail to load
+//   ledger-reconciled   opening balance booked under a non-deposit type, matched to the saved size; history reconciles
+//   ledger-unconfirmed  the same account with one balance entry of unknown type: figures unconfirmed, no breach, no percent
+//
+// The two ledger-* progress payloads are not hand-written: ledger-cases.json is produced by the real
+// backend (backend/tests/ledger_preview_cases.py) and a backend test keeps it current.
+import fs from 'node:fs'
+const LEDGER_CASES = JSON.parse(fs.readFileSync(new URL('./ledger-cases.json', import.meta.url), 'utf8'))
+// reset-* states: the daily loss reference at the firm reset, also produced by the real backend
+// (backend/tests/reset_preview_cases.py): verified, estimated, missing.
+const RESET_CASES = JSON.parse(fs.readFileSync(new URL('./reset-cases.json', import.meta.url), 'utf8'))
 
 const DAY = 86400000
 const pct = (v, base = 'starting') => ({ value: String(v), unit: 'percent', base })
@@ -24,6 +34,13 @@ export const SCENARIOS = {
   'no-setup': { title: 'Connected, not set up yet', blurb: 'The broker data is in, but the trader has not told TaliTrade what kind of account this is.' },
   empty: { title: 'Empty dashboard', blurb: 'Signed in with no account connected: the Add Account flow.' },
   'rules-error': { title: 'Trading Rules error', blurb: 'Targets and limits fail to load: the challenge block and the Trading Rules sheet offer Retry.' },
+  'reset-verified': { title: 'Daily reset: reference verified', blurb: '$50K 2-Step, position held over the reset, firm opening figures entered: room measured from the higher of opening balance and equity.' },
+  'reset-estimated': { title: 'Daily reset: reference estimated', blurb: 'Same account, opening equity taken from a balance reading 2 minutes after the reset: room shown as an estimate, no percentage, not used for alerts.' },
+  'reset-confirm': { title: 'Daily reset: estimated → firm figures recorded → confirmed', blurb: 'Starts Estimated. Open Trading Rules, enter the opening figures FundingPips shows (e.g. 50000.00 and 51200.00), review, save: the reference becomes confirmed.' },
+  'reset-off': { title: 'Daily reset: pilot switched off', blurb: 'The same account when it is not the listed pilot connection: the rule shows a short status, no figure, no form, and the option is hidden in setup.' },
+  'reset-missing': { title: 'Daily reset: reference missing', blurb: 'Same account with no balance reading near the reset: a short status instead of a figure.' },
+  'ledger-reconciled': { title: 'Ledger: opening credit counted once (reconciled)', blurb: '100,000 opening balance under a non-deposit ledger type, matched to the saved size. Balance 99,235.89 rebuilds from history to the cent.' },
+  'ledger-unconfirmed': { title: 'Ledger: unrecognised balance entry (unconfirmed)', blurb: 'Same account plus one -0.20 entry of unknown type. Target and drawdown stay Unconfirmed with no percent and no breach; the arithmetic is under How it’s measured.' },
 }
 
 // Deterministic pseudo-random trades so the preview and the tests always see the same history.
@@ -103,6 +120,38 @@ function accountsFor(name, now) {
           { id: 'risk_per_trade', group: 'personal', kind: 'limit', title: 'Risk per trade', source: 'Your limit', entered: pct(1), measurable: true, status: 'within', status_label: 'Within limit', tone: 'green',
             limit: '500.00', used: '424.00', remaining: '76.00', fraction: 0.848, ratio_percent: '84.8', worst_symbol: 'XAUUSD', estimate: false, unmeasured_count: 1, unmeasured: [{ symbol: 'US30', reason: 'no_stop', reason_text: 'no stop loss' }] }] }) }]
   }
+  if (name.startsWith('reset-')) {
+    const payload = RESET_CASES[name === 'reset-confirm' ? 'estimated' : name.slice(6)]
+    const trades = makeTrades({ id: 51, count: 10, seed: 51, days: 12, now, scale: 0.4 })
+    const accts = [{ id: 51, broker: 'FundingPips', login: '…0051', currency: 'USD', type: 'DEMO', tz: 'UTC', trades,
+      summary: { balance: '50000.00', equity: '50900.00', free_funds: '49900.00', margin: '1000', profit: '900.00', credit: '0', margin_level: null },
+      positions: [{ id: 'P5101', symbol: 'XAUUSD', alias: 'XAUUSD', side: 'BUY', volume: '0.30', open_price: '2640.00', current_price: '2670.00', commission: '-2.10', swap: '-1.40', profit: '900.00', net_profit: '896.50', margin: '1000', open_time: iso(now - 30 * 3600000), sl_price: '2620.00', tp_price: null }],
+      pending: [],
+      profile: { status: 'saved', type: 'evaluation', size: { amount: '50000', currency: 'USD' }, evaluation: { phaseCount: 2, currentPhase: 1, phaseTarget: pct(8) },
+        firmRules: { dailyLoss: { value: '5', unit: 'percent', base: 'sod_higher' }, dailyReset: '00:00', dailyResetZone: 'Europe/Athens', overall: pct(10), overallMode: 'static', overallRef: 'equity' },
+        done: { basics: true, phase: true, firm: true }, draft: {} },
+      confirmable: name === 'reset-confirm',
+      progress: () => ({ connection_id: 51, ...JSON.parse(JSON.stringify(payload)), server_time: iso(now) }) }]
+    if (name === 'reset-confirm') {
+      // A second account on the same rules, to show that figures and drafts never cross accounts.
+      const other = JSON.parse(JSON.stringify({ ...accts[0], progress: undefined, trades: undefined }))
+      accts.push({ ...other, id: 52, login: '…0052', trades: makeTrades({ id: 52, count: 6, seed: 52, days: 8, now, scale: 0.4 }), confirmable: true,
+        progress: () => ({ connection_id: 52, ...JSON.parse(JSON.stringify(payload)), server_time: iso(now) }) })
+    }
+    return accts
+  }
+  if (name === 'ledger-reconciled' || name === 'ledger-unconfirmed') {
+    const payload = LEDGER_CASES[name === 'ledger-reconciled' ? 'reconciled' : 'unconfirmed']
+    const trades = fitTotal(makeTrades({ id: 41, count: 12, seed: 41, days: 20, now, scale: 0.6 }), Number(payload.reconciliation.trades_net))
+    const bal = payload.reconciliation.broker_balance
+    return [{ id: 41, broker: 'Sample Prop Firm', login: '…0041', currency: 'USD', type: 'DEMO', tz: 'UTC', trades,
+      summary: { balance: bal, equity: bal, free_funds: bal, margin: '0', profit: '0.00', credit: '0', margin_level: null },
+      positions: [], pending: [],
+      profile: { status: 'saved', type: 'evaluation', size: { amount: '100000', currency: 'USD' }, evaluation: { phaseCount: 2, currentPhase: 1, phaseTarget: pct(10) },
+        firmRules: { dailyLoss: pct(5), dailyReset: '00:00', dailyResetZone: 'UTC', dailyFrom: 'sod_balance', overall: pct(10), overallMode: 'static', overallRef: 'balance' },
+        done: { basics: true, phase: true, firm: true }, draft: {} },
+      progress: () => ({ connection_id: 41, ...JSON.parse(JSON.stringify(payload)), server_time: iso(now) }) }]
+  }
   if (name === 'unconfirmed') {
     const trades = fitTotal(makeTrades({ id: 21, count: 14, seed: 21, days: 9, now, scale: 0.5 }), 612.8)
     return [{ id: 21, broker: 'Sample Prop Firm', login: '…3301', currency: 'USD', type: 'DEMO', tz, trades, coverage: 'in_progress',
@@ -153,6 +202,36 @@ function progressPayload(id, cur, tz, now, o) {
     definitions: { target: 'Closed profit since the baseline, open trades not counted.', daily_loss: 'Closed and open losses since the daily reset.', static_drawdown: 'How far the balance is above the fixed floor.', trailing_drawdown: 'How far the balance is above a floor that rises with your highest balance.' },
     daily_pnl: { basis: 'realized_net', time_zone: tz, day_start: iso(dayStart.getTime()), day_end: iso(dayStart.getTime() + DAY), value: o.daily.value, status: o.daily.status, closed_entries: 2, positions: 2, entries_without_result: 0, checked_through: iso(now) },
     rows: o.rows, labels: [], overview: o.overview }
+}
+
+// Preview stand-in for PUT /firm-day-reference: the server's validation, then the daily row recomputed
+// from the firm's figures with the same arithmetic as progress.daily_loss_higher (backend tests own the real one).
+const AMOUNT = /^\d+(\.\d{1,2})?$/
+function firmDayError(body, progress) {
+  const row = progress.rows.find((r) => r.id === 'daily_loss')
+  if (!body || !/^\d{4}-\d{2}-\d{2}$/.test(body.firm_day || '')) return 'firm_day must be a date (YYYY-MM-DD)'
+  if (body.firm_day !== row.reference.firm_day) return 'This preview only accepts the current firm day.'
+  if (body.opening_balance == null && body.opening_equity == null) return 'Enter the opening balance, the opening equity, or both'
+  for (const k of ['opening_balance', 'opening_equity']) {
+    if (body[k] == null) continue
+    if (!AMOUNT.test(String(body[k])) || Number(body[k]) <= 0 || Number(body[k]) > 1e12) return k + ': enter an amount above zero with at most two decimals'
+  }
+  return null
+}
+function confirmPayload(progress, firm) {
+  const out = JSON.parse(JSON.stringify(progress)), row = out.rows.find((r) => r.id === 'daily_loss'), ref = row.reference
+  const ob = Number(firm.balance || ref.opening_balance), oe = Number(firm.equity || ob), base = Math.max(ob, oe)
+  const limit = row.entered.unit === 'amount' ? Number(row.entered.value) : Number(row.entered.value) * base / 100
+  const floor = base - limit, equity = Number(row.equity_now), used = Math.max(base - equity, 0)
+  Object.assign(ref, { status: 'verified', source: 'firm_record', at: firm.at, gap_seconds: null, opening_balance: money(ob), opening_equity: money(oe), amount: money(base),
+    firm_shown_at: firm.shown, firm_entered: { balance: firm.balance, equity: firm.equity, shown_at: firm.shown, entered_at: firm.at } })
+  delete ref.from_record
+  const ratio = used / limit
+  const [status, label, tone] = used > limit ? ['breached', 'Limit breached', 'red'] : used === limit ? ['limit_reached', 'Limit reached', 'red'] : ratio >= 0.7 ? ['near', 'Close to limit', 'amber'] : ['within', 'Within limit', 'green']
+  Object.assign(row, { status, status_label: label, tone, limit: money(limit), floor: money(floor), used: money(used), remaining: money(equity - floor),
+    fraction: Math.min(Math.max(ratio, 0), 1), ratio_percent: (Math.round(ratio * 1000) / 10).toFixed(1), alert_eligible: true })
+  delete row.estimate_reason
+  return out
 }
 
 export function createPreviewBackend(name, { now = () => Date.now() } = {}) {
@@ -219,6 +298,17 @@ export function createPreviewBackend(name, { now = () => Date.now() } = {}) {
       if (rest === '/progress') {
         if (a.progressFails) return ok({ detail: 'Targets and limits are temporarily unavailable (preview: simulated server error).' }, 503)
         return ok(a.progress(a.currency))
+      }
+      if (rest === '/firm-day-reference' && method === 'PUT') {
+        if (!a.confirmable) return ok({ detail: 'Not available for this preview account.' }, 404)
+        const body = JSON.parse(bodyText || '{}'), cur = a.progress(a.currency)
+        const err = firmDayError(body, cur)
+        if (err) return ok({ detail: err }, 422)
+        a.firmFigures = { balance: body.opening_balance || null, equity: body.opening_equity || null, shown: body.firm_shown_at || null, at: iso(now()) }
+        a.firmSaves = (a.firmSaves || 0) + 1
+        const confirmed = confirmPayload(cur, a.firmFigures)
+        a.progress = () => ({ ...JSON.parse(JSON.stringify(confirmed)), server_time: iso(now()) })
+        return ok({ connection_id: a.id, firm_day: body.firm_day, saved: true, reference: confirmed.rows.find((r) => r.id === 'daily_loss').reference })
       }
       if (rest === '/sync') return ok({ accepted: true, already_pending: false, request: { id: 2, state: 'completed', pending: false, resources: {}, requested_at: iso(now()), started_at: iso(now()), finished_at: iso(now()) } }, method === 'POST' ? 202 : 200)
       if (rest === '/history-import') return ok(importStatus(a))

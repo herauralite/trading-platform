@@ -133,3 +133,35 @@ def service_status(user_id: str | None = None) -> dict:
 
 LEASE_SECONDS = 90
 SYNC_REQUEST_MAX_ATTEMPTS = 3
+
+
+# ── Limited rollout: firm-day reset reference (daily loss from the higher of opening balance or equity) ──
+# Off for everyone unless a connection is listed. Each entry is "<connection_id>:<owner user id>" and only
+# counts when that user really owns the connection (checked against the database by every caller), so a
+# typo or a copied id can never switch the feature on for someone else's account. Several entries are
+# comma-separated. Read on every call, but the process only sees a changed value after a restart: on
+# Railway, editing the variable redeploys the service with the same code (no code deploy).
+FIRM_RESET_PILOT_VAR = "TALITRADE_FIRM_RESET_PILOT"
+
+
+def firm_reset_pilot_entries() -> set[tuple[int, str]]:
+    out: set[tuple[int, str]] = set()
+    for part in str(os.getenv(FIRM_RESET_PILOT_VAR) or "").split(","):
+        cid, sep, user = part.strip().partition(":")
+        if sep and cid.strip().isdigit() and user.strip():
+            out.add((int(cid.strip()), user.strip()))
+    return out
+
+
+def firm_reset_enabled(connection_id: int | None, owner_user_id: str | None) -> bool:
+    """True only for a listed connection whose listed user is its actual owner (``owner_user_id`` must
+    come from the connection row, never from the request)."""
+    if connection_id is None or not owner_user_id:
+        return False
+    return (int(connection_id), str(owner_user_id)) in firm_reset_pilot_entries()
+
+
+def ledger_opening_match_enabled() -> bool:
+    """Treat an undocumented-type opening entry equal to the saved starting size as the opening credit.
+    Off until the broker ledger evidence confirms what that entry is."""
+    return _flag("TALITRADE_LEDGER_OPENING_MATCH")

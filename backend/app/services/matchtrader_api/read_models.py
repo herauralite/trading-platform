@@ -11,6 +11,7 @@ float arithmetic on stored values. "Unknown" is null and is kept distinct from z
 from __future__ import annotations
 
 import base64
+import logging
 import json
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -20,6 +21,8 @@ from typing import Any, Callable
 from sqlalchemy import text
 
 from app.services.matchtrader_api import config
+
+logger = logging.getLogger(__name__)
 
 MAX_TRADE_PAGE = 100
 LIVE_RESOURCES = ("summary", "positions", "pending_orders")
@@ -418,6 +421,7 @@ class ReadModels:
             facts = await progress.gather(conn, self, connection_id, user_id, tz=zone, setup_enabled=setup_enabled)
         if facts is None:
             raise NotFound()
+        # Read-only: the daily reference is recorded by the sync worker (reference.record_after_pass), not here.
         return {"connection_id": connection_id, **progress.build(facts, tz)}
 
     async def read_owned_closed_trades(self, connection_id: int, user_id: str, *, limit: int, cursor: str | None) -> dict:

@@ -250,7 +250,8 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                     await store.save_live(connection_id, generation, owner, config.LEASE_SECONDS,
                                           summary=values.get("summary"), positions=values.get("positions"), pending=values.get("pending_orders"),
                                           results={name: into[name] for name, _ in wanted}, fetched_at=fetched_at, finish_request=finishing,
-                                          release=final, live_in=next_live_in())
+                                          release=final, live_in=next_live_in(),
+                                          keep_sample=config.firm_reset_enabled(connection_id, opened.get("user_id")))
                 except StaleWriter:
                     for name, _ in wanted:
                         into[name] = "fenced"
