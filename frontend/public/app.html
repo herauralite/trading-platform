@@ -18,11 +18,11 @@
   --bg:#17212b;--s1:#1e2c3a;--s2:#242f3d;--s3:#2b3a4d;
   --blue:#2aabee;--blue-dark:#1a8bc4;--blue-dim:rgba(42,171,238,0.12);
   --green:#4dcd8a;--green-dim:rgba(77,205,138,0.12);
-  --red:#e05c5c;--red-dim:rgba(224,92,92,0.12);
+  --red:#ef7676;--red-dim:rgba(224,92,92,0.12);
   --orange:#e8924a;--orange-dim:rgba(232,146,74,0.12);
   --gold:#f5c842;--gold-dim:rgba(245,200,66,0.12);
   --border:rgba(255,255,255,0.05);--border2:rgba(42,171,238,0.2);
-  --text:#e8f4fd;--t2:#8bafc7;--t3:#4d7490;
+  --text:#e8f4fd;--t2:#a3c0d4;--t3:#86a3b8;
   --r:12px;--rs:8px;
   --spring:cubic-bezier(0.34,1.56,0.64,1);
   --out:cubic-bezier(0.23,1,0.32,1);
@@ -191,7 +191,7 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-h
 .overview-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:10px;}
 .overview-empty{background:var(--s1);border:1px solid var(--border);border-radius:var(--r);padding:22px 18px;text-align:center;margin-bottom:10px;}
 .overview-empty-title{font-size:13px;font-weight:600;color:var(--text);margin-bottom:6px;}
-.overview-empty-sub{font-size:11px;color:var(--t3);line-height:1.6;}
+.overview-empty-sub{font-size:12px;color:var(--t2);line-height:1.6;}
 .chart-card{background:var(--s1);border:1px solid var(--border);border-radius:var(--r);padding:16px;margin-bottom:10px;}
 .chart-label{font-size:11px;font-weight:600;color:var(--t2);margin-bottom:14px;}
 .mini-chart{position:relative;height:80px;}
@@ -267,7 +267,7 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-h
 .as-acct-avatar{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:#fff;flex-shrink:0;}
 .as-acct-info{flex:1;}
 .as-acct-id{font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:600;color:var(--text);}
-.as-acct-label{font-size:11px;color:var(--t3);margin-top:2px;}
+.as-acct-label{font-size:12px;color:var(--t2);margin-top:2px;}
 .as-acct-right{text-align:right;}
 .as-acct-bal{font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:600;}
 .as-acct-sub{font-size:10px;margin-top:3px;}
@@ -437,6 +437,126 @@ body.compact-mode .sec-head{margin:8px 0 6px;}
 .footer-card{display:flex;align-items:center;justify-content:space-between;padding:12px 4px 0;border-top:1px solid var(--border);}
 .footer-card span{font-family:'JetBrains Mono',monospace;font-size:9px;color:var(--t3);letter-spacing:0.5px;text-transform:uppercase;}
 .profile-hero{text-align:center;padding:24px 18px;margin-bottom:16px;background:radial-gradient(ellipse at 50% 0%,rgba(42,171,238,.12),transparent 72%),var(--s1)}.profile-avatar{width:104px;height:104px;margin:16px auto 12px;border-radius:26px;display:grid;place-items:center;background:var(--s2);outline:1px solid var(--border2);outline-offset:3px;color:var(--blue);font-size:38px;font-weight:700}.profile-avatar img{width:100%;height:100%;object-fit:contain;border-radius:inherit}.profile-hero h1{font-size:24px;overflow-wrap:anywhere}.profile-hero p{color:var(--t2);overflow-wrap:anywhere}.profile-hero button{margin-top:16px;min-height:44px}.profile-details{border-bottom:1px solid var(--border);margin-bottom:8px}.profile-details summary{padding:15px 4px;cursor:pointer;font-weight:600;color:var(--text)}.profile-exit{display:block;margin:16px auto;min-height:44px}.settings-group [role=switch]:focus-visible,.settings-group [role=button]:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+/* ── Dashboard redesign: readable sizes, one header account, challenge progress first ── */
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.btn-reset{border:0;background:transparent;color:inherit;font:inherit;padding:0}
+button:focus-visible,a:focus-visible,[tabindex]:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
+.txt-white{color:var(--text)}
+/* header */
+.topbar{gap:10px;padding:0 12px}
+.tb-logo{flex:0 0 auto}
+.tb-acct{flex:1;min-width:0;display:flex;align-items:center;gap:8px;border:0;background:transparent;color:inherit;text-align:left;padding:6px 8px;border-radius:10px;min-height:44px;font:inherit}
+.tb-acct:hover{background:var(--blue-dim)}
+.tb-acct .tb-info{display:flex;flex-direction:column;min-width:0}
+.tb-acct .tb-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-sub{display:flex;gap:8px;align-items:center;min-width:0;font-size:12px;white-space:nowrap;overflow:hidden}
+.tb-acct-id{color:var(--t2);font-family:'JetBrains Mono',monospace}
+.tb-status{font-size:12px;overflow:hidden;text-overflow:ellipsis}
+.tb-status::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:5px;vertical-align:1px}
+.tb-status[data-tone="ok"]{color:var(--green)!important}.tb-status[data-tone="warn"]{color:var(--orange)!important}.tb-status[data-tone="dim"]{color:var(--t2)!important}
+.tb-chev{color:var(--t2);flex:none}
+.tb-actions{display:flex;gap:4px;align-items:center}
+.tb-btn{width:44px;height:44px;border:0;background:transparent;cursor:pointer}
+.tb-profile-btn{width:44px;height:44px}
+/* readable small text */
+.stat-box-label{font-size:12px;letter-spacing:.6px;color:var(--t2)}
+.stat-box-sub{font-size:12px;color:var(--t2);line-height:1.4;margin-top:4px}
+.stat-box-val{font-size:22px}
+.sec-meta{font-size:12px;color:var(--t2)}
+.tag{font-size:11px}
+.bnav-label{font-size:12px;color:var(--t2)}
+.bnav-item{min-height:48px;justify-content:center}
+.history-chip{min-height:40px;padding:6px 12px;font-size:12px}
+.history-input{font-size:12px;min-height:40px}
+.history-meta,.history-prices{font-size:12px}
+.history-side{font-size:11px}
+.history-row.flat{border-color:var(--border)}
+.history-scope{font-size:12px;color:var(--t2);line-height:1.5}
+.dt-pos{color:var(--green)}.dt-neg{color:var(--red)}.dt-dim{color:var(--t3)}
+/* mode switches: legacy-only widgets stay with legacy accounts */
+#page-dash[data-mode="api"] .legacy-only,#page-dash[data-mode="none"] .legacy-only{display:none!important}
+#page-dash[data-mode="none"] .dash-layout{display:none}
+/* banners */
+.dash-banners{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.dash-banners:empty{display:none}
+.dash-banner{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 14px;border-radius:10px;border:1px solid var(--border2);background:var(--s1);font-size:13px;line-height:1.4}
+.dash-banner.is-warn{border-color:rgba(232,146,74,.45);background:rgba(232,146,74,.08)}
+.dash-banner-text{flex:1;min-width:0;color:var(--t2)}.dash-banner-text b{color:var(--text)}
+.dash-banner-btn{flex:none;min-height:44px;padding:0 12px;border-radius:9px;border:1px solid var(--border2);background:transparent;color:var(--blue);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.dash-banner-x{flex:none;width:44px;height:44px;border:0;background:transparent;color:var(--t2);font-size:22px;line-height:1;border-radius:9px;cursor:pointer}
+.dash-banner-x:hover,.dash-banner-btn:hover{background:var(--blue-dim)}
+/* layout */
+.dash-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;grid-template-areas:"challenge" "metrics" "trades" "summary"}
+#challengeBlock{grid-area:challenge}.dash-metrics{grid-area:metrics;min-width:0}.dash-summary{grid-area:summary;min-width:0}.dash-trades{grid-area:trades;min-width:0}
+.dash-summary #mtApiSetupCard{margin-top:0}
+.dash-summary .su-account-layout.has-rings .su-account-copy{padding-right:0}
+.dash-summary .su-ring-space>.su-src{position:static;width:auto;height:auto;overflow:visible;clip-path:none}
+.dash-summary .su-ring-space .pg-rings{position:static;width:auto;max-width:none;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));margin-top:4px}
+.dash-metrics .overview-grid{margin-bottom:0}
+.dash-metrics .stat-box{min-width:0}
+.dash-metrics .stat-box-val{overflow-wrap:anywhere}
+@media(min-width:1024px){
+  #page-dash{max-width:1240px;padding-left:24px;padding-right:24px}
+  .dash-layout{grid-template-columns:minmax(300px,360px) minmax(0,1fr);grid-template-areas:"challenge challenge" "summary metrics" "summary trades";align-items:start;gap:14px}
+  .dash-metrics .overview-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .dash-summary{position:sticky;top:70px}
+}
+@media(min-width:1280px){ .dash-metrics .overview-grid{grid-template-columns:repeat(4,minmax(0,1fr))} }
+/* challenge progress */
+.challenge{padding:16px}
+.challenge-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.challenge-title{font-size:15px;font-weight:700;margin:0}
+.challenge-meta{font-size:12px;color:var(--t2)}
+.meters{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+@media(min-width:760px){.meters{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.meter{background:var(--s2);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.meter-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.meter-q{font-size:13px;font-weight:600;color:var(--t2);margin:0;letter-spacing:.2px}
+.meter-sub{font-size:12px;color:var(--t2);margin-top:2px}
+.meter-status{flex:none;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
+.st-ok{color:var(--green)}.st-info{color:var(--blue)}.st-warn{color:var(--orange)}.st-bad{color:var(--red)}.st-dim{color:var(--t2)}
+.meter-value{font-family:'JetBrains Mono',monospace;font-size:24px;font-weight:600;color:var(--text);line-height:1.15;overflow-wrap:anywhere}
+.meter-value.v-pos{color:var(--green)}.meter-value.v-neg{color:var(--red)}
+.meter-note{font-size:12px;color:var(--t2)}
+.meter-bar{height:8px;border-radius:999px;background:var(--s3);overflow:hidden;margin-top:4px}
+.meter-bar>span{display:block;height:100%;border-radius:inherit;background:var(--blue);min-width:0}
+.t-ok .meter-bar>span{background:var(--green)}.t-warn .meter-bar>span{background:var(--orange)}.t-bad .meter-bar>span{background:var(--red)}.t-dim .meter-bar>span{background:var(--t3)}
+.meter-bar.is-progress>span{background:var(--blue)}.t-ok .meter-bar.is-progress>span{background:var(--green)}
+.meter-foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--t2)}
+.is-unconfirmed .meter-value{color:var(--t2)}
+.meter-why{font-size:12.5px;color:var(--text);line-height:1.45;margin:2px 0 0}
+.meter-next{font-size:12px;color:var(--t2);line-height:1.45;margin:0}
+.meter-act{align-self:flex-start;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--border2);background:var(--blue-dim);color:var(--blue);font:inherit;font-size:13px;font-weight:600;cursor:pointer;margin-top:4px}
+.meter-act:hover{border-color:var(--blue)}
+.challenge-state{padding:6px 2px;font-size:13px;color:var(--t2);display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.challenge-state.is-error p{color:var(--text)}
+.challenge-stale{font-size:12px;color:var(--orange);margin-bottom:8px}
+.dash-link{border:0;background:transparent;color:var(--blue);font:inherit;font-size:13px;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer;min-height:44px;padding:0 4px}
+/* positions / orders / trades tables */
+.dash-trades{padding:14px 16px}
+.dash-sec+.dash-sec{margin-top:16px;padding-top:12px;border-top:1px solid var(--border)}
+.dash-sec-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px}
+.dash-sec-title{font-size:14px;font-weight:700;margin:0}
+.dash-sec-meta{font-size:12px;color:var(--t2)}
+.dash-note{font-size:13px;color:var(--t2);padding:4px 0}.dash-note-warn{color:var(--orange)}
+.dash-table{width:100%;border-collapse:collapse;font-size:13px;table-layout:auto}
+.dash-table th{font-size:12px;font-weight:600;color:var(--t2);text-align:left;padding:8px 8px 6px;border-bottom:1px solid var(--border);white-space:nowrap}
+.dash-table td{padding:9px 8px;border-bottom:1px solid var(--border);vertical-align:top;overflow-wrap:anywhere}
+.dash-table th:first-child,.dash-table td:first-child{padding-left:0}.dash-table th:last-child,.dash-table td:last-child{padding-right:0}
+.dash-table .dt-num{text-align:right;font-family:'JetBrains Mono',monospace;white-space:nowrap}
+.dash-table tr:last-child td{border-bottom:0}
+@media(max-width:699px){.dash-table .opt2{display:none}}
+@media(max-width:479px){.dash-table .opt{display:none}.dash-table{font-size:12.5px}}
+/* rules sheet */
+.rules-state{padding:28px 6px;text-align:left;font-size:13px;color:var(--t2);line-height:1.5;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.rules-state-title{font-size:15px;font-weight:700;color:var(--text)}
+.rules-group{margin-bottom:16px}.rules-group h3{font-size:12px;letter-spacing:.6px;text-transform:uppercase;color:var(--t2);margin:0 0 6px}
+.rules-row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--border)}
+.rules-name{font-size:14px;font-weight:600}.rules-src,.rules-why{font-size:12px;color:var(--t2);margin-top:2px;line-height:1.4}
+.rules-val{text-align:right;font-family:'JetBrains Mono',monospace;font-size:14px;display:flex;flex-direction:column;gap:2px;flex:none}
+.rules-st{font-family:Inter,sans-serif;font-size:12px;color:var(--t2)}
+.rules-foot{font-size:12px;color:var(--t2);margin-top:14px;line-height:1.5}
 </style>
 </head>
 <body>
@@ -1384,46 +1504,46 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 <!-- NOTIFICATION DRAWER -->
 <!-- ACCOUNT SWITCHER SHEET -->
 <div id="acct-overlay"></div>
-<div id="acct-sheet">
+<div id="acct-sheet" role="dialog" aria-modal="true" aria-label="Switch account">
   <div class="as-handle"></div>
   <div class="as-header">
     <div class="as-title">Switch Account</div>
-    <div class="as-close rip" id="acctSheetClose">
+    <button type="button" class="as-close rip btn-reset" id="acctSheetClose" aria-label="Close account switcher">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-    </div>
+    </button>
   </div>
   <div class="as-body" id="acctSheetBody"></div>
 </div>
 
 <div id="add-acct-overlay"></div>
-<div id="add-acct-sheet">
+<div id="add-acct-sheet" role="dialog" aria-modal="true" aria-label="Add account">
   <div class="as-handle"></div>
   <div class="aaf-header">
     <div class="aaf-title-wrap">
       <div class="aaf-title">Add Account</div>
       <div class="aaf-step" id="addAcctStepLabel">Step 1 · Choose connection</div>
     </div>
-    <div class="aaf-close rip" id="addAcctClose">
+    <button type="button" class="aaf-close rip btn-reset" id="addAcctClose" aria-label="Close add account">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-    </div>
+    </button>
   </div>
   <div class="aaf-body" id="addAcctFlowBody"></div>
   <div class="aaf-footer" id="addAcctFooter"></div>
 </div>
 
 <div id="notif-overlay"></div>
-<div id="notif-drawer">
+<div id="notif-drawer" role="dialog" aria-modal="true" aria-label="Notifications">
   <div class="drawer-handle"></div>
   <div class="drawer-header">
     <div class="drawer-title">Notifications</div>
-    <div class="drawer-close rip" id="drawerClose">
+    <button type="button" class="drawer-close rip btn-reset" id="drawerClose" aria-label="Close notifications">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-    </div>
+    </button>
   </div>
   <div class="drawer-tabs">
-    <div class="drawer-tab active rip" id="dtabAll" data-tab="all">All</div>
-    <div class="drawer-tab rip" id="dtabAlerts" data-tab="alerts">Risk Alerts</div>
-    <div class="drawer-tab rip" id="dtabNews" data-tab="news">News</div>
+    <button type="button" class="drawer-tab active rip btn-reset" id="dtabAll" data-tab="all" aria-pressed="true">All</button>
+    <button type="button" class="drawer-tab rip btn-reset" id="dtabAlerts" data-tab="alerts" aria-pressed="false">Risk alerts</button>
+    <button type="button" class="drawer-tab rip btn-reset" id="dtabNews" data-tab="news" aria-pressed="false">News</button>
   </div>
   <div class="drawer-body" id="drawerBody">
     <div class="notif-empty">
@@ -1434,11 +1554,11 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 </div>
 
 <!-- TRADING RULES SHEET -->
-<div id="rulesSheet">
+<div id="rulesSheet" role="dialog" aria-modal="true" aria-labelledby="rulesTitle">
   <div class="rs-topbar">
-    <div class="rs-back rip" id="rulesBack">
+    <button type="button" class="rs-back rip btn-reset" id="rulesBack" aria-label="Back from trading rules">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-    </div>
+    </button>
     <div class="rs-title" id="rulesTitle">Trading Rules</div>
     <div class="tag tag-blue" id="rulesModelTag">—</div>
   </div>
@@ -1453,52 +1573,78 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <button type="button" data-update-later>Later</button>
 </aside>
 
-<div class="topbar">
-  <a id="tbBrandLanding" class="tb-brand rip" href="/" aria-label="Open TaliTrade landing page">
-    <div class="tb-avatar">T</div>
-    <div class="tb-info"><div class="tb-name">TaliTrade</div><div class="tb-status" id="tb-status">connecting...</div></div>
+<header class="topbar">
+  <a id="tbBrandLanding" class="tb-brand tb-logo rip" href="/" aria-label="Open TaliTrade landing page">
+    <div class="tb-avatar" aria-hidden="true">T</div>
   </a>
-  <div style="display:flex;gap:4px;">
-    <button type="button" class="tb-btn rip" id="btnAccounts" onclick="openAcctSheet()" aria-label="Switch or add trading account" title="Accounts" style="border:0;background:transparent;color:var(--t2)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M7 5V3h10v2M8 12h8M12 8v8"/></svg></button>
-    <div class="tb-btn rip" id="btnBell" style="position:relative"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><div id="bellDot" style="display:none;position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--red);border:1.5px solid var(--s1)"></div></div>
-    <button type="button" aria-label="Open profile" class="tb-profile-btn rip" style="padding:0;background:transparent" id="btnProfile"><span class="tb-profile-inner">T</span></button>
+  <!-- The account name and masked identifier appear once, here; the same button opens the account switcher. -->
+  <button type="button" class="tb-acct rip" id="btnAccounts" onclick="openAcctSheet()" aria-haspopup="dialog" aria-label="Switch or add trading account">
+    <span class="tb-info">
+      <span class="tb-name" id="tbAcctName">TaliTrade</span>
+      <span class="tb-sub"><span class="tb-acct-id" id="tbAcctId"></span><span class="tb-status" id="tb-status" role="status">connecting…</span></span>
+    </span>
+    <svg class="tb-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+  </button>
+  <div class="tb-actions">
+    <button type="button" class="tb-btn rip" id="btnBell" aria-label="Notifications" style="position:relative"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span id="bellDot" aria-hidden="true" style="display:none;position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--red);border:1.5px solid var(--s1)"></span></button>
+    <button type="button" aria-label="Open profile" class="tb-profile-btn rip" style="padding:0;background:transparent" id="btnProfile"><span class="tb-profile-inner" aria-hidden="true">T</span></button>
   </div>
-</div>
+</header>
 
 <!-- DASHBOARD -->
-<div id="page-dash" class="page active">
-  <div class="sec-head"><div class="sec-label">Overview</div><div class="sec-meta" id="clock">--:--:--</div></div>
+<div id="page-dash" class="page active" data-mode="none">
+  <h1 class="sr-only">Dashboard</h1>
+  <!-- Banners: the setup prompt (small, dismissible) and sync problems that need attention. -->
+  <div id="dashBanners" class="dash-banners"></div>
   <!-- ONBOARDING CARD — shown only for users with no linked account data yet -->
   <div id="onboardCard" style="display:none;background:linear-gradient(135deg,rgba(42,171,238,0.08),rgba(42,171,238,0.03));border:1px solid rgba(42,171,238,0.2);border-radius:14px;padding:20px;margin-bottom:14px">
     <div style="font-size:13px;font-weight:700;color:var(--blue);margin-bottom:12px">👋 Get started in 2 steps</div>
     <div style="display:flex;flex-direction:column;gap:10px">
       <div style="display:flex;align-items:flex-start;gap:12px">
         <div style="min-width:28px;height:28px;background:rgba(42,171,238,0.15);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--blue)">1</div>
-        <div><div style="font-size:12px;font-weight:600;color:var(--text)">Connect your first account</div><div style="font-size:11px;color:var(--t3);margin-top:2px">Connect a Match-Trader account with a read-only API token to start tracking it.</div></div>
+        <div><div style="font-size:12px;font-weight:600;color:var(--text)">Connect your first account</div><div style="font-size:12px;color:var(--t2);margin-top:2px">Connect a Match-Trader account with a read-only API token to start tracking it.</div></div>
       </div>
       <div style="display:flex;align-items:flex-start;gap:12px">
         <div style="min-width:28px;height:28px;background:rgba(42,171,238,0.15);border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--blue)">2</div>
-        <div><div style="font-size:12px;font-weight:600;color:var(--text)">Start tracking performance</div><div style="font-size:11px;color:var(--t3);margin-top:2px">Unlock your dashboard, analytics, history, and challenge/payout progress the moment your account is connected.</div></div>
+        <div><div style="font-size:12px;font-weight:600;color:var(--text)">Start tracking performance</div><div style="font-size:12px;color:var(--t2);margin-top:2px">Unlock your dashboard, analytics, history, and challenge/payout progress the moment your account is connected.</div></div>
       </div>
     </div>
     <button class="btn btn-blue rip" style="margin-top:14px" onclick="openAddAccountFlow()">Connect account</button>
   </div>
-  <div id="acctWrap" style="margin-bottom:10px">
+  <div id="acctWrap">
     <div class="overview-empty" id="overviewEmptyState" style="display:none">
       <div class="overview-empty-title">Connect an account to unlock your overview</div>
       <div class="overview-empty-sub">Balance, performance, payout/challenge progress, and sync health appear here as soon as your active account is connected.</div>
     </div>
-    <div class="overview-grid" id="overviewCards">
-      <div class="stat-box rip"><div class="stat-box-label">Balance</div><div class="stat-box-val txt-green" id="ovBalance">$—</div><div class="stat-box-sub" id="ovBalanceSub">Active account</div></div>
-      <div class="stat-box rip"><div class="stat-box-label">Equity</div><div class="stat-box-val txt-blue" id="ovEquity">$—</div><div class="stat-box-sub" id="ovEquitySub">Including floating P&amp;L</div></div>
-      <div class="stat-box rip"><div class="stat-box-label">Daily P&amp;L</div><div class="stat-box-val txt-dim" id="ovDailyPnl">$—</div><div class="stat-box-sub" id="ovDailyPnlSub">Today</div></div>
-      <div class="stat-box rip"><div class="stat-box-label">Overall P&amp;L</div><div class="stat-box-val txt-dim" id="ovOverallPnl">$—</div><div class="stat-box-sub" id="ovOverallPnlSub">Closed + inferred balance drift</div></div>
-      <div class="stat-box rip"><div class="stat-box-label">Win Rate</div><div class="stat-box-val txt-dim" id="ovWinRate">—</div><div class="stat-box-sub" id="ovWinRateSub">Waiting for trade history</div></div>
-      <div class="stat-box rip"><div class="stat-box-label">Challenge / Payout</div><div class="stat-box-val txt-dim" id="ovProgress">—</div><div class="stat-box-sub" id="ovProgressSub">Waiting for eligibility data</div></div>
-      <div class="stat-box rip"><div class="stat-box-label">Sync Health</div><div class="stat-box-val txt-dim" id="ovSync">—</div><div class="stat-box-sub" id="ovSyncSub">Monitoring connection</div></div>
-      <div class="stat-box rip"><div class="stat-box-label">Open Positions</div><div class="stat-box-val txt-dim" id="ovPositions">—</div><div class="stat-box-sub" id="ovPositionsSub">Live account exposure</div></div>
-    </div>
   </div>
+  <div class="dash-layout" id="dashLayout">
+    <!-- 1. Challenge progress: target, today's loss room, overall drawdown room. Rendered from /progress. -->
+    <section id="challengeBlock" class="challenge card" aria-labelledby="challengeTitle" hidden>
+      <div class="challenge-head"><h2 class="challenge-title" id="challengeTitle">Challenge progress</h2><span class="challenge-meta" id="challengeMeta"></span></div>
+      <div class="challenge-body" id="challengeBody"></div>
+    </section>
+    <!-- 2. Account metrics: a 3-4 column grid on desktop, two columns on phones. -->
+    <section class="dash-metrics" aria-labelledby="metricsTitle">
+      <h2 class="sr-only" id="metricsTitle">Account metrics</h2>
+      <div class="overview-grid" id="overviewCards">
+        <div class="stat-box"><div class="stat-box-label" id="ovBalanceLabel">Balance</div><div class="stat-box-val txt-dim" id="ovBalance">$—</div><div class="stat-box-sub" id="ovBalanceSub">Active account</div></div>
+        <div class="stat-box" id="ovEquityBox" hidden><div class="stat-box-label">Equity</div><div class="stat-box-val txt-dim" id="ovEquity">$—</div><div class="stat-box-sub" id="ovEquitySub">Balance plus open P&amp;L</div></div>
+        <div class="stat-box"><div class="stat-box-label">Today&rsquo;s P&amp;L</div><div class="stat-box-val txt-dim" id="ovDailyPnl">$—</div><div class="stat-box-sub" id="ovDailyPnlSub">Today</div></div>
+        <div class="stat-box"><div class="stat-box-label">Net P&amp;L</div><div class="stat-box-val txt-dim" id="ovOverallPnl">$—</div><div class="stat-box-sub" id="ovOverallPnlSub">Closed trades, after fees</div></div>
+        <div class="stat-box"><div class="stat-box-label">Win rate</div><div class="stat-box-val txt-dim" id="ovWinRate">—</div><div class="stat-box-sub" id="ovWinRateSub">Waiting for trade history</div></div>
+        <div class="stat-box legacy-only"><div class="stat-box-label">Challenge / Payout</div><div class="stat-box-val txt-dim" id="ovProgress">—</div><div class="stat-box-sub" id="ovProgressSub">Waiting for eligibility data</div></div>
+        <div class="stat-box legacy-only"><div class="stat-box-label">Sync</div><div class="stat-box-val txt-dim" id="ovSync">—</div><div class="stat-box-sub" id="ovSyncSub">Monitoring connection</div></div>
+        <div class="stat-box legacy-only"><div class="stat-box-label">Open positions</div><div class="stat-box-val txt-dim" id="ovPositions">—</div><div class="stat-box-sub" id="ovPositionsSub">Live account exposure</div></div>
+      </div>
+    </section>
+    <!-- 3. Account summary (what the broker reports and what you entered), beside the metrics on desktop. -->
+    <aside class="dash-summary" aria-label="Account setup">
+      <div id="mtApiSetupCard" class="card card-p" style="display:none"></div>
+    </aside>
+    <!-- 4. Open positions, broker-reported pending orders and recent trades, as tables. -->
+    <div id="mtApiPanel" class="card card-p dash-trades" style="display:none"></div>
+  </div>
+  <div id="legacyRisk" class="legacy-only">
   <div class="sec-head"><div class="sec-label">Risk Parameters</div><div class="sec-meta" id="riskMeta">—</div></div>
   <div class="sk-wrap" id="riskWrap">
     <!-- SKELETON risk stack -->
@@ -1574,7 +1720,8 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     <div class="alert-pill" id="alertPill" style="color:var(--green);background:var(--green-dim);border:1px solid rgba(77,205,138,0.2)">—</div>
   </div>
 
-  <div class="footer-card"><span>TaliTrade</span><span id="footerTime">--:--:--</span><span id="footerAcct">—</span></div>
+  </div>
+  <div class="footer-card legacy-only"><span>TaliTrade</span><span></span><span id="footerAcct">—</span></div>
 </div>
 
 <!-- NEWS -->
@@ -1586,12 +1733,12 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 
 <!-- ANALYTICS -->
 <div id="page-analytics" class="page">
-  <div class="sec-head"><div class="sec-label">Performance</div><div class="sec-meta" id="analyticsMeta">All trades</div></div>
+  <div class="sec-head"><h1 class="sec-label">Performance</h1><div class="sec-meta" id="analyticsMeta">All trades</div></div>
   <div class="stat-row" id="analyticsStats">
-    <div class="stat-box" style="position:relative"><div class="stat-box-label">Win Rate</div><div class="skel skel-r sk-fade sk-in" id="skelWr" style="width:70px;height:28px;margin-bottom:6px"></div><div class="stat-box-val txt-green sk-fade sk-out" id="wr">—</div><div class="stat-box-sub" id="wrSub">—</div></div>
-    <div class="stat-box" style="position:relative"><div class="stat-box-label">Profit Factor</div><div class="skel skel-r sk-fade sk-in" id="skelPf" style="width:60px;height:28px;margin-bottom:6px"></div><div class="stat-box-val txt-blue sk-fade sk-out" id="pf">—</div><div class="stat-box-sub">gross P / gross L</div></div>
-    <div class="stat-box" style="position:relative"><div class="stat-box-label">Net P&amp;L</div><div class="skel skel-r sk-fade sk-in" id="skelNetpl" style="width:80px;height:28px;margin-bottom:6px"></div><div class="stat-box-val txt-green sk-fade sk-out" id="netpl">—</div><div class="stat-box-sub">closed trades only</div></div>
-    <div class="stat-box" style="position:relative"><div class="stat-box-label">Total Trades</div><div class="skel skel-r sk-fade sk-in" id="skelTrades" style="width:50px;height:28px;margin-bottom:6px"></div><div class="stat-box-val sk-fade sk-out" id="totalTrades">—</div><div class="stat-box-sub" id="wlSub">W:0 L:0</div></div>
+    <div class="stat-box" style="position:relative"><div class="stat-box-label">Win Rate</div><div class="skel skel-r sk-fade sk-in" id="skelWr" style="width:70px;height:28px;margin-bottom:6px"></div><div class="stat-box-val txt-white sk-fade sk-out" id="wr">—</div><div class="stat-box-sub" id="wrSub">—</div></div>
+    <div class="stat-box" style="position:relative"><div class="stat-box-label">Profit Factor</div><div class="skel skel-r sk-fade sk-in" id="skelPf" style="width:60px;height:28px;margin-bottom:6px"></div><div class="stat-box-val txt-white sk-fade sk-out" id="pf">—</div><div class="stat-box-sub" id="pfSub">Gross profit ÷ gross loss. Shown once there are closed trades.</div></div>
+    <div class="stat-box" style="position:relative"><div class="stat-box-label">Net P&amp;L</div><div class="skel skel-r sk-fade sk-in" id="skelNetpl" style="width:80px;height:28px;margin-bottom:6px"></div><div class="stat-box-val txt-green sk-fade sk-out" id="netpl">—</div><div class="stat-box-sub">Closed trades, after fees</div></div>
+    <div class="stat-box" style="position:relative"><div class="stat-box-label">Closed trades</div><div class="skel skel-r sk-fade sk-in" id="skelTrades" style="width:50px;height:28px;margin-bottom:6px"></div><div class="stat-box-val sk-fade sk-out" id="totalTrades">—</div><div class="stat-box-sub" id="wlSub">0 won · 0 lost</div></div>
   </div>
   <div id="analyticsCoverage" style="display:none;font-size:11px;color:var(--t3);margin:-2px 2px 10px;line-height:1.5"></div>
   <!-- Row 2: Avg Win / Avg Loss / Best Symbol / Streak -->
@@ -1599,7 +1746,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     <div class="stat-box"><div class="stat-box-label">Avg Win</div><div class="stat-box-val txt-green" id="avgWin">—</div><div class="stat-box-sub">per winning trade</div></div>
     <div class="stat-box"><div class="stat-box-label">Avg Loss</div><div class="stat-box-val txt-red" id="avgLoss">—</div><div class="stat-box-sub">per losing trade</div></div>
     <div class="stat-box"><div class="stat-box-label">Best Symbol</div><div class="stat-box-val txt-green" id="bestSym">—</div><div class="stat-box-sub" id="bestSymPnl">—</div></div>
-    <div class="stat-box"><div class="stat-box-label">Green Streak</div><div class="stat-box-val" id="greenStreak">—</div><div class="stat-box-sub" id="greenStreakSub">—</div></div>
+    <div class="stat-box"><div class="stat-box-label">Positive-day streak</div><div class="stat-box-val" id="greenStreak">—</div><div class="stat-box-sub" id="greenStreakSub">—</div></div>
   </div>
   <div class="chart-card">
     <div class="chart-label" id="curveLabel">Equity Curve</div>
@@ -1611,7 +1758,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
       </svg>
     </div>
   </div>
-  <div class="sec-head"><div class="sec-label">Recent Trades</div><div class="sec-meta" id="recentTradesMeta"></div></div>
+  <div class="sec-head"><h2 class="sec-label">Trade history</h2><div class="sec-meta" id="recentTradesMeta"></div></div>
   <div class="card card-p" id="recentTradesEl"><div style="text-align:center;padding:20px;color:var(--t3);font-size:12px">Loading...</div></div>
   <div class="footer-card" style="margin-top:12px"><span>TaliTrade</span><span></span><span>Analytics</span></div>
 </div>
@@ -1743,25 +1890,26 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <div id="challengeStatusList">
     <div class="card card-p" style="text-align:center;padding:20px;color:var(--t3);font-size:12px">Loading challenge status...</div>
   </div>
-  <div class="sec-head" style="margin-top:4px"><div class="sec-label">Leaderboard</div><div class="tag tag-gold">Live</div></div>
-  <div class="card" id="leaderboardList">
-    <div style="text-align:center;padding:20px;color:var(--t3);font-size:12px">Loading leaderboard…</div>
+  <!-- Leaderboard: shown only when it has entries (no empty board, no LIVE badge on nothing). -->
+  <div id="leaderboardSection" hidden>
+  <div class="sec-head" style="margin-top:4px"><h2 class="sec-label">Leaderboard</h2><div class="tag tag-gold">Live</div></div>
+  <div class="card" id="leaderboardList"></div>
   </div>
   <div class="footer-card" style="margin-top:12px"><span>TaliTrade</span><span></span><span>Challenges</span></div>
 </div>
 
 <!-- CHARTS -->
-<nav class="bnav">
-  <div class="bnav-item active rip" data-page="dash">
-    <div class="bnav-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></div>
+<nav class="bnav" aria-label="Main">
+  <div class="bnav-item active rip" data-page="dash" role="button" tabindex="0" aria-current="page">
+    <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></div>
     <div class="bnav-label">Dashboard</div>
   </div>
-  <div class="bnav-item rip" data-page="analytics">
-    <div class="bnav-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/><line x1="2" y1="20" x2="22" y2="20"/></svg></div>
+  <div class="bnav-item rip" data-page="analytics" role="button" tabindex="0">
+    <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/><line x1="2" y1="20" x2="22" y2="20"/></svg></div>
     <div class="bnav-label">Analytics</div>
   </div>
-  <div class="bnav-item rip" data-page="challenges">
-    <div class="bnav-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14v8"/><path d="M14 14v8"/><path d="M6 4h12v10a6 6 0 0 1-12 0Z"/></svg></div>
+  <div class="bnav-item rip" data-page="challenges" role="button" tabindex="0">
+    <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14v8"/><path d="M14 14v8"/><path d="M6 4h12v10a6 6 0 0 1-12 0Z"/></svg></div>
     <div class="bnav-label">Challenges</div>
   </div>
 </nav>
@@ -1806,12 +1954,14 @@ document.querySelectorAll('.bnav-item').forEach(item=>{
     const p=item.dataset.page;
     document.querySelectorAll('.bnav-item').forEach(i=>i.classList.remove('active'));
     item.classList.add('active');
+    document.querySelectorAll('.bnav-item').forEach(i=>{ if(i===item) i.setAttribute('aria-current','page'); else i.removeAttribute('aria-current'); });
     showPage(p);
     if(p==='analytics'){fetchAnalytics();fetchJournal();}
     if(p==='payout')fetchPayout();
     if(p==='news')fetchNews();
   });
 });
+document.querySelectorAll('.bnav-item').forEach(item=>item.addEventListener('keydown',e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); item.click(); } }));
 // Topbar: profile → account page (restored)
 document.getElementById('btnProfile').addEventListener('click',()=>{
   document.querySelectorAll('.bnav-item').forEach(i=>i.classList.remove('active'));
@@ -1880,6 +2030,8 @@ function setManualSyncState(acctId,next){
   if(!acctId) return;
   manualSyncStateByAccount[acctId]={...getManualSyncState(acctId),...next};
   refreshAccountSettingsSurface();
+  // The header is the one sync indicator: a refresh in flight shows there, the snapshot replaces it after.
+  if(acctId===activeAcct&&next&&next.status==='syncing'){ const tb=document.getElementById('tb-status'); if(tb){ tb.textContent=next.label==='queued'?'sync queued…':'syncing…'; tb.setAttribute('data-tone','dim'); } }
 }
 
 function clearManualSyncState(acctId){
@@ -2202,7 +2354,7 @@ function renderAcctSheet(){
   }).join('');
   html+=`<div class="as-add rip" onclick="openAddAccountFlow()">
     <div class="as-add-ico"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></div>
-    <div><div style="font-size:13px;font-weight:500">Add Account</div><div style="font-size:11px;color:var(--t3);margin-top:2px">Connect another supported account</div></div>
+    <div><div style="font-size:13px;font-weight:500">Add Account</div><div style="font-size:12px;color:var(--t2);margin-top:2px">Connect another supported account</div></div>
   </div>`;
   document.getElementById('acctSheetBody').innerHTML=html;
 }
@@ -2553,6 +2705,7 @@ function switchAccount(id){
   if(id===activeAcct){closeAcctSheet();return;}
   closeAcctSheet();
   activeAcct=id;
+  dashAttention=null;
   if(window.TaliMatchTrader) TaliMatchTrader.onContextChange();   // late responses for the previous account are dropped
   if(window.TaliAccountSetup) TaliAccountSetup.onContextChange(); // an open setup sheet is saved for later; a waiting invitation opens on its own account
   rememberActiveAccountPreference();
@@ -2571,6 +2724,7 @@ function switchAccount(id){
   resetDrawerForContext();
   renderOverviewCards();
   renderDashboardCards();
+  renderDashboardLayout();
   dashRevealed=false;
   const sr=document.getElementById('skelRisk'),rr=document.getElementById('realRisk');
   if(sr){sr.classList.remove('sk-out');sr.classList.add('sk-in');}
@@ -2638,9 +2792,6 @@ async function fetchAllTrades(accountId, pageSize=200){
   return out;
 }
 
-// CLOCK
-function tick(){const t=new Date().toLocaleTimeString('en-US',{hour12:false});['clock','footerTime'].forEach(id=>{const el=document.getElementById(id);if(el)el.textContent=t;});}
-tick();setInterval(tick,1000);
 
 // TOGGLES
 document.querySelectorAll('.toggle').forEach(t=>t.addEventListener('click',()=>{
@@ -2715,7 +2866,12 @@ function renderOverviewCards(){
   setOverviewStat('ovEquity',s.equityText||(s.equity!=null?usd(s.equity):'$—'),s.equitySub||'Including floating P&L',s.equityTone||'txt-dim');
   setOverviewStat('ovDailyPnl',a.dailyPnlText||(a.dailyPnl!=null?pnl(a.dailyPnl):'$—'),a.dailySub||'Today',a.dailyTone||'txt-dim');
   setOverviewStat('ovOverallPnl',a.overallPnlText||(a.overallPnl!=null?pnl(a.overallPnl):'$—'),a.overallSub||'Closed + inferred balance drift',a.overallTone||'txt-dim');
-  setOverviewStat('ovWinRate',a.winRate!=null?(a.winRate+'%'):'—',a.winRateSub||'Waiting for trade history',a.winRateTone||'txt-dim');
+  setOverviewStat('ovWinRate',a.winRateText||(a.winRate!=null?(window.TaliMatchTraderCore?TaliMatchTraderCore.formatPercent(a.winRate):a.winRate+'%'):'—'),a.winRateSub||'Waiting for trade history',a.winRateTone||'txt-dim');
+  // Balance and equity share one tile; a separate equity tile appears only while positions are open.
+  { const eq=document.getElementById('ovEquityBox'), lbl=document.getElementById('ovBalanceLabel'), api=dashIsApi();
+    const open=api?s.openPositions:null;
+    if(eq) eq.hidden=api?!(open>0):false;
+    if(lbl) lbl.textContent=api&&open===0?'Balance · equity':'Balance'; }
   setOverviewStat('ovProgress',p.progressVal||'—',p.progressSub||'Waiting for eligibility data',p.progressTone||'txt-dim');
   setOverviewStat('ovSync',s.syncVal||'—',s.syncSub||'Monitoring connection',s.syncTone||'txt-dim');
   setOverviewStat('ovPositions',s.positionsVal||'—',s.positionsSub||'Live account exposure',s.positionsTone||'txt-dim');
@@ -2897,6 +3053,166 @@ function renderDashboardCards(){
   refreshDashboardQuickActions();
 }
 
+// ── DASHBOARD LAYOUT (challenge progress first, one header account, one sync indicator) ────────────
+// Everything here reads data the page already holds: the saved account setup and the server's
+// /progress figures (TaliMatchTrader), never a guessed default. Read-only: nothing here trades.
+var dashAttention=null;          // the latest sync problem worth a banner, from the snapshot view
+var dashAttentionDismissed='';    // a dismissed sync banner stays hidden until the problem changes
+function dashIsApi(){ return !!(activeAcct&&window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct)); }
+function setDashMode(){
+  const page=document.getElementById('page-dash'); if(!page) return;
+  page.setAttribute('data-mode',!activeAcct||!hasLinkedAccounts()?'none':dashIsApi()?'api':'legacy');
+}
+// The account name and masked identifier, shown once: in the header, on the account switcher button.
+function renderHeaderAccount(){
+  const name=document.getElementById('tbAcctName'),idEl=document.getElementById('tbAcctId'),btn=document.getElementById('btnAccounts');
+  if(!name||!idEl||!btn) return;
+  const a=activeAcct&&ACCOUNTS[activeAcct];
+  if(!a){ name.textContent='TaliTrade'; idEl.textContent=''; btn.setAttribute('aria-label','Accounts: no account connected. Open to add an account'); return; }
+  const card=dashIsApi()?TaliMatchTrader.cardFor(activeAcct):null;
+  const broker=card?(card.broker_name||'Match-Trader'):(a.displayName||a.label||activeAcct);
+  const masked=card?(card.masked_login||''):(a.displayId||'');
+  name.textContent=broker;
+  idEl.textContent=masked?masked+(card&&card.provider_account_type?' · '+card.provider_account_type.toLowerCase():''):'';
+  btn.setAttribute('aria-label','Account: '+broker+(masked?' '+masked:'')+'. Switch or add account');
+}
+function meterHtml(m,i){
+  const tone=m.tone||'dim', st=m.state;
+  const showsFigures=st==='ok'||st==='unconfirmed';
+  let h=`<div class="meter t-${tone} is-${st}" role="group" aria-labelledby="meterQ${i}">`+
+    `<div class="meter-top"><div><h3 class="meter-q" id="meterQ${i}">${escapeHtml(m.question)}</h3>`+(m.title&&m.title!==m.question&&!/^(Profit target|Daily loss limit|Overall drawdown room)$/.test(m.title)?`<div class="meter-sub">${escapeHtml(m.title)}</div>`:'')+`</div>`+
+    `<span class="meter-status st-${tone}">${escapeHtml(m.statusLabel||'')}</span></div>`;
+  if(showsFigures){
+    const pct=Math.round((m.fraction||0)*1000)/10;
+    h+=`<div class="meter-value v-${m.headlineTone||'plain'}">${escapeHtml(m.headline)}</div>`+(m.headlineNote?`<div class="meter-note">${escapeHtml(m.headlineNote)}</div>`:'')+
+      `<div class="meter-bar ${m.barKind==='usage'?'is-usage':'is-progress'}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-valuetext="${escapeHtml(m.barLabel||'')}" aria-labelledby="meterQ${i}"><span style="width:${pct}%"></span></div>`+
+      `<div class="meter-foot"><span>${escapeHtml(m.barLabel||'')}</span>${m.detail?`<span>${escapeHtml(m.detail)}</span>`:''}</div>`;
+  }
+  if(m.reason) h+=`<p class="meter-why">${st==='unconfirmed'?'<b>Why unconfirmed:</b> ':''}${escapeHtml(m.reason)}</p>`;
+  if(m.action&&window.TaliAccountSetup&&TaliAccountSetup.isEnabled()) h+=`<button type="button" class="meter-act" data-meter-act="${i}">${escapeHtml(m.action.label)}</button>`;
+  else if(m.next) h+=`<p class="meter-next">${escapeHtml(m.next)}</p>`;
+  return h+'</div>';
+}
+var dashChallenge=null;
+function renderChallengeBlock(){
+  const box=document.getElementById('challengeBlock'),body=document.getElementById('challengeBody'),meta=document.getElementById('challengeMeta');
+  if(!box||!body) return;
+  if(!dashIsApi()){ box.hidden=true; body.innerHTML=''; dashChallenge=null; return; }
+  box.hidden=false;
+  const snap=TaliMatchTrader.snapshotFor(activeAcct);
+  const view=TaliMatchTraderCore.challengeView(TaliMatchTrader.progressFor(activeAcct),{
+    setupEnabled:!!(TaliMatchTrader.serviceStatus()||{}).account_setup,
+    error:TaliMatchTrader.progressErrorFor(activeAcct), waitingForSync:!!(snap&&!snap.summary), currency:(ACCOUNTS[activeAcct]||{}).currency});
+  dashChallenge=view;
+  if(meta){
+    const p=TaliMatchTrader.progressFor(activeAcct);
+    meta.textContent=view.state==='ready'&&p&&p.server_time?'Checked '+TaliMatchTraderCore.formatDateTime(p.server_time):'';
+  }
+  if(view.state!=='ready'){
+    const html=`<div class="challenge-state is-${view.state}" role="${view.state==='error'?'alert':'status'}"><p>${escapeHtml(view.message)}</p>`+
+      (view.state==='error'?'<button type="button" class="meter-act" data-challenge-retry>Retry</button>':'')+'</div>';
+    if(body.innerHTML!==html) body.innerHTML=html;
+    return;
+  }
+  const html=(view.error?`<div class="challenge-stale" role="status">Showing the last figures: ${escapeHtml(view.error)} <button type="button" class="dash-link" data-challenge-retry>Retry</button></div>`:'')+
+    '<div class="meters">'+view.meters.map(meterHtml).join('')+'</div>';
+  if(body.innerHTML!==html) body.innerHTML=html;   // routine refreshes with the same figures keep focus where it is
+}
+document.getElementById('challengeBody')?.addEventListener('click',(ev)=>{
+  const retry=ev.target.closest('[data-challenge-retry]');
+  if(retry&&dashIsApi()){ retry.disabled=true; retry.textContent='Retrying…'; TaliMatchTrader.refreshProgress(activeAcct,true).then(renderChallengeBlock); return; }
+  const act=ev.target.closest('[data-meter-act]');
+  if(act&&dashChallenge&&dashChallenge.meters&&window.TaliAccountSetup){
+    const m=dashChallenge.meters[Number(act.getAttribute('data-meter-act'))];
+    if(m&&m.action) TaliAccountSetup.runAction(activeAcct,m.action);
+  }
+});
+// Banners: a quiet setup prompt (dismissible; answers are kept) and sync problems that need attention.
+function renderDashBanners(){
+  const host=document.getElementById('dashBanners'); if(!host) return;
+  let html='';
+  const att=dashIsApi()?dashAttention:null;
+  if(att&&dashAttentionDismissed!==att.title+'|'+att.detail){
+    const btn=att.action==='reconnect'?'<button type="button" class="dash-banner-btn" data-banner="reconnect">Reconnect</button>':att.action==='sync'?'<button type="button" class="dash-banner-btn" data-banner="sync">Sync now</button>':'';
+    html+=`<div class="dash-banner is-warn" role="alert"><div class="dash-banner-text"><b>${escapeHtml(att.title)}.</b> ${escapeHtml(att.detail)}</div>${btn}<button type="button" class="dash-banner-x" data-banner="dismissSync" aria-label="Dismiss sync notice">×</button></div>`;
+  }
+  const b=dashIsApi()&&window.TaliAccountSetup?TaliAccountSetup.bannerFor(activeAcct):null;
+  if(b) html+=`<div class="dash-banner is-setup" role="region" aria-label="Account setup"><div class="dash-banner-text">${escapeHtml(b.text)}</div><button type="button" class="dash-banner-btn" data-banner="setup">${escapeHtml(b.label)}</button><button type="button" class="dash-banner-x" data-banner="dismissSetup" aria-label="Dismiss setup reminder. Your answers stay saved">×</button></div>`;
+  if(host.innerHTML!==html) host.innerHTML=html;
+}
+document.getElementById('dashBanners')?.addEventListener('click',(ev)=>{
+  const t=ev.target.closest('[data-banner]'); if(!t||!activeAcct) return;
+  const what=t.getAttribute('data-banner');
+  if(what==='setup'&&window.TaliAccountSetup) TaliAccountSetup.runNext(activeAcct);
+  if(what==='dismissSetup'&&window.TaliAccountSetup){ TaliAccountSetup.dismissBanner(activeAcct); renderDashBanners(); const n=document.getElementById('setupNextAction')||document.getElementById('btnAccounts'); if(n) n.focus({preventScroll:true}); }
+  if(what==='dismissSync'&&dashAttention){ dashAttentionDismissed=dashAttention.title+'|'+dashAttention.detail; renderDashBanners(); }
+  if(what==='reconnect') TaliMatchTrader.openReconnect(activeAcct);
+  if(what==='sync') triggerManualSync(activeAcct);
+});
+// "All trades in Analytics" and similar in-page links switch tabs like the bottom nav does.
+document.addEventListener('click',(ev)=>{
+  const t=ev.target.closest&&ev.target.closest('[data-goto]'); if(!t) return;
+  const item=document.querySelector('.bnav-item[data-page="'+t.getAttribute('data-goto')+'"]'); if(item) item.click();
+});
+// Closed sheets stay out of the keyboard order and away from screen readers until they open.
+['acct-sheet','add-acct-sheet','notif-drawer','rulesSheet'].forEach(id=>{
+  const el=document.getElementById(id); if(!el) return;
+  const sync=()=>{ if(el.classList.contains('open')) el.removeAttribute('inert'); else el.setAttribute('inert',''); };
+  sync(); new MutationObserver(sync).observe(el,{attributes:true,attributeFilter:['class']});
+});
+function renderDashboardLayout(){ setDashMode(); renderHeaderAccount(); renderChallengeBlock(); renderDashBanners(); }
+
+// ── TRADING RULES SHEET for API accounts: built from the saved setup as the server measured it ──
+var rulesLoadTimer=null;
+function renderApiRulesSheet(){
+  const body=document.getElementById('rulesBody'),tag=document.getElementById('rulesModelTag');
+  if(!body) return;
+  if(tag) tag.textContent=(TaliMatchTrader.cardFor(activeAcct)||{}).masked_login||'Account';
+  const data=TaliMatchTrader.progressFor(activeAcct), err=TaliMatchTrader.progressErrorFor(activeAcct);
+  const canEdit=!!(window.TaliAccountSetup&&TaliAccountSetup.isEnabled());
+  if(!data){
+    if(err) body.innerHTML=`<div class="rules-state" role="alert"><p class="rules-state-title">Trading rules couldn’t load</p><p>${escapeHtml(err)}</p><button type="button" class="meter-act" data-rules="retry">Retry</button></div>`;
+    else {
+      body.innerHTML='<div class="rules-state" role="status"><p>Loading rules…</p></div>';
+      clearTimeout(rulesLoadTimer);
+      rulesLoadTimer=setTimeout(()=>{ if(document.getElementById('rulesSheet').classList.contains('open')&&!TaliMatchTrader.progressFor(activeAcct)) body.innerHTML='<div class="rules-state" role="alert"><p class="rules-state-title">Trading rules are taking too long</p><p>TaliTrade did not answer in time.</p><button type="button" class="meter-act" data-rules="retry">Retry</button></div>'; },12000);
+      TaliMatchTrader.refreshProgress(activeAcct,true);
+    }
+    return;
+  }
+  clearTimeout(rulesLoadTimer);
+  const rows=(data.rows||[]).filter(r=>r.group==='firm'||r.group==='personal'||r.group==='target');
+  const cur=data.currency||'USD', fm=(v)=>TaliMatchTraderCore.formatMoney(v,cur);
+  if(!rows.length){
+    body.innerHTML=`<div class="rules-state"><p class="rules-state-title">No trading rules saved for this account</p><p>Add your firm’s daily loss and drawdown limits so the dashboard can show how much room you have left.</p>${canEdit?'<button type="button" class="meter-act" data-rules="add">Add firm rules</button>':'<p>Account setup is not turned on for this server yet.</p>'}</div>`;
+    return;
+  }
+  const group=(title,list)=>list.length?`<section class="rules-group"><h3>${title}</h3>`+list.map(r=>{
+    const value=r.limit?fm(r.limit):r.target?fm(r.target):r.entered?(r.entered.unit==='percent'?TaliMatchTraderCore.formatPercent(r.entered.value):fm(r.entered.value)):'—';
+    const extra=r.id==='daily_loss'&&r.reset?`Resets ${r.reset} ${r.reset_zone||''}`:r.id==='overall_drawdown'?(r.mode==='trailing'?'Floor trails your highest balance':r.mode==='static'?'Fixed floor':''):'';
+    return `<div class="rules-row"><div><div class="rules-name">${escapeHtml(r.title)}</div><div class="rules-src">${escapeHtml(r.source||'')}${extra?' · '+escapeHtml(extra):''}</div>${r.measurable?'':`<div class="rules-why">${escapeHtml(r.reason||'Not measured yet.')}</div>`}</div><div class="rules-val">${escapeHtml(value)}<span class="rules-st">${escapeHtml(r.status_label||'')}</span></div></div>`;
+  }).join('')+'</section>':'';
+  body.innerHTML=group('Targets',rows.filter(r=>r.group==='target'))+group('Firm rules',rows.filter(r=>r.group==='firm'))+group('Your own limits',rows.filter(r=>r.group==='personal'))+
+    (canEdit?'<button type="button" class="meter-act" data-rules="edit">Edit rules in account setup</button>':'')+
+    '<p class="rules-foot">These are the rules you saved. TaliTrade only reads your account; it never places or closes trades.</p>';
+}
+document.getElementById('rulesBody')?.addEventListener('click',(ev)=>{
+  const t=ev.target.closest('[data-rules]'); if(!t||!dashIsApi()) return;
+  const what=t.getAttribute('data-rules');
+  if(what==='retry'){ document.getElementById('rulesBody').innerHTML='<div class="rules-state" role="status"><p>Loading rules…</p></div>'; TaliMatchTrader.refreshProgress(activeAcct,true).then(renderApiRulesSheet); }
+  if((what==='add'||what==='edit')&&window.TaliAccountSetup){ closeRules(); TaliAccountSetup.open(activeAcct,'firm'); }
+});
+function renderRulesSheetState(){
+  const body=document.getElementById('rulesBody'); if(!body) return;
+  if(dashIsApi()) return renderApiRulesSheet();
+  if(!activeAcct||!hasLinkedAccounts()){
+    const tag=document.getElementById('rulesModelTag'); if(tag) tag.textContent='No account';
+    body.innerHTML='<div class="rules-state"><p class="rules-state-title">No account connected</p><p>Connect an account to see its trading rules.</p><button type="button" class="meter-act" onclick="closeRules();openAddAccountFlow()">Add account</button></div>';
+    return;
+  }
+  if(/Loading rules/.test(body.textContent)) body.innerHTML='<div class="rules-state"><p class="rules-state-title">Rules not available yet</p><p>Trading rules for this account appear after its first sync.</p></div>';
+}
+
 // ── MATCH-TRADER API ACCOUNTS ────────────────────────────────────────────────
 function matchTraderSheetButtons(id){
   const reconnect=TaliMatchTrader.needsReconnect(id)?`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--blue)" onclick="event.stopPropagation();closeAcctSheet();TaliMatchTrader.openReconnect('${id}')">Reconnect</button>`:'';
@@ -2940,9 +3256,16 @@ if(window.TaliMatchTrader){
     onSessionRejected:()=>handleSessionRejected(),
     getProgress:(key)=>TaliMatchTrader.progressFor(key),
     onProfileSaved:(key)=>{ if(key===activeAcct) TaliMatchTrader.refreshProgress(key,true); },
+    // The challenge block above shows the main target, daily loss and drawdown; the card's circles keep the rest.
+    ringsShownElsewhere:(key)=>{ const p=TaliMatchTrader.progressFor(key); return ['daily_loss','overall_drawdown'].concat(p&&p.overview&&p.overview.row?[p.overview.row]:[]); },
+    cardHeading:()=>'Account setup',
+    onSetupChanged:(key)=>{ if(key===activeAcct) renderDashBanners(); },
   });
   TaliMatchTrader.attach({
-    onProgress:(key)=>{ if(window.TaliAccountSetup) TaliAccountSetup.refreshCard(key); },
+    onProgress:(key)=>{
+      if(window.TaliAccountSetup) TaliAccountSetup.refreshCard(key);
+      if(key===activeAcct){ renderChallengeBlock(); if(document.getElementById('rulesSheet').classList.contains('open')) renderApiRulesSheet(); }
+    },
     onFirstSnapshot:(key,snapshot)=>{ if(window.TaliAccountSetup) TaliAccountSetup.onFirstSnapshot(key,snapshot); },
     renderSetupCard:(node,key)=>{ if(window.TaliAccountSetup) TaliAccountSetup.renderCard(node,key); },
     hideHistoryRangeControls:()=>!!(window.TaliAccountSetup&&TaliAccountSetup.isEnabled()),
@@ -2989,7 +3312,8 @@ if(window.TaliMatchTrader){
       const r2=document.getElementById('analyticsRow2'); if(r2){r2.classList.remove('sk-out');r2.classList.add('sk-in');}
       set('analyticsMeta',view.meta);
       if(cov){cov.style.display='';cov.textContent=view.coverage;}
-      set('wr',view.wr,view.wrTone); set('wrSub',view.wrSub); set('pf',view.pf); set('netpl',view.netpl,view.netTone);
+      set('wr',view.wr,view.wrTone); set('wrSub',view.wrSub); set('pf',view.pf,'txt-white'); set('pfSub',view.pfSub); set('netpl',view.netpl,view.netTone);
+      historyWideCounts=view.counts?{...view.counts,accountKey:activeAcct}:null; renderHistoryPanel();
       set('totalTrades',view.totalTrades); set('wlSub',view.wlSub); set('avgWin',view.avgWin); set('avgLoss',view.avgLoss);
       set('bestSym',view.bestSym); set('bestSymPnl',view.bestSymPnl); set('greenStreak',view.greenStreak); set('greenStreakSub',view.greenStreakSub);
       set('curveLabel',view.curveLabel);
@@ -3010,6 +3334,8 @@ if(window.TaliMatchTrader){
       if(view.overviewStatus){ overviewState.status=view.overviewStatus; dashboardState.status={...view.overviewStatus,lastSyncLabel:view.overviewStatus.syncSub}; }
       if(view.analytics){ overviewState.analytics=view.analytics; dashboardState.analytics=view.analytics; }
       if(view.payout){ overviewState.payout=view.payout; dashboardState.payout=view.payout; }
+      if('attention' in view) dashAttention=view.attention||null;
+      if(view.topTone){ const tb=document.getElementById('tb-status'); if(tb) tb.setAttribute('data-tone',view.topTone); }
       wireProgressTile(view.payout&&view.payout.action);
       { const dBox=document.getElementById('ovDailyPnl'); if(dBox&&dBox.parentNode){ if(view.analytics&&view.analytics.dailyTitle) dBox.parentNode.title=view.analytics.dailyTitle; else dBox.parentNode.removeAttribute('title'); } }
       dashboardState.alerts=[];
@@ -3028,7 +3354,7 @@ if(window.TaliMatchTrader){
       if(aPill){aPill.textContent='Not set up';aPill.style.cssText='color:var(--t3);background:transparent;border:1px solid var(--border)';}
       if(aIco){aIco.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';aIco.style.background='transparent';aIco.style.border='1px solid var(--border)';aIco.style.color='var(--t3)';}
       if(aBar)aBar.style.borderColor='';
-      if(view.label){ const footer=document.getElementById('footerAcct'); if(footer)footer.textContent=view.label; }
+      renderDashboardLayout();   // the account label lives in the header only
       if(view.accountKey&&ACCOUNTS[view.accountKey]&&view.balanceText){
         ACCOUNTS[view.accountKey].balanceText=view.balanceText;
         if(document.getElementById('acct-sheet').classList.contains('open'))renderAcctSheet();
@@ -3077,6 +3403,8 @@ function renderNoAccountState(kind='default'){
   resetDrawerForContext();
   renderOverviewCards();
   renderDashboardCards();
+  dashAttention=null;
+  renderDashboardLayout();
 
   const analyticsMeta=document.getElementById('analyticsMeta');
   if(analyticsMeta)analyticsMeta.textContent='No account connected';
@@ -3431,10 +3759,9 @@ async function fetchLeaderboard(){
     const rows=data.leaderboard||[];
     const el=document.getElementById('leaderboardList');
     if(!el)return;
-    if(!rows.length){
-      el.innerHTML='<div style="text-align:center;padding:24px;color:var(--t3);font-size:12px">No traders on the board yet.<br>Trade to claim your spot!</div>';
-      return;
-    }
+    const sec=document.getElementById('leaderboardSection');
+    if(!rows.length){ el.innerHTML=''; if(sec) sec.hidden=true; return; }
+    if(sec) sec.hidden=false;
     const medals=['gold','silver','bronze'];
     const gradients=[
       'linear-gradient(135deg,#f5c842,#e8924a)',
@@ -3458,8 +3785,8 @@ async function fetchLeaderboard(){
       </div>`;
     }).join('');
   }catch(e){
-    const el=document.getElementById('leaderboardList');
-    if(el)el.innerHTML='<div style="text-align:center;padding:20px;color:var(--t3);font-size:12px">Leaderboard loading…</div>';
+    // A board that can't load is hidden rather than left "loading" forever.
+    const sec=document.getElementById('leaderboardSection'); if(sec) sec.hidden=true;
   }
 }
 // Load leaderboard when challenges page is shown, and on nav to it
@@ -3839,7 +4166,7 @@ function renderPayoutCountdown(cycleDays, firstTradeDateStr, lastRewardDateStr, 
       <div style="width:36px;height:36px;border-radius:10px;background:var(--green-dim);color:var(--green);display:flex;align-items:center;justify-content:center;flex-shrink:0">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
       </div>
-      <div><div style="font-size:13px;font-weight:600;color:var(--text)">On Demand</div><div style="font-size:11px;color:var(--t3);margin-top:2px">No waiting period — withdraw anytime you meet the criteria</div></div>
+      <div><div style="font-size:13px;font-weight:600;color:var(--text)">On Demand</div><div style="font-size:12px;color:var(--t2);margin-top:2px">No waiting period — withdraw anytime you meet the criteria</div></div>
     </div>`;
     return;
   }
@@ -3913,7 +4240,7 @@ function resetPayoutCycle(){
 }
 
 document.getElementById('rulesBack').addEventListener('click',closeRules);
-function openRules(){document.getElementById('rulesSheet').classList.add('open');document.body.style.overflow='hidden';}
+function openRules(){renderRulesSheetState();document.getElementById('rulesSheet').classList.add('open');document.body.style.overflow='hidden';const b=document.getElementById('rulesBack');if(b&&b.focus)b.focus({preventScroll:true});}
 function closeRules(){document.getElementById('rulesSheet').classList.remove('open');document.body.style.overflow='';}
 
 // Rule data keyed by model
@@ -4276,40 +4603,64 @@ async function loadHistoryPage(reset=false){
 function formatHistoryTime(t){
   const dt=t.closedAt||t.loggedAt||t.openTime||t.openAt;
   if(!dt)return '—';
-  return new Date(dt).toLocaleString('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+  return window.TaliMatchTraderCore?TaliMatchTraderCore.formatDateTime(dt):new Date(dt).toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});
+}
+// History-wide counts, only when the server supplied them (the Analytics aggregate over every imported trade).
+var historyWideCounts=null;
+// What the filters cover, said plainly: they only filter trades already loaded on this page.
+function historyScopeText(filtered){
+  const HISTORY_FILTER_WORDS={all:['trade','trades'],wins:['win','wins'],losses:['loss','losses']};
+  const HISTORY_DATE_WORDS={'7d':' from the last 7 days','30d':' from the last 30 days',all:''};
+  const n=historyState.rows.length, m=filtered.length, f=historyState.filter, d=historyState.datePreset;
+  if(historyState.loading&&!n) return 'Loading trades…';
+  if(!n) return '';
+  const fmt=window.TaliMatchTraderCore?TaliMatchTraderCore.formatDate:(x)=>x;
+  const dateWords=d==='custom'?` from ${historyState.customStart?fmt(historyState.customStart+'T12:00:00'):'the first trade'} to ${historyState.customEnd?fmt(historyState.customEnd+'T12:00:00'):'today'}`:(HISTORY_DATE_WORDS[d]||'');
+  const words=HISTORY_FILTER_WORDS[f]||HISTORY_FILTER_WORDS.all;
+  const scope=historyState.hasMore?`the ${n} most recent loaded trade${n===1?'':'s'}`:`all ${n} imported trade${n===1?'':'s'}`;
+  let text=(f==='all'&&d==='all')
+    ?`Showing ${scope}.`
+    :`${m} ${m===1?words[0]:words[1]}${dateWords} among ${scope}.`;
+  if(historyState.hasMore) text+=' Filters apply to loaded trades only; load more to include older ones.';
+  const c=historyWideCounts;
+  if(c&&historyState.hasMore&&d==='all'&&c.accountKey===activeAcct){
+    if(f==='wins') text+=` ${c.wins} wins across all imported history.`;
+    else if(f==='losses') text+=` ${c.losses} losses across all imported history.`;
+    else text+=` ${c.total} trades in all imported history.`;
+  }
+  return text;
 }
 function renderHistoryPanel(){
   const host=document.getElementById('recentTradesEl');
   const meta=document.getElementById('recentTradesMeta');
   if(!host)return;
   const filtered=historyState.rows.filter(passesHistoryFilter);
-  if(meta){
-    const suffix=historyState.hasMore?'+':'';
-    meta.textContent=`${filtered.length}${suffix} shown · ${historyState.filter==='all'?'all':historyState.filter} · ${historyState.datePreset.toUpperCase()}`;
-  }
+  if(meta) meta.textContent='';
   const rows=filtered.map(t=>{
     const pnlVal=Number(t.pnl)||0;
-    const win=pnlVal>0;
+    const cls=pnlVal>0?'win':pnlVal<0?'loss':'flat';
     const side=(t.direction||t.side||'—').toUpperCase();
     const size=t.volume??t.size;
     const entry=t.openPrice??t.entryPrice;
     const exit=t.closePrice??t.exitPrice;
-    return `<div class="history-row ${win?'win':'loss'} rip">
+    return `<div class="history-row ${cls}">
       <div>
-        <div class="history-main"><span class="history-symbol">${escapeHtml(t.symbol||'—')}</span><span class="history-side">${escapeHtml(side)}</span></div>
-        <div class="history-meta"><span>Open ${t.openedAt?formatHistoryTime({closedAt:t.openedAt}):'—'}</span><span>Close ${formatHistoryTime(t)}</span>${size!=null?`<span>Size ${size}</span>`:''}</div>
-        <div class="history-prices">${entry!=null?`Entry ${entry}`:'Entry —'} · ${exit!=null?`Exit ${exit}`:'Exit —'}</div>
+        <div class="history-main"><span class="history-symbol">${escapeHtml(t.symbol||'—')}</span><span class="history-side">${escapeHtml(side==='BUY'?'Buy':side==='SELL'?'Sell':side)}</span></div>
+        <div class="history-meta"><span>Opened ${t.openedAt?formatHistoryTime({closedAt:t.openedAt}):'—'}</span><span>Closed ${formatHistoryTime(t)}</span>${size!=null?`<span>${escapeHtml(size)} lots</span>`:''}</div>
+        <div class="history-prices">${entry!=null?`Entry ${escapeHtml(entry)}`:'Entry —'} · ${exit!=null?`Exit ${escapeHtml(exit)}`:'Exit —'}</div>
       </div>
-      <div class="history-pnl" style="color:${win?'var(--green)':'var(--red)'}">${t.pnlText?escapeHtml(t.pnlText):pnl(pnlVal)}</div>
+      <div class="history-pnl ${pnlVal>0?'dt-pos':pnlVal<0?'dt-neg':''}">${t.pnlText?escapeHtml(t.pnlText):pnl(pnlVal)}</div>
     </div>`;
   }).join('');
-  const empty=historyState.loading?'Loading trades...':(historyState.rows.length?'No trades match current filters.':'No trades synced for this account yet.');
+  const empty=historyState.loading?'Loading trades…':(historyState.rows.length?'No loaded trades match these filters.'+(historyState.hasMore?' Load more to search older trades.':''):'No trades synced for this account yet.');
+  const chip=(fn,v,cur,label)=>`<button type="button" class="btn btn-ghost history-chip ${cur===v?'active':''}" aria-pressed="${cur===v}" onclick="${fn}('${v}')">${label}</button>`;
   host.innerHTML=`<div class="history-shell">
-    <div class="history-top"><div class="history-filter-row"><button class="btn btn-ghost history-chip ${historyState.filter==='all'?'active':''}" onclick="setHistoryFilter('all')">All</button><button class="btn btn-ghost history-chip ${historyState.filter==='wins'?'active':''}" onclick="setHistoryFilter('wins')">Wins</button><button class="btn btn-ghost history-chip ${historyState.filter==='losses'?'active':''}" onclick="setHistoryFilter('losses')">Losses</button></div><div class="history-count">Loaded ${historyState.rows.length}${historyState.hasMore?'+':''}</div></div>
-    <div class="history-date-row"><button class="btn btn-ghost history-chip ${historyState.datePreset==='7d'?'active':''}" onclick="setHistoryDatePreset('7d')">7D</button><button class="btn btn-ghost history-chip ${historyState.datePreset==='30d'?'active':''}" onclick="setHistoryDatePreset('30d')">30D</button><button class="btn btn-ghost history-chip ${historyState.datePreset==='all'?'active':''}" onclick="setHistoryDatePreset('all')">All</button><span class="history-range"><input id="historyStartDate" class="history-input" type="date" value="${historyState.customStart||''}"><input id="historyEndDate" class="history-input" type="date" value="${historyState.customEnd||''}"><button class="btn btn-ghost history-chip ${historyState.datePreset==='custom'?'active':''}" onclick="applyCustomHistoryRange()">Apply</button></span></div>
-    ${historyState.error?`<div class="history-state" style="color:var(--red)">${historyState.error}<br><button class="btn btn-ghost history-chip" onclick="loadHistoryPage(false)">Retry</button></div>`:''}
+    <div class="history-top"><div class="history-filter-row" role="group" aria-label="Filter by result">${chip('setHistoryFilter','all',historyState.filter,'All')}${chip('setHistoryFilter','wins',historyState.filter,'Wins')}${chip('setHistoryFilter','losses',historyState.filter,'Losses')}</div></div>
+    <div class="history-date-row" role="group" aria-label="Filter by close date">${chip('setHistoryDatePreset','7d',historyState.datePreset,'Last 7 days')}${chip('setHistoryDatePreset','30d',historyState.datePreset,'Last 30 days')}${chip('setHistoryDatePreset','all',historyState.datePreset,'All dates')}<span class="history-range"><label class="sr-only" for="historyStartDate">From</label><input id="historyStartDate" class="history-input" type="date" value="${historyState.customStart||''}"><label class="sr-only" for="historyEndDate">To</label><input id="historyEndDate" class="history-input" type="date" value="${historyState.customEnd||''}"><button type="button" class="btn btn-ghost history-chip ${historyState.datePreset==='custom'?'active':''}" aria-pressed="${historyState.datePreset==='custom'}" onclick="applyCustomHistoryRange()">Apply dates</button></span></div>
+    <div class="history-scope" id="historyScope" role="status">${escapeHtml(historyScopeText(filtered))}</div>
+    ${historyState.error?`<div class="history-state" style="color:var(--red)">${escapeHtml(historyState.error)}<br><button type="button" class="btn btn-ghost history-chip" onclick="loadHistoryPage(false)">Retry</button></div>`:''}
     <div class="history-list">${rows||`<div class="history-state">${empty}</div>`}</div>
-    <div class="history-loadmore">${historyState.loading?'<div class="history-state">Loading…</div>':(historyState.hasMore&&filtered.length>=0?'<button class="btn btn-ghost btn-full" onclick="loadHistoryPage(false)">Load more</button>':'')}</div>
+    <div class="history-loadmore">${historyState.loading&&historyState.rows.length?'<div class="history-state">Loading…</div>':(historyState.hasMore&&historyState.rows.length?'<button type="button" class="btn btn-ghost btn-full" onclick="loadHistoryPage(false)">Load 20 older trades</button>':'')}</div>
   </div>`;
 }
 
@@ -4689,7 +5040,7 @@ document.getElementById('notif-drawer').addEventListener('touchend',e=>{
 document.querySelectorAll('.drawer-tab').forEach(tab=>{
   tab.addEventListener('click',()=>{
     drawerTab=tab.dataset.tab;
-    document.querySelectorAll('.drawer-tab').forEach(t=>{t.classList.remove('active','red-active');});
+    document.querySelectorAll('.drawer-tab').forEach(t=>{t.classList.remove('active','red-active');t.setAttribute('aria-pressed',String(t===tab));});
     if(drawerTab==='alerts'&&drawerNotifs.alerts.length)tab.classList.add('red-active');
     else tab.classList.add('active');
     renderDrawer();
@@ -4765,6 +5116,8 @@ function updateBellDot(){
   const unreadUrgentNews=drawerNotifs.news.filter(n=>isDrawerItemUnread(n)&&(eventMinutesUntil(n)||999999)<=60);
   const unreadTotal=[...drawerNotifs.alerts,...drawerNotifs.news].filter(isDrawerItemUnread).length;
   const dot=document.getElementById('bellDot');
+  const bell=document.getElementById('btnBell');
+  if(bell) bell.setAttribute('aria-label',unreadTotal>0?'Notifications, '+unreadTotal+' unread':'Notifications, all clear');
   if(unreadTotal>0){
     dot.style.display='block';
     dot.style.background=unreadAlerts.length?'var(--red)':'var(--orange)';
@@ -4773,7 +5126,7 @@ function updateBellDot(){
   }
   const alertTab=document.getElementById('dtabAlerts');
   const newsTab=document.getElementById('dtabNews');
-  alertTab.textContent=unreadAlerts.length?`Risk Alerts (${unreadAlerts.length})`:'Risk Alerts';
+  alertTab.textContent=unreadAlerts.length?`Risk alerts (${unreadAlerts.length})`:'Risk alerts';
   newsTab.textContent=unreadUrgentNews.length?`News (${unreadUrgentNews.length})`:'News';
 }
 
