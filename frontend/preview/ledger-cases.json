@@ -30,6 +30,9 @@
    "trailing_drawdown": "Highest balance minus current balance, both with deposits and withdrawals taken out. The highest balance is rebuilt from closed trades in time order, and only when trade and cash history are imported back to the account opening and add back exactly to the funding amount. Equity peaks cannot be rebuilt, so equity-trailing rules are not measured.",
    "unexplained_entry": "A ledger entry of a type TaliTrade doesn't recognise is not treated as a deposit or withdrawal: it stays in the balance. Every figure it touches is Unconfirmed, with no percentage and no limit status, and the figure it would be if the entry were cash is shown beside it."
   },
+  "features": {
+   "firm_reset": false
+  },
   "labels": [],
   "overview": {
    "baseline": {
@@ -61,7 +64,7 @@
    "opening_credit": {
     "amount": "100000.00",
     "at": "2026-05-01T20:31:00Z",
-    "basis": "starting_size_match"
+    "basis": "deposit_type"
    },
    "reconstructed_balance": "99235.89",
    "status": "reconciled",
@@ -110,7 +113,7 @@
     "opening": {
      "amount": "100000.00",
      "at": "2026-05-01T20:31:00Z",
-     "basis": "starting_size_match"
+     "basis": "deposit_type"
     },
     "over_by": null,
     "ratio_percent": "-7.6",
@@ -187,7 +190,7 @@
     "opening": {
      "amount": "100000.00",
      "at": "2026-05-01T20:31:00Z",
-     "basis": "starting_size_match"
+     "basis": "deposit_type"
     },
     "ratio_percent": "7.6",
     "reference": {
@@ -240,6 +243,9 @@
    "trailing_drawdown": "Highest balance minus current balance, both with deposits and withdrawals taken out. The highest balance is rebuilt from closed trades in time order, and only when trade and cash history are imported back to the account opening and add back exactly to the funding amount. Equity peaks cannot be rebuilt, so equity-trailing rules are not measured.",
    "unexplained_entry": "A ledger entry of a type TaliTrade doesn't recognise is not treated as a deposit or withdrawal: it stays in the balance. Every figure it touches is Unconfirmed, with no percentage and no limit status, and the figure it would be if the entry were cash is shown beside it."
   },
+  "features": {
+   "firm_reset": false
+  },
   "labels": [],
   "overview": {
    "baseline": {
@@ -268,13 +274,10 @@
    "difference": "0.00",
    "duplicates_ignored": 0,
    "gaps": [
+    "opening_credit_unverified",
     "unknown_entries"
    ],
-   "opening_credit": {
-    "amount": "100000.00",
-    "at": "2026-05-01T20:31:00Z",
-    "basis": "starting_size_match"
-   },
+   "opening_credit": null,
    "reconstructed_balance": "99235.89",
    "status": "incomplete",
    "trade_count": {
@@ -286,10 +289,11 @@
    },
    "trades_net": "-763.91",
    "unknown": {
-    "amount": "-0.20",
-    "count": 1,
+    "amount": "99999.80",
+    "count": 2,
     "types": [
-     "SYNTHETIC_FEE"
+     "SYNTHETIC_FEE",
+     "SYNTHETIC_OPENING"
     ]
    },
    "withdrawals": {
@@ -321,11 +325,6 @@
     "measured_on": "balance",
     "notes": [],
     "open_pnl_excluded": "0.00",
-    "opening": {
-     "amount": "100000.00",
-     "at": "2026-05-01T20:31:00Z",
-     "basis": "starting_size_match"
-    },
     "ratio_percent": null,
     "remaining": "10764.11",
     "source": "Firm target",
@@ -338,13 +337,14 @@
     "tone": "neutral",
     "unconfirmed_reason": "A balance entry of a type TaliTrade doesn't recognise was found.",
     "unexplained": {
-     "amount": "-0.20",
-     "count": 1,
-     "first_at": "2026-11-14T20:30:00Z",
-     "if_cash": {
-      "current": "-763.91"
-     },
-     "last_at": "2026-11-14T20:30:00Z"
+     "amount": "99999.80",
+     "count": 2,
+     "first_at": "2026-05-01T20:31:00Z",
+     "last_at": "2026-11-14T20:30:00Z",
+     "possible_opening": {
+      "amount": "100000.00",
+      "at": "2026-05-01T20:31:00Z"
+     }
     }
    },
    {
@@ -407,11 +407,6 @@
     "measured_on": "balance",
     "mode": "static",
     "notes": [],
-    "opening": {
-     "amount": "100000.00",
-     "at": "2026-05-01T20:31:00Z",
-     "basis": "starting_size_match"
-    },
     "ratio_percent": null,
     "reference": {
      "amount": "100000.00",
@@ -427,14 +422,14 @@
     "tone": "neutral",
     "unconfirmed_reason": "A balance entry of a type TaliTrade doesn't recognise was found.",
     "unexplained": {
-     "amount": "-0.20",
-     "count": 1,
-     "first_at": "2026-11-14T20:30:00Z",
-     "if_cash": {
-      "remaining": "9236.09",
-      "used": "763.91"
-     },
-     "last_at": "2026-11-14T20:30:00Z"
+     "amount": "99999.80",
+     "count": 2,
+     "first_at": "2026-05-01T20:31:00Z",
+     "last_at": "2026-11-14T20:30:00Z",
+     "possible_opening": {
+      "amount": "100000.00",
+      "at": "2026-05-01T20:31:00Z"
+     }
     },
     "used": "764.11"
    }

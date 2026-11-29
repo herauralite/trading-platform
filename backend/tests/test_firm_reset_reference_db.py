@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 
 from app.services.matchtrader_api import progress as pg
-from app.services.matchtrader_api import reference
+from app.services.matchtrader_api import config, reference
 from app.services.matchtrader_api import schemas
 from app.services.matchtrader_api.store import now_utc
 from tests.mt_fakes import TOKEN_A, TOKEN_B, position
@@ -23,12 +23,15 @@ HIGHER = {"status": "saved", "type": "evaluation", "size": {"amount": "50000", "
           "done": {"basics": True, "phase": True, "firm": True}}
 
 
-def test_each_summary_read_is_one_observation_and_a_resent_one_is_kept_once(ctx):
+def test_each_summary_read_is_one_observation_and_a_resent_one_is_kept_once(ctx, monkeypatch):
     async def scenario():
         acct = ctx.broker.accounts[TOKEN_A]
         acct["summary"].update(balance=50000, equity=50120, profit=120)
         acct["positions"] = [position("1"), position("2")]
         cid = (await connect(ctx)).json()["connection"]["id"]
+        await rounds(ctx, 1)
+        assert (await q(ctx, "SELECT COUNT(*) FROM mtapi_balance_samples"))[0][0] == 0      # not the pilot: no observations kept
+        monkeypatch.setenv(config.FIRM_RESET_PILOT_VAR, f"{cid}:{ALICE}")
         await rounds(ctx, 2)
         rows = await q(ctx, "SELECT balance, equity, open_positions, source FROM mtapi_balance_samples WHERE connection_id = :id", id=cid)
         assert rows and all(r[0] == 50000 and r[1] == 50120 and r[2] == 2 and r[3] == "summary_poll" for r in rows), rows
@@ -37,7 +40,7 @@ def test_each_summary_read_is_one_observation_and_a_resent_one_is_kept_once(ctx)
         at = now_utc()
         summary = schemas.AccountSummary.model_validate({"balance": 50000, "credit": 0, "equity": 50110, "margin": 0, "freeFunds": 50110, "marginLevel": None, "profit": 110})
         for _ in range(2):
-            await ctx.store.save_live(cid, gen, "w-dup", 60, summary=summary, positions=None, results={"summary": "ok"}, fetched_at={"summary": at})
+            await ctx.store.save_live(cid, gen, "w-dup", 60, summary=summary, positions=None, results={"summary": "ok"}, fetched_at={"summary": at}, keep_sample=True)
         dup = await q(ctx, "SELECT COUNT(*), MAX(open_positions) FROM mtapi_balance_samples WHERE connection_id = :id AND observed_at = :at", id=cid, at=at)
         assert dup[0][0] == 1 and dup[0][1] is None                       # positions weren't read in that pass: unknown, not 0
     run_db(ctx, scenario)
@@ -52,6 +55,7 @@ def test_samples_and_references_never_cross_accounts(ctx, monkeypatch):
         alice = (await connect(ctx)).json()["connection"]["id"]
         ctx.broker.add_account(TOKEN_B, login="7009001", platform_url="https://mtr.example-two.test")
         bob = (await connect(ctx, user=BOB, token=TOKEN_B)).json()["connection"]["id"]
+        monkeypatch.setenv(config.FIRM_RESET_PILOT_VAR, f"{alice}:{ALICE},{bob}:{BOB}")
         await rounds(ctx, 2)
         for cid, user in ((alice, ALICE), (bob, BOB)):
             put = await ctx.http.put(f"/account-setup/connections/{cid}", headers=auth(user), json={"base_version": 0, "save_id": f"save-hi-{cid:04d}", "profile": HIGHER})
@@ -84,6 +88,7 @@ async def _higher_account(ctx, monkeypatch, *, held: bool):
     acct["summary"].update(balance=50000, equity=50900 if held else 50000, profit=900 if held else 0)
     acct["positions"] = [position("held", openTime=int(time.time() * 1000) - 3 * 86_400_000, profit=900.0)] if held else []
     cid = (await connect(ctx)).json()["connection"]["id"]
+    monkeypatch.setenv(config.FIRM_RESET_PILOT_VAR, f"{cid}:{ALICE}")
     put = await ctx.http.put(f"/account-setup/connections/{cid}", headers=auth(ALICE), json={"base_version": 0, "save_id": "save-higher-1", "profile": HIGHER})
     assert put.status_code == 200, put.text
     reset, _ = pg.last_reset(datetime.now(timezone.utc), pg.zone("Europe/Athens"), "00:00")
@@ -163,4 +168,83 @@ def test_a_held_position_day_firm_figures_survive_later_samples_reruns_and_concu
         for bad in ({**body, "opening_balance": "-5"}, {**body, "opening_equity": "0"}, {**body, "opening_balance": "50000.123"},
                     {**body, "firm_day": "2999-01-01"}, {**body, "firm_day": "not-a-day"}):
             assert (await ctx.http.put(f"{P}/{cid}/firm-day-reference", headers=auth(ALICE), json=bad)).status_code == 422, bad
+    run_db(ctx, scenario)
+
+
+def test_pilot_boundaries_default_off_second_account_other_user_and_disable(ctx, monkeypatch):
+    """Off for everyone by default. Listed for one connection: only that connection gets samples,
+    references and the form. The owner's second account (same login) and another user are untouched;
+    a list entry naming the wrong owner does nothing. Switching the pilot off stops recording, hides
+    the rule and refuses saves, and keeps what was already recorded."""
+    monkeypatch.setenv("TALITRADE_ACCOUNT_SETUP_ENABLED", "true")
+    monkeypatch.setenv("TALITRADE_MT_API_INITIAL_BACKFILL_DAYS", "7")
+    monkeypatch.setattr(reference, "MIN_SECONDS_BETWEEN", 0)
+    monkeypatch.delenv(config.FIRM_RESET_PILOT_VAR, raising=False)
+    store = setup_store(ctx, monkeypatch)
+
+    async def daily(cid, user):
+        body = (await ctx.http.get(f"{P}/{cid}/progress", headers=auth(user))).json()
+        return body["features"], {r["id"]: r for r in body["rows"]}["daily_loss"]
+
+    async def scenario():
+        await fresh_setup_table(ctx, store)
+        created = int(time.time() * 1000) - 5 * 86_400_000
+        ctx.broker.add_account(TOKEN_B, login="7009001", platform_url="https://mtr.example-two.test")
+        ctx.broker.add_account("tok-bob-77", login="7009077", platform_url="https://mtr.example-three.test")
+        for token in (TOKEN_A, TOKEN_B, "tok-bob-77"):
+            a = ctx.broker.accounts[token]
+            a["account"]["createTime"] = created
+            a["summary"].update(balance=50000, equity=50000, profit=0)
+            a["positions"] = []
+        pilot = (await connect(ctx)).json()["connection"]["id"]                                   # the owner's pilot account
+        second = (await connect(ctx, token=TOKEN_B)).json()["connection"]["id"]                   # the owner's other account, same login
+        bob = (await connect(ctx, user=BOB, token="tok-bob-77")).json()["connection"]["id"]       # a different user
+        assert len({pilot, second, bob}) == 3
+        for i, (cid, user) in enumerate(((pilot, ALICE), (second, ALICE), (bob, BOB))):
+            put = await ctx.http.put(f"/account-setup/connections/{cid}", headers=auth(user), json={"base_version": 0, "save_id": f"save-pilot-{i:03d}", "profile": HIGHER})
+            assert put.status_code == 200, put.text
+        reset, _ = pg.last_reset(datetime.now(timezone.utc), pg.zone("Europe/Athens"), "00:00")
+        day = {"firm_day": pg.firm_day(reset, pg.zone("Europe/Athens")).isoformat(), "opening_balance": "50000.00", "opening_equity": "50000.00"}
+
+        # 1. Default: off for every account.
+        await rounds(ctx, 4)
+        assert (await q(ctx, "SELECT COUNT(*) FROM mtapi_balance_samples"))[0][0] == 0
+        assert (await q(ctx, "SELECT COUNT(*) FROM mtapi_firm_day_references"))[0][0] == 0
+        feats, d = await daily(pilot, ALICE)
+        assert feats == {"firm_reset": False} and d["status_label"] == "Not available yet" and "reference" not in d and d["alert_eligible"] is False
+        assert (await ctx.http.put(f"{P}/{pilot}/firm-day-reference", headers=auth(ALICE), json=day)).status_code == 403
+
+        # 2. A list entry naming the wrong owner switches nothing on, and the other user can't reach the connection.
+        monkeypatch.setenv(config.FIRM_RESET_PILOT_VAR, f"{pilot}:{BOB}")
+        await rounds(ctx, 2)
+        assert (await daily(pilot, ALICE))[0] == {"firm_reset": False}
+        assert (await q(ctx, "SELECT COUNT(*) FROM mtapi_balance_samples"))[0][0] == 0
+        assert (await ctx.http.put(f"{P}/{pilot}/firm-day-reference", headers=auth(BOB), json=day)).status_code == 404
+
+        # 3. The pilot, correctly listed: only that connection.
+        monkeypatch.setenv(config.FIRM_RESET_PILOT_VAR, f"{pilot}:{ALICE}")
+        await rounds(ctx, 3)
+        per = {r[0]: r[1] for r in await q(ctx, "SELECT connection_id, COUNT(*) FROM mtapi_balance_samples GROUP BY connection_id")}
+        assert set(per) == {pilot}, per
+        refs = await q(ctx, "SELECT connection_id, status, source FROM mtapi_firm_day_references")
+        assert [(r[0], r[1], r[2]) for r in refs] == [(pilot, "verified", "history_no_open_positions")], refs
+        feats, d = await daily(pilot, ALICE)
+        assert feats == {"firm_reset": True} and d["reference"]["status"] == "verified" and d["alert_eligible"] is True, d
+        for cid, user in ((second, ALICE), (bob, BOB)):
+            feats, d = await daily(cid, user)
+            assert feats == {"firm_reset": False} and d["status_label"] == "Not available yet" and d["alert_eligible"] is False
+            assert (await ctx.http.put(f"{P}/{cid}/firm-day-reference", headers=auth(user), json=day)).status_code == 403
+        assert (await ctx.http.put(f"{P}/{pilot}/firm-day-reference", headers=auth(ALICE), json=day)).status_code == 200
+
+        # 4. Switched off after references were recorded: nothing new, nothing lost, nothing shown or saved.
+        monkeypatch.delenv(config.FIRM_RESET_PILOT_VAR)
+        sql = "SELECT firm_day, status, source, computed_at, firm_opening_balance FROM mtapi_firm_day_references WHERE connection_id = :id"
+        before = await q(ctx, sql, id=pilot)
+        samples = (await q(ctx, "SELECT COUNT(*) FROM mtapi_balance_samples WHERE connection_id = :id", id=pilot))[0][0]
+        await rounds(ctx, 3)
+        assert before and await q(ctx, sql, id=pilot) == before
+        assert (await q(ctx, "SELECT COUNT(*) FROM mtapi_balance_samples WHERE connection_id = :id", id=pilot))[0][0] == samples
+        feats, d = await daily(pilot, ALICE)
+        assert feats == {"firm_reset": False} and d["status_label"] == "Not available yet" and "reference" not in d and d["alert_eligible"] is False
+        assert (await ctx.http.put(f"{P}/{pilot}/firm-day-reference", headers=auth(ALICE), json=day)).status_code == 403
     run_db(ctx, scenario)

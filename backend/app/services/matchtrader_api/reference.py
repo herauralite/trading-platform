@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
-from app.services.matchtrader_api import progress
+from app.services.matchtrader_api import config, progress
 
 logger = logging.getLogger("app.matchtrader_api")
 
@@ -43,8 +43,8 @@ async def record_after_pass(store, connection_id: int, *, force: bool = False) -
     async with engine.connect() as conn:
         await conn.execution_options(isolation_level="REPEATABLE READ")
         owner = (await conn.execute(text("SELECT user_id FROM mtapi_connections WHERE id = :id AND status = 'active'"), {"id": connection_id})).first()
-        if not owner:
-            return None
+        if not owner or not config.firm_reset_enabled(connection_id, owner[0]):
+            return None                    # limited rollout: only the listed pilot connection is recorded
         facts = await progress.gather(conn, ReadModels(lambda: engine), connection_id, owner[0], tz=ZoneInfo("UTC"), setup_enabled=True)
     if facts is None or facts.reset is None:
         return None

@@ -16,17 +16,17 @@ const dailyMeter = (p) => core.challengeView(p, { setupEnabled: true }).meters[1
 
 test('verified reference: room left, a limit status, and the reference behind How it’s measured', () => {
   const d = dailyMeter(cases.verified)
-  assert.equal(d.state, 'ok'); assert.equal(d.statusLabel, 'Within limit'); assert.equal(d.headline, '$2,260.00 left')
-  assert.equal(d.barLabel, '$300.00 used of $2,560.00 (11.7%)')
+  assert.equal(d.state, 'ok'); assert.equal(d.statusLabel, 'Within limit'); assert.equal(d.headline, '$1,236.00 left')
+  assert.equal(d.barLabel, '$300.00 used of $1,536.00 (19.5%)')
   assert.ok(d.help.some((s) => /^Room = equity now − \(opening reference − limit\)/.test(s)), d.help)
   assert.ok(d.help.some((s) => /Opening reference \$51,200\.00: balance \$50,000\.00, equity \$51,200\.00 at the 00:00 Europe\/Athens reset/.test(s)), d.help)
   assert.ok(d.help.some((s) => /Verified from the opening figures you entered/.test(s)), d.help)
-  assert.ok(d.help.some((s) => /Limit \$2,560\.00 \(5% of the reference\); floor \$48,640\.00\./.test(s)), d.help)
+  assert.ok(d.help.some((s) => /Limit \$1,536\.00 \(3% of the reference\); floor \$49,664\.00\./.test(s)), d.help)
 })
 
 test('estimated reference: room shown as an estimate, no percentage, not for alerts', () => {
   const d = dailyMeter(cases.estimated)
-  assert.equal(d.state, 'unconfirmed'); assert.equal(d.statusLabel, 'Estimated'); assert.equal(d.headline, '$2,279.00 left')
+  assert.equal(d.state, 'unconfirmed'); assert.equal(d.statusLabel, 'Estimated'); assert.equal(d.headline, '$1,255.40 left')
   assert.equal(d.fraction, 0); assert.equal(d.barLabel, 'Estimate · not used for alerts'); assert.equal(d.reason, undefined)
   assert.doesNotMatch(d.headline + d.barLabel + d.headlineNote, /%|past the limit/)
   assert.ok(d.help.some((s) => /Estimated from a balance reading taken after the reset\. Reference time .*, 2 min from the reset\./.test(s)), d.help)

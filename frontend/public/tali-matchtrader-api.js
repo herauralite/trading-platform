@@ -589,6 +589,8 @@
       out.push((one ? 'One balance entry' : u.count + ' balance entries') + ' totalling ' + formatMoney(u.amount, cur, { signed: true }) + ' (' + formatDate(u.first_at) +
         (u.last_at && u.last_at !== u.first_at ? '\u2013' + formatDate(u.last_at) : '') + ') ' + (one ? 'has a type' : 'have types') + ' TaliTrade doesn\u2019t recognise. ' +
         (one ? 'It stays' : 'They stay') + ' in the balance, so no percentage or limit status is shown.');
+      if (u.possible_opening) out.push(formatMoney(u.possible_opening.amount, cur) + ' of it was booked when the account opened (' + formatDate(u.possible_opening.at) +
+        ') and may be its opening balance. It isn’t counted either way until its type is confirmed.');
       var alt = u.if_cash || {};
       if (alt.current != null) out.push('If ' + (one ? 'it was' : 'they were') + ' a deposit or withdrawal, progress would be ' + formatMoney(alt.current, cur, { signed: true }) + '.');
       if (alt.remaining != null) out.push('If ' + (one ? 'it was' : 'they were') + ' a deposit or withdrawal, ' + (toNumber(alt.remaining) < 0 ? formatMoney(-toNumber(alt.remaining), cur) + ' would be past the limit.' : formatMoney(alt.remaining, cur) + ' would be left.'));

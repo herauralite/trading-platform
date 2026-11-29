@@ -472,6 +472,9 @@ async def put_firm_day_reference(connection_id: int, body: FirmDayBody, response
     if day < today - timedelta(days=FIRM_DAY_MAX_AGE_DAYS):
         raise HTTPException(status_code=422, detail=f"firm_day is more than {FIRM_DAY_MAX_AGE_DAYS} days ago")
     store = get_store()
+    connection = await _owned(store, connection_id, principal)          # someone else's connection: 404, same as a missing one
+    if not config.firm_reset_enabled(connection_id, connection["user_id"]):
+        raise HTTPException(status_code=403, detail="Opening figures aren't turned on for this account.")
     if not await store.save_firm_entry(connection_id, principal.user_id, firm_day=body.firm_day, opening_balance=body.opening_balance,
                                        opening_equity=body.opening_equity, firm_shown_at=body.firm_shown_at):
         raise HTTPException(status_code=404, detail="Connection not found")

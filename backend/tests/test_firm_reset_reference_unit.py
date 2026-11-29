@@ -28,12 +28,13 @@ def sample(minutes_from_reset, equity, balance="50000", open_positions=1):
 
 
 def account(*, balance, equity, closed_today="0", before=None, after=None, open_across=0, open_unknown=0, firm=None, positions=(), now=NOW,
-            reset=RESET, broker="FundingPips", cash=None, prof=None):
+            reset=RESET, broker="FundingPips", cash=None, prof=None, pilot=True):
     created = now - timedelta(days=40)
     f = facts(prof or profile(), balance=D(balance), equity=D(equity), floating=D(equity) - D(balance), now=now, summary_at=now - timedelta(seconds=10),
               account_created_at=created, closed=cov(earliest_ms=int(created.timestamp() * 1000) - 1), ledgers=cov(earliest_ms=int(created.timestamp() * 1000) - 1),
               cash=cash if cash is not None else [{"id": "F", "type": "DEPOSIT", "amount": D("50000"), "at": created}], positions=list(positions))
     f.broker_name = broker
+    f.firm_reset_enabled = pilot                 # these tests are about the pilot account; see the pilot-off tests below
     f.firm_day = {"net": D(closed_today), "entries": 1 if closed_today != "0" else 0, "positions": 0, "unvalued": 0, "start": reset, "cut": f.summary_at}
     f.reset = {"reset_at": reset, "firm_day": pg.firm_day(reset, ATHENS), "before": before, "after": after, "open_across": open_across,
                "open_unknown": open_unknown, "firm": firm}
@@ -245,3 +246,42 @@ def test_every_row_says_whether_it_can_feed_an_alert():
     out = pg.build(account(**HELD, after=sample(2, "51180")), "UTC")
     assert all("alert_eligible" in r for r in out["rows"])
     assert [r["id"] for r in out["rows"] if r["alert_eligible"]] == []          # estimated daily row; nothing else is eligible
+
+
+
+# ───────── limited rollout: only the listed pilot connection ─────────
+def test_off_by_default_the_rule_is_not_measured_and_nothing_is_eligible():
+    """Not the pilot: no reference, no room, no setup feature; a short status instead."""
+    out = pg.build(account(**HELD, after=sample(2, "51180"), pilot=False), "UTC")
+    d = next(r for r in out["rows"] if r["id"] == "daily_loss")
+    assert out["features"] == {"firm_reset": False}
+    assert not d["measurable"] and d["status_label"] == "Not available yet" and "reference" not in d and "remaining" not in d
+    assert d["alert_eligible"] is False and "limited pilot" in d["reason"]
+    assert pg.build(account(**HELD, after=sample(2, "51180")), "UTC")["features"] == {"firm_reset": True}
+
+
+def test_other_daily_rules_behave_the_same_with_or_without_the_pilot():
+    p = profile()
+    p["firmRules"]["dailyLoss"]["base"] = "sod_balance"
+    on, off = daily(account(**HELD, prof=p)), daily(account(**HELD, prof=p, pilot=False))
+    assert on == off and on["remaining"] == "2500.00"
+
+
+def test_the_pilot_list_needs_the_real_owner(monkeypatch):
+    from app.services.matchtrader_api import config
+    monkeypatch.setenv(config.FIRM_RESET_PILOT_VAR, " 41:1001 , 77:2002,bad,:9,12: ")
+    assert config.firm_reset_pilot_entries() == {(41, "1001"), (77, "2002")}
+    assert config.firm_reset_enabled(41, "1001") and not config.firm_reset_enabled(41, "2002") and not config.firm_reset_enabled(42, "1001")
+    assert not config.firm_reset_enabled(None, "1001") and not config.firm_reset_enabled(41, None)
+    monkeypatch.delenv(config.FIRM_RESET_PILOT_VAR)
+    assert not config.firm_reset_enabled(41, "1001")                                 # default: off for everyone
+
+
+
+def test_the_pilots_confirmed_3_percent_option():
+    """Firm figures 50,000 / 51,200: reference 51,200, limit 3 % = 1,536, floor 49,664; equity 50,900 leaves 1,236 (300 used, 19.5 %)."""
+    firm = {"balance": D("50000"), "equity": D("51200"), "shown_at": "00:00", "entered_at": RESET + timedelta(hours=1)}
+    d = daily(account(**HELD, firm=firm, prof=profile("3")))
+    assert (d["limit"], d["floor"], d["remaining"], d["used"], d["ratio_percent"], d["alert_eligible"]) == ("1536.00", "49664.00", "1236.00", "300.00", "19.5", True)
+    e = daily(account(**HELD, after=sample(2, "51180"), prof=profile("3")))
+    assert (e["limit"], e["floor"], e["remaining"], e["status"], e["alert_eligible"]) == ("1535.40", "49644.60", "1255.40", "estimated", False)

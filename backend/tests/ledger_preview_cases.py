@@ -25,7 +25,10 @@ def _case(cash, trades_net):
 
 def cases() -> dict:
     fee = entry("L-fee", FEE_TYPE, "-0.20", NOW - timedelta(days=3))
-    return {"reconciled": _case([OPEN], "-764.11"), "unconfirmed": _case([OPEN, fee], "-763.91")}
+    # reconciled: the opening credit booked as a DEPOSIT (documented type, so no inference needed).
+    # unconfirmed: the undocumented-type opening entry with inference OFF, as in this rollout.
+    deposit = entry("L-open", "DEPOSIT", "100000", OPEN["at"])
+    return {"reconciled": _case([deposit], "-764.11"), "unconfirmed": _case([OPEN, fee], "-763.91")}
 
 
 if __name__ == "__main__":

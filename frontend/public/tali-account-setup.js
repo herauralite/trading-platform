@@ -285,6 +285,8 @@
       '</span><input class="su-input" id="su-amt-' + name + '" inputmode="decimal" autocomplete="off" data-act="plainAmount" data-name="' + name + '" value="' + esc(value || '') + '" placeholder="0"></div></div>';
   }
 
+  // Limited rollout: the "higher of balance or equity" daily rule is offered only where the server says it is on.
+  function pilotReset(key) { var data = host.getProgress && host.getProgress(key); return !!(data && data.features && data.features.firm_reset); }
   // ── progress rows (figures come from the server: /progress) ──
   function entryShort(e, c) {
     if (!e) return '';
@@ -668,7 +670,8 @@
       case 'growthTarget': return { title: 'How much do you want to grow this account?', sub: 'Profit you are aiming for, as an amount or a percent.', body: moneyField('growthTarget', 'Growth target', p, key) };
       case 'firmDaily': return { title: "What's your firm's daily loss limit?", sub: 'Only the daily rule here. Overall drawdown is the next question.',
         body: moneyField('firmDaily', 'Daily loss limit', p, key) + '<div class="su-label su-gap">Measured from</div>' +
-          choices('firmDailyBase', 'Daily limit measured from', [{ id: 'starting', label: 'Starting size' }, { id: 'sod_balance', label: 'Start-of-day balance' }, { id: 'sod_equity', label: 'Start-of-day equity' }, { id: 'sod_higher', label: 'Higher of start-of-day balance or equity' }], d.firmDailyBase, true) +
+          choices('firmDailyBase', 'Daily limit measured from', [{ id: 'starting', label: 'Starting size' }, { id: 'sod_balance', label: 'Start-of-day balance' }, { id: 'sod_equity', label: 'Start-of-day equity' }].concat(
+            pilotReset(key) || d.firmDailyBase === 'sod_higher' ? [{ id: 'sod_higher', label: 'Higher of start-of-day balance or equity' }] : []), d.firmDailyBase, true) +
           (d.firmDailyBase === 'starting' ? '<div class="su-label su-gap">Each day\'s loss is counted from</div>' + choices('firmDailyFrom', 'Daily loss counted from', [{ id: 'sod_balance', label: 'Start-of-day balance' }, { id: 'sod_equity', label: 'Start-of-day equity' }], d.firmDailyFrom, true) : '') +
           (d.firmDailyBase ? resetFields(d) : '') };
       case 'firmOverall': return { title: "What's your firm's overall drawdown limit?", sub: 'The most the account may lose in total.',

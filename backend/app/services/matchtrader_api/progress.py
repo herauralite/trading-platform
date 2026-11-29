@@ -31,6 +31,8 @@ import re
 
 from sqlalchemy import text
 
+from app.services.matchtrader_api import config
+
 CENT = Decimal("0.01")
 TOLERANCE = Decimal("0.01")          # reconstruction check: history must add up to the cent
 NEAR_LIMIT = Decimal("0.70")         # a limit 70 % used or more reads "Close to limit"
@@ -179,6 +181,7 @@ class Facts:
     cash_truncated: bool = False
     peak: dict | None = None                         # trade-only running totals, when asked for
     reset: dict | None = None                        # readings and positions around the firm reset (sod_higher only)
+    firm_reset_enabled: bool = False                 # limited rollout: this connection is the listed pilot
     broker_name: str | None = None
     profile: dict | None = None
     setup_enabled: bool = False
@@ -203,7 +206,8 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
     now = (await conn.execute(text("SELECT NOW()"))).scalar()
     fresh = _freshness(await read_model._states(conn, connection_id, user_id), c["capabilities"] or {}, now)
     f = Facts(now=now, currency=c["account_currency"], account_created_at=c["account_created_at"], setup_enabled=setup_enabled,
-              history_interval=config.history_interval_seconds(), broker_name=c["broker_name"])
+              history_interval=config.history_interval_seconds(), broker_name=c["broker_name"],
+              firm_reset_enabled=config.firm_reset_enabled(c["id"], user_id))
 
     if fresh["summary"]["last_success_at"]:
         s = (await conn.execute(text("SELECT balance, equity, profit, fetched_at FROM mtapi_account_summary WHERE connection_id = :id"), params)).mappings().first()
@@ -283,7 +287,7 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
     f.cash = [{"id": r["external_id"], "type": (r["entry_type"] or "").upper(), "amount": D(r["amount"]), "at": r["entry_time"]} for r in rows[:MAX_CASH_ROWS]]
     f.cash_truncated = len(rows) > MAX_CASH_ROWS
 
-    if f0 and (fr.get("dailyLoss") or {}).get("base") == "sod_higher":
+    if f0 and (fr.get("dailyLoss") or {}).get("base") == "sod_higher" and f.firm_reset_enabled:
         f.reset = await reset_facts(conn, params, f0, cut, firm_day(f0, rz))
 
     if (fr.get("overall") and fr.get("overallMode") == "trailing" and fr.get("overallRef") == "balance") and f.balance is not None:
@@ -412,7 +416,7 @@ def cash_of(f: Facts, size: Decimal | None = None) -> Cash:
         funding = next((c for c in in_window if _kind(c) == "deposit"), None)
         if funding is not None:
             basis = "deposit_type"
-        elif (size is not None and rows and in_window and rows[0] is in_window[0] and _kind(rows[0]) == "other"
+        elif (config.ledger_opening_match_enabled() and size is not None and rows and in_window and rows[0] is in_window[0] and _kind(rows[0]) == "other"
               and rows[0]["amount"] == size and f.ledgers.covers(created, f.summary_at or f.now) == "verified"):
             funding, basis = rows[0], "starting_size_match"
     rest = [c for c in rows if c is not funding]
@@ -534,11 +538,19 @@ def unexplained(row: dict, entries: list[dict], f: Facts) -> dict:
         return row
     amt = flow_sum(entries)
     info = {"count": len(entries), "amount": money(amt), "first_at": iso(entries[0]["at"]), "last_at": iso(entries[-1]["at"])}
-    if row.get("measurable"):
+    created = f.account_created_at
+    opening = next((c for c in entries if created is not None and (c["amount"] or 0) > 0 and c["at"] <= created + FUNDING_WINDOW), None)
+    if opening is not None:
+        # Booked when the account opened: possibly its opening balance. Until its type is confirmed it
+        # is counted neither way, and no "if it were cash" figure is offered (that figure would subtract
+        # the opening balance a second time, the very error this guards against).
+        info["possible_opening"] = {"amount": money(opening["amount"]), "at": iso(opening["at"])}
+    if row.get("measurable") and opening is None:
         if row.get("kind") == "target" and row.get("current") is not None:
             info["if_cash"] = {"current": money(D(row["current"]) - amt)}
         elif row.get("id") == "overall_drawdown" and row.get("remaining") is not None:
             info["if_cash"] = {"remaining": money(D(row["remaining"]) - amt), "used": money(max(D(row["used"]) + amt, Decimal(0)))}
+    if row.get("measurable"):
         row.update({"fraction": None, "ratio_percent": None})
         if "current_percent" in row:
             row["current_percent"] = None
@@ -602,6 +614,7 @@ def reconcile(f: Facts, cash: Cash) -> dict:
 
 def build(f: Facts, tz_name: str) -> dict:
     out = {"currency": f.currency, "server_time": iso(f.now), "time_zone": tz_name, "definitions": DEFINITIONS,
+           "features": {"firm_reset": bool(f.firm_reset_enabled)},
            "daily_pnl": daily_pnl(f, tz_name), "rows": [], "labels": [], "overview": None, "setup": "disabled"}
     p = (f.profile or {}) if f.setup_enabled else {}
     out["reconciliation"] = reconcile(f, cash_of(f, D((p.get("size") or {}).get("amount"))))
@@ -817,6 +830,8 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
         return unavailable(row, "Needs what each day's loss is counted from: start-of-day balance or equity.", ACT_DAILY())
     if base == "sod_higher":
         row["counted_from"] = "sod_higher"
+        if not f.firm_reset_enabled:
+            return unavailable(row, "This daily limit is in a limited pilot and isn't turned on for this account.", None, label="Not available yet")
         return daily_loss_higher(f, fr, size, row, cash)
     if counted_from == "sod_equity":
         return unavailable(row, "Counted from start-of-day equity. TaliTrade doesn't record equity at your reset time, so this can't be measured yet.", ACT_DAILY("Review daily rule"))

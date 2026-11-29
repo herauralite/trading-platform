@@ -399,7 +399,8 @@ class FastOps:
 
     async def save_live(self, connection_id: int, generation: int, owner: str, ttl_seconds: int, *, summary=None, positions: list | None = None,
                         pending: list | None = None, results: dict[str, str], fetched_at: dict[str, datetime],
-                        finish_request: dict | None = None, release: bool = False, live_in: float | None = None, history_in: float | None = None) -> None:
+                        finish_request: dict | None = None, release: bool = False, live_in: float | None = None, history_in: float | None = None,
+                        keep_sample: bool = False) -> None:
         """Store one live refresh in a single statement: summary, the full position set, the full
         pending-order set, per-resource sync state, the lease, and (if given) the refresh request.
 
@@ -428,7 +429,7 @@ class FastOps:
                 INSERT INTO mtapi_balance_samples (connection_id, observed_at, balance, equity, profit, open_positions, source)
                 SELECT CAST(:id AS integer), CAST(:summary_at AS timestamptz), x.balance, x.equity, x.profit, CAST(:open_n AS integer), 'summary_poll'
                 FROM jsonb_to_recordset(CAST(:summary AS jsonb)) AS x(balance numeric, equity numeric, profit numeric)
-                WHERE EXISTS (SELECT 1 FROM g)
+                WHERE EXISTS (SELECT 1 FROM g) AND CAST(:keep_sample AS boolean)
                 ON CONFLICT (connection_id, observed_at) DO NOTHING
                 RETURNING 1),
             smp_old AS (
@@ -479,7 +480,7 @@ class FastOps:
             SELECT EXISTS (SELECT 1 FROM g) AS ok
         """, {"id": connection_id, "gen": generation, "o": owner, "ttl": ttl_seconds,
               "summary": _rows_json(summary_rows), "summary_at": fetched_at.get("summary"),
-              "has_summary": bool(summary_rows), "keep_days": SAMPLE_RETENTION_DAYS,
+              "has_summary": bool(summary_rows), "keep_days": SAMPLE_RETENTION_DAYS, "keep_sample": bool(keep_sample),
               "open_n": None if positions is None else len(_position_rows(positions)),
               "has_positions": positions is not None, "positions": _rows_json(_position_rows(positions or [])), "positions_at": fetched_at.get("positions"),
               "has_pending": pending is not None, "pending": _rows_json(_order_rows(pending or [])), "pending_at": fetched_at.get("pending_orders"),
@@ -859,7 +860,8 @@ class SqlStore(FastOps):
         return bool(await self._one("SELECT 1 AS queued FROM mtapi_history_intervals WHERE connection_id = :id AND status = 'queued' LIMIT 1", {"id": connection_id}))
 
     # ── live state ───────────────────────────────────────────────────────────
-    async def save_summary(self, connection_id: int, generation: int, owner: str, summary: schemas.AccountSummary, fetched_at: datetime) -> bool:
+    async def save_summary(self, connection_id: int, generation: int, owner: str, summary: schemas.AccountSummary, fetched_at: datetime,
+                           keep_sample: bool = False) -> bool:
         async with self.engine.begin() as conn:
             await self._guard(conn, connection_id, generation, owner)
             result = await conn.execute(text("""
@@ -871,10 +873,11 @@ class SqlStore(FastOps):
                 WHERE mtapi_account_summary.fetched_at < EXCLUDED.fetched_at
             """), {"id": connection_id, "balance": summary.balance, "credit": summary.credit, "equity": summary.equity, "margin": summary.margin,
                    "free_funds": summary.freeFunds, "margin_level": summary.marginLevel, "profit": summary.profit, "at": fetched_at})
-            await conn.execute(text("""
-                INSERT INTO mtapi_balance_samples (connection_id, observed_at, balance, equity, profit, source)
-                VALUES (:id, :at, :balance, :equity, :profit, 'summary_poll') ON CONFLICT (connection_id, observed_at) DO NOTHING
-            """), {"id": connection_id, "at": fetched_at, "balance": summary.balance, "equity": summary.equity, "profit": summary.profit})
+            if keep_sample:
+                await conn.execute(text("""
+                    INSERT INTO mtapi_balance_samples (connection_id, observed_at, balance, equity, profit, source)
+                    VALUES (:id, :at, :balance, :equity, :profit, 'summary_poll') ON CONFLICT (connection_id, observed_at) DO NOTHING
+                """), {"id": connection_id, "at": fetched_at, "balance": summary.balance, "equity": summary.equity, "profit": summary.profit})
             await self._touch_state(conn, connection_id, "summary", ok=True, snapshot_at=fetched_at)
         return bool(result.rowcount)
 

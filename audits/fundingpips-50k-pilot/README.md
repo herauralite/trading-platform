@@ -25,7 +25,7 @@ The 10% Phase 1 target, for example, stopped being offered on 24 July 2026.
 | Program | 2 Step Standard (other models differ: 2 Step Pro 3 % / 6 %, 2 Step Flex 4 % / 12 %, Zero trails) | | ☐ |
 | Starting size | $50K is an offered size | | ☐ |
 | Phase / target | Phase 1: 8 %, Phase 2: 5 %; minimum 3 trading days unless the 3 % daily option was bought | | ☐ |
-| Daily loss option | 3 % or 5 %, chosen at purchase | | ☐ |
+| Daily loss option | 3 % or 5 %, chosen at purchase | **3 %** (confirmed by the owner, 2026-11-29) | ☑ |
 | Daily loss baseline | **Higher of opening balance or opening equity** for the day. Equity may not fall more than the limit below it, floating P&L included | | ☐ |
 | Daily reset | 00:00 Platform Time: UTC+3 in summer (21:00 UTC), UTC+2 in winter (22:00 UTC). **The page doesn't say which daylight-saving calendar sets the switch dates** | | ☐ |
 | Max loss | 10 % of starting size, static; equity or balance may not touch it at any time | | ☐ |
@@ -59,12 +59,31 @@ If your account is another model, use that model's page and record it in the `pr
 
 | Item | Status | What settles it |
 | --- | --- | --- |
-| Daily loss option: **3 % or 5 %** | UNCONFIRMED | Your purchase receipt or the account's rules panel on FundingPips |
-| Seasonal switch dates for UTC+2 / UTC+3 platform time | UNCONFIRMED | FundingPips support, or the date the dashboard countdown moved |
-| How the live demo account's $100,000 opening credit is classified in its ledger | UNCONFIRMED | The entry's exact type, amount and UTC time, plus the account opening date |
+| Seasonal switch dates for UTC+2 / UTC+3 platform time | UNVERIFIED | FundingPips support, or the date the dashboard countdown moved |
+| How the live demo account's $100,000 opening credit is classified in its ledger (a separate investigation, not the $50K pilot) | UNVERIFIED | The entry's exact type, amount and UTC time, plus the account opening date |
 
-Keep `program`, `daily_loss_option_pct` and `reset_status` as `UNCONFIRMED` / `missing` in the CSV until then.
+Record `daily_loss_option_pct = 3` (confirmed). Keep `program` as `UNCONFIRMED` until checked and `reset_status` as `missing` until the switch dates are known.
+In this release TaliTrade does not guess what an undocumented opening entry is: on the demo account it stays an unknown entry, so the target and drawdown
+cards read Unconfirmed with no percentage and no breach, and "How it’s measured" names it as a possible opening balance.
 Estimated, stale and missing daily references are never eligible for alerts, whatever these turn out to be.
+
+## Turning the pilot on and off (one account only)
+
+The reset reference is **off for every account** unless its connection is listed in the backend variable
+`TALITRADE_FIRM_RESET_PILOT`, as `<connection id>:<owner's TaliTrade user id>`. An entry only counts when that
+user really owns that connection, so it can't switch the feature on for anyone else. While a connection is not
+listed: no balance readings are kept for it, the worker records no reference, the daily rule shows "Not available
+yet", the opening-figures form doesn't appear, the save endpoint refuses (403), and setup doesn't offer the rule.
+
+- **Find the ids** (read-only, in the production database console):
+  `SELECT id, user_id, broker_name, account_type, created_at FROM mtapi_connections WHERE status <> 'disconnected' ORDER BY id;`
+  Pick the row for the $50K FundingPips account. Use its `id` and `user_id` exactly as shown. Don't put either in this repo.
+- **Turn on:** set `TALITRADE_FIRM_RESET_PILOT=<connection id>:<user id>` on the backend service. Then, in account setup,
+  set the daily loss rule to 3 % of the *higher of start-of-day balance or equity*, reset 00:00 Europe/Athens.
+- **Turn off:** delete the variable (or remove that entry). **This needs a restart:** the running process only reads
+  the new value when it starts. On Railway, saving a variable redeploys the service with the same code (no code
+  deploy), which has taken about a minute here. From then on nothing new is recorded and the rule shows "Not available
+  yet". Already recorded readings and references stay in the database and come back if the pilot is turned on again.
 
 ## Day one: the exact fields to compare
 
@@ -116,18 +135,18 @@ Then the max loss and target cards as before (`firm_max_floor`/`firm_max_room` a
 
 ### Worked example (made-up numbers, same arithmetic as TaliTrade's tests)
 
-A $50K 2-Step account with the 5 % daily option. A gold long was held over the 00:00 reset.
+The $50K 2-Step pilot account with its confirmed 3 % daily option. A gold long was held over the 00:00 reset.
 
 - At the reset the firm shows opening balance **$50,000.00** and opening equity **$51,200.00** (the long is $1,200 up).
-- Baseline = max(50,000.00, 51,200.00) = **$51,200.00**. Limit = 5 % × 51,200.00 = **$2,560.00**. Floor = 51,200.00 − 2,560.00 = **$48,640.00**.
-- Mid-session the firm shows equity **$50,900.00**. Room = 50,900.00 − 48,640.00 = **$2,260.00**; $300.00 of the limit is used.
+- Baseline = max(50,000.00, 51,200.00) = **$51,200.00**. Limit = 3 % × 51,200.00 = **$1,536.00**. Floor = 51,200.00 − 1,536.00 = **$49,664.00**.
+- Mid-session the firm shows equity **$50,900.00**. Room = 50,900.00 − 49,664.00 = **$1,236.00**; $300.00 of the limit is used (19.5 %).
 - TaliTrade before you enter the firm's figures: its first balance reading was 2 minutes after the reset, at equity
-  $51,180.00. Its reference is **Estimated**: $51,180.00, limit $2,559.00, floor $48,621.00, room **$2,279.00**.
-  Row: `match = approximate`, `approx_reason = estimated_reference`, `diff_daily_room = 2260.00 − 2279.00 = −19.00`.
+  $51,180.00. Its reference is **Estimated**: $51,180.00, limit $1,535.40, floor $49,644.60, room **$1,255.40**.
+  Row: `match = approximate`, `approx_reason = estimated_reference`, `diff_daily_room = 1236.00 − 1255.40 = −19.40`.
 - After you enter the firm's opening figures under Trading Rules (step 6), the reference reads **Confirmed from your
-  figures**: room **$2,260.00**, diff 0.00, `match = yes`.
+  figures**: room **$1,236.00**, diff 0.00, `match = yes`.
 - For comparison, the balance-only setting would count only losses since the reset (none: the long is still $900 up)
-  and show **$2,500.00** left. That's **$240.00 more than the firm allows**, because the $300 given back from the
+  and show **$1,500.00** left (3 % of the $50,000 opening balance). That's **$264.00 more than the firm allows**, because the $300 given back from the
   opening equity high counts against the firm's limit.
 
 ### Account settings that still need your confirmation
@@ -137,9 +156,9 @@ Check each one against your FundingPips dashboard or receipt, then tick it in se
 1. Program and model (2 Step Standard, or another model with different limits).
 2. Current phase and its target (Phase 1: 8 %, Phase 2: 5 %).
 3. Starting size: exactly $50,000.
-4. Daily loss option: 3 % or 5 % (UNCONFIRMED until you check).
+4. Daily loss option: **3 %** (confirmed 2026-11-29).
 5. The daily baseline really is the higher of opening balance and opening equity for your model.
-6. Reset time: the countdown on the firm's dashboard, and the date it moved (or will move) between UTC+2 and UTC+3 (UNCONFIRMED).
+6. Reset time: the countdown on the firm's dashboard, and the date it moved (or will move) between UTC+2 and UTC+3 (UNVERIFIED).
 7. Max loss: 10 % static, measured on equity as well as balance.
 8. Whether the firm's dashboard shows the day's opening balance and opening equity (needed to verify estimated days).
 

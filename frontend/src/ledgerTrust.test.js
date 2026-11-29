@@ -20,7 +20,7 @@ test('reconciled ledger: opening credit counted once, the figures read normally'
   assert.equal(o.state, 'ok'); assert.equal(o.headline, '$9,235.89 left'); assert.equal(o.statusLabel, 'Within limit')
   assert.equal(o.barLabel, '$764.11 used of $10,000.00 (7.6%)')
   assert.equal(d.headline, '$5,000.00 left')
-  assert.ok(t.help.some((s) => /Opening balance \$100,000\.00 .* counted once: the broker booked it under a type other than deposit/.test(s)), t.help)
+  assert.ok(t.help.some((s) => /^Opening balance \$100,000\.00 \(.*\) is your starting point, counted once\.$/.test(s)), t.help)
   assert.ok(t.help.some((s) => /Broker balance \$99,235\.89; rebuilt from history \$99,235\.89 \(matches\)\. Reconciled\. 12 closed trade entries imported; the broker doesn’t report a total/.test(s)), t.help)
 })
 
@@ -35,10 +35,11 @@ test('unrecognised entry: target and drawdown stay unconfirmed with no breach, b
   assert.equal(o.headline, '$9,235.89 left'); assert.equal(o.barLabel, 'Usage not confirmed')
   assert.match(t.next, /amount and date are under “How it’s measured”/)
   assert.equal(d.state, 'ok')                                                     // the entry is not since today's reset
-  assert.ok(t.help.some((s) => /One balance entry totalling −\$0\.20 .* TaliTrade doesn’t recognise/.test(s)), t.help)
-  assert.ok(t.help.some((s) => /progress would be −\$763\.91/.test(s)), t.help)
-  assert.ok(o.help.some((s) => /\$9,236\.09 would be left/.test(s)), o.help)
-  assert.ok(t.help.some((s) => /Not reconciled: some balance entries aren’t recognised\./.test(s)), t.help)
+  // This rollout doesn't infer the undocumented opening entry: it is named as a possible opening balance, never subtracted.
+  assert.ok(t.help.some((s) => /^2 balance entries totalling \+\$99,999\.80 .* TaliTrade doesn’t recognise/.test(s)), t.help)
+  assert.ok(t.help.some((s) => /^\$100,000\.00 of it was booked when the account opened .* may be its opening balance\. It isn’t counted either way/.test(s)), t.help)
+  for (const m of [t, o]) assert.ok(!m.help.some((s) => /would be|100,763|90,763/.test(s)), m.help)
+  assert.ok(t.help.some((s) => /Not reconciled: the opening balance entry isn’t identified; some balance entries aren’t recognised\./.test(s)), t.help)
   assert.match(core.progressTiles({ overview: cases.unconfirmed.overview, currency: 'USD' }).payout.progressVal, /^—$/)
 })
 

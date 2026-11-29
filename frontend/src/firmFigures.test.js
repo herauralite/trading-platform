@@ -43,7 +43,7 @@ test('review shows the date, reset, source and which values were entered, before
   assert.equal(l['Opening balance'], '$50,000.00 · entered')
   assert.equal(l['Opening equity'], '$51,200.00 · entered')
   assert.equal(l.Reference, '$51,200.00 (the higher of the two)')
-  assert.equal(l['Limit and floor'], '$2,560.00 · floor $48,640.00')
+  assert.equal(l['Limit and floor'], '$1,536.00 · floor $49,664.00')       // the pilot's confirmed 3 % option
   assert.match(rv.note, /Replaces TaliTrade’s estimate \(\$51,180\.00\)/)
   assert.deepEqual({ ...rv.body }, { firm_day: '2026-11-17', opening_balance: '50000.00', opening_equity: '51200.00', firm_shown_at: '00:00 17 Nov' })
 })
