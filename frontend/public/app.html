@@ -527,6 +527,7 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .is-unconfirmed .meter-value{color:var(--t2)}
 .meter-why{font-size:12.5px;color:var(--text);line-height:1.45;margin:2px 0 0}
 .meter-next{font-size:12px;color:var(--t2);line-height:1.45;margin:0}
+.meter-help summary{font-size:12px;color:var(--t3);cursor:pointer;list-style:none;display:inline-block;padding:3px 0;min-height:24px}.meter-help summary::-webkit-details-marker{display:none}.meter-help summary::after{content:" ›"}.meter-help[open] summary::after{content:" ‹"}.meter-help summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}.meter-help p{font-size:12px;color:var(--t2);line-height:1.5;margin:4px 0 0}
 .meter-act{align-self:flex-start;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--border2);background:var(--blue-dim);color:var(--blue);font:inherit;font-size:13px;font-weight:600;cursor:pointer;margin-top:4px}
 .meter-act:hover{border-color:var(--blue)}
 .challenge-state{padding:6px 2px;font-size:13px;color:var(--t2);display:flex;flex-direction:column;gap:8px;align-items:flex-start}
@@ -557,6 +558,10 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .rules-val{text-align:right;font-family:'JetBrains Mono',monospace;font-size:14px;display:flex;flex-direction:column;gap:2px;flex:none}
 .rules-st{font-family:Inter,sans-serif;font-size:12px;color:var(--t2)}
 .rules-foot{font-size:12px;color:var(--t2);margin-top:14px;line-height:1.5}
+.firm-figs .ff-line{font-size:13px;color:var(--text);margin:4px 0}.firm-figs .ff-hint{font-size:12px;color:var(--t2);margin:6px 0;line-height:1.45}
+.ff-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--t2);margin-top:8px}.ff-field input{min-height:44px;border-radius:10px;border:1px solid var(--border2);background:var(--s2);color:var(--text);font:inherit;font-size:15px;padding:0 12px}
+.ff-field input[aria-invalid="true"]{border-color:var(--red)}.ff-err{font-size:12px;color:var(--red)}.ff-ok{font-size:13px;color:var(--green);margin:6px 0}
+.ff-acts{display:flex;gap:12px;align-items:center;margin-top:8px;flex-wrap:wrap}.ff-review{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px;margin:8px 0}.ff-review dt{color:var(--t2)}.ff-review dd{margin:0;color:var(--text)}
 </style>
 </head>
 <body>
@@ -3091,13 +3096,14 @@ function meterHtml(m,i){
   if(m.reason) h+=`<p class="meter-why">${st==='unconfirmed'?'<b>Why unconfirmed:</b> ':''}${escapeHtml(m.reason)}</p>`;
   if(m.action&&window.TaliAccountSetup&&TaliAccountSetup.isEnabled()) h+=`<button type="button" class="meter-act" data-meter-act="${i}">${escapeHtml(m.action.label)}</button>`;
   else if(m.next) h+=`<p class="meter-next">${escapeHtml(m.next)}</p>`;
+  if(m.help&&m.help.length) h+=`<details class="meter-help" data-meter-help="${escapeHtml(m.id)}"><summary>How it’s measured</summary>${m.help.map(t=>`<p>${escapeHtml(t)}</p>`).join('')}</details>`;
   return h+'</div>';
 }
 var dashChallenge=null;
 function renderChallengeBlock(){
   const box=document.getElementById('challengeBlock'),body=document.getElementById('challengeBody'),meta=document.getElementById('challengeMeta');
   if(!box||!body) return;
-  if(!dashIsApi()){ box.hidden=true; body.innerHTML=''; dashChallenge=null; return; }
+  if(!dashIsApi()){ box.hidden=true; body.innerHTML=''; delete body.dataset.rendered; dashChallenge=null; return; }
   box.hidden=false;
   const snap=TaliMatchTrader.snapshotFor(activeAcct);
   const view=TaliMatchTraderCore.challengeView(TaliMatchTrader.progressFor(activeAcct),{
@@ -3111,12 +3117,17 @@ function renderChallengeBlock(){
   if(view.state!=='ready'){
     const html=`<div class="challenge-state is-${view.state}" role="${view.state==='error'?'alert':'status'}"><p>${escapeHtml(view.message)}</p>`+
       (view.state==='error'?'<button type="button" class="meter-act" data-challenge-retry>Retry</button>':'')+'</div>';
-    if(body.innerHTML!==html) body.innerHTML=html;
+    if(body.dataset.rendered!==html){ body.innerHTML=html; body.dataset.rendered=html; }
     return;
   }
   const html=(view.error?`<div class="challenge-stale" role="status">Showing the last figures: ${escapeHtml(view.error)} <button type="button" class="dash-link" data-challenge-retry>Retry</button></div>`:'')+
     '<div class="meters">'+view.meters.map(meterHtml).join('')+'</div>';
-  if(body.innerHTML!==html) body.innerHTML=html;   // routine refreshes with the same figures keep focus where it is
+  // Routine refreshes with the same figures leave the DOM alone, so focus and an open "How it’s measured" stay put.
+  // Compared with what was last written, not with innerHTML, which the browser re-serialises (escaped quotes, open="").
+  if(body.dataset.rendered===html&&body.firstChild) return;
+  const openHelp=new Set([...body.querySelectorAll('details.meter-help[open]')].map(d=>d.getAttribute('data-meter-help')));
+  body.innerHTML=html; body.dataset.rendered=html;
+  openHelp.forEach(id=>{ const d=body.querySelector(`details.meter-help[data-meter-help="${CSS.escape(id)}"]`); if(d) d.open=true; });
 }
 document.getElementById('challengeBody')?.addEventListener('click',(ev)=>{
   const retry=ev.target.closest('[data-challenge-retry]');
@@ -3192,11 +3203,73 @@ function renderApiRulesSheet(){
     const extra=r.id==='daily_loss'&&r.reset?`Resets ${r.reset} ${r.reset_zone||''}`:r.id==='overall_drawdown'?(r.mode==='trailing'?'Floor trails your highest balance':r.mode==='static'?'Fixed floor':''):'';
     return `<div class="rules-row"><div><div class="rules-name">${escapeHtml(r.title)}</div><div class="rules-src">${escapeHtml(r.source||'')}${extra?' · '+escapeHtml(extra):''}</div>${r.measurable?'':`<div class="rules-why">${escapeHtml(r.reason||'Not measured yet.')}</div>`}</div><div class="rules-val">${escapeHtml(value)}<span class="rules-st">${escapeHtml(r.status_label||'')}</span></div></div>`;
   }).join('')+'</section>':'';
-  body.innerHTML=group('Targets',rows.filter(r=>r.group==='target'))+group('Firm rules',rows.filter(r=>r.group==='firm'))+group('Your own limits',rows.filter(r=>r.group==='personal'))+
+  const had=document.activeElement&&body.contains(document.activeElement)&&document.activeElement.id?document.activeElement:null;
+  const sel=had&&had.tagName==='INPUT'?[had.id,had.selectionStart,had.selectionEnd]:had?[had.id]:null;
+  body.innerHTML=group('Targets',rows.filter(r=>r.group==='target'))+group('Firm rules',rows.filter(r=>r.group==='firm'))+firmFiguresHtml(data,cur)+group('Your own limits',rows.filter(r=>r.group==='personal'))+
     (canEdit?'<button type="button" class="meter-act" data-rules="edit">Edit rules in account setup</button>':'')+
     '<p class="rules-foot">These are the rules you saved. TaliTrade only reads your account; it never places or closes trades.</p>';
+  if(sel){ const n=document.getElementById(sel[0]); if(n){ n.focus({preventScroll:true}); if(sel.length>1&&n.setSelectionRange) try{ n.setSelectionRange(sel[1],sel[2]); }catch{ /* not a text input */ } } }
+}
+// ── Confirm the day's opening figures shown by FundingPips (Trading Rules) ──
+// One draft per account: switching accounts never carries figures across, and a late answer for
+// another account is dropped. Nothing is sent to the broker or the firm.
+var firmForms={};
+function firmForm(key){ return firmForms[key]||(firmForms[key]={step:'idle',balance:'',equity:'',shown:'',errors:{},review:null,result:null,day:null}); }
+function firmFiguresHtml(data,cur){
+  const row=TaliMatchTraderCore.firmFormRow(data); if(!row) return '';
+  const r=row.reference, f=firmForm(activeAcct), fm=(v)=>TaliMatchTraderCore.formatMoney(v,cur);
+  if((f.step==='edit'||f.step==='error')&&document.getElementById('ffBalance')) firmFormRead(f);   // a refresh mid-typing keeps what was typed
+  if(f.day&&f.day!==r.firm_day){ Object.assign(f,{step:'idle',review:null,result:null,errors:{}}); }   // a new firm day starts clean
+  f.day=r.firm_day;
+  const status=({verified:r.source==='firm_record'?'Confirmed from your figures':'Verified',estimated:'Estimated',stale:'Reference stale',missing:'No opening reference'}[r.status]||r.status)+
+    (r.reset_uncertain?' (FundingPips’ reset time is uncertain today)':'');
+  let h=`<section class="rules-group firm-figs" data-firm-day="${escapeHtml(r.firm_day)}"><h3>Today’s opening figures</h3>`+
+    `<p class="ff-line">Firm day ${escapeHtml(TaliMatchTraderCore.formatDate(r.firm_day+'T12:00:00Z'))} · reset ${escapeHtml((row.reset||'')+' '+(row.reset_zone||''))}</p>`+
+    `<p class="ff-line">Daily reference: <b>${escapeHtml(status)}</b>${r.amount!=null?' · '+escapeHtml(fm(r.amount)):''}</p>`;
+  if(r.firm_entered&&f.step!=='edit'&&f.step!=='review') h+=`<p class="ff-line">You entered: balance ${escapeHtml(r.firm_entered.balance?fm(r.firm_entered.balance):'—')}, equity ${escapeHtml(r.firm_entered.equity?fm(r.firm_entered.equity):'—')}${r.firm_entered.shown_at?' (shown '+escapeHtml(r.firm_entered.shown_at)+')':''}.</p>`;
+  if(f.step==='saved'&&f.result) h+=`<p class="ff-ok" role="status">${escapeHtml(f.result)}</p>`;
+  if(f.step==='edit'||f.step==='error'){
+    const err=(k)=>f.errors[k]?`<span class="ff-err" id="ffErr-${k}">${escapeHtml(f.errors[k])}</span>`:'';
+    h+=`<p class="ff-hint">Copy the day’s opening balance and equity exactly as FundingPips shows them.</p>`+
+      `<label class="ff-field">Opening balance (${escapeHtml(cur)})<input id="ffBalance" inputmode="decimal" autocomplete="off" value="${escapeHtml(f.balance)}"${f.errors.balance?' aria-invalid="true" aria-describedby="ffErr-balance"':''}>${err('balance')}</label>`+
+      `<label class="ff-field">Opening equity (${escapeHtml(cur)})<input id="ffEquity" inputmode="decimal" autocomplete="off" value="${escapeHtml(f.equity)}"${f.errors.equity?' aria-invalid="true" aria-describedby="ffErr-equity"':''}>${err('equity')}</label>`+
+      `<label class="ff-field">Time shown on FundingPips (optional)<input id="ffShown" maxlength="64" autocomplete="off" value="${escapeHtml(f.shown)}"></label>`+
+      (f.errors.form?`<p class="ff-err" role="alert">${escapeHtml(f.errors.form)}</p>`:'')+
+      `<div class="ff-acts"><button type="button" class="meter-act" data-ff="review">Review</button><button type="button" class="dash-link" data-ff="cancel">Cancel</button></div>`;
+  } else if(f.step==='review'||f.step==='saving'){
+    h+=`<dl class="ff-review">${f.review.lines.map(([k,v])=>`<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join('')}</dl><p class="ff-hint">${escapeHtml(f.review.note)}</p>`+
+      `<div class="ff-acts"><button type="button" class="meter-act" data-ff="save"${f.step==='saving'?' disabled aria-busy="true"':''}>${f.step==='saving'?'Saving…':'Save figures'}</button><button type="button" class="dash-link" data-ff="edit"${f.step==='saving'?' disabled':''}>Edit</button></div>`;
+  } else {
+    h+=`<button type="button" class="meter-act" data-ff="start">${r.firm_entered?'Correct figures':'Enter FundingPips figures'}</button>`;
+  }
+  return h+'</section>';
+}
+function firmFormRead(f){ const v=(id)=>{ const n=document.getElementById(id); return n?n.value:''; }; f.balance=v('ffBalance'); f.equity=v('ffEquity'); f.shown=v('ffShown'); }
+function firmFormAct(what){
+  const key=activeAcct, f=firmForm(key), data=TaliMatchTrader.progressFor(key), row=TaliMatchTraderCore.firmFormRow(data);
+  if(!row) return;
+  if(what==='start'){ Object.assign(f,{step:'edit',errors:{},result:null}); if(row.reference.firm_entered){ f.balance=row.reference.firm_entered.balance||''; f.equity=row.reference.firm_entered.equity||''; f.shown=row.reference.firm_entered.shown_at||''; } }
+  if(what==='cancel'){ Object.assign(f,{step:'idle',errors:{},review:null}); }
+  if(what==='edit'&&f.step==='review'){ f.step='edit'; }
+  if(what==='review'){ firmFormRead(f); const rv=TaliMatchTraderCore.firmFigureReview(row,f,data.currency||'USD'); if(rv.ok){ f.review=rv; f.errors={}; f.step='review'; } else { f.errors=rv.errors; f.step='edit'; } }
+  if(what==='save'&&f.step==='review'){
+    f.step='saving';                                                  // a second tap while saving sends nothing
+    TaliMatchTrader.saveFirmDay(key,f.review.body).then(res=>{
+      const ref=res&&res.reference, cur=data.currency||'USD';
+      Object.assign(f,{step:'saved',review:null,errors:{},result:ref?`Saved. Daily reference ${ref.status==='verified'?'confirmed':ref.status}: ${TaliMatchTraderCore.formatMoney(ref.amount,cur)} from your figures.`:'Saved.'});
+      if(key===activeAcct) renderApiRulesSheet();
+    },err=>{
+      Object.assign(f,{step:'error',errors:{form:(err&&err.message)||'Couldn’t save. Nothing was changed.'}});
+      if(key===activeAcct) renderApiRulesSheet();
+    });
+  }
+  renderApiRulesSheet();
+  const focus=document.getElementById(f.step==='edit'||f.step==='error'?(f.errors.balance?'ffBalance':f.errors.equity?'ffEquity':'ffBalance'):'')||document.querySelector('#rulesBody [data-ff="save"],#rulesBody [data-ff="start"]');
+  if(focus&&focus.focus) focus.focus({preventScroll:true});
 }
 document.getElementById('rulesBody')?.addEventListener('click',(ev)=>{
+  const ff=ev.target.closest('[data-ff]'); if(ff&&dashIsApi()&&!ff.disabled){ firmFormAct(ff.getAttribute('data-ff')); return; }
+
   const t=ev.target.closest('[data-rules]'); if(!t||!dashIsApi()) return;
   const what=t.getAttribute('data-rules');
   if(what==='retry'){ document.getElementById('rulesBody').innerHTML='<div class="rules-state" role="status"><p>Loading rules…</p></div>'; TaliMatchTrader.refreshProgress(activeAcct,true).then(renderApiRulesSheet); }

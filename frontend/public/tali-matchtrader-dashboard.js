@@ -690,7 +690,15 @@
       progressFor: function (accountKey) { var e = state.progress[accountKey]; return e ? e.data : null; },
       progressErrorFor: function (accountKey) { return state.progressError[accountKey] || null; },
       viewFor: function (accountKey) { var s = state.snapshots[accountKey]; return s ? core.deriveDisplayState(s, now()) : null; },
-      refreshProgress: function (accountKey, force) { return refreshProgress(accountKey, force !== false); }
+      refreshProgress: function (accountKey, force) { return refreshProgress(accountKey, force !== false); },
+      saveFirmDay: function (accountKey, body) {
+        var cid = connectionIdForAccount(accountKey);
+        if (cid === null) return Promise.reject(new Error('This account is not connected through the Match-Trader API.'));
+        return api.putFirmDayReference(cid, { body: body }).then(function (res) {
+          if (host && host.getActiveAccount() === accountKey) refreshProgress(accountKey, true);
+          return res;
+        });
+      }
     };
   }
 

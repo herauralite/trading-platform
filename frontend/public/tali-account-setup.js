@@ -229,6 +229,7 @@
     starting:          { label: 'starting size',           known: function (p) { return p.size ? p.size.amount : null; } },
     sod_balance:       { label: 'start-of-day balance',    known: function () { return null; } },
     sod_equity:        { label: 'start-of-day equity',     known: function () { return null; } },
+    sod_higher:        { label: 'higher of start-of-day balance or equity', known: function () { return null; } },
     high_water:        { label: 'highest balance reached', known: function () { return null; } },
     high_water_equity: { label: 'highest equity reached',  known: function () { return null; } }
   };
@@ -323,6 +324,10 @@
     } else if (r.id === 'risk_per_trade' && r.measurable) {
       out.push('The largest risk on one open trade: what it loses if its stop loss is hit, from the broker\'s own P&L.');
     }
+    if (r.opening) out.push('Opening balance ' + money(num(r.opening.amount), c) + ' counted once, as the starting point' +
+      (r.opening.basis === 'starting_size_match' ? ' (booked under a type other than deposit; matched to your saved starting size).' : '.'));
+    if (r.unexplained) out.push((r.unexplained.count === 1 ? 'One balance entry' : r.unexplained.count + ' balance entries') + ' (' + sm(r.unexplained.amount, c) +
+      ') of a type TaliTrade doesn\'t recognise ' + (r.unexplained.count === 1 ? 'stays' : 'stay') + ' in the balance; no percentage or limit status is shown until it\'s explained.');
     return out.join(' ');
   }
   function rowSource(r, c) {
@@ -338,7 +343,7 @@
                      r.status === 'reached' ? (num(r.over_by) ? money(num(r.over_by), c) + ' over the target' : 'Target reached') :
                      money(num(r.remaining), c) + ' to go' + (r.status === 'below_start' ? ', starting below the baseline' : '')].filter(Boolean).join(' · ') };
     }
-    var left = num(r.remaining) >= 0 ? money(num(r.remaining), c) + ' left' : money(-num(r.remaining), c) + ' past the limit';
+    var left = num(r.remaining) >= 0 ? money(num(r.remaining), c) + ' left' : r.status === 'unconfirmed' ? 'room left not confirmed' : money(-num(r.remaining), c) + ' past the limit';
     return { main: '<b>' + esc(money(num(r.used), c)) + '</b> ' + (r.id === 'risk_per_trade' ? 'at risk on ' + esc(r.worst_symbol) + ', limit ' : 'used of ') + esc(money(num(r.limit), c)) + (r.id === 'risk_per_trade' ? '' : ' limit'),
              sub: [ratio ? ratio + ' of the limit used' : '', left].filter(Boolean).join(' · ') };
   }
@@ -663,7 +668,7 @@
       case 'growthTarget': return { title: 'How much do you want to grow this account?', sub: 'Profit you are aiming for, as an amount or a percent.', body: moneyField('growthTarget', 'Growth target', p, key) };
       case 'firmDaily': return { title: "What's your firm's daily loss limit?", sub: 'Only the daily rule here. Overall drawdown is the next question.',
         body: moneyField('firmDaily', 'Daily loss limit', p, key) + '<div class="su-label su-gap">Measured from</div>' +
-          choices('firmDailyBase', 'Daily limit measured from', [{ id: 'starting', label: 'Starting size' }, { id: 'sod_balance', label: 'Start-of-day balance' }, { id: 'sod_equity', label: 'Start-of-day equity' }], d.firmDailyBase, true) +
+          choices('firmDailyBase', 'Daily limit measured from', [{ id: 'starting', label: 'Starting size' }, { id: 'sod_balance', label: 'Start-of-day balance' }, { id: 'sod_equity', label: 'Start-of-day equity' }, { id: 'sod_higher', label: 'Higher of start-of-day balance or equity' }], d.firmDailyBase, true) +
           (d.firmDailyBase === 'starting' ? '<div class="su-label su-gap">Each day\'s loss is counted from</div>' + choices('firmDailyFrom', 'Daily loss counted from', [{ id: 'sod_balance', label: 'Start-of-day balance' }, { id: 'sod_equity', label: 'Start-of-day equity' }], d.firmDailyFrom, true) : '') +
           (d.firmDailyBase ? resetFields(d) : '') };
       case 'firmOverall': return { title: "What's your firm's overall drawdown limit?", sub: 'The most the account may lose in total.',

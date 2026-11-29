@@ -14,7 +14,7 @@ import asyncio
 import logging
 import random
 
-from app.services.matchtrader_api import config, engine, market
+from app.services.matchtrader_api import config, engine, market, reference
 from app.services.matchtrader_api.store import SqlStore
 
 logger = logging.getLogger("app.matchtrader_api")
@@ -51,6 +51,11 @@ async def _pass(store: SqlStore, owner: str, connection_id: int, client_factory,
 
 async def _live_pass(store: SqlStore, owner: str, connection_id: int, client_factory) -> None:
     await _pass(store, owner, connection_id, client_factory, live=True, history=False)
+    try:
+        # The day's opening reference is kept from here, so it exists even when no one opens the dashboard.
+        await reference.record_after_pass(store, connection_id)
+    except Exception as exc:
+        logger.error("matchtrader reference record failed connection=%s error_type=%s", connection_id, type(exc).__name__)
 
 
 async def _history_pass(store: SqlStore, owner: str, connection_id: int, client_factory) -> None:

@@ -1,0 +1,446 @@
+{
+ "reconciled": {
+  "currency": "USD",
+  "daily_pnl": {
+   "basis": "realized_net",
+   "checked_through": "2026-11-17T20:29:30Z",
+   "closed_entries": 0,
+   "coverage": "verified",
+   "date": "2026-11-17",
+   "day_end": "2026-11-18T05:00:00Z",
+   "day_start": "2026-11-17T05:00:00Z",
+   "entries_without_result": 0,
+   "open_pnl": "0.00",
+   "positions": 0,
+   "status": "verified",
+   "time_zone": "UTC",
+   "value": "0.00"
+  },
+  "definitions": {
+   "daily_loss": "Today's trading loss = -(net results closed since the reset + open P&L now). It equals start-of-day balance minus current equity with deposits and withdrawals taken out, so cash never counts as a gain or a loss. The day starts at the trader's reset time in the reset time zone. A limit measured from start-of-day equity is not measured: equity at the reset time is not recorded.",
+   "daily_loss_higher": "Daily loss room = current equity - (opening reference - limit), with deposits and withdrawals since the reset taken out. Opening reference = the higher of the balance and the equity at the firm's reset. The limit is a percent of that reference (or a fixed amount). The opening balance is rebuilt from history (balance now - trades closed since the reset - cash since the reset). With no position open at the reset, opening equity equals opening balance and the reference is verified. With a position open, the equity at the reset is taken from the nearest balance/equity reading within 15 minutes (an estimate, never used for alerts) unless the trader has entered the firm's own opening figures for that day, which are then used and the reference is verified. A reading further away makes the reference stale; none at all makes it missing.",
+   "daily_pnl": "Sum of the broker's net result (commission and swap already included, never subtracted again) of every closing entry whose close time falls on the current calendar day in the dashboard time zone. A position closed in parts counts each part once; entries are stored once per broker uid, so a re-sent trade is not counted twice. Open positions and deposits/withdrawals are not included.",
+   "opening_credit": "The opening credit is counted once, as the starting point, and never again as a deposit. It is the first DEPOSIT within 2 days of the account opening, or - for a broker that books the opening balance under another type - the earliest ledger entry, when it is positive, within 2 days of the opening, exactly the starting size the trader saved, and the ledger history is imported back to the opening.",
+   "payout_target": "Gross profit: balance minus the starting size - or minus the cycle start the trader confirmed after the latest withdrawal - with deposits after that point taken out. It is profit before the firm's split; with a split entered, the trader's share is shown separately. Reaching it does not establish payout eligibility.",
+   "phase_target": "Balance minus the phase starting balance, minus deposits and plus withdrawals made after that start. Phase 1 (or a one-phase evaluation) starts at the starting size the trader entered; later phases need the starting balance the trader confirmed for that phase. Open trades are not counted. Confirmed only when deposits and withdrawals are imported back to the start.",
+   "reconciliation": "Broker balance compared with opening credit + deposits + withdrawals + unrecognised entries + the net result of every imported closed trade, each ledger id counted once. Reconciled only when trade and ledger history are both imported back to the account opening, every trade has a net result, the opening credit is identified, no entry is unrecognised, and the two agree to the cent. The broker reports no total trade count, so the imported count is shown but can't be checked.",
+   "risk_per_trade": "Loss if an open position hits its stop, before commission and swap. Value per price unit = the broker's current profit / (current price - open price). Exact when the instrument is priced in the account currency; otherwise an estimate at today's conversion rate. Not valued without a stop or within 0.02 % of entry.",
+   "session_budget": "Not measured: TaliTrade does not know when a trading session starts and ends.",
+   "static_drawdown": "Starting size minus the current balance or equity (as the rule says) with deposits and withdrawals after funding taken out. Floor = starting size minus the limit.",
+   "trailing_drawdown": "Highest balance minus current balance, both with deposits and withdrawals taken out. The highest balance is rebuilt from closed trades in time order, and only when trade and cash history are imported back to the account opening and add back exactly to the funding amount. Equity peaks cannot be rebuilt, so equity-trailing rules are not measured.",
+   "unexplained_entry": "A ledger entry of a type TaliTrade doesn't recognise is not treated as a deposit or withdrawal: it stays in the balance. Every figure it touches is Unconfirmed, with no percentage and no limit status, and the figure it would be if the entry were cash is shown beside it."
+  },
+  "labels": [],
+  "overview": {
+   "baseline": {
+    "amount": "100000.00",
+    "kind": "starting_size"
+   },
+   "current": "-764.11",
+   "fraction": 0.0,
+   "label": "Phase 1 profit target",
+   "ratio_percent": "-7.6",
+   "remaining": "10764.11",
+   "row": "phase_target",
+   "state": "below_start",
+   "status_label": "Below starting point",
+   "target": "10000.00",
+   "tone": "amber"
+  },
+  "reconciliation": {
+   "adds_up": true,
+   "balance_at": "2026-11-17T20:29:50Z",
+   "broker_balance": "99235.89",
+   "deposits": {
+    "amount": "0.00",
+    "count": 0
+   },
+   "difference": "0.00",
+   "duplicates_ignored": 0,
+   "gaps": [],
+   "opening_credit": {
+    "amount": "100000.00",
+    "at": "2026-05-01T20:31:00Z",
+    "basis": "starting_size_match"
+   },
+   "reconstructed_balance": "99235.89",
+   "status": "reconciled",
+   "trade_count": {
+    "broker_reported": null,
+    "check": "not_available",
+    "closed_entries": 12,
+    "positions": 12,
+    "without_result": 0
+   },
+   "trades_net": "-764.11",
+   "unknown": {
+    "amount": "0.00",
+    "count": 0,
+    "types": []
+   },
+   "withdrawals": {
+    "amount": "0.00",
+    "count": 0
+   }
+  },
+  "rows": [
+   {
+    "alert_eligible": false,
+    "balance_at": "2026-11-17T20:29:50Z",
+    "baseline": {
+     "amount": "100000.00",
+     "kind": "starting_size"
+    },
+    "current": "-764.11",
+    "current_percent": "-0.8",
+    "definition": "phase_target",
+    "entered": {
+     "base": "starting",
+     "unit": "percent",
+     "value": "10"
+    },
+    "fraction": 0.0,
+    "group": "target",
+    "id": "phase_target",
+    "kind": "target",
+    "measurable": true,
+    "measured_on": "balance",
+    "notes": [],
+    "open_pnl_excluded": "0.00",
+    "opening": {
+     "amount": "100000.00",
+     "at": "2026-05-01T20:31:00Z",
+     "basis": "starting_size_match"
+    },
+    "over_by": null,
+    "ratio_percent": "-7.6",
+    "remaining": "10764.11",
+    "source": "Firm target",
+    "stale": false,
+    "status": "below_start",
+    "status_label": "Below starting point",
+    "target": "10000.00",
+    "target_percent": "10.0",
+    "title": "Phase 1 profit target",
+    "tone": "amber"
+   },
+   {
+    "alert_eligible": false,
+    "cash_since_reset": null,
+    "closed_entries": 0,
+    "counted_from": "sod_balance",
+    "day_start": "2026-11-17T00:00:00Z",
+    "definition": "daily_loss",
+    "entered": {
+     "base": "starting",
+     "unit": "percent",
+     "value": "5"
+    },
+    "floor": "94235.89",
+    "fraction": 0.0,
+    "group": "firm",
+    "id": "daily_loss",
+    "kind": "limit",
+    "limit": "5000.00",
+    "limit_percent": "5.0",
+    "measurable": true,
+    "measured_on": "equity",
+    "open_pnl": "0.00",
+    "ratio_percent": "0.0",
+    "realized_since_reset": "0.00",
+    "reference": {
+     "amount": "99235.89",
+     "kind": "sod_balance"
+    },
+    "remaining": "5000.00",
+    "reset": "00:00",
+    "reset_zone": "UTC",
+    "source": "Firm rule",
+    "stale": false,
+    "status": "within",
+    "status_label": "Within limit",
+    "title": "Daily loss limit",
+    "tone": "green",
+    "trades_synced_at": "2026-11-17T20:29:30Z",
+    "used": "0.00"
+   },
+   {
+    "alert_eligible": false,
+    "current": "99235.89",
+    "definition": "static_drawdown",
+    "entered": {
+     "base": "starting",
+     "unit": "percent",
+     "value": "10"
+    },
+    "floor": "90000.00",
+    "fraction": 0.076411,
+    "group": "firm",
+    "id": "overall_drawdown",
+    "kind": "limit",
+    "limit": "10000.00",
+    "limit_percent": "10.0",
+    "measurable": true,
+    "measured_on": "balance",
+    "mode": "static",
+    "notes": [],
+    "opening": {
+     "amount": "100000.00",
+     "at": "2026-05-01T20:31:00Z",
+     "basis": "starting_size_match"
+    },
+    "ratio_percent": "7.6",
+    "reference": {
+     "amount": "100000.00",
+     "at": null,
+     "kind": "starting_size"
+    },
+    "remaining": "9235.89",
+    "source": "Firm rule",
+    "stale": false,
+    "status": "within",
+    "status_label": "Within limit",
+    "title": "Static drawdown limit",
+    "tone": "green",
+    "used": "764.11"
+   }
+  ],
+  "server_time": "2026-11-17T20:30:00Z",
+  "setup": "saved",
+  "time_zone": "UTC"
+ },
+ "unconfirmed": {
+  "currency": "USD",
+  "daily_pnl": {
+   "basis": "realized_net",
+   "checked_through": "2026-11-17T20:29:30Z",
+   "closed_entries": 0,
+   "coverage": "verified",
+   "date": "2026-11-17",
+   "day_end": "2026-11-18T05:00:00Z",
+   "day_start": "2026-11-17T05:00:00Z",
+   "entries_without_result": 0,
+   "open_pnl": "0.00",
+   "positions": 0,
+   "status": "verified",
+   "time_zone": "UTC",
+   "value": "0.00"
+  },
+  "definitions": {
+   "daily_loss": "Today's trading loss = -(net results closed since the reset + open P&L now). It equals start-of-day balance minus current equity with deposits and withdrawals taken out, so cash never counts as a gain or a loss. The day starts at the trader's reset time in the reset time zone. A limit measured from start-of-day equity is not measured: equity at the reset time is not recorded.",
+   "daily_loss_higher": "Daily loss room = current equity - (opening reference - limit), with deposits and withdrawals since the reset taken out. Opening reference = the higher of the balance and the equity at the firm's reset. The limit is a percent of that reference (or a fixed amount). The opening balance is rebuilt from history (balance now - trades closed since the reset - cash since the reset). With no position open at the reset, opening equity equals opening balance and the reference is verified. With a position open, the equity at the reset is taken from the nearest balance/equity reading within 15 minutes (an estimate, never used for alerts) unless the trader has entered the firm's own opening figures for that day, which are then used and the reference is verified. A reading further away makes the reference stale; none at all makes it missing.",
+   "daily_pnl": "Sum of the broker's net result (commission and swap already included, never subtracted again) of every closing entry whose close time falls on the current calendar day in the dashboard time zone. A position closed in parts counts each part once; entries are stored once per broker uid, so a re-sent trade is not counted twice. Open positions and deposits/withdrawals are not included.",
+   "opening_credit": "The opening credit is counted once, as the starting point, and never again as a deposit. It is the first DEPOSIT within 2 days of the account opening, or - for a broker that books the opening balance under another type - the earliest ledger entry, when it is positive, within 2 days of the opening, exactly the starting size the trader saved, and the ledger history is imported back to the opening.",
+   "payout_target": "Gross profit: balance minus the starting size - or minus the cycle start the trader confirmed after the latest withdrawal - with deposits after that point taken out. It is profit before the firm's split; with a split entered, the trader's share is shown separately. Reaching it does not establish payout eligibility.",
+   "phase_target": "Balance minus the phase starting balance, minus deposits and plus withdrawals made after that start. Phase 1 (or a one-phase evaluation) starts at the starting size the trader entered; later phases need the starting balance the trader confirmed for that phase. Open trades are not counted. Confirmed only when deposits and withdrawals are imported back to the start.",
+   "reconciliation": "Broker balance compared with opening credit + deposits + withdrawals + unrecognised entries + the net result of every imported closed trade, each ledger id counted once. Reconciled only when trade and ledger history are both imported back to the account opening, every trade has a net result, the opening credit is identified, no entry is unrecognised, and the two agree to the cent. The broker reports no total trade count, so the imported count is shown but can't be checked.",
+   "risk_per_trade": "Loss if an open position hits its stop, before commission and swap. Value per price unit = the broker's current profit / (current price - open price). Exact when the instrument is priced in the account currency; otherwise an estimate at today's conversion rate. Not valued without a stop or within 0.02 % of entry.",
+   "session_budget": "Not measured: TaliTrade does not know when a trading session starts and ends.",
+   "static_drawdown": "Starting size minus the current balance or equity (as the rule says) with deposits and withdrawals after funding taken out. Floor = starting size minus the limit.",
+   "trailing_drawdown": "Highest balance minus current balance, both with deposits and withdrawals taken out. The highest balance is rebuilt from closed trades in time order, and only when trade and cash history are imported back to the account opening and add back exactly to the funding amount. Equity peaks cannot be rebuilt, so equity-trailing rules are not measured.",
+   "unexplained_entry": "A ledger entry of a type TaliTrade doesn't recognise is not treated as a deposit or withdrawal: it stays in the balance. Every figure it touches is Unconfirmed, with no percentage and no limit status, and the figure it would be if the entry were cash is shown beside it."
+  },
+  "labels": [],
+  "overview": {
+   "baseline": {
+    "amount": "100000.00",
+    "kind": "starting_size"
+   },
+   "current": "-764.11",
+   "fraction": null,
+   "label": "Phase 1 profit target",
+   "ratio_percent": null,
+   "remaining": "10764.11",
+   "row": "phase_target",
+   "state": "unconfirmed",
+   "status_label": "Unconfirmed",
+   "target": "10000.00",
+   "tone": "neutral"
+  },
+  "reconciliation": {
+   "adds_up": true,
+   "balance_at": "2026-11-17T20:29:50Z",
+   "broker_balance": "99235.89",
+   "deposits": {
+    "amount": "0.00",
+    "count": 0
+   },
+   "difference": "0.00",
+   "duplicates_ignored": 0,
+   "gaps": [
+    "unknown_entries"
+   ],
+   "opening_credit": {
+    "amount": "100000.00",
+    "at": "2026-05-01T20:31:00Z",
+    "basis": "starting_size_match"
+   },
+   "reconstructed_balance": "99235.89",
+   "status": "incomplete",
+   "trade_count": {
+    "broker_reported": null,
+    "check": "not_available",
+    "closed_entries": 12,
+    "positions": 12,
+    "without_result": 0
+   },
+   "trades_net": "-763.91",
+   "unknown": {
+    "amount": "-0.20",
+    "count": 1,
+    "types": [
+     "SYNTHETIC_FEE"
+    ]
+   },
+   "withdrawals": {
+    "amount": "0.00",
+    "count": 0
+   }
+  },
+  "rows": [
+   {
+    "alert_eligible": false,
+    "balance_at": "2026-11-17T20:29:50Z",
+    "baseline": {
+     "amount": "100000.00",
+     "kind": "starting_size"
+    },
+    "current": "-764.11",
+    "current_percent": null,
+    "definition": "phase_target",
+    "entered": {
+     "base": "starting",
+     "unit": "percent",
+     "value": "10"
+    },
+    "fraction": null,
+    "group": "target",
+    "id": "phase_target",
+    "kind": "target",
+    "measurable": true,
+    "measured_on": "balance",
+    "notes": [],
+    "open_pnl_excluded": "0.00",
+    "opening": {
+     "amount": "100000.00",
+     "at": "2026-05-01T20:31:00Z",
+     "basis": "starting_size_match"
+    },
+    "ratio_percent": null,
+    "remaining": "10764.11",
+    "source": "Firm target",
+    "stale": false,
+    "status": "unconfirmed",
+    "status_label": "Unconfirmed",
+    "target": "10000.00",
+    "target_percent": "10.0",
+    "title": "Phase 1 profit target",
+    "tone": "neutral",
+    "unconfirmed_reason": "A balance entry of a type TaliTrade doesn't recognise was found.",
+    "unexplained": {
+     "amount": "-0.20",
+     "count": 1,
+     "first_at": "2026-11-14T20:30:00Z",
+     "if_cash": {
+      "current": "-763.91"
+     },
+     "last_at": "2026-11-14T20:30:00Z"
+    }
+   },
+   {
+    "alert_eligible": false,
+    "cash_since_reset": null,
+    "closed_entries": 0,
+    "counted_from": "sod_balance",
+    "day_start": "2026-11-17T00:00:00Z",
+    "definition": "daily_loss",
+    "entered": {
+     "base": "starting",
+     "unit": "percent",
+     "value": "5"
+    },
+    "floor": "94235.89",
+    "fraction": 0.0,
+    "group": "firm",
+    "id": "daily_loss",
+    "kind": "limit",
+    "limit": "5000.00",
+    "limit_percent": "5.0",
+    "measurable": true,
+    "measured_on": "equity",
+    "open_pnl": "0.00",
+    "ratio_percent": "0.0",
+    "realized_since_reset": "0.00",
+    "reference": {
+     "amount": "99235.89",
+     "kind": "sod_balance"
+    },
+    "remaining": "5000.00",
+    "reset": "00:00",
+    "reset_zone": "UTC",
+    "source": "Firm rule",
+    "stale": false,
+    "status": "within",
+    "status_label": "Within limit",
+    "title": "Daily loss limit",
+    "tone": "green",
+    "trades_synced_at": "2026-11-17T20:29:30Z",
+    "used": "0.00"
+   },
+   {
+    "alert_eligible": false,
+    "current": "99235.89",
+    "definition": "static_drawdown",
+    "entered": {
+     "base": "starting",
+     "unit": "percent",
+     "value": "10"
+    },
+    "floor": "90000.00",
+    "fraction": null,
+    "group": "firm",
+    "id": "overall_drawdown",
+    "kind": "limit",
+    "limit": "10000.00",
+    "limit_percent": "10.0",
+    "measurable": true,
+    "measured_on": "balance",
+    "mode": "static",
+    "notes": [],
+    "opening": {
+     "amount": "100000.00",
+     "at": "2026-05-01T20:31:00Z",
+     "basis": "starting_size_match"
+    },
+    "ratio_percent": null,
+    "reference": {
+     "amount": "100000.00",
+     "at": null,
+     "kind": "starting_size"
+    },
+    "remaining": "9235.89",
+    "source": "Firm rule",
+    "stale": false,
+    "status": "unconfirmed",
+    "status_label": "Unconfirmed",
+    "title": "Static drawdown limit",
+    "tone": "neutral",
+    "unconfirmed_reason": "A balance entry of a type TaliTrade doesn't recognise was found.",
+    "unexplained": {
+     "amount": "-0.20",
+     "count": 1,
+     "first_at": "2026-11-14T20:30:00Z",
+     "if_cash": {
+      "remaining": "9236.09",
+      "used": "763.91"
+     },
+     "last_at": "2026-11-14T20:30:00Z"
+    },
+    "used": "764.11"
+   }
+  ],
+  "server_time": "2026-11-17T20:30:00Z",
+  "setup": "saved",
+  "time_zone": "UTC"
+ }
+}

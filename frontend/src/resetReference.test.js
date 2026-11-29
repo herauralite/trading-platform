@@ -1,0 +1,61 @@
+// Daily loss room against the firm's opening reference (higher of opening balance and equity):
+// verified, estimated and missing references on the daily card. Payloads are the real backend's
+// output (preview/reset-cases.json, kept current by a backend test). Synthetic data only.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import vm from 'node:vm'
+import { fileURLToPath } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const apiSrc = fs.readFileSync(path.join(here, '../public/tali-matchtrader-api.js'), 'utf8')
+const core = (() => { const ctx = { globalThis: {} }; ctx.window = ctx.globalThis; vm.createContext(ctx); vm.runInContext(apiSrc, ctx); return ctx.globalThis.TaliMatchTraderCore })()
+const cases = JSON.parse(fs.readFileSync(path.join(here, '../preview/reset-cases.json'), 'utf8'))
+const dailyMeter = (p) => core.challengeView(p, { setupEnabled: true }).meters[1]
+
+test('verified reference: room left, a limit status, and the reference behind How it’s measured', () => {
+  const d = dailyMeter(cases.verified)
+  assert.equal(d.state, 'ok'); assert.equal(d.statusLabel, 'Within limit'); assert.equal(d.headline, '$2,260.00 left')
+  assert.equal(d.barLabel, '$300.00 used of $2,560.00 (11.7%)')
+  assert.ok(d.help.some((s) => /^Room = equity now − \(opening reference − limit\)/.test(s)), d.help)
+  assert.ok(d.help.some((s) => /Opening reference \$51,200\.00: balance \$50,000\.00, equity \$51,200\.00 at the 00:00 Europe\/Athens reset/.test(s)), d.help)
+  assert.ok(d.help.some((s) => /Verified from the opening figures you entered/.test(s)), d.help)
+  assert.ok(d.help.some((s) => /Limit \$2,560\.00 \(5% of the reference\); floor \$48,640\.00\./.test(s)), d.help)
+})
+
+test('estimated reference: room shown as an estimate, no percentage, not for alerts', () => {
+  const d = dailyMeter(cases.estimated)
+  assert.equal(d.state, 'unconfirmed'); assert.equal(d.statusLabel, 'Estimated'); assert.equal(d.headline, '$2,279.00 left')
+  assert.equal(d.fraction, 0); assert.equal(d.barLabel, 'Estimate · not used for alerts'); assert.equal(d.reason, undefined)
+  assert.doesNotMatch(d.headline + d.barLabel + d.headlineNote, /%|past the limit/)
+  assert.ok(d.help.some((s) => /Estimated from a balance reading taken after the reset\. Reference time .*, 2 min from the reset\./.test(s)), d.help)
+  assert.ok(d.help.some((s) => /never used for alerts/.test(s)))
+})
+
+test('missing reference: a short status, a reason and no figure', () => {
+  const d = dailyMeter(cases.missing)
+  assert.equal(d.state, 'unavailable'); assert.equal(d.statusLabel, 'No opening reference'); assert.equal(d.headline, undefined)
+  assert.equal(d.reason, 'TaliTrade has no balance or equity reading from around today\'s reset.')
+  assert.equal(d.next, 'Measured again from the next reset.')
+  assert.ok(d.help.some((s) => /Opening balance \$50,000\.00 at the 00:00 Europe\/Athens reset .*; opening equity unknown\./.test(s)), d.help)
+  assert.ok(d.help.some((s) => /A position was open at the reset and there is no balance reading near it\./.test(s)), d.help)
+})
+
+test('an estimate that would be past the limit never reads as a breach', () => {
+  const row = { ...cases.estimated.rows.find((r) => r.id === 'daily_loss'), remaining: '-120.00', used: '2679.00' }
+  const d = dailyMeter({ ...cases.estimated, rows: cases.estimated.rows.map((r) => (r.id === 'daily_loss' ? row : r)) })
+  assert.equal(d.headline, 'Not confirmed'); assert.equal(d.headlineTone, 'plain'); assert.equal(d.fraction, 0)
+})
+
+test('an uncertain reset time reads as an estimate in How it’s measured, whatever the source', () => {
+  const p = JSON.parse(JSON.stringify(cases.verified))
+  const row = p.rows.find((r) => r.id === 'daily_loss')
+  Object.assign(row, { status: 'estimated', status_label: 'Estimated', tone: 'neutral', fraction: null, ratio_percent: null, alert_eligible: false })
+  Object.assign(row.reference, { status: 'estimated', reset_uncertain: true, estimate_reason: 'reset_uncertain' })
+  const d = dailyMeter(p)
+  assert.equal(d.statusLabel, 'Estimated')
+  assert.ok(d.help.some((s) => /^Estimated from the opening figures you entered/.test(s)), d.help)
+  assert.ok(!d.help.some((s) => /^Verified/.test(s)), d.help)
+  assert.ok(d.help.some((s) => /doesn’t say on which dates its platform time moves/.test(s)), d.help)
+})

@@ -19,7 +19,7 @@ import json
 import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Callable
 
 from sqlalchemy import text
@@ -67,6 +67,14 @@ def _raw(model) -> str:
 
 
 BULK_CHUNK = 500
+
+
+def _as_date(value):
+    return date.fromisoformat(value) if isinstance(value, str) else value
+
+
+def _as_dt(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00")) if isinstance(value, str) else value
 
 
 def _unique(rows: list[dict], key: str) -> list[dict]:
@@ -146,6 +154,32 @@ DDL = [
         connection_id INTEGER PRIMARY KEY REFERENCES mtapi_connections(id) ON DELETE CASCADE,
         balance NUMERIC, credit NUMERIC, equity NUMERIC, margin NUMERIC, free_funds NUMERIC,
         margin_level NUMERIC, profit NUMERIC, fetched_at TIMESTAMPTZ NOT NULL
+    )""",
+    # Timestamped balance/equity observations, one per successful summary read (the account summary
+    # table keeps only the latest). They are the evidence for what the account looked like around
+    # a firm's daily reset. Kept SAMPLE_RETENTION_DAYS; one row per (connection, observation time).
+    """CREATE TABLE IF NOT EXISTS mtapi_balance_samples (
+        connection_id INTEGER NOT NULL REFERENCES mtapi_connections(id) ON DELETE CASCADE,
+        observed_at TIMESTAMPTZ NOT NULL,
+        balance NUMERIC, equity NUMERIC, profit NUMERIC,
+        open_positions INTEGER,                      -- positions in the same pass; NULL when that read failed
+        source TEXT NOT NULL DEFAULT 'summary_poll',
+        PRIMARY KEY (connection_id, observed_at)
+    )""",
+    # The daily opening reference used at each firm reset, with where it came from and when. Kept
+    # apart from the firm-issued starting size and the phase starting balance (both in the setup
+    # profile). firm_* columns are figures the trader copied from the firm's own dashboard.
+    """CREATE TABLE IF NOT EXISTS mtapi_firm_day_references (
+        connection_id INTEGER NOT NULL REFERENCES mtapi_connections(id) ON DELETE CASCADE,
+        firm_day DATE NOT NULL,
+        reset_at TIMESTAMPTZ,                        -- NULL until TaliTrade has computed the reset for a day the trader entered
+        status TEXT,                                 -- verified | estimated | stale | missing
+        source TEXT, reference_at TIMESTAMPTZ, gap_seconds INTEGER,
+        opening_balance NUMERIC, opening_equity NUMERIC, baseline NUMERIC,
+        positions_open_at_reset INTEGER, reset_uncertain BOOLEAN NOT NULL DEFAULT FALSE,
+        computed_at TIMESTAMPTZ,
+        firm_opening_balance NUMERIC, firm_opening_equity NUMERIC, firm_shown_at TEXT, firm_entered_at TIMESTAMPTZ,
+        PRIMARY KEY (connection_id, firm_day)
     )""",
     """CREATE TABLE IF NOT EXISTS mtapi_positions (
         connection_id INTEGER NOT NULL REFERENCES mtapi_connections(id) ON DELETE CASCADE,
@@ -232,7 +266,9 @@ DDL = [
 _CANCEL_REQUESTS = """UPDATE mtapi_sync_requests SET state = 'cancelled', detail = :why, finished_at = NOW()
                       WHERE connection_id = :id AND state IN ('queued', 'running')"""
 
-DROP_ORDER = ["mtapi_history_imports", "mtapi_market_price_basis", "mtapi_market_feeds", "mtapi_market_candles", "mtapi_market_quotes", "mtapi_market_symbols", "mtapi_sync_requests", "mtapi_history_intervals", "mtapi_ledgers", "mtapi_closed_positions", "mtapi_pending_orders",
+SAMPLE_RETENTION_DAYS = 35
+
+DROP_ORDER = ["mtapi_firm_day_references", "mtapi_balance_samples", "mtapi_history_imports", "mtapi_market_price_basis", "mtapi_market_feeds", "mtapi_market_candles", "mtapi_market_quotes", "mtapi_market_symbols", "mtapi_sync_requests", "mtapi_history_intervals", "mtapi_ledgers", "mtapi_closed_positions", "mtapi_pending_orders",
               "mtapi_positions", "mtapi_account_summary", "mtapi_sync_state", "mtapi_credentials", "mtapi_connections"]
 
 
@@ -387,6 +423,18 @@ class FastOps:
                     profit = EXCLUDED.profit, fetched_at = EXCLUDED.fetched_at
                 WHERE mtapi_account_summary.fetched_at < EXCLUDED.fetched_at
                 RETURNING 1),
+            -- Every successful summary read is also kept as a timestamped observation (a re-sent one is kept once).
+            smp AS (
+                INSERT INTO mtapi_balance_samples (connection_id, observed_at, balance, equity, profit, open_positions, source)
+                SELECT CAST(:id AS integer), CAST(:summary_at AS timestamptz), x.balance, x.equity, x.profit, CAST(:open_n AS integer), 'summary_poll'
+                FROM jsonb_to_recordset(CAST(:summary AS jsonb)) AS x(balance numeric, equity numeric, profit numeric)
+                WHERE EXISTS (SELECT 1 FROM g)
+                ON CONFLICT (connection_id, observed_at) DO NOTHING
+                RETURNING 1),
+            smp_old AS (
+                DELETE FROM mtapi_balance_samples WHERE connection_id = :id AND EXISTS (SELECT 1 FROM g) AND CAST(:has_summary AS boolean)
+                  AND observed_at < NOW() - make_interval(days => CAST(:keep_days AS integer))
+                RETURNING 1),
             -- A set is replaced only from a successful full response that is newer than the stored one.
             pos_ok AS (SELECT 1 FROM g WHERE CAST(:has_positions AS boolean) AND NOT EXISTS (
                 SELECT 1 FROM mtapi_sync_state WHERE connection_id = :id AND resource = 'positions' AND snapshot_at >= CAST(:positions_at AS timestamptz))),
@@ -431,6 +479,8 @@ class FastOps:
             SELECT EXISTS (SELECT 1 FROM g) AS ok
         """, {"id": connection_id, "gen": generation, "o": owner, "ttl": ttl_seconds,
               "summary": _rows_json(summary_rows), "summary_at": fetched_at.get("summary"),
+              "has_summary": bool(summary_rows), "keep_days": SAMPLE_RETENTION_DAYS,
+              "open_n": None if positions is None else len(_position_rows(positions)),
               "has_positions": positions is not None, "positions": _rows_json(_position_rows(positions or [])), "positions_at": fetched_at.get("positions"),
               "has_pending": pending is not None, "pending": _rows_json(_order_rows(pending or [])), "pending_at": fetched_at.get("pending_orders"),
               "states": _rows_json(states),
@@ -821,8 +871,48 @@ class SqlStore(FastOps):
                 WHERE mtapi_account_summary.fetched_at < EXCLUDED.fetched_at
             """), {"id": connection_id, "balance": summary.balance, "credit": summary.credit, "equity": summary.equity, "margin": summary.margin,
                    "free_funds": summary.freeFunds, "margin_level": summary.marginLevel, "profit": summary.profit, "at": fetched_at})
+            await conn.execute(text("""
+                INSERT INTO mtapi_balance_samples (connection_id, observed_at, balance, equity, profit, source)
+                VALUES (:id, :at, :balance, :equity, :profit, 'summary_poll') ON CONFLICT (connection_id, observed_at) DO NOTHING
+            """), {"id": connection_id, "at": fetched_at, "balance": summary.balance, "equity": summary.equity, "profit": summary.profit})
             await self._touch_state(conn, connection_id, "summary", ok=True, snapshot_at=fetched_at)
         return bool(result.rowcount)
+
+    # ── firm-day opening references ──────────────────────────────────────────
+    # asyncpg binds by type: dates and timestamps go in as date/datetime objects, never ISO strings.
+    async def record_firm_reference(self, connection_id: int, user_id: str, ref: dict) -> None:
+        """Keep the opening reference used for one firm day: its status, source and timestamp.
+        A verified record is never replaced by a weaker one; figures the trader entered from the
+        firm's dashboard are left untouched. Only the connection's owner can write it."""
+        await self._one("""
+            INSERT INTO mtapi_firm_day_references (connection_id, firm_day, reset_at, status, source, reference_at, gap_seconds,
+                opening_balance, opening_equity, baseline, positions_open_at_reset, reset_uncertain, computed_at)
+            SELECT c.id, CAST(:day AS date), CAST(:reset_at AS timestamptz), :status, :source, CAST(:ref_at AS timestamptz), CAST(:gap AS integer),
+                CAST(:ob AS numeric), CAST(:oe AS numeric), CAST(:base AS numeric), CAST(:npos AS integer), CAST(:unsure AS boolean), NOW()
+            FROM mtapi_connections c WHERE c.id = :id AND c.user_id = :user
+            ON CONFLICT (connection_id, firm_day) DO UPDATE SET reset_at = EXCLUDED.reset_at, status = EXCLUDED.status, source = EXCLUDED.source,
+                reference_at = EXCLUDED.reference_at, gap_seconds = EXCLUDED.gap_seconds, opening_balance = EXCLUDED.opening_balance,
+                opening_equity = EXCLUDED.opening_equity, baseline = EXCLUDED.baseline, positions_open_at_reset = EXCLUDED.positions_open_at_reset,
+                reset_uncertain = EXCLUDED.reset_uncertain, computed_at = EXCLUDED.computed_at
+            WHERE NOT (mtapi_firm_day_references.status = 'verified' AND EXCLUDED.status <> 'verified')
+            RETURNING 1""", {"id": connection_id, "user": user_id, "day": _as_date(ref["firm_day"]), "reset_at": _as_dt(ref["reset_at"]), "status": ref["status"],
+                             "source": ref.get("source"), "ref_at": _as_dt(ref.get("at")), "gap": ref.get("gap_seconds"),
+                             "ob": ref.get("opening_balance"), "oe": ref.get("opening_equity"), "base": ref.get("amount"),
+                             "npos": ref.get("positions_open_at_reset"), "unsure": bool(ref.get("reset_uncertain"))})
+
+    async def save_firm_entry(self, connection_id: int, user_id: str, *, firm_day: str, opening_balance, opening_equity,
+                              firm_shown_at: str | None) -> bool:
+        """The firm's own opening figures for one firm day, as the trader copied them from the firm's
+        dashboard. TaliTrade-side record only: nothing is sent to the broker or the firm."""
+        rows = await self._one("""
+            INSERT INTO mtapi_firm_day_references (connection_id, firm_day, firm_opening_balance, firm_opening_equity, firm_shown_at, firm_entered_at)
+            SELECT c.id, CAST(:day AS date), CAST(:fb AS numeric), CAST(:fe AS numeric), :shown, NOW()
+            FROM mtapi_connections c WHERE c.id = :id AND c.user_id = :user AND c.status <> 'disconnected'
+            ON CONFLICT (connection_id, firm_day) DO UPDATE SET firm_opening_balance = EXCLUDED.firm_opening_balance,
+                firm_opening_equity = EXCLUDED.firm_opening_equity, firm_shown_at = EXCLUDED.firm_shown_at, firm_entered_at = EXCLUDED.firm_entered_at
+            RETURNING 1""", {"id": connection_id, "user": user_id, "day": _as_date(firm_day), "fb": opening_balance, "fe": opening_equity,
+                             "shown": firm_shown_at})
+        return bool(rows)
 
     async def replace_positions(self, connection_id: int, generation: int, owner: str, positions: list[schemas.OpenPosition], fetched_at: datetime) -> bool:
         """Replace the open-position set from one full, validated response. Older snapshots are ignored."""
