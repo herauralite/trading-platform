@@ -128,8 +128,34 @@
     } catch {
       formatted = Math.abs(n).toFixed(2) + (currency ? ' ' + currency : '');
     }
-    if (n < 0) return '-' + formatted;
+    if (n < 0) return MINUS + formatted;
     return options.signed && n > 0 ? '+' + formatted : formatted;
+  }
+
+  // One display style for the whole page: a true minus sign, at most one decimal, no trailing ".0".
+  var MINUS = '−';
+  function formatPercent(value, options) {
+    var n = toNumber(value);
+    if (n === null) return '—';
+    options = options || {};
+    var r = Math.round(Math.abs(n) * 10) / 10;
+    var text = (r % 1 === 0 ? String(r) : r.toFixed(1)) + '%';
+    if (n < 0 && r !== 0) return MINUS + text;
+    return options.signed && n > 0 && r !== 0 ? '+' + text : text;
+  }
+  // "Nov 26, 2026" and "Nov 26, 2026, 3:04 PM" in the viewer's own time zone, everywhere.
+  function formatDate(iso) {
+    var d = iso ? new Date(iso) : null;
+    return d && !isNaN(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
+  }
+  function formatDateTime(iso) {
+    var d = iso ? new Date(iso) : null;
+    return d && !isNaN(d.getTime()) ? d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
+  }
+  // Win rate as a share of trades with a result: the same rounding on Dashboard and Analytics.
+  function winRateText(wins, total) {
+    if (!total) return '—';
+    return formatPercent(wins / total * 100);
   }
 
   function relativeTime(iso, nowMs) {
@@ -205,18 +231,28 @@
     }
 
     var stale = s && summaryFresh.is_stale ? ' · delayed' : '';
+    var openCount = Array.isArray(snapshot.positions) ? snapshot.positions.length : null;
+    var floating = s ? toNumber(s.profit) : null;
     var overviewStatus = {
       balance: s ? toNumber(s.balance) : null,
       balanceText: s ? formatMoney(s.balance, currency) : '—',
-      balanceSub: s ? 'Broker balance' + stale : 'First sync pending',
+      // Balance and equity share one tile; equity gets its own only while trades are open.
+      balanceSub: !s ? 'First sync pending' : openCount === 0 ? 'Equity is the same: no open positions' + stale : 'Excludes open trades' + stale,
       balanceTone: s ? 'txt-white' : 'txt-dim',
       equity: s ? toNumber(s.equity) : null,
       equityText: s ? formatMoney(s.equity, currency) : '—',
-      equitySub: s ? 'Broker equity' + (toNumber(s.profit) !== null ? ' · floating ' + formatMoney(s.profit, currency, { signed: true }) : '') + stale : 'First sync pending',
+      equitySub: s ? 'Balance plus open P&L' + (floating !== null ? ' (' + formatMoney(s.profit, currency, { signed: true }) + ')' : '') + stale : 'First sync pending',
       equityTone: s ? 'txt-white' : 'txt-dim',
+      openPositions: openCount,
       syncVal: syncVal, syncSub: syncSub, syncTone: syncTone,
       positionsVal: positionsVal, positionsSub: positionsSub, positionsTone: positionsTone
     };
+    // A sync problem worth interrupting for: shown as a banner, otherwise only the header indicator.
+    var attention = null;
+    if (special) attention = { title: special[0], detail: special[1], action: c.status === 'paused' ? null : 'reconnect' };
+    else if (!summaryFresh.last_success_at && summaryFresh.last_error) attention = { title: 'First sync failed', detail: 'The broker could not be read (' + summaryFresh.last_error + '). Nothing is shown until a sync succeeds.', action: 'sync' };
+    else if (summaryFresh.is_stale) attention = { title: 'Data is delayed', detail: 'Last synced ' + age + (summaryFresh.last_error ? ' · ' + summaryFresh.last_error : '') + '. Figures below may be out of date.', action: 'sync' };
+    else if (snapshot.background_refresh && snapshot.background_refresh.enabled === false) attention = { title: 'Background refresh is off', detail: 'Saved data is shown and is not refreshed automatically on this server.', action: null };
 
     var history = snapshot.history || {};
     var stats = history.period_stats;
@@ -235,9 +271,10 @@
       analytics.overallPnl = net;
       analytics.overallPnlText = formatMoney(stats.net_profit, currency, { signed: true });
       analytics.overallSub = 'Net of fees' + (since ? ' · closed trades from ' + since : '') + (importedFrom ? ' · history imported from ' + importedFrom : '') + coverageNote;
-      analytics.overallTone = net > 0 ? 'txt-green' : net < 0 ? 'txt-red' : 'txt-dim';
-      analytics.winRate = Math.round((stats.winning_entries / stats.closed_entries) * 100);
-      analytics.winRateSub = stats.winning_entries + ' of ' + stats.closed_entries + ' closed entries' + coverageNote;
+      analytics.overallTone = net > 0 ? 'txt-green' : net < 0 ? 'txt-red' : 'txt-white';
+      analytics.winRate = Math.round((stats.winning_entries / stats.closed_entries) * 1000) / 10;
+      analytics.winRateText = winRateText(stats.winning_entries, stats.closed_entries);
+      analytics.winRateSub = stats.winning_entries + ' of ' + stats.closed_entries + ' closed trades won' + coverageNote;
       analytics.winRateTone = 'txt-white';
     } else if (stats) {
       analytics.overallSub = 'No closed trades in the imported period' + coverageNote;
@@ -248,10 +285,11 @@
       overviewStatus: overviewStatus,
       analytics: analytics,
       payout: { progressVal: '—', progressSub: snapshot.service && snapshot.service.account_setup ? 'Checking your targets…' : 'Prop rules are not set up for API accounts yet', progressTone: 'txt-dim' },
-      topStatus: { text: topText, color: topColor },
+      topStatus: { text: topText, color: topColor, tone: special || summaryFresh.is_stale ? 'warn' : !summaryFresh.last_success_at ? 'dim' : 'ok' },
+      attention: attention,
       balanceText: s ? formatMoney(s.balance, currency) : null,
       tiles: stats && stats.closed_entries > 0
-        ? { wr: analytics.winRate + '%', netpl: analytics.overallPnlText, totalTrades: String(stats.closed_entries), pf: '—' }
+        ? { wr: analytics.winRateText, netpl: analytics.overallPnlText, totalTrades: String(stats.closed_entries), pf: '—' }
         : { wr: '—', netpl: '—', totalTrades: stats ? '0' : '—', pf: '—' },
       coverage: coverage, coverageNote: coverageNote
     };
@@ -287,7 +325,7 @@
         var v = toNumber(d.value);
         var label = DAILY_STATUS[d.status] || 'Realized';
         if (d.status === 'delayed' && d.checked_through) label += ', checked ' + clockText(tz, d.checked_through);
-        out.analytics = { dailyPnl: v, dailyPnlText: formatMoney(d.value, cur, { signed: true }), dailyTone: v > 0 ? 'txt-green' : v < 0 ? 'txt-red' : 'txt-dim',
+        out.analytics = { dailyPnl: v, dailyPnlText: formatMoney(d.value, cur, { signed: true }), dailyTone: v > 0 ? 'txt-green' : v < 0 ? 'txt-red' : 'txt-white',
           dailySub: label + ' · ' + when, dailyTitle: 'Net result of trades closed ' + when + ' (commission and swap included). Open positions are not included.' };
       }
     }
@@ -396,39 +434,134 @@
       default: return 'Imported trades only · the import range is not known';
     }
   }
+  // A one-line reading of the actual profit factor (gross profit divided by gross loss).
+  function profitFactorHint(s, cur) {
+    var pf = toNumber(s.profit_factor);
+    if (pf === null) {
+      if (s.profit_factor_undefined_reason === 'no_losses') return 'No losing trades yet, so there is nothing to divide by.';
+      return 'Gross profit ÷ gross loss. Shown once there are closed trades.';
+    }
+    var per = formatMoney(pf, cur);
+    if (pf > 1) return 'You made ' + per + ' for every ' + formatMoney(1, cur) + ' lost. Above 1 means winners outweigh losers.';
+    if (pf === 1) return 'Winners and losers cancel out: ' + per + ' made for every ' + formatMoney(1, cur) + ' lost.';
+    return 'You made ' + per + ' for every ' + formatMoney(1, cur) + ' lost. Below 1 means losses outweigh wins.';
+  }
   function analyticsView(payload) {
     var p = payload || {};
     var s = p.summary || {};
     var cur = p.currency || 'USD';
     var hasResults = (s.entries_with_result || 0) > 0;
-    var winsLabel = (s.winning_entries || 0) + ' of ' + (s.entries_with_result || 0) + ' closed entries' + (s.breakeven_entries ? ' (' + s.breakeven_entries + ' breakeven)' : '');
+    var winsLabel = (s.winning_entries || 0) + ' of ' + (s.entries_with_result || 0) + ' closed trades won' + (s.breakeven_entries ? ' · ' + s.breakeven_entries + ' broke even' : '');
     var pf = s.profit_factor !== null && s.profit_factor !== undefined ? s.profit_factor
       : s.profit_factor_undefined_reason === 'no_losses' ? 'No losses' : '—';
     var points = (p.cumulative_realized || []).map(function (d) { return toNumber(d.cumulative_net); }).filter(function (v) { return v !== null; });
     var streak = p.positive_day_streak || 0;
+    var net = toNumber(s.net_profit);
     return {
-      meta: 'Imported closed entries · ' + (p.time_zone || 'UTC') + ' days',
-      coverage: coverageText(p.coverage) + (s.entries_without_result ? ' · ' + s.entries_without_result + ' entr' + (s.entries_without_result === 1 ? 'y' : 'ies') + ' without a reported result not counted' : ''),
-      wr: s.entry_win_rate_percent !== null && s.entry_win_rate_percent !== undefined ? s.entry_win_rate_percent + '%' : '—',
-      wrTone: !hasResults ? 'txt-dim' : Number(s.entry_win_rate_percent) >= 50 ? 'txt-green' : 'txt-red',
-      wrSub: hasResults ? winsLabel : 'No closed entries in this range',
+      meta: 'All imported closed trades · days in ' + (p.time_zone || 'UTC'),
+      coverage: coverageText(p.coverage) + (s.entries_without_result ? ' · ' + s.entries_without_result + ' trade' + (s.entries_without_result === 1 ? '' : 's') + ' without a result from the broker not counted' : '') +
+        ' · Each full or partial close counts as one trade.',
+      wr: s.entry_win_rate_percent !== null && s.entry_win_rate_percent !== undefined ? formatPercent(s.entry_win_rate_percent) : '—',
+      wrTone: !hasResults ? 'txt-dim' : 'txt-white',
+      wrSub: hasResults ? winsLabel : 'No closed trades in this range',
       pf: pf,
+      pfSub: profitFactorHint(s, cur),
       netpl: formatMoney(s.net_profit, cur, { signed: true }),
-      netTone: toNumber(s.net_profit) === null ? 'txt-dim' : toNumber(s.net_profit) >= 0 ? 'txt-green' : 'txt-red',
+      netTone: net === null ? 'txt-dim' : net > 0 ? 'txt-green' : net < 0 ? 'txt-red' : 'txt-white',
       totalTrades: String(s.closed_entries || 0),
-      wlSub: 'W:' + (s.winning_entries || 0) + ' L:' + (s.losing_entries || 0) + ' BE:' + (s.breakeven_entries || 0) + ' · ' + (s.positions || 0) + ' positions',
+      // Exact counts over every imported trade, as the server reports them (used by the history filters' note).
+      counts: typeof s.closed_entries === 'number' ? { total: s.closed_entries, wins: s.winning_entries || 0, losses: s.losing_entries || 0 } : null,
+      wlSub: (s.winning_entries || 0) + ' won · ' + (s.losing_entries || 0) + ' lost · ' + (s.breakeven_entries || 0) + ' broke even · ' + (s.positions || 0) + ' positions',
       avgWin: s.average_win ? formatMoney(s.average_win, cur, { signed: true }) : '—',
       avgLoss: s.average_loss ? formatMoney(s.average_loss, cur, { signed: true }) : '—',
       bestSym: p.best_symbol ? p.best_symbol.symbol : '—',
       bestSymPnl: p.best_symbol ? formatMoney(p.best_symbol.net_profit, cur, { signed: true }) + ' net' : '—',
       greenStreak: streak + 'd',
       greenStreakSub: streak ? 'positive trading days in a row' : 'no positive day streak',
-      curveLabel: 'Cumulative realized P&L (closed entries, not account equity)',
+      curveLabel: 'Cumulative realized P&L (closed trades only, not account equity)',
       curve: points
     };
   }
 
-  var pure = { formatMoney: formatMoney, analyticsView: analyticsView, coverageText: coverageText, relativeTime: relativeTime, deriveDisplayState: deriveDisplayState, progressTiles: progressTiles, mergeAccounts: mergeAccounts,
+  // ── Challenge progress: the three questions the dashboard answers first (pure; unit tested) ──
+  // Built only from the server's /progress rows (which use the saved account setup and verified data).
+  // A meter with no usable figure says why and names one next step; it never shows a stand-in 0.
+  var UNCONFIRMED_NEXT = [
+    [/still importing|hasn't synced yet/i, 'Nothing to do: this confirms on its own when the import finishes.'],
+    [/isn't imported back/i, 'Import the full trade history to confirm it.'],
+    [/can't read/i, 'Reconnect with a token that can read deposits and withdrawals.'],
+    [/could not be checked/i, 'Part of the history is missing at the broker. Figures stay estimates until it is complete.'],
+    [/didn't report when the account opened/i, 'Check the starting size in account setup; TaliTrade measures from it.'],
+    [/before this phase started/i, 'Confirm the balance this phase started from in account setup.']
+  ];
+  function unconfirmedNext(reason) {
+    for (var i = 0; i < UNCONFIRMED_NEXT.length; i++) if (UNCONFIRMED_NEXT[i][0].test(String(reason || ''))) return UNCONFIRMED_NEXT[i][1];
+    return 'Figures are estimates until the missing history is available.';
+  }
+  var METER_SPECS = {
+    target: { question: 'Profit toward target', missing: 'No profit target saved for this account.', act: { id: 'flow', label: 'Set a profit target', flow: 'basics' } },
+    daily: { question: 'Daily loss room', missing: 'No daily loss limit saved for this account.', act: { id: 'flow', label: 'Add daily loss limit', flow: 'firm', step: 'firmDaily' } },
+    overall: { question: 'Overall drawdown room', missing: 'No overall drawdown limit saved for this account.', act: { id: 'flow', label: 'Add drawdown limit', flow: 'firm', step: 'firmOverall' } }
+  };
+  var TONE_CLASS = { green: 'ok', cyan: 'info', amber: 'warn', red: 'bad', neutral: 'dim' };
+  function meterFromRow(kind, row, cur) {
+    var spec = METER_SPECS[kind];
+    var m = { id: kind, rowId: row ? row.id : null, question: spec.question, title: row ? row.title : spec.question };
+    if (!row) return Object.assign(m, { state: 'missing', statusLabel: 'Not set up', tone: 'dim', reason: spec.missing, action: spec.act });
+    if (!row.measurable) {
+      var pending = row.status === 'pending';
+      return Object.assign(m, { state: pending ? 'pending' : 'unavailable', statusLabel: row.status_label || (pending ? 'Waiting for data' : 'Not measured'), tone: 'dim',
+        reason: row.reason || 'This can’t be measured yet.', action: row.action || null,
+        next: row.action ? null : pending ? 'Nothing to do: it fills in when the data arrives.' : null });
+    }
+    var unconfirmed = row.status === 'unconfirmed';
+    var tone = unconfirmed ? 'dim' : TONE_CLASS[row.tone] || 'dim';
+    Object.assign(m, { state: unconfirmed ? 'unconfirmed' : 'ok', statusLabel: unconfirmed ? 'Unconfirmed' : row.stale ? row.status_label + ' · balance delayed' : row.status_label,
+      tone: tone, fraction: Math.max(0, Math.min(1, Number(row.fraction) || 0)), action: row.action || null });
+    if (unconfirmed) { m.reason = row.unconfirmed_reason || 'Part of the history behind this figure is missing.'; m.next = row.action ? null : unconfirmedNext(m.reason); }
+    if (kind === 'target') {
+      var current = toNumber(row.current);
+      m.headline = formatMoney(row.current, cur, { signed: true });
+      m.headlineTone = current > 0 ? 'pos' : current < 0 ? 'neg' : 'zero';
+      m.headlineNote = row.current_percent != null ? formatPercent(row.current_percent, { signed: true }) + ' on ' + (row.baseline && row.baseline.kind === 'starting_size' ? 'starting balance' : 'baseline') : '';
+      m.barLabel = formatPercent(row.ratio_percent) + ' of the ' + formatMoney(row.target, cur) + ' target';
+      m.detail = row.status === 'reached' ? (toNumber(row.over_by) ? formatMoney(row.over_by, cur) + ' over the target' : 'Target reached') : formatMoney(row.remaining, cur) + ' to go';
+      m.barKind = 'progress';
+    } else {
+      var left = toNumber(row.remaining);
+      m.headline = left !== null && left < 0 ? formatMoney(-left, cur) + ' past the limit' : formatMoney(row.remaining, cur) + ' left';
+      m.headlineTone = left !== null && left <= 0 ? 'neg' : 'plain';
+      m.headlineNote = kind === 'daily' ? 'can still be lost today' : 'before the account floor';
+      m.barLabel = formatMoney(row.used, cur) + ' used of ' + formatMoney(row.limit, cur) + ' (' + formatPercent(row.ratio_percent) + ')';
+      m.detail = kind === 'overall' && row.floor ? 'Floor ' + formatMoney(row.floor, cur) + (row.mode === 'trailing' ? ', trails your highest balance' : ', fixed') : kind === 'daily' && row.reset ? 'Resets at ' + row.reset + ' ' + (row.reset_zone || '') : '';
+      m.barKind = 'usage';
+    }
+    return m;
+  }
+  function challengeView(progress, options) {
+    options = options || {};
+    if (options.setupEnabled === false) return { state: 'disabled', message: 'Targets and limits need account setup, which is not turned on for this server yet.' };
+    if (!progress) {
+      if (options.error) return { state: 'error', message: 'Challenge progress could not be loaded. ' + options.error };
+      return { state: 'loading', message: options.waitingForSync ? 'Waiting for the first sync from your broker.' : 'Checking your targets and limits…' };
+    }
+    var cur = progress.currency || options.currency || 'USD';
+    var rows = Array.isArray(progress.rows) ? progress.rows : [];
+    var byId = {};
+    rows.forEach(function (r) { byId[r.id] = r; (r.also || []).forEach(function (a) { if (!byId[a.id]) byId[a.id] = r; }); });
+    var o = progress.overview || {};
+    var meters;
+    var targetRow = o.row ? byId[o.row] : null;
+    var target = meterFromRow('target', targetRow, cur);
+    if (!targetRow && o.action) { target.action = o.action; target.reason = o.state === 'setup' || o.state === 'no_type' ? 'Tell TaliTrade what kind of account this is and its starting size first.' : 'No profit target saved for this account.'; }
+    if (targetRow) target.title = o.label || targetRow.title;
+    meters = [target, meterFromRow('daily', byId.daily_loss, cur), meterFromRow('overall', byId.overall_drawdown, cur)];
+    var setupState = progress.setup || 'new';
+    return { state: 'ready', meters: meters, setup: setupState, stale: !!options.error, error: options.error || null };
+  }
+
+  var pure = { formatMoney: formatMoney, formatPercent: formatPercent, formatDate: formatDate, formatDateTime: formatDateTime, winRateText: winRateText,
+               challengeView: challengeView, profitFactorHint: profitFactorHint, MINUS: MINUS, analyticsView: analyticsView, coverageText: coverageText, relativeTime: relativeTime, deriveDisplayState: deriveDisplayState, progressTiles: progressTiles, mergeAccounts: mergeAccounts,
                tradeToHistoryRow: tradeToHistoryRow, interpretSyncRequest: interpretSyncRequest, isApiAccountKey: isApiAccountKey, connectionIdFromKey: connectionIdFromKey,
                toNumber: toNumber, CONNECTION_STATUS_TEXT: CONNECTION_STATUS_TEXT,
                SNAPSHOT_MIN_INTERVAL_MS: SNAPSHOT_MIN_INTERVAL_MS, IMPORT_POLL_MS: IMPORT_POLL_MS, IMPORT_POLL_MAX: IMPORT_POLL_MAX, SYNC_POLL_MS: SYNC_POLL_MS, SYNC_POLL_MAX: SYNC_POLL_MAX, RECENT_BACKFILL_DAYS: RECENT_BACKFILL_DAYS };

@@ -18,7 +18,7 @@ const day = (extra) => ({ basis: 'realized_net', date: '2026-11-17', time_zone: 
 
 test('daily P&L: realized value in the account currency with the day and zone', () => {
   const t = core.progressTiles({ currency: 'USD', daily_pnl: day({ value: '-210.00', status: 'verified' }) }, 'USD')
-  assert.equal(t.analytics.dailyPnlText, '-$210.00')
+  assert.equal(t.analytics.dailyPnlText, '−$210.00')
   assert.equal(t.analytics.dailyTone, 'txt-red')
   assert.equal(t.analytics.dailySub, 'Realized · Nov 17 PST')
   assert.match(t.analytics.dailyTitle, /Open positions are not included/)
@@ -27,7 +27,7 @@ test('daily P&L: realized value in the account currency with the day and zone', 
 test('daily P&L: a verified day without closes is zero; EUR stays EUR whatever the browser language', () => {
   const t = core.progressTiles({ currency: 'EUR', daily_pnl: day({ value: '0.00', status: 'verified', closed_entries: 0 }) }, 'USD')
   assert.equal(t.analytics.dailyPnlText, '€0.00')
-  assert.equal(t.analytics.dailyTone, 'txt-dim')
+  assert.equal(t.analytics.dailyTone, 'txt-white')   // a real zero carries the same weight as any other figure
 })
 
 test('daily P&L: incomplete or unknown history carries its status', () => {
