@@ -1362,7 +1362,14 @@ async def lifespan(app: FastAPI):
         logger.info("Shutting down.")
 
 
-app = FastAPI(title="TaliTrade", version="4.0.0", lifespan=lifespan)
+app = FastAPI(
+    title="TaliTrade",
+    version="4.0.0",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=FRONTEND_ALLOWED_ORIGINS,

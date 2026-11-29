@@ -27,13 +27,6 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
         raise HTTPException(status_code=401, detail="Invalid token")
 
 
-class AddAccountRequest(BaseModel):
-    account_login: str
-    password: str
-    server: str
-    display_name: str | None = None
-
-
 class SetPrimaryRequest(BaseModel):
     account_id: str
 
@@ -64,23 +57,9 @@ async def list_accounts(
     ]
 
 
-@router.post("/")
-async def add_account(
-    data: AddAccountRequest,
-    user_id: uuid.UUID = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
-):
-    account = LinkedAccount(
-        user_id=user_id,
-        account_login=data.account_login,
-        encrypted_password=data.password,  # Encryption added later
-        server=data.server,
-        display_name=data.display_name,
-        broker_type="matchtrade",
-    )
-    db.add(account)
-    await db.flush()
-    return {"id": str(account.id), "message": "Account added successfully"}
+@router.post("/", status_code=410, include_in_schema=False)
+async def add_account():
+    raise HTTPException(status_code=410, detail="Legacy account linking has been retired.")
 
 
 @router.post("/set-primary")

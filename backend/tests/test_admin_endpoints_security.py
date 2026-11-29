@@ -245,3 +245,15 @@ def test_public_and_user_endpoints_are_unaffected(db, monkeypatch):
     session = {"Authorization": f"Bearer {create_session_token('123456789')}"}
     res = call("GET", "/connectors/overview", headers=session)
     assert res.status_code == 200 and res.json() == {"connectors": [], "count": 0}
+
+
+
+def test_legacy_password_account_creation_is_retired():
+    assert call("POST", "/accounts/").status_code == 410
+    assert "post" not in app.openapi()["paths"]["/accounts/"]
+
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_public_api_documentation_is_disabled(path):
+    assert call("GET", path).status_code == 404
