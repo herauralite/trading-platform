@@ -17,6 +17,8 @@ from tests.test_history_import import rounds
 from tests.test_matchtrader_api_db import ALICE, BOB, P, auth, connect, ctx, pytestmark, q, run_db  # noqa: F401
 from tests.test_overview_progress_db import fresh_setup_table, setup_store
 
+TOKEN_C = "fake-mt-token-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCC-e5f6"     # a third account, same shape as the shared fakes
+
 HIGHER = {"status": "saved", "type": "evaluation", "size": {"amount": "50000", "currency": "USD"},
           "evaluation": {"phaseCount": 2, "currentPhase": 1, "phaseTarget": {"value": "8", "unit": "percent", "base": "starting"}},
           "firmRules": {"dailyLoss": {"value": "5", "unit": "percent", "base": "sod_higher"}, "dailyReset": "00:00", "dailyResetZone": "Europe/Athens"},
@@ -190,15 +192,15 @@ def test_pilot_boundaries_default_off_second_account_other_user_and_disable(ctx,
         await fresh_setup_table(ctx, store)
         created = int(time.time() * 1000) - 5 * 86_400_000
         ctx.broker.add_account(TOKEN_B, login="7009001", platform_url="https://mtr.example-two.test")
-        ctx.broker.add_account("tok-bob-77", login="7009077", platform_url="https://mtr.example-three.test")
-        for token in (TOKEN_A, TOKEN_B, "tok-bob-77"):
+        ctx.broker.add_account(TOKEN_C, login="7009077", platform_url="https://mtr.example-three.test")
+        for token in (TOKEN_A, TOKEN_B, TOKEN_C):
             a = ctx.broker.accounts[token]
             a["account"]["createTime"] = created
             a["summary"].update(balance=50000, equity=50000, profit=0)
             a["positions"] = []
         pilot = (await connect(ctx)).json()["connection"]["id"]                                   # the owner's pilot account
         second = (await connect(ctx, token=TOKEN_B)).json()["connection"]["id"]                   # the owner's other account, same login
-        bob = (await connect(ctx, user=BOB, token="tok-bob-77")).json()["connection"]["id"]       # a different user
+        bob = (await connect(ctx, user=BOB, token=TOKEN_C)).json()["connection"]["id"]       # a different user
         assert len({pilot, second, bob}) == 3
         for i, (cid, user) in enumerate(((pilot, ALICE), (second, ALICE), (bob, BOB))):
             put = await ctx.http.put(f"/account-setup/connections/{cid}", headers=auth(user), json={"base_version": 0, "save_id": f"save-pilot-{i:03d}", "profile": HIGHER})
