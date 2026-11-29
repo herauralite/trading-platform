@@ -804,7 +804,7 @@
     focusFirst();
   }
   function hide() {
-    ui.open = false; ui.mode = null; ui.confirm = null; ui.notice = '';
+    ui.open = false; ui.mode = null; ui.confirm = null; ui.notice = ''; ui.initialView = null;
     var sheet = $('setup-sheet'); if (!sheet) return;
     sheet.classList.remove('open'); $('setup-overlay').classList.remove('open');
     sheet.style.bottom = ''; sheet.style.maxHeight = '';
@@ -1023,7 +1023,7 @@
       next.resume = { flow: flow, step: nextStep };
       if (next.status === 'new') next.status = 'in_progress';
       seed(nextStep, next);
-      return persist(next, DRAFT_KEYS[step], function () { ui.step = nextStep; ui.notice = ''; render(); $('setupBody').scrollTop = 0; focusFirst(); });
+      return persist(next, DRAFT_KEYS[step], function () { ui.initialView = null; ui.step = nextStep; ui.notice = ''; render(); $('setupBody').scrollTop = 0; focusFirst(); });
     }
     if (next.resume && next.resume.flow === flow) next.resume = null;
     stepsFor(flow, next).forEach(function (s) { (DRAFT_KEYS[s] || []).forEach(function (k) { delete next.draft[k]; }); });
@@ -1037,7 +1037,16 @@
     // A save already in flight carries this step's progress; a second save queued behind it would
     // be based on answers from before it, so the sheet just closes.
     if (ui.mode !== 'flow' || ui.saving) { var k0 = ui.key; closeSheet(); refresh(k0, false); return; }
-    var key = ui.key, p = work(key), next = clone(p), steps = stepsFor(ui.flow, p), idx = steps.indexOf(ui.step);
+    var key = ui.key, p = work(key);
+    var initial = ui.initialView;
+    if (initial && initial.step === ui.step && JSON.stringify(p.draft) === initial.seeded) {
+      // Prefilled values are for display. Dismissing an untouched editor must preserve the saved state.
+      p.draft = initial.draft;
+      closeSheet();
+      refresh(key, false);
+      return;
+    }
+    var next = clone(p), steps = stepsFor(ui.flow, p), idx = steps.indexOf(ui.step);
     var typed = (DRAFT_KEYS[ui.step] || []).some(function (k) { return p.draft[k] !== undefined; });
     if (idx > 0 || typed || ui.flow !== 'basics' || p.status !== 'new') next.resume = { flow: ui.flow, step: ui.step };
     if (next.status === 'new' && next.resume) next.status = 'in_progress';
@@ -1147,7 +1156,9 @@
     if (!step && p.resume && p.resume.flow === flow) step = p.resume.step;
     ui.mode = 'flow';
     ui.step = step && steps.indexOf(step) >= 0 ? step : steps[0];
+    var initialDraft = clone(p.draft);
     seed(ui.step, p);
+    ui.initialView = { step: ui.step, draft: initialDraft, seeded: JSON.stringify(p.draft) };
     if (ui.open) { render(); focusFirst(); } else show();
     $('setupBody').scrollTop = 0;
   }

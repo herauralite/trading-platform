@@ -579,3 +579,20 @@ test('a failed removal keeps the edit, offers Retry, and the card shows what is 
   await until(() => t.saved(1).personal.sessionBudget === undefined)
   assert.equal(t.saved(1).personal.sessionBudget, undefined, 'Retry sends the same removal')
 })
+
+test('closing untouched saved setup sections keeps their saved status without writing', async () => {
+  const t = setup()
+  try {
+    await t.render()
+    const before = clone(t.saved(1))
+    for (const flow of ['basics', 'firm', 'personal']) {
+      await t.open('mtapi:1', flow)
+      t.$('#setupClose').click()
+      assert.equal(await until(() => !t.sheetOpen()), true)
+      assert.deepEqual(t.saved(1), before)
+      assert.equal(t.db.puts.length, 0)
+    }
+  } finally {
+    t.w.close()
+  }
+})
