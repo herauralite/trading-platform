@@ -106,7 +106,10 @@ section('unconfirmed / incomplete setup')
 {
   const p = await boot('unconfirmed')
   const body = p.text('challengeBody')
-  check('unconfirmed target shows figures, why, and what to do', /Unconfirmed/.test(body) && /Why unconfirmed: Deposit and withdrawal history is still importing\./.test(body) && /confirms on its own/.test(body), body)
+  check('unconfirmed target has a compact face and puts the explanation in details', /Unconfirmed/.test(body) &&
+    !p.$('#challengeBody .meter .meter-value') &&
+    /Deposit and withdrawal history is still importing/.test(p.$('#challengeBody .meter-help').textContent) &&
+    !p.$('#challengeBody .meter-help').open, body)
   check('a rule missing its reset time names the next step', /Needs the time your firm's trading day resets/.test(body) && /Add reset time/.test(body))
   check('a missing drawdown rule offers to add it', /No overall drawdown limit saved/.test(body) && /Add drawdown limit/.test(body))
   check('the resume prompt is a dismissible banner', /Resume firm rules/.test(p.text('dashBanners')) && p.$('#dashBanners [data-banner="dismissSetup"]'))
@@ -145,11 +148,15 @@ section('ledger: an unrecognised balance entry')
   const meters = [...p.w.document.querySelectorAll('#challengeBody .meter')]
   const [t, , o] = meters
   check('still three cards', meters.length === 3)
-  check('target and drawdown are Unconfirmed and say why', [t, o].every((m) => /Unconfirmed/.test(m.textContent) && /Why unconfirmed: A balance entry of a type TaliTrade doesn't recognise was found\./.test(m.textContent)), t.textContent)
-  check('no apparent breach', !/past the limit/.test(p.text('challengeBody')) && /\$9,235\.89 left/.test(o.textContent), o.textContent)
+  check('target and drawdown show the status and keep the explanation inside details', [t, o].every((m) =>
+    /Unconfirmed/.test(m.querySelector('.meter-status').textContent) &&
+    /A balance entry of a type TaliTrade doesn't recognise was found/.test(m.querySelector('details').textContent) &&
+    !m.querySelector('details').open), t.textContent)
+  check('no apparent breach', !/past the limit/.test(p.text('challengeBody')) && !o.querySelector('.meter-value') && !t.querySelector('.meter-value'), o.textContent)
   const visible = (m) => [...m.children].filter((c) => c.tagName !== 'DETAILS').map((c) => c.textContent).join(' ')
   check('no progress or usage percentage on either card', !/%/.test(visible(t)) && !/%/.test(visible(o)), visible(t) + ' | ' + visible(o))
-  check('bars are empty and labelled not confirmed', [t, o].every((m) => m.querySelector('[role="progressbar"]').getAttribute('aria-valuenow') === '0') && /Progress not confirmed/.test(t.textContent) && /Usage not confirmed/.test(o.textContent))
+  check('unconfirmed cards have no bar or added text on the face', [t, o].every((m) =>
+    !m.querySelector('[role="progressbar"], .meter-why, .meter-next, .meter-foot')), visible(t) + ' | ' + visible(o))
   check('the payout tile shows no percentage', p.text('ovProgress') === '—', p.text('ovProgress'))
   const help = t.querySelector('details.meter-help')
   check('explanation is collapsed by default', help && !help.open)
