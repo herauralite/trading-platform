@@ -386,6 +386,7 @@ class Cash:
     funding_basis: str | None = None     # "deposit_type" | "starting_size_match"
     duplicates: int = 0
     opened: datetime | None = None       # the opening credit's time, else the account opening
+    ambiguous_opening: dict | None = None  # a deposit that may be the opening credit; counted neither way (also in ``unknown``)
 
     def after(self, since: datetime | None) -> list[dict]:
         return [c for c in self.flows if since is None or c["at"] > since]
@@ -423,10 +424,20 @@ def cash_of(f: Facts, size: Decimal | None = None) -> Cash:
         elif (config.ledger_opening_match_enabled() and size is not None and rows and in_window and rows[0] is in_window[0] and _kind(rows[0]) == "other"
               and rows[0]["amount"] == size and f.ledgers.covers(created, f.summary_at or f.now) == "verified"):
             funding, basis = rows[0], "starting_size_match"
+    # No opening credit identified, yet the very first entry of complete history is a deposit: it may
+    # be the opening credit booked outside the funding window, or the account's opening time may be
+    # unknown. Its type and timing don't settle it (and a matching amount alone never would), so it is
+    # counted neither way: not subtracted as later cash, not taken as the opening. Every figure it
+    # touches stays Unconfirmed, with no percentage and no breach.
+    ambiguous = None
+    if (funding is None and rows and _kind(rows[0]) == "deposit" and (rows[0]["amount"] or 0) > 0
+            and (created is None or f.ledgers.covers(created, f.summary_at or f.now) == "verified")):
+        ambiguous = {**rows[0], "ambiguous_opening": True}
+        rows = [ambiguous] + rows[1:]
     rest = [c for c in rows if c is not funding]
-    return Cash(funding, [c for c in rest if _kind(c) != "other"], f.cash_truncated,
-                unknown=[c for c in rest if _kind(c) == "other"], funding_basis=basis, duplicates=dupes,
-                opened=funding["at"] if funding else created)
+    return Cash(funding, [c for c in rest if _kind(c) != "other" and c is not ambiguous], f.cash_truncated,
+                unknown=[c for c in rest if _kind(c) == "other" or c is ambiguous], funding_basis=basis, duplicates=dupes,
+                opened=funding["at"] if funding else created, ambiguous_opening=ambiguous)
 
 
 def cash_confirmed(f: Facts, cash: Cash, since: datetime | None) -> tuple[bool, str | None]:
@@ -440,7 +451,10 @@ def cash_confirmed(f: Facts, cash: Cash, since: datetime | None) -> tuple[bool, 
         return False, state
     if cash.truncated:
         return False, "too_many"
-    if cash.unknown_after(since):
+    pending = cash.unknown_after(since)
+    if cash.ambiguous_opening is not None and any(c is cash.ambiguous_opening for c in pending):
+        return False, "opening_unidentified"
+    if pending:
         return False, "unknown_type"
     return True, None
 
@@ -513,6 +527,7 @@ UNCONFIRMED_WHY = {
     "too_many": "There are too many deposit and withdrawal entries to check here.",
     "unknown_type": "A balance entry of a type TaliTrade doesn't recognise was found.",
     "opening_unknown": "The broker didn't report when the account opened.",
+    "opening_unidentified": "TaliTrade can't tell which ledger entry opened this account, so it isn't counted either way.",
     "phase_cash": "Cash moved during the evaluation; TaliTrade can't tell whether it was before this phase started.",
 }
 
@@ -543,7 +558,8 @@ def unexplained(row: dict, entries: list[dict], f: Facts) -> dict:
     amt = flow_sum(entries)
     info = {"count": len(entries), "amount": money(amt), "first_at": iso(entries[0]["at"]), "last_at": iso(entries[-1]["at"])}
     created = f.account_created_at
-    opening = next((c for c in entries if created is not None and (c["amount"] or 0) > 0 and c["at"] <= created + FUNDING_WINDOW), None)
+    opening = next((c for c in entries if c.get("ambiguous_opening")
+                    or (created is not None and (c["amount"] or 0) > 0 and c["at"] <= created + FUNDING_WINDOW)), None)
     if opening is not None:
         # Booked when the account opened: possibly its opening balance. Until its type is confirmed it
         # is counted neither way, and no "if it were cash" figure is offered (that figure would subtract
@@ -593,7 +609,8 @@ def reconcile(f: Facts, cash: Cash) -> dict:
         gaps.append("trades_without_result")
     if cash.funding is None:
         gaps.append("opening_credit_unverified")
-    if cash.unknown:
+    others = [c for c in cash.unknown if c is not cash.ambiguous_opening]     # an ambiguous opening deposit is "opening_credit_unverified"
+    if others:
         gaps.append("unknown_entries")
     opening = cash.funding["amount"] if cash.funding else Decimal(0)
     rebuilt = opening + flow_sum(deposits) + flow_sum(withdrawals) + flow_sum(cash.unknown) + trades_net
@@ -607,7 +624,8 @@ def reconcile(f: Facts, cash: Cash) -> dict:
         "opening_credit": ({"amount": money(cash.funding["amount"]), "at": iso(cash.funding["at"]), "basis": cash.funding_basis} if cash.funding else None),
         "deposits": {"count": len(deposits), "amount": money(flow_sum(deposits))},
         "withdrawals": {"count": len(withdrawals), "amount": money(flow_sum(withdrawals))},
-        "unknown": {"count": len(cash.unknown), "amount": money(flow_sum(cash.unknown)), "types": sorted({c["type"] or "" for c in cash.unknown})[:5]},
+        "unknown": {"count": len(others), "amount": money(flow_sum(others)), "types": sorted({c["type"] or "" for c in others})[:5]},
+
         "duplicates_ignored": cash.duplicates,
         "trades_net": money(trades_net), "reconstructed_balance": money(rebuilt), "difference": money(diff),
         # Match-Trader's account summary has no trade count, so the imported count can't be checked against the broker.
