@@ -154,9 +154,11 @@ section('ledger: an unrecognised balance entry')
     !m.querySelector('details').open), t.textContent)
   check('no apparent breach', !/past the limit/.test(p.text('challengeBody')) && /\$9,235\.89/.test(o.querySelector('.meter-value').textContent) && /−\$764\.11/.test(t.querySelector('.meter-value').textContent), o.textContent + ' | ' + t.textContent)
   const visible = (m) => [...m.children].filter((c) => c.tagName !== 'DETAILS').map((c) => c.textContent).join(' ')
-  check('no progress or usage percentage on either card', !/%/.test(visible(t)) && !/%/.test(visible(o)), visible(t) + ' | ' + visible(o))
-  check('unconfirmed cards have no bar or added text on the face', [t, o].every((m) =>
-    !m.querySelector('[role="progressbar"], .meter-why, .meter-next, .meter-foot')), visible(t) + ' | ' + visible(o))
+  check('all three cards show the preview bar and compact captions', meters.every((m) =>
+    m.querySelector('[role="progressbar"]') && m.querySelector('.meter-foot')), visible(t) + ' | ' + visible(o))
+  check('negative target has an empty track and drawdown shows actual usage',
+    t.querySelector('[role="progressbar"]').getAttribute('aria-valuenow') === '0' &&
+    o.querySelector('[role="progressbar"]').getAttribute('aria-valuenow') === '7.6')
   check('the payout tile shows no percentage', p.text('ovProgress') === '—', p.text('ovProgress'))
   const help = t.querySelector('details.meter-help')
   check('explanation is collapsed by default', help && !help.open)

@@ -24,16 +24,17 @@ test('reconciled ledger: opening credit counted once, the figures read normally'
   assert.ok(t.help.some((s) => /Broker balance \$99,235\.89; rebuilt from history \$99,235\.89 \(matches\)\. Reconciled\. 12 closed trade entries imported; the broker doesn’t report a total/.test(s)), t.help)
 })
 
-test('unrecognised entry: target and drawdown stay unconfirmed with no breach, bar or percentage', () => {
+test('unrecognised entry: broker balance supports both meters without treating cash as trading loss', () => {
   const [t, d, o] = view(cases.unconfirmed).meters
   for (const m of [t, o]) {
-    assert.equal(m.state, 'unconfirmed'); assert.equal(m.statusLabel, 'Broker balance'); assert.equal(m.fraction, 0)
-    assert.equal(m.reason, 'A balance entry of a type TaliTrade doesn\'t recognise was found.')
-    assert.doesNotMatch(m.headline + m.barLabel + (m.headlineNote || '') + (m.detail || ''), /past the limit|%/)
+    assert.equal(m.state, 'balance-comparison')
+    assert.equal(m.statusLabel, 'Broker balance')
   }
-  assert.equal(t.balanceComparison, '−$764.11'); assert.equal(o.balanceComparison, '+$9,235.89')
-  assert.equal(t.headline, '−$764.11'); assert.equal(t.barLabel, 'Progress not confirmed'); assert.equal(t.headlineNote, '')
-  assert.equal(o.headline, '$9,235.89 left'); assert.equal(o.barLabel, 'Usage not confirmed')
+  assert.equal(t.headline, '−$764.11')
+  assert.equal(t.fraction, 0)
+  assert.equal(o.headline, '$9,235.89 left')
+  assert.equal(o.barLabel, '$764.11 used of $10,000.00 (7.6%)')
+  assert.ok(Math.abs(o.fraction - 0.076411) < 1e-10)
   assert.match(t.next, /amount and date are under “How it’s measured”/)
   assert.equal(d.state, 'ok')                                                     // the entry is not since today's reset
   // This rollout doesn't infer the undocumented opening entry: it is named as a possible opening balance, never subtracted.
