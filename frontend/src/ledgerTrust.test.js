@@ -27,10 +27,11 @@ test('reconciled ledger: opening credit counted once, the figures read normally'
 test('unrecognised entry: target and drawdown stay unconfirmed with no breach, bar or percentage', () => {
   const [t, d, o] = view(cases.unconfirmed).meters
   for (const m of [t, o]) {
-    assert.equal(m.state, 'unconfirmed'); assert.equal(m.statusLabel, 'Unconfirmed'); assert.equal(m.fraction, 0)
+    assert.equal(m.state, 'unconfirmed'); assert.equal(m.statusLabel, 'Broker balance'); assert.equal(m.fraction, 0)
     assert.equal(m.reason, 'A balance entry of a type TaliTrade doesn\'t recognise was found.')
     assert.doesNotMatch(m.headline + m.barLabel + (m.headlineNote || '') + (m.detail || ''), /past the limit|%/)
   }
+  assert.equal(t.balanceComparison, '−$764.11'); assert.equal(o.balanceComparison, '+$9,235.89')
   assert.equal(t.headline, '−$764.11'); assert.equal(t.barLabel, 'Progress not confirmed'); assert.equal(t.headlineNote, '')
   assert.equal(o.headline, '$9,235.89 left'); assert.equal(o.barLabel, 'Usage not confirmed')
   assert.match(t.next, /amount and date are under “How it’s measured”/)

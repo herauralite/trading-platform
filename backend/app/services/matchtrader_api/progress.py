@@ -55,7 +55,7 @@ DEFINITIONS = {
     "daily_pnl": "Sum of the broker's net result (commission and swap already included, never subtracted again) of every closing entry whose close time falls on the current calendar day in the dashboard time zone. A position closed in parts counts each part once; entries are stored once per broker uid, so a re-sent trade is not counted twice. Open positions and deposits/withdrawals are not included.",
     "phase_target": "Balance minus the phase starting balance, minus deposits and plus withdrawals made after that start. Phase 1 (or a one-phase evaluation) starts at the starting size the trader entered; later phases need the starting balance the trader confirmed for that phase. Open trades are not counted. Confirmed only when deposits and withdrawals are imported back to the start.",
     "payout_target": "Gross profit: balance minus the starting size - or minus the cycle start the trader confirmed after the latest withdrawal - with deposits after that point taken out. It is profit before the firm's split; with a split entered, the trader's share is shown separately. Reaching it does not establish payout eligibility.",
-    "daily_loss": "Today's trading loss = -(net results closed since the reset + open P&L now). It equals start-of-day balance minus current equity with deposits and withdrawals taken out, so cash never counts as a gain or a loss. The day starts at the trader's reset time in the reset time zone. A limit measured from start-of-day equity is not measured: equity at the reset time is not recorded.",
+    "daily_loss": "Today's trading loss = -(net results closed since the reset + open P&L now). It equals start-of-day balance minus current equity with deposits and withdrawals taken out, so cash never counts as a gain or a loss. The day starts at the trader's reset time in the reset time zone. At a flat reset, opening equity equals the opening balance reconstructed from history.",
     "static_drawdown": "Starting size minus the current balance or equity (as the rule says) with deposits and withdrawals after funding taken out. Floor = starting size minus the limit.",
     "trailing_drawdown": "Highest balance minus current balance, both with deposits and withdrawals taken out. The highest balance is rebuilt from closed trades in time order, and only when trade and cash history are imported back to the account opening and add back exactly to the funding amount. Equity peaks cannot be rebuilt, so equity-trailing rules are not measured.",
     "risk_per_trade": "Loss if an open position hits its stop, before commission and swap. Value per price unit = the broker's current profit / (current price - open price). Exact when the instrument is priced in the account currency; otherwise an estimate at today's conversion rate. Not valued without a stop or within 0.02 % of entry.",
@@ -180,7 +180,7 @@ class Facts:
     cash: list[dict] = field(default_factory=list)   # non-trade ledger rows, oldest first
     cash_truncated: bool = False
     peak: dict | None = None                         # trade-only running totals, when asked for
-    reset: dict | None = None                        # readings and positions around the firm reset (sod_higher only)
+    reset: dict | None = None                        # readings and positions around the firm reset
     firm_reset_enabled: bool = False                 # limited rollout: this connection is the listed pilot
     broker_name: str | None = None
     profile: dict | None = None
@@ -287,8 +287,12 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
     f.cash = [{"id": r["external_id"], "type": (r["entry_type"] or "").upper(), "amount": D(r["amount"]), "at": r["entry_time"]} for r in rows[:MAX_CASH_ROWS]]
     f.cash_truncated = len(rows) > MAX_CASH_ROWS
 
-    if f0 and (fr.get("dailyLoss") or {}).get("base") == "sod_higher" and f.firm_reset_enabled:
+    daily_base = (fr.get("dailyLoss") or {}).get("base")
+    uses_opening_equity = daily_base == "sod_equity" or (daily_base == "starting" and fr.get("dailyFrom") == "sod_equity")
+    if f0 and (uses_opening_equity or (daily_base == "sod_higher" and f.firm_reset_enabled)):
         f.reset = await reset_facts(conn, params, f0, cut, firm_day(f0, rz))
+        if uses_opening_equity and fresh["positions"].get("is_stale"):
+            f.reset["open_unknown"] = True
 
     if (fr.get("overall") and fr.get("overallMode") == "trailing" and fr.get("overallRef") == "balance") and f.balance is not None:
         # Trade results only, in close-time order (uid breaks ties): cash is taken out in Python.
@@ -833,8 +837,6 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
         if not f.firm_reset_enabled:
             return unavailable(row, "This daily limit is in a limited pilot and isn't turned on for this account.", None, label="Not available yet")
         return daily_loss_higher(f, fr, size, row, cash)
-    if counted_from == "sod_equity":
-        return unavailable(row, "Counted from start-of-day equity. TaliTrade doesn't record equity at your reset time, so this can't be measured yet.", ACT_DAILY("Review daily rule"))
     fd = f.firm_day
     if f.balance is None or f.floating is None or fd is None:
         return unavailable(row, "Waiting for the balance and open P&L from your broker.", None, status="pending", label="Waiting for data")
@@ -860,7 +862,13 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     sod = None
     if ledg == "verified" and not f.cash_truncated and not unknown_today:
         sod = f.balance - fd["net"] - flow_sum(cash_today)
-    limit, limit_pct, missing = resolve(e, {"starting": size, "sod_balance": sod})
+    if counted_from == "sod_equity" and (
+        sod is None or f.reset is None or f.positions is None
+        or f.reset["open_unknown"] or f.reset["open_across"] or reset_uncertain(f, fr)
+    ):
+        return unavailable(row, "Start-of-day equity needs complete history and a confirmed flat account at the reset.")
+
+    limit, limit_pct, missing = resolve(e, {"starting": size, "sod_balance": sod, "sod_equity": sod})
     if limit is None:
         if missing == "starting":
             return unavailable(row, "This limit is a percent of your starting size, which is not saved.", ACT_SIZE())
@@ -872,7 +880,7 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     frac, ratio = _fraction(used, limit)
     row.update({"measurable": True, "status": status, "status_label": label, "tone": tone, "limit": money(limit), "limit_percent": pct(limit_pct),
                 "used": money(used), "remaining": money(limit - used), "fraction": frac, "ratio_percent": ratio,
-                "reference": {"kind": "sod_balance", "amount": money(sod)} if sod is not None else None,
+                "reference": {"kind": counted_from, "amount": money(sod)} if sod is not None else None,
                 "floor": money(sod - limit) if sod is not None else None, "measured_on": "equity",
                 "realized_since_reset": money(fd["net"]), "open_pnl": money(f.floating),
                 "cash_since_reset": money(flow_sum(cash_today)) if cash_today else None,
