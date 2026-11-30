@@ -3093,6 +3093,7 @@ function meterHtml(m,i){
       `<div class="meter-bar ${m.barKind==='usage'?'is-usage':'is-progress'}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-valuetext="${escapeHtml(m.barLabel||'')}" aria-labelledby="meterQ${i}"><span style="width:${pct}%"></span></div>`+
       `<div class="meter-foot"><span>${escapeHtml(m.barLabel||'')}</span>${m.detail?`<span>${escapeHtml(m.detail)}</span>`:''}</div>`;
   }
+  if(m.balanceComparison) h+=`<div class="meter-value">${escapeHtml(m.balanceComparison)}</div>`;
   const details=[m.reason,m.next,...(m.help||[])].filter(Boolean);
   const action=m.action&&window.TaliAccountSetup&&TaliAccountSetup.isEnabled()
     ?`<button type="button" class="meter-act" data-meter-act="${i}">${escapeHtml(m.action.label)}</button>`:'';

@@ -303,7 +303,20 @@ def test_daily_loss_needs_reset_time_zone_and_what_it_counts_from():
     r = row(pg.build(facts(daily_profile(dailyLoss=money(5, "percent", "starting"))), "UTC"), "daily_loss")
     assert not r["measurable"] and "counted from" in r["reason"]
     r = row(pg.build(facts(daily_profile(dailyLoss=money(5, "percent", "sod_equity"))), "UTC"), "daily_loss")
-    assert not r["measurable"] and "start-of-day equity" in r["reason"]
+    assert not r["measurable"] and "Waiting for" in r["reason"]
+
+
+def test_daily_opening_equity_rebuilds_flat_reset_and_counts_current_open_profit():
+    f = firm_day(facts(
+        daily_profile(dailyLoss=money(3, "percent", "sod_equity")),
+        balance=Decimal("99235.89"), equity=Decimal("99135.89"), floating=Decimal("-100"),
+    ))
+    f.reset = {"open_across": 0, "open_unknown": 0}
+    r = row(pg.build(f, "UTC"), "daily_loss")
+    assert r["reference"] == {"kind": "sod_equity", "amount": "99235.89"}
+    assert (r["limit"], r["used"], r["remaining"]) == ("2977.08", "100.00", "2877.08")
+    f.reset["open_across"] = 1
+    assert not row(pg.build(f, "UTC"), "daily_loss")["measurable"]
 
 
 def test_daily_loss_waits_for_trade_history_covering_the_day():

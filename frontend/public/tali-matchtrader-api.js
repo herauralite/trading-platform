@@ -659,6 +659,24 @@
     return { ok: true, lines: lines, body: body, note: current };
   }
 
+  function addBrokerBalanceComparison(meter, row, reconciliation, cur) {
+    if (!row || row.status !== 'unconfirmed' || row.stale || !row.unexplained) return;
+    var balance = toNumber(reconciliation && reconciliation.broker_balance);
+    var baseline = null;
+    var label;
+    if (row.id === 'phase_target' && row.baseline && row.baseline.kind === 'starting_size') {
+      baseline = toNumber(row.baseline.amount);
+      label = 'Balance vs. starting size';
+    } else if (row.id === 'overall_drawdown' && row.mode === 'static' && row.measured_on === 'balance') {
+      baseline = toNumber(row.floor);
+      label = 'Balance vs. saved floor';
+    }
+    if (balance === null || baseline === null) return;
+    meter.balanceComparison = formatMoney(balance - baseline, cur, { signed: true });
+    meter.statusLabel = 'Broker balance';
+    meter.title = label;
+  }
+
   function challengeView(progress, options) {
     options = options || {};
     if (options.setupEnabled === false) return { state: 'disabled', message: 'Targets and limits need account setup, which is not turned on for this server yet.' };
@@ -679,6 +697,8 @@
     var recon = reconciliationText(progress.reconciliation, cur);
     if (recon && targetRow && targetRow.measurable) target.help = (target.help || []).concat(recon);
     meters = [target, meterFromRow('daily', byId.daily_loss, cur), meterFromRow('overall', byId.overall_drawdown, cur)];
+    addBrokerBalanceComparison(target, targetRow, progress.reconciliation, cur);
+    addBrokerBalanceComparison(meters[2], byId.overall_drawdown, progress.reconciliation, cur);
     var setupState = progress.setup || 'new';
     return { state: 'ready', meters: meters, setup: setupState, stale: !!options.error, error: options.error || null };
   }

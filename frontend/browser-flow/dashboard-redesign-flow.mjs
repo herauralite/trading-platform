@@ -149,10 +149,10 @@ section('ledger: an unrecognised balance entry')
   const [t, , o] = meters
   check('still three cards', meters.length === 3)
   check('target and drawdown show the status and keep the explanation inside details', [t, o].every((m) =>
-    /Unconfirmed/.test(m.querySelector('.meter-status').textContent) &&
+    /Broker balance/.test(m.querySelector('.meter-status').textContent) &&
     /A balance entry of a type TaliTrade doesn't recognise was found/.test(m.querySelector('details').textContent) &&
     !m.querySelector('details').open), t.textContent)
-  check('no apparent breach', !/past the limit/.test(p.text('challengeBody')) && !o.querySelector('.meter-value') && !t.querySelector('.meter-value'), o.textContent)
+  check('no apparent breach', !/past the limit/.test(p.text('challengeBody')) && /\$9,235\.89/.test(o.querySelector('.meter-value').textContent) && /−\$764\.11/.test(t.querySelector('.meter-value').textContent), o.textContent + ' | ' + t.textContent)
   const visible = (m) => [...m.children].filter((c) => c.tagName !== 'DETAILS').map((c) => c.textContent).join(' ')
   check('no progress or usage percentage on either card', !/%/.test(visible(t)) && !/%/.test(visible(o)), visible(t) + ' | ' + visible(o))
   check('unconfirmed cards have no bar or added text on the face', [t, o].every((m) =>
