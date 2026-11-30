@@ -588,7 +588,7 @@
       var one = u.count === 1;
       out.push((one ? 'One balance entry' : u.count + ' balance entries') + ' totalling ' + formatMoney(u.amount, cur, { signed: true }) + ' (' + formatDate(u.first_at) +
         (u.last_at && u.last_at !== u.first_at ? '\u2013' + formatDate(u.last_at) : '') + ') ' + (one ? 'has a type' : 'have types') + ' TaliTrade doesn\u2019t recognise. ' +
-        (one ? 'It stays' : 'They stay') + ' in the balance, so no percentage or limit status is shown.');
+        (one ? 'It stays' : 'They stay') + ' in the balance, so ledger-adjusted progress is uncertain.');
       if (u.possible_opening) out.push(formatMoney(u.possible_opening.amount, cur) + ' of it was booked when the account opened (' + formatDate(u.possible_opening.at) +
         ') and may be its opening balance. It isn’t counted either way until its type is confirmed.');
       var alt = u.if_cash || {};
@@ -662,19 +662,30 @@
   function addBrokerBalanceComparison(meter, row, reconciliation, cur) {
     if (!row || row.status !== 'unconfirmed' || row.stale || !row.unexplained) return;
     var balance = toNumber(reconciliation && reconciliation.broker_balance);
-    var baseline = null;
-    var label;
+    if (balance === null || !row.measurable) return;
+    var comparison = Object.assign({}, row, { status: 'balance_comparison', status_label: 'Broker balance' });
+    var ratio;
     if (row.id === 'phase_target' && row.baseline && row.baseline.kind === 'starting_size') {
-      baseline = toNumber(row.baseline.amount);
-      label = 'Balance vs. starting size';
+      var start = toNumber(row.baseline.amount), target = toNumber(row.target);
+      if (!(start > 0 && target > 0)) return;
+      var gain = balance - start;
+      ratio = gain / target;
+      Object.assign(comparison, { current: gain, current_percent: 100 * gain / start,
+        remaining: Math.max(0, target - gain), tone: 'cyan' });
     } else if (row.id === 'overall_drawdown' && row.mode === 'static' && row.measured_on === 'balance') {
-      baseline = toNumber(row.floor);
-      label = 'Balance vs. saved floor';
-    }
-    if (balance === null || baseline === null) return;
-    meter.balanceComparison = formatMoney(balance - baseline, cur, { signed: true });
-    meter.statusLabel = 'Broker balance';
-    meter.title = label;
+      var floor = toNumber(row.floor), limit = toNumber(row.limit);
+      if (floor === null || !(limit > 0)) return;
+      var room = balance - floor, used = Math.max(0, limit - room);
+      ratio = used / limit;
+      Object.assign(comparison, { remaining: room, used: used, tone: room > 0 ? 'green' : 'red' });
+    } else return;
+    comparison.fraction = ratio;
+    comparison.ratio_percent = 100 * ratio;
+    var display = meterFromRow(meter.id, comparison, cur);
+    Object.assign(meter, { state: 'balance-comparison', statusLabel: display.statusLabel, tone: display.tone,
+      headline: display.headline, headlineTone: display.headlineTone, headlineNote: display.headlineNote,
+      fraction: display.fraction, barLabel: display.barLabel, detail: display.detail });
+    meter.help = ['These figures compare the current broker balance with your saved rules. Cash adjustments can affect firm progress.'].concat(meter.help || []);
   }
 
   function challengeView(progress, options) {
