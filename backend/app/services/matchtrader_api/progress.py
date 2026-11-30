@@ -37,6 +37,14 @@ CENT = Decimal("0.01")
 TOLERANCE = Decimal("0.01")          # reconstruction check: history must add up to the cent
 NEAR_LIMIT = Decimal("0.70")         # a limit 70 % used or more reads "Close to limit"
 MAX_CASH_ROWS = 200
+# Ledger rows that are not cash. CLOSE_POSITION is a closed position's settlement. COMMISSION and SWAP rows
+# can restate fees already inside each closed position's netProfit (observed on a linked account: balance =
+# opening credit + sum of netProfit, with the fee rows repeating the trades' swap), but a fee row may also be
+# a standalone charge that no trade carries. The fee rows are therefore never read one by one as cash: their
+# total is compared with the fees the closed trades report (see fee_check), and only what the trades don't
+# account for is kept, as an unrecognised entry.
+FEE_LEDGER_TYPES = ("COMMISSION", "SWAP")
+TRADE_LEDGER_TYPES = ("CLOSE_POSITION",) + FEE_LEDGER_TYPES
 FUNDING_WINDOW = timedelta(days=2)   # the funding deposit is the first deposit within 2 days of the account opening
 MIN_MOVE = Decimal("0.0002")         # risk valuation needs the price at least 0.02 % away from entry
 MIN_PNL = Decimal("2")               # ...and at least 2.00 of P&L, so cent rounding stays under 0.25 %
@@ -63,6 +71,7 @@ DEFINITIONS = {
     "daily_loss_higher": "Daily loss room = current equity - (opening reference - limit), with deposits and withdrawals since the reset taken out. Opening reference = the higher of the balance and the equity at the firm's reset. The limit is a percent of that reference (or a fixed amount). The opening balance is rebuilt from history (balance now - trades closed since the reset - cash since the reset). With no position open at the reset, opening equity equals opening balance and the reference is verified. With a position open, the equity at the reset is taken from the nearest balance/equity reading within 15 minutes (an estimate, never used for alerts) unless the trader has entered the firm's own opening figures for that day, which are then used and the reference is verified. A reading further away makes the reference stale; none at all makes it missing.",
     "opening_credit": "The opening credit is counted once, as the starting point, and never again as a deposit. It is the first DEPOSIT within 2 days of the account opening, or - for a broker that books the opening balance under another type - the earliest ledger entry, when it is positive, within 2 days of the opening, exactly the starting size the trader saved, and the ledger history is imported back to the opening.",
     "unexplained_entry": "A ledger entry of a type TaliTrade doesn't recognise is not treated as a deposit or withdrawal: it stays in the balance. Every figure it touches is Unconfirmed, with no percentage and no limit status, and the figure it would be if the entry were cash is shown beside it.",
+    "fee_entries": "COMMISSION and SWAP ledger rows are compared with the commission and swap the imported closed trades report inside their net result. When the two totals agree to the cent (and every trade's net result equals its profit plus commission plus swap), the rows restate costs already counted and are left out. Any part the trades don't account for - a standalone fee, or a fee on a position still open - can't be tied to a row, so it is kept in the balance as one unrecognised entry, and every figure measured across it is Unconfirmed.",
     "reconciliation": "Broker balance compared with opening credit + deposits + withdrawals + unrecognised entries + the net result of every imported closed trade, each ledger id counted once. Reconciled only when trade and ledger history are both imported back to the account opening, every trade has a net result, the opening credit is identified, no entry is unrecognised, and the two agree to the cent. The broker reports no total trade count, so the imported count is shown but can't be checked.",
 }
 ROW_DEFINITION = {"phase_target": "phase_target", "payout_target": "payout_target", "firm_min": "payout_target", "growth_target": "payout_target",
@@ -178,6 +187,7 @@ class Facts:
     firm_day: dict | None = None                     # aggregates since the firm reset (to summary time)
     all_trades: dict = field(default_factory=dict)
     cash: list[dict] = field(default_factory=list)   # non-trade ledger rows, oldest first
+    fees: dict | None = None                         # COMMISSION/SWAP ledger totals vs the closed trades' own fees
     cash_truncated: bool = False
     peak: dict | None = None                         # trade-only running totals, when asked for
     reset: dict | None = None                        # readings and positions around the firm reset
@@ -271,7 +281,10 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
                COALESCE(SUM(net_profit) FILTER (WHERE close_time >= :f0 AND close_time <= :cut), 0) AS f_net,
                COUNT(*) FILTER (WHERE close_time >= :f0 AND close_time <= :cut AND net_profit IS NULL) AS f_unvalued,
                COUNT(*) AS a_entries, COUNT(DISTINCT position_id) AS a_positions, COALESCE(SUM(net_profit), 0) AS a_net,
-               COUNT(*) FILTER (WHERE net_profit IS NULL) AS a_unvalued, MAX(close_time) AS a_last
+               COUNT(*) FILTER (WHERE net_profit IS NULL) AS a_unvalued, MAX(close_time) AS a_last,
+               COALESCE(SUM(COALESCE(commission, 0) + COALESCE(swap, 0)), 0) AS a_fees,
+               COUNT(*) FILTER (WHERE net_profit IS NOT NULL AND (profit IS NULL OR
+                   ROUND(net_profit - profit - COALESCE(commission, 0) - COALESCE(swap, 0), 2) <> 0)) AS a_fees_unproven
         FROM mtapi_closed_positions WHERE connection_id = :id"""),
         {**params, "d0": d0, "d1": d1, "f0": f0 or datetime.max.replace(tzinfo=timezone.utc), "cut": cut})).mappings().first()
     pick = lambda p: _trade_agg({"net": agg[p + "_net"], "entries": agg[p + "_entries"], "positions": agg[p + "_positions"],
@@ -282,10 +295,15 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
         f.firm_day = {**pick("f"), "start": f0, "cut": cut}
 
     rows = (await conn.execute(text(f"""SELECT external_id, entry_type, amount, entry_time FROM mtapi_ledgers
-                                         WHERE connection_id = :id AND (entry_type IS NULL OR UPPER(entry_type) <> 'CLOSE_POSITION')
+                                         WHERE connection_id = :id AND (entry_type IS NULL OR UPPER(entry_type) NOT IN ('CLOSE_POSITION', 'COMMISSION', 'SWAP'))
                                          ORDER BY entry_time, external_id LIMIT {MAX_CASH_ROWS + 1}"""), params)).mappings().all()
     f.cash = [{"id": r["external_id"], "type": (r["entry_type"] or "").upper(), "amount": D(r["amount"]), "at": r["entry_time"]} for r in rows[:MAX_CASH_ROWS]]
     f.cash_truncated = len(rows) > MAX_CASH_ROWS
+    # Fee rows as one total (no row cap): however many there are, they never crowd real cash out of the list above.
+    fee = (await conn.execute(text("""SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total, MIN(entry_time) AS first, MAX(entry_time) AS last
+                                       FROM mtapi_ledgers WHERE connection_id = :id AND UPPER(entry_type) IN ('COMMISSION', 'SWAP')"""), params)).mappings().first()
+    f.fees = {"rows": int(fee["n"] or 0), "ledger": D(fee["total"]) or Decimal(0), "first": fee["first"], "last": fee["last"],
+              "trades": D(agg["a_fees"]) or Decimal(0), "unproven": int(agg["a_fees_unproven"] or 0)}
 
     daily_base = (fr.get("dailyLoss") or {}).get("base")
     uses_opening_equity = daily_base == "sod_equity" or (daily_base == "starting" and fr.get("dailyFrom") == "sod_equity")
@@ -361,6 +379,37 @@ def _parse_dt(value) -> datetime | None:
 
 
 # ───────────────────────────── cash ─────────────────────────────
+def is_cash_entry_type(entry_type: str | None) -> bool:
+    return (entry_type or "").upper() not in TRADE_LEDGER_TYPES
+
+
+FEE_RESIDUAL_TYPE = "COMMISSION/SWAP (not in trade results)"
+
+
+def fee_check(f: Facts) -> tuple[dict | None, dict | None]:
+    """(summary, unrecognised entry or None) for the COMMISSION/SWAP ledger rows.
+
+    The rows carry no position id, so a single row can't be tied to a trade. Their total can: when it
+    equals the commission + swap the closed trades report, and every trade's net result is its profit
+    plus those fees, the rows restate costs already inside the trade results and are left out. Otherwise
+    the part the trades don't account for is unknown: maybe a standalone fee that moved the balance,
+    maybe a fee on a position still open that hasn't. It stays in the balance as one unrecognised entry
+    dated at the latest fee row (so every window that could contain it sees it)."""
+    fees = f.fees
+    if not fees or not fees.get("rows"):
+        return None, None
+    ledger, trades, unproven = fees["ledger"], fees["trades"], fees.get("unproven", 0)
+    left = ledger if unproven else ledger - trades
+    status = "in_trade_results" if not unproven and abs(left) <= TOLERANCE else "unmatched"
+    summary = {"rows": fees["rows"], "ledger_amount": money(ledger), "in_trade_results": money(trades),
+               "unmatched_amount": money(left) if status == "unmatched" else "0.00", "status": status}
+    if unproven:
+        summary["trades_without_fee_breakdown"] = unproven
+    if status == "in_trade_results":
+        return summary, None
+    return summary, {"id": None, "type": FEE_RESIDUAL_TYPE, "amount": left, "at": fees["last"], "first_at": fees["first"], "fee_residual": True}
+
+
 def _kind(entry: dict) -> str:
     t = entry["type"]
     if "DEPOSIT" in t:
@@ -387,6 +436,7 @@ class Cash:
     duplicates: int = 0
     opened: datetime | None = None       # the opening credit's time, else the account opening
     ambiguous_opening: dict | None = None  # a deposit that may be the opening credit; counted neither way (also in ``unknown``)
+    fees: dict | None = None             # fee_check summary of the COMMISSION/SWAP rows
 
     def after(self, since: datetime | None) -> list[dict]:
         return [c for c in self.flows if since is None or c["at"] > since]
@@ -409,6 +459,8 @@ def cash_of(f: Facts, size: Decimal | None = None) -> Cash:
     rows: list[dict] = []
     dupes = 0
     for c in f.cash:
+        if not is_cash_entry_type(c["type"]):
+            continue                       # a trade's settlement or fee, already in its netProfit
         if c["id"] is not None and c["id"] in seen:
             dupes += 1
             continue
@@ -435,9 +487,13 @@ def cash_of(f: Facts, size: Decimal | None = None) -> Cash:
         ambiguous = {**rows[0], "ambiguous_opening": True}
         rows = [ambiguous] + rows[1:]
     rest = [c for c in rows if c is not funding]
+    unknown = [c for c in rest if _kind(c) == "other" or c is ambiguous]
+    fee_summary, residual = fee_check(f)
+    if residual is not None:
+        unknown = sorted(unknown + [residual], key=lambda c: c["at"])
     return Cash(funding, [c for c in rest if _kind(c) != "other" and c is not ambiguous], f.cash_truncated,
-                unknown=[c for c in rest if _kind(c) == "other" or c is ambiguous], funding_basis=basis, duplicates=dupes,
-                opened=funding["at"] if funding else created, ambiguous_opening=ambiguous)
+                unknown=unknown, funding_basis=basis, duplicates=dupes,
+                opened=funding["at"] if funding else created, ambiguous_opening=ambiguous, fees=fee_summary)
 
 
 def cash_confirmed(f: Facts, cash: Cash, since: datetime | None) -> tuple[bool, str | None]:
@@ -626,6 +682,7 @@ def reconcile(f: Facts, cash: Cash) -> dict:
         "withdrawals": {"count": len(withdrawals), "amount": money(flow_sum(withdrawals))},
         "unknown": {"count": len(others), "amount": money(flow_sum(others)), "types": sorted({c["type"] or "" for c in others})[:5]},
 
+        "fee_entries": cash.fees,
         "duplicates_ignored": cash.duplicates,
         "trades_net": money(trades_net), "reconstructed_balance": money(rebuilt), "difference": money(diff),
         # Match-Trader's account summary has no trade count, so the imported count can't be checked against the broker.

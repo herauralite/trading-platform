@@ -3,6 +3,7 @@ entry (not a page), partial closes and re-sent duplicates, the dashboard day in 
 zone, the saved setup profile, and ownership. Synthetic broker; disposable test database."""
 import time
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal as D
 
 import pytest
 from sqlalchemy import text
@@ -125,7 +126,9 @@ def test_master_cash_and_trailing_peak_through_the_real_queries(ctx, monkeypatch
                           closed("t3", "P3", now - 40 * DAY, net="-800"),                                                     # 2,200
                           closed("t4", "P4", now - 10 * DAY, net="600")]                                                      # 2,800 after the payout
         acct["ledgers"] = [{"id": "F", "comment": "", "amount": 50000, "timestamp": created + 60_000, "type": "DEPOSIT"},
-                           {"id": "W", "comment": "", "amount": -2200, "timestamp": now - 30 * DAY, "type": "WITHDRAWAL"}]
+                           {"id": "W", "comment": "", "amount": -2200, "timestamp": now - 30 * DAY, "type": "WITHDRAWAL"},
+                           # fee rows restating the -0.50 commission inside each trade's netProfit: never cash (see test_ledger_fee_rows_unit)
+                           *({"id": f"C{i}", "comment": "", "amount": -0.5, "timestamp": now - (50 - 10 * i) * DAY, "type": "COMMISSION"} for i in range(4))]
         acct["summary"].update(balance=50600, equity=50600, profit=0)                  # 50,000 + 2,800 - 2,200
         cid = (await connect(ctx)).json()["connection"]["id"]
         await rounds(ctx, 2)
@@ -142,7 +145,9 @@ def test_master_cash_and_trailing_peak_through_the_real_queries(ctx, monkeypatch
         dd = r["overall_drawdown"]
         # cash-adjusted: start 50,000; peak 53,000; current 50,600 + 2,200 = 52,800; used 200; limit 6% of 53,000 = 3,180
         assert dd["measurable"] and dd["reference"]["amount"] == "53000.00" and dd["used"] == "200.00" and dd["limit"] == "3180.00", dd
-        assert dd["status_label"] == "Within limit" and dd["cash_excluded"] == "-2200.00"
+        assert dd["status_label"] == "Within limit" and dd["cash_excluded"] == "-2200.00"     # the SWAP/COMMISSION rows are not cash
+        rec = body["reconciliation"]
+        assert rec["unknown"]["count"] == 0 and "unknown_entries" not in rec["gaps"], rec
         pay = r["payout_target"]
         assert not pay["measurable"] and pay["action"]["flow"] == "cycle" and pay["action"]["withdrawal"] == "2200.00"
         profile["master"]["cycleStart"] = {"amount": "50000", "after": pay["action"]["after"]}
@@ -150,4 +155,100 @@ def test_master_cash_and_trailing_peak_through_the_real_queries(ctx, monkeypatch
         assert put.status_code == 200, put.text
         pay = {x["id"]: x for x in (await ctx.http.get(f"{P}/{cid}/progress", params={"tz": "UTC"}, headers=auth(ALICE))).json()["rows"]}["payout_target"]
         assert pay["current"] == "600.00" and pay["your_share"] == "480.00" and pay["status_label"] == "In progress", pay   # 50,600 - 50,000
+    run_db(ctx, scenario)
+
+
+# ───────── COMMISSION / SWAP ledger rows through the real queries ─────────
+FEE_EVAL = {"status": "saved", "type": "evaluation", "size": {"amount": "100000", "currency": "USD"},
+            "evaluation": {"phaseCount": 2, "currentPhase": 1, "phaseTarget": {"value": "8000", "unit": "amount", "base": "starting"}},
+            "firmRules": {"overall": {"value": "10", "unit": "percent", "base": "starting"}, "overallMode": "static", "overallRef": "balance"},
+            "done": {"basics": True, "phase": True}}
+DAY_MS = 86_400_000
+
+
+def fee_trade(uid, t, net, swap):
+    """A closed trade whose netProfit = profit + swap (commission 0), as the broker reports it."""
+    return closed(uid, f"Q{uid}", t, net=net, commission=0.0, swap=float(swap), profit=float(D(net) - D(swap)))
+
+
+async def fee_progress(ctx, monkeypatch, *, trades, ledgers, balance, extra_sql=None):
+    from tests.test_history_import import until_settled
+    monkeypatch.setenv("TALITRADE_MT_API_INITIAL_BACKFILL_DAYS", "7")
+    monkeypatch.setenv("TALITRADE_ACCOUNT_SETUP_ENABLED", "true")
+    store = setup_store(ctx, monkeypatch)
+    await fresh_setup_table(ctx, store)
+    now = int(time.time() * 1000)
+    created = now - 30 * DAY_MS
+    acct = ctx.broker.accounts[TOKEN_A]
+    acct["account"]["createTime"] = created
+    acct["closed"] = trades(now)
+    acct["ledgers"] = [{"id": "F", "comment": "", "amount": 100000, "timestamp": created + 60_000, "type": "DEPOSIT"}, *ledgers(now)]
+    acct["summary"].update(balance=balance, equity=balance, profit=0)
+    cid = (await connect(ctx)).json()["connection"]["id"]
+    await rounds(ctx, 2)
+    await ctx.http.post(f"{P}/{cid}/history-import", headers=auth(ALICE))
+    assert (await until_settled(ctx, cid))["state"] == "imported"
+    if extra_sql:
+        async with ctx.db.begin() as conn:
+            await conn.execute(text(extra_sql), {"cid": cid, "t0": created + DAY_MS})
+    put = await ctx.http.put(f"/account-setup/connections/{cid}", headers=auth(ALICE), json={"base_version": 0, "save_id": "save-fee-0001", "profile": FEE_EVAL})
+    assert put.status_code == 200, put.text
+    body = (await ctx.http.get(f"{P}/{cid}/progress", params={"tz": "UTC"}, headers=auth(ALICE))).json()
+    return body, {x["id"]: x for x in body["rows"]}
+
+
+TWO_TRADES = lambda now: [fee_trade("f1", now - 20 * DAY_MS, "-300.10", "-0.10"), fee_trade("f2", now - 10 * DAY_MS, "120.00", "-0.10")]   # net -180.10, swap -0.20
+
+
+def test_fee_rows_already_inside_trade_results_count_once(ctx, monkeypatch):
+    """Ledger SWAP rows (-0.20) repeat the swap inside the trades' netProfit. Balance 99,819.90 = 100,000 - 180.10.
+    Counting the rows as unrecognised cash rebuilt 99,819.70: a false 0.20 difference."""
+    async def scenario():
+        body, r = await fee_progress(ctx, monkeypatch, trades=TWO_TRADES, balance=99819.90,
+                                     ledgers=lambda now: [{"id": "S1", "comment": "", "amount": -0.1, "timestamp": now - 20 * DAY_MS, "type": "SWAP"},
+                                                          {"id": "S2", "comment": "", "amount": -0.1, "timestamp": now - 10 * DAY_MS, "type": "SWAP"}])
+        rec = body["reconciliation"]
+        assert rec["difference"] == "0.00", rec
+        assert rec["status"] == "reconciled" and rec["unknown"]["count"] == 0 and rec["gaps"] == [], rec
+        assert rec["fee_entries"] == {"rows": 2, "ledger_amount": "-0.20", "in_trade_results": "-0.20", "unmatched_amount": "0.00", "status": "in_trade_results"}
+        assert r["phase_target"]["current"] == "-180.10" and r["phase_target"]["status"] != "unconfirmed" and "unexplained" not in r["phase_target"]
+        assert r["overall_drawdown"]["remaining"] == "9819.90" and r["overall_drawdown"]["status"] != "unconfirmed"
+    run_db(ctx, scenario)
+
+
+def test_a_standalone_fee_row_stays_unrecognised(ctx, monkeypatch):
+    """A -5.00 COMMISSION row that no trade carries: it moved the balance (99,814.90), the trades account for
+    only -0.20 of the -5.20 in fee rows, so -5.00 stays in the balance as an unrecognised entry."""
+    async def scenario():
+        body, r = await fee_progress(ctx, monkeypatch, trades=TWO_TRADES, balance=99814.90,
+                                     ledgers=lambda now: [{"id": "S1", "comment": "", "amount": -0.1, "timestamp": now - 20 * DAY_MS, "type": "SWAP"},
+                                                          {"id": "S2", "comment": "", "amount": -0.1, "timestamp": now - 10 * DAY_MS, "type": "SWAP"},
+                                                          {"id": "C9", "comment": "", "amount": -5, "timestamp": now - 5 * DAY_MS, "type": "COMMISSION"}])
+        rec = body["reconciliation"]
+        assert rec["adds_up"] is True and rec["difference"] == "0.00" and "unknown_entries" in rec["gaps"], rec
+        assert rec["unknown"] == {"count": 1, "amount": "-5.00", "types": [pg.FEE_RESIDUAL_TYPE]}
+        assert rec["fee_entries"]["status"] == "unmatched" and rec["fee_entries"]["unmatched_amount"] == "-5.00"
+        t = r["phase_target"]
+        assert t["current"] == "-185.10" and t["status"] == "unconfirmed" and t["unexplained"]["amount"] == "-5.00", t
+        assert t["unexplained"]["if_cash"] == {"current": "-180.10"}
+    run_db(ctx, scenario)
+
+
+def test_hundreds_of_fee_rows_never_push_a_withdrawal_out_of_the_calculation(ctx, monkeypatch):
+    """250 SWAP rows (-0.01 each = -2.50, the swap inside five trades) booked before a -1,000 withdrawal.
+    The cash list is capped at 200 rows in time order: had fee rows been in it, the withdrawal would
+    never have been read and every figure would be 'too many entries'."""
+    async def scenario():
+        trades = lambda now: [fee_trade(f"h{i}", now - (25 - i) * DAY_MS, "200.00", "-0.50") for i in range(5)]   # net 1,000, swap -2.50
+        body, r = await fee_progress(ctx, monkeypatch, trades=trades, balance=100000,                            # 100,000 + 1,000 - 1,000
+                                     ledgers=lambda now: [{"id": "W", "comment": "", "amount": -1000, "timestamp": now - 5 * DAY_MS, "type": "WITHDRAWAL"}],
+                                     extra_sql="""INSERT INTO mtapi_ledgers (connection_id, external_id, entry_type, amount, entry_time, comment, raw)
+                                                  SELECT :cid, 'SW' || g, 'SWAP', -0.01, to_timestamp(:t0 / 1000.0) + g * INTERVAL '1 hour', '', '{}'::jsonb
+                                                  FROM generate_series(1, 250) AS g""")
+        assert (await q(ctx, "SELECT COUNT(*) FROM mtapi_ledgers WHERE entry_type = 'SWAP'"))[0][0] == 250
+        rec = body["reconciliation"]
+        assert "ledger_truncated" not in rec["gaps"] and rec["withdrawals"] == {"count": 1, "amount": "-1000.00"}, rec
+        assert rec["status"] == "reconciled" and rec["difference"] == "0.00" and rec["fee_entries"]["rows"] == 250 and rec["fee_entries"]["status"] == "in_trade_results"
+        t = r["phase_target"]
+        assert t["current"] == "1000.00" and t["status"] != "unconfirmed" and t["cash_excluded"] == "-1000.00", t
     run_db(ctx, scenario)
