@@ -170,11 +170,27 @@ def test_cash_after_funding_never_counts_as_progress():
     assert r["current"] == "-1500.00" and r["status_label"] == "Below starting point" and r["fraction"] == 0.0
 
 
-def test_the_funding_deposit_is_the_opening_balance_not_a_later_deposit():
+def test_a_first_deposit_outside_the_funding_window_is_counted_neither_way():
+    """The account's first ledger entry is a 100,000 DEPOSIT dated 5 days after the broker's reported
+    opening. It may be the opening credit booked late, or the opening time may be off: type and timing
+    don't settle it. It used to be subtracted as later cash (balance 104,000 - 100,000 start - 100,000
+    = -96,000, shown as settled). Now it is neither subtracted nor taken as the opening: progress is the
+    broker balance against the starting size (+4,000), Unconfirmed, with no percentage."""
     f = facts(evaluation(target=money(10000)), balance=Decimal("104000"))
-    f.cash = [{"id": "L0", "type": "DEPOSIT", "amount": Decimal("100000"), "at": CREATED + timedelta(days=5)}]   # too late to be the funding
+    f.cash = [{"id": "L0", "type": "DEPOSIT", "amount": Decimal("100000"), "at": CREATED + timedelta(days=5)}]
+    out = pg.build(f, "UTC")
+    r = row(out, "phase_target")
+    assert r["current"] == "4000.00" and "cash_excluded" not in r and r["status"] == "unconfirmed" and r["ratio_percent"] is None
+    assert r["unconfirmed_reason"] == pg.UNCONFIRMED_WHY["opening_unidentified"]
+    assert r["unexplained"]["possible_opening"] == {"amount": "100000.00", "at": pg.iso(CREATED + timedelta(days=5))}
+    assert "opening_credit_unverified" in out["reconciliation"]["gaps"] and out["reconciliation"]["unknown"]["count"] == 0
+
+
+def test_a_later_deposit_after_an_identified_opening_is_still_cash():
+    f = facts(evaluation(target=money(10000)), balance=Decimal("106000"))
+    f.cash.append({"id": "L1", "type": "DEPOSIT", "amount": Decimal("2000"), "at": CREATED + timedelta(days=5)})
     r = row(pg.build(f, "UTC"), "phase_target")
-    assert r["cash_excluded"] == "100000.00"
+    assert r["current"] == "4000.00" and r["cash_excluded"] == "2000.00" and r["status"] == "in_progress"
 
 
 def test_targets_are_unconfirmed_without_the_cash_history_behind_them():
