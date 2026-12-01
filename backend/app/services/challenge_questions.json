@@ -1,116 +1,149 @@
 {
   "daily": [
     [
-      "room",
-      "Balance is $99,000 and the fixed balance floor is $90,000. How much room remains?",
+      "spread",
+      "A market shows a 102.10 bid and a 102.30 ask. What is the spread?",
       [
-        "$1,000",
-        "$9,000",
-        "$10,000"
+        "0.20",
+        "102.20",
+        "0.40"
+      ],
+      0,
+      "The spread is the ask minus the bid."
+    ],
+    [
+      "candle",
+      "A five-minute candle has a long upper wick. What does that tell you?",
+      [
+        "The next candle will close lower",
+        "Price traded above both the open and the close",
+        "Most trades were sells"
       ],
       1,
-      "Subtract the floor from the current balance."
+      "The wick records prices reached during the interval. It does not tell you the next move."
     ],
     [
-      "equity",
-      "Balance is $100,000 with $400 in open losses. What is equity?",
+      "risk-unit",
+      "You planned to risk $80 and closed the trade up $120. What was the result in R?",
       [
-        "$99,600",
-        "$100,000",
-        "$100,400"
-      ],
-      0,
-      "Equity includes the floating loss."
-    ],
-    [
-      "reset",
-      "Where can you confirm when a challenge day resets?",
-      [
-        "Your local midnight",
-        "The last trade close",
-        "The firm’s account objectives"
+        "+0.67R",
+        "+2R",
+        "+1.5R"
       ],
       2,
-      "Use the reset defined for that account."
+      "One R is the planned risk. $120 divided by $80 is 1.5R."
     ],
     [
-      "target",
-      "You start at $100,000 with an $8,000 target. What balance reaches it, assuming no cash transfers?",
+      "limit-fill",
+      "Price briefly touches your buy limit, but your order stays open. What could explain it?",
       [
-        "$108,000",
-        "$100,008",
-        "$92,000"
-      ],
-      0,
-      "Add the target amount to the starting balance."
-    ],
-    [
-      "flat",
-      "You have no open positions. Which figures are equal?",
-      [
-        "Profit and drawdown",
-        "Balance and equity",
-        "Target and floor"
+        "Every touch guarantees a fill",
+        "Orders ahead of yours took the available volume",
+        "Limit orders only fill at the close"
       ],
       1,
-      "With no floating P&L, equity equals balance."
+      "A price touch alone does not tell you how much volume was available to fill your order."
     ],
     [
-      "fees",
-      "A closed trade shows $95 net after a $5 fee. What goes into net P&L?",
+      "slippage",
+      "You expected to buy at 100.00 and the fill came back at 100.08. What is the 0.08 difference called?",
       [
-        "$90",
-        "$100",
-        "$95"
-      ],
-      2,
-      "The net result already includes the fee."
-    ],
-    [
-      "unused",
-      "A $3,000 loss allowance has $750 used. How much is left?",
-      [
-        "$2,250",
-        "$3,750",
-        "$750"
+        "Slippage",
+        "Commission",
+        "Margin"
       ],
       0,
-      "Remaining room is the allowance minus usage."
+      "Slippage is the difference between the expected execution price and the actual fill."
+    ],
+    [
+      "sizing",
+      "A setup risks $25 per contract at your stop. With a planned $100 risk budget, how many contracts fit before costs?",
+      [
+        "2",
+        "5",
+        "4"
+      ],
+      2,
+      "Four contracts times $25 is $100 of planned risk. Actual fills and fees can change the loss."
+    ],
+    [
+      "inside-bar",
+      "Which candle sits entirely inside the previous candle’s range?",
+      [
+        "A higher high and higher low",
+        "A lower high and higher low",
+        "A higher high and lower low"
+      ],
+      1,
+      "Both extremes must fall within the previous candle’s high and low."
+    ],
+    [
+      "journal",
+      "Which journal entry helps you check whether you followed your entry rule?",
+      [
+        "The entry signal, time, and what you did",
+        "Only the final P&L",
+        "Only how confident you felt"
+      ],
+      0,
+      "Recording the signal and your response lets you compare the execution with your plan."
     ]
   ],
   "weekly": [
     [
-      "week-equity",
-      "A position carries a loss across reset. What do you need to measure a starting-equity rule?",
+      "expectancy",
+      "Over 10 trades you gain $150 on four and lose $75 on six. What is the average result per trade before costs?",
       [
-        "Only today’s balance",
-        "Equity at the firm’s reset",
-        "The last winning trade"
+        "−$15",
+        "+$15",
+        "+$75"
       ],
       1,
-      "A later balance cannot tell you the open P&L at reset."
+      "Four wins total $600 and six losses total $450. The $150 difference across ten trades averages $15."
     ],
     [
-      "week-cash",
-      "A deposit raised the balance this week. What should you check before calling it trading profit?",
+      "execution",
+      "Your rule requires a candle close above resistance. It trades above the level, then closes below. Which journal tag fits?",
       [
-        "The deposit and trade results",
-        "How many trades won",
-        "The highest balance"
-      ],
-      0,
-      "Separate cash movements from trading results."
-    ],
-    [
-      "week-floor",
-      "A balance-based and an equity-based limit agreed while your account was flat. When might they differ?",
-      [
-        "On a calendar Monday",
-        "After a page refresh",
-        "While positions have floating P&L"
+        "Confirmed breakout",
+        "Target reached",
+        "Entry condition unmet"
       ],
       2,
-      "Floating P&L changes equity while the position is open."
+      "Your plan uses the close. Trading above the level intrabar did not meet that condition."
+    ],
+    [
+      "correlation",
+      "You are long two index contracts that often move together. What should your risk review include?",
+      [
+        "Their combined loss if both stops are hit",
+        "Only the larger position",
+        "Only the position opened first"
+      ],
+      0,
+      "Related markets can move against both trades at once."
+    ],
+    [
+      "review-week",
+      "Two trades lost the same amount. One followed your plan and one broke your entry rule. How should you review them?",
+      [
+        "Treat both as identical mistakes",
+        "Grade execution and outcome separately",
+        "Ignore both trades"
+      ],
+      1,
+      "Separating execution from outcome shows which behaviors you can change."
+    ],
+    [
+      "stops",
+      "A market gaps through a sell stop that triggers a market order. What determines the exit price?",
+      [
+        "The previous candle close",
+        "The stop price is guaranteed",
+        "The bids available when the order executes"
+      ],
+      2,
+      "The stop triggers an order. Its execution depends on available liquidity."
     ]
   ]
 }

@@ -335,6 +335,19 @@ def test_daily_opening_equity_rebuilds_flat_reset_and_counts_current_open_profit
     assert not row(pg.build(f, "UTC"), "daily_loss")["measurable"]
 
 
+def test_daily_equity_uses_near_reset_reading_for_overnight_position():
+    f = firm_day(facts(daily_profile(dailyLoss=money(3, "percent", "sod_equity")),
+                       balance=Decimal("99235.89"), equity=Decimal("99223.21"), floating=Decimal("-12.50")))
+    start = f.firm_day["start"]
+    f.reset = {"open_across": 1, "open_unknown": 0,
+               "before": {"at": start - timedelta(minutes=1), "equity": Decimal("99230.00")}}
+    r = row(pg.build(f, "UTC"), "daily_loss")
+    assert (r["status"], r["used"], r["remaining"]) == ("estimated", "6.79", "2970.11")
+    assert r["fraction"] > 0 and r["alert_eligible"] is False
+    f.reset["before"]["at"] = start - timedelta(hours=1)
+    assert not row(pg.build(f, "UTC"), "daily_loss")["measurable"]
+
+
 def test_daily_loss_waits_for_trade_history_covering_the_day():
     start, _ = pg.last_reset(NOW, NY, "17:00")
     f = firm_day(facts(daily_profile(), closed=cov(queued=[(ms(start) - 5, ms(start) + 5)])))

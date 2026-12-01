@@ -160,7 +160,7 @@
   function quizRow(kind){
     const [id,prompt,choices,correct,why]=quiz(kind);
     const key=periodKey(kind), done=state[kind]===key;
-    const body=`<p>${prompt}</p>`+
+    const body=done && state[kind+'Question']!==id ? '<p>Completed for this period.</p>' : `<p>${prompt}</p>`+
       (done?`<div class="quiz-win" tabindex="-1"><span class="win-check" aria-hidden="true">✓</span><div class="win-line"><strong>Correct!</strong><b class="win-xp">${state[kind+'Reward']?'+'+state[kind+'Reward']+' XP earned':''}</b></div><strong class="win-answer">${choices[correct]}</strong><p>${why}</p></div>`:choices.map((c,i)=>`<button class="choice" data-quiz="${kind}" data-period="${key}" data-option="${i}">${c}</button>`).join(''));
     const feedback=!done&&lastAnswer?.id===id?`<div role="status" class="answer-note">Try again. ${why}</div>`:'';
     return panel(kind,kind==='daily'?'Daily risk quiz':'Weekly scenario',done?'✓ Completed':'Choose an answer',kind==='daily'?'+20 XP':'+60 XP',body+feedback);

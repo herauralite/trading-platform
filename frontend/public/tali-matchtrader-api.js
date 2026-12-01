@@ -548,6 +548,12 @@
       m.detail = kind === 'overall' && row.floor ? 'Floor ' + formatMoney(row.floor, cur) + (row.mode === 'trailing' ? ', trails your highest balance' : ', fixed') : kind === 'daily' && row.reset ? 'Resets at ' + row.reset + ' ' + (row.reset_zone || '') : '';
       m.barKind = 'usage';
     }
+    if (kind === 'daily' && estimated && row.estimate_reason === 'near_reset_equity') {
+      m.headline = formatMoney(Math.abs(Number(row.remaining)), cur) + (Number(row.remaining) < 0 ? ' past limit (est.)' : ' left');
+      m.fraction = Math.max(0, Math.min(1, Number(row.fraction) || 0));
+      m.barLabel = formatMoney(row.used, cur) + ' used of ' + formatMoney(row.limit, cur) + ' (est.)';
+      m.reason = 'Based on broker equity near the reset at ' + utcText(row.sample_at) + '.';
+    }
     m.help = ledgerHelp(row, cur).concat(referenceHelp(row, cur));
     return m;
   }
