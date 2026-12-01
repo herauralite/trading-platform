@@ -94,7 +94,7 @@ section('configured challenge, no open positions')
 section('open positions')
 {
   const p = await boot('positions')
-  check('separate equity tile while positions are open', !p.$('#ovEquityBox').hidden && p.text('ovEquity') === '$50,845.15' && /Balance plus open P&L \(−\$480\.25\)/.test(p.text('ovEquitySub')), p.text('ovEquity') + ' ' + p.text('ovEquitySub'))
+  check('equity shares the balance tile while positions are open', p.$('#ovBalance').parentElement.contains(p.$('#ovEquityBox')) && !p.$('#ovEquityBox').hidden && p.text('ovEquity') === '$50,845.15' && /Balance plus open P&L \(−\$480\.25\)/.test(p.text('ovEquitySub')), p.text('ovEquity') + ' ' + p.text('ovEquitySub'))
   check('positions listed once, as a table with signed P&L', p.w.document.querySelectorAll('#mtApiPositions tbody tr').length === 2 && /2 open/.test(p.text('mtApiPositions')) && p.$('#mtApiPositions .dt-neg'))
   check('pending orders shown and labelled broker-reported', /Broker-reported · 1/.test(p.text('mtApiPendingOrders')) && /Buy limit/.test(p.text('mtApiPendingOrders')))
   check('near-limit daily loss says so in words', /Close to limit/.test(p.text('challengeBody')) && /\$359\.75 left/.test(p.text('challengeBody')))

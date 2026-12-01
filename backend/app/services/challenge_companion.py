@@ -74,6 +74,7 @@ def apply(s, action, quizzes, day):
                 s["practiceDays"] += 1
                 if s["practiceDays"] == 3:
                     reward += 75
+            s[k + "Question"] = action.question
             s[k] = action.period
             s[k + "Reward"] = reward
             s["xp"] += reward

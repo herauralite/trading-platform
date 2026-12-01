@@ -880,13 +880,31 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     sod = None
     if ledg == "verified" and not f.cash_truncated and not unknown_today:
         sod = f.balance - fd["net"] - flow_sum(cash_today)
-    if counted_from == "sod_equity" and (
-        sod is None or f.reset is None or f.positions is None
-        or f.reset["open_unknown"] or f.reset["open_across"] or reset_uncertain(f, fr)
-    ):
-        return unavailable(row, "Start-of-day equity needs complete history and a confirmed flat account at the reset.")
+    opening = sod
+    estimate = None
+    if counted_from == "sod_equity":
+        if sod is None or not f.reset or reset_uncertain(f, fr):
+            return unavailable(row, "Today's opening equity needs complete cash history and a known reset time.")
+        # A position carried overnight can have floating P&L on both sides of the reset.
+        # Compare equity at the reset with equity now, so yesterday's loss is not counted twice.
+        if f.positions is None or f.reset["open_unknown"] or f.reset["open_across"]:
+            reset = fd["start"]
+            samples = [sample for key in ("before", "after") if (sample := f.reset.get(key))
+                       and sample["equity"] is not None and abs(sample["at"] - reset) <= ESTIMATE_WINDOW]
+            if not samples:
+                return unavailable(row, "No broker equity reading near the daily reset.", label="Awaiting reset data")
+            sample = min(samples, key=lambda sample: abs(sample["at"] - reset))
+            lo, hi = sorted((sample["at"], reset))
+            if any(lo < c["at"] <= hi for c in cash.unknown) or f.ledgers.covers(lo, hi) != "verified":
+                return unavailable(row, "Cash movements around the reset need to be confirmed.")
+            transfers = flow_sum([c for c in known if lo < c["at"] <= hi])
+            opening = sample["equity"] + (transfers if sample["at"] < reset else -transfers)
+            estimate = sample["at"] if sample["at"] != reset else None
+        current_equity = f.equity if f.equity is not None else f.balance + f.floating
+        room_delta = current_equity - flow_sum(cash_today) - opening
+        used = max(-room_delta, Decimal(0))
 
-    limit, limit_pct, missing = resolve(e, {"starting": size, "sod_balance": sod, "sod_equity": sod})
+    limit, limit_pct, missing = resolve(e, {"starting": size, "sod_balance": sod, "sod_equity": opening})
     if limit is None:
         if missing == "starting":
             return unavailable(row, "This limit is a percent of your starting size, which is not saved.", ACT_SIZE())
@@ -894,15 +912,19 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
             return unavailable(row, "A balance entry TaliTrade doesn't recognise was booked since the reset, so today's start-of-day balance can't be confirmed.")
         return unavailable(row, "This limit is a percent of today's start-of-day balance, which needs today's deposits and withdrawals imported.",
                            ACT_IMPORT() if ledg == "not_imported" else None)
+    remaining = limit + room_delta if counted_from == "sod_equity" else limit - used
     status, label, tone = _status_limit(used, limit)
     frac, ratio = _fraction(used, limit)
     row.update({"measurable": True, "status": status, "status_label": label, "tone": tone, "limit": money(limit), "limit_percent": pct(limit_pct),
-                "used": money(used), "remaining": money(limit - used), "fraction": frac, "ratio_percent": ratio,
-                "reference": {"kind": counted_from, "amount": money(sod)} if sod is not None else None,
-                "floor": money(sod - limit) if sod is not None else None, "measured_on": "equity",
+                "used": money(used), "remaining": money(remaining), "fraction": frac, "ratio_percent": ratio,
+                "reference": {"kind": counted_from, "amount": money(opening)} if sod is not None else None,
+                "floor": money(opening - limit) if sod is not None else None, "measured_on": "equity",
                 "realized_since_reset": money(fd["net"]), "open_pnl": money(f.floating),
                 "cash_since_reset": money(flow_sum(cash_today)) if cash_today else None,
                 "closed_entries": fd["entries"], "trades_synced_at": iso(f.closed.synced_at), "stale": f.summary_stale or f.closed.stale})
+    if estimate is not None:
+        row.update(status="estimated", status_label="Estimated", tone="neutral", alert_eligible=False,
+                   sample_at=iso(estimate), estimate_reason="near_reset_equity")
     if unknown_today:
         # The loss itself is trade results only, but the entry may be a fee charged against today's limit.
         unconfirm(row, "unknown_type")

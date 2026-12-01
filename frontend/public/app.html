@@ -496,10 +496,14 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .dash-metrics .overview-grid{margin-bottom:0}
 .dash-metrics .stat-box{min-width:0}
 .dash-metrics .stat-box-val{overflow-wrap:anywhere}
+#ovEquityBox .stat-box-label,#ovEquityBox .stat-box-val{display:inline;font-size:13px}
+#ovEquityBox .stat-box-label{margin-right:.4em}
+#ovEquityBox .stat-box-sub{display:none}
+.stat-box:has(#ovEquityBox:not([hidden])) #ovBalanceSub{display:none}
 @media(min-width:1024px){
-  #page-dash{max-width:1240px;padding-left:24px;padding-right:24px}
-  .dash-layout{grid-template-columns:minmax(300px,360px) minmax(0,1fr);grid-template-areas:"challenge challenge" "summary metrics" "summary trades";align-items:start;gap:14px}
-  .dash-metrics .overview-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #page-dash{max-width:1440px;padding-inline:clamp(14px,2vw,28px)}
+  .dash-layout{grid-template-columns:minmax(250px,27%) minmax(0,1fr);grid-template-areas:"challenge challenge" "summary metrics" "summary trades";align-items:start;gap:14px}
+  .dash-metrics .overview-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
   .dash-summary{position:sticky;top:70px}
 }
 @media(min-width:1280px){ .dash-metrics .overview-grid{grid-template-columns:repeat(4,minmax(0,1fr))} }
@@ -522,6 +526,7 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .meter-bar{height:8px;border-radius:999px;background:var(--s3);overflow:hidden;margin-top:4px}
 .meter-bar>span{display:block;height:100%;border-radius:inherit;background:var(--blue);min-width:0}
 .t-ok .meter-bar>span{background:var(--green)}.t-warn .meter-bar>span{background:var(--orange)}.t-bad .meter-bar>span{background:var(--red)}.t-dim .meter-bar>span{background:var(--t3)}
+.meter-awaiting{background:repeating-linear-gradient(135deg,var(--s3) 0 5px,var(--s2) 5px 9px)}
 .meter-bar.is-progress>span{background:var(--blue)}.t-ok .meter-bar.is-progress>span{background:var(--green)}
 .meter-foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--t2)}
 .is-unconfirmed .meter-value{color:var(--t2)}
@@ -1632,8 +1637,8 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     <section class="dash-metrics" aria-labelledby="metricsTitle">
       <h2 class="sr-only" id="metricsTitle">Account metrics</h2>
       <div class="overview-grid" id="overviewCards">
-        <div class="stat-box"><div class="stat-box-label" id="ovBalanceLabel">Balance</div><div class="stat-box-val txt-dim" id="ovBalance">$—</div><div class="stat-box-sub" id="ovBalanceSub">Active account</div></div>
-        <div class="stat-box" id="ovEquityBox" hidden><div class="stat-box-label">Equity</div><div class="stat-box-val txt-dim" id="ovEquity">$—</div><div class="stat-box-sub" id="ovEquitySub">Balance plus open P&amp;L</div></div>
+        <div class="stat-box"><div class="stat-box-label" id="ovBalanceLabel">Balance</div><div class="stat-box-val txt-dim" id="ovBalance">$—</div><div class="stat-box-sub" id="ovBalanceSub">Active account</div>
+        <div id="ovEquityBox" hidden><div class="stat-box-label">Equity</div><div class="stat-box-val txt-dim" id="ovEquity">$—</div><div class="stat-box-sub" id="ovEquitySub">Balance plus open P&amp;L</div></div></div>
         <div class="stat-box"><div class="stat-box-label">Today&rsquo;s P&amp;L</div><div class="stat-box-val txt-dim" id="ovDailyPnl">$—</div><div class="stat-box-sub" id="ovDailyPnlSub">Today</div></div>
         <div class="stat-box"><div class="stat-box-label">Net P&amp;L</div><div class="stat-box-val txt-dim" id="ovOverallPnl">$—</div><div class="stat-box-sub" id="ovOverallPnlSub">Closed trades, after fees</div></div>
         <div class="stat-box"><div class="stat-box-label">Win rate</div><div class="stat-box-val txt-dim" id="ovWinRate">—</div><div class="stat-box-sub" id="ovWinRateSub">Waiting for trade history</div></div>
@@ -2872,11 +2877,11 @@ function renderOverviewCards(){
   setOverviewStat('ovDailyPnl',a.dailyPnlText||(a.dailyPnl!=null?pnl(a.dailyPnl):'$—'),a.dailySub||'Today',a.dailyTone||'txt-dim');
   setOverviewStat('ovOverallPnl',a.overallPnlText||(a.overallPnl!=null?pnl(a.overallPnl):'$—'),a.overallSub||'Closed + inferred balance drift',a.overallTone||'txt-dim');
   setOverviewStat('ovWinRate',a.winRateText||(a.winRate!=null?(window.TaliMatchTraderCore?TaliMatchTraderCore.formatPercent(a.winRate):a.winRate+'%'):'—'),a.winRateSub||'Waiting for trade history',a.winRateTone||'txt-dim');
-  // Balance and equity share one tile; a separate equity tile appears only while positions are open.
+  // Show the secondary equity value inside the balance tile when it adds information.
   { const eq=document.getElementById('ovEquityBox'), lbl=document.getElementById('ovBalanceLabel'), api=dashIsApi();
     const open=api?s.openPositions:null;
-    if(eq) eq.hidden=api?!(open>0):false;
-    if(lbl) lbl.textContent=api&&open===0?'Balance · equity':'Balance'; }
+    if(eq) eq.hidden=api?open===0 && s.balanceText===s.equityText:false;
+    if(lbl) lbl.textContent=api&&eq?.hidden?'Balance · equity':'Balance'; }
   setOverviewStat('ovProgress',p.progressVal||'—',p.progressSub||'Waiting for eligibility data',p.progressTone||'txt-dim');
   setOverviewStat('ovSync',s.syncVal||'—',s.syncSub||'Monitoring connection',s.syncTone||'txt-dim');
   setOverviewStat('ovPositions',s.positionsVal||'—',s.positionsSub||'Live account exposure',s.positionsTone||'txt-dim');
@@ -3092,6 +3097,9 @@ function meterHtml(m,i){
     h+=`<div class="meter-value v-${m.headlineTone||'plain'}">${escapeHtml(m.headline)}</div>`+(m.headlineNote?`<div class="meter-note">${escapeHtml(m.headlineNote)}</div>`:'')+
       `<div class="meter-bar ${m.barKind==='usage'?'is-usage':'is-progress'}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-valuetext="${escapeHtml(m.barLabel||'')}" aria-labelledby="meterQ${i}"><span style="width:${pct}%"></span></div>`+
       `<div class="meter-foot"><span>${escapeHtml(m.barLabel||'')}</span>${m.detail?`<span>${escapeHtml(m.detail)}</span>`:''}</div>`;
+  }
+  if(!showsFigures && m.id==='daily' && m.state!=='missing'){
+    h+='<div class="meter-bar meter-awaiting" role="img" aria-label="Daily loss usage unavailable"></div>';
   }
   const details=[m.reason,m.next,...(m.help||[])].filter(Boolean);
   const action=m.action&&window.TaliAccountSetup&&TaliAccountSetup.isEnabled()
