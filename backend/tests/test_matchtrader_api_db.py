@@ -76,6 +76,10 @@ def run_db(c, scenario):
         c.store = SqlStore(lambda: c.db)
         await c.store.ensure_schema()
         await c.store.ensure_schema()  # idempotent
+        from app.services.account_setup.store import SetupStore
+        await SetupStore(lambda: c.db).ensure_schema()
+        async with c.db.begin() as conn:
+            await conn.execute(text("DELETE FROM account_setup_profiles"))
         try:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as http:
                 c.http = http

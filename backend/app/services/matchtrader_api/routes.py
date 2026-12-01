@@ -474,7 +474,15 @@ async def put_firm_day_reference(connection_id: int, body: FirmDayBody, response
     store = get_store()
     connection = await _owned(store, connection_id, principal)          # someone else's connection: 404, same as a missing one
     if not config.firm_reset_enabled(connection_id, connection["user_id"]):
-        raise HTTPException(status_code=403, detail="Opening figures aren't turned on for this account.")
+        from app.services.account_setup import config as setup_config
+        if not setup_config.enabled():
+            raise HTTPException(status_code=403, detail="Account setup is disabled")
+        progress = await get_read_models().read_owned_progress(connection_id, principal.user_id, tz="UTC", setup_enabled=True)
+        row = next((r for r in progress["rows"] if r["id"] == "daily_loss"), {})
+        if row.get("counted_from") != "sod_equity" or (row.get("reference") or {}).get("firm_day") != body.firm_day:
+            raise HTTPException(status_code=403, detail="Opening figures aren't turned on for this account.")
+        if body.opening_equity is None:
+            raise HTTPException(status_code=422, detail="Opening equity is required")
     if not await store.save_firm_entry(connection_id, principal.user_id, firm_day=body.firm_day, opening_balance=body.opening_balance,
                                        opening_equity=body.opening_equity, firm_shown_at=body.firm_shown_at):
         raise HTTPException(status_code=404, detail="Connection not found")

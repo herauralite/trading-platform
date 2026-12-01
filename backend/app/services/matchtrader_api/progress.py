@@ -291,6 +291,15 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
     uses_opening_equity = daily_base == "sod_equity" or (daily_base == "starting" and fr.get("dailyFrom") == "sod_equity")
     if f0 and (uses_opening_equity or (daily_base == "sod_higher" and f.firm_reset_enabled)):
         f.reset = await reset_facts(conn, params, f0, cut, firm_day(f0, rz))
+        if uses_opening_equity:
+            # The historical cash list is capped. Read this session directly, including
+            # the short pre-reset window used to adjust a nearby equity observation.
+            moves = (await conn.execute(text("""SELECT entry_type, amount, entry_time FROM mtapi_ledgers
+                WHERE connection_id=:id AND entry_time BETWEEN :lo AND :cut
+                AND COALESCE(UPPER(entry_type), '') <> 'CLOSE_POSITION'
+                ORDER BY entry_time"""), {**params, "lo": f0 - ESTIMATE_WINDOW, "cut": cut})).mappings()
+            f.reset["session_moves"] = [{"type": (r["entry_type"] or "").upper(), "amount": D(r["amount"]),
+                                         "at": r["entry_time"]} for r in moves]
         if uses_opening_equity and fresh["positions"].get("is_stale"):
             f.reset["open_unknown"] = True
 
@@ -883,19 +892,41 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     opening = sod
     estimate = None
     if counted_from == "sod_equity":
-        if sod is None or not f.reset or reset_uncertain(f, fr):
-            return unavailable(row, "Today's opening equity needs complete cash history and a known reset time.")
-        # A position carried overnight can have floating P&L on both sides of the reset.
-        # Compare equity at the reset with equity now, so yesterday's loss is not counted twice.
-        if f.positions is None or f.reset["open_unknown"] or f.reset["open_across"]:
+        if not f.reset or reset_uncertain(f, fr):
+            return unavailable(row, "The firm's daily reset could not be confirmed.", label="Check reset")
+        rs = f.reset
+        unknown = cash.unknown
+        if "session_moves" in rs:
+            moves = rs["session_moves"]
+            known = [c for c in moves if _kind(c) != "other"]
+            cash_today = [c for c in known if fd["start"] <= c["at"] <= cut]
+            # Charges already affect observed broker equity. They are not transfers.
+            unknown = [c for c in moves if _kind(c) == "other" and c["type"] not in ("SWAP", "COMMISSION")]
+            unknown_today = [c for c in unknown if fd["start"] <= c["at"] <= cut]
+            if ledg == "verified" and not any(_kind(c) == "other" for c in moves if c["at"] >= fd["start"]):
+                sod = f.balance - fd["net"] - flow_sum(cash_today)
+                opening = sod
+        if ledg != "verified" or unknown_today or ("session_moves" not in rs and f.cash_truncated):
+            return unavailable(row, "Transfers since the reset aren't confirmed.", label="Check cash history")
+        firm = rs.get("firm") or {}
+        firm_equity = firm.get("equity")
+        if firm_equity is not None:
+            opening = firm_equity
+        elif sod is None or f.positions is None or rs["open_unknown"] or rs["open_across"]:
             reset = fd["start"]
             samples = [sample for key in ("before", "after") if (sample := f.reset.get(key))
                        and sample["equity"] is not None and abs(sample["at"] - reset) <= ESTIMATE_WINDOW]
             if not samples:
-                return unavailable(row, "No broker equity reading near the daily reset.", label="Awaiting reset data")
+                day = rs.get("firm_day")
+                act = None
+                if day:
+                    row["reference"] = {"kind": "sod_equity", "firm_day": day.isoformat(), "status": "missing",
+                                        "reset_at": iso(reset), "opening_balance": money(sod)}
+                    act = {"id": "opening-equity", "label": "Enter starting equity"}
+                return unavailable(row, "Use today’s starting equity from Trading Objectives.", act, label="Needs opening equity")
             sample = min(samples, key=lambda sample: abs(sample["at"] - reset))
             lo, hi = sorted((sample["at"], reset))
-            if any(lo < c["at"] <= hi for c in cash.unknown) or f.ledgers.covers(lo, hi) != "verified":
+            if any(lo < c["at"] <= hi for c in unknown) or f.ledgers.covers(lo, hi) != "verified":
                 return unavailable(row, "Cash movements around the reset need to be confirmed.")
             transfers = flow_sum([c for c in known if lo < c["at"] <= hi])
             opening = sample["equity"] + (transfers if sample["at"] < reset else -transfers)
@@ -917,11 +948,16 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     frac, ratio = _fraction(used, limit)
     row.update({"measurable": True, "status": status, "status_label": label, "tone": tone, "limit": money(limit), "limit_percent": pct(limit_pct),
                 "used": money(used), "remaining": money(remaining), "fraction": frac, "ratio_percent": ratio,
-                "reference": {"kind": counted_from, "amount": money(opening)} if sod is not None else None,
-                "floor": money(opening - limit) if sod is not None else None, "measured_on": "equity",
+                "reference": {"kind": counted_from, "amount": money(opening)} if opening is not None else None,
+                "floor": money(opening - limit) if opening is not None else None, "measured_on": "equity",
                 "realized_since_reset": money(fd["net"]), "open_pnl": money(f.floating),
                 "cash_since_reset": money(flow_sum(cash_today)) if cash_today else None,
                 "closed_entries": fd["entries"], "trades_synced_at": iso(f.closed.synced_at), "stale": f.summary_stale or f.closed.stale})
+    if counted_from == "sod_equity" and firm_equity is not None:
+        row["reference"].update(source="firm_record", status="verified", firm_day=rs["firm_day"].isoformat(),
+                                reset_at=iso(fd["start"]), opening_equity=money(opening), opening_balance=money(sod),
+                                firm_entered={"equity": money(opening), "balance": money(firm.get("balance")),
+                                              "shown_at": firm.get("shown_at")})
     if estimate is not None:
         row.update(status="estimated", status_label="Estimated", tone="neutral", alert_eligible=False,
                    sample_at=iso(estimate), estimate_reason="near_reset_equity")

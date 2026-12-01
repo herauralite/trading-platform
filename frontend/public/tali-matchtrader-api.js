@@ -632,7 +632,7 @@
   function firmFormRow(progress) {
     var rows = progress && Array.isArray(progress.rows) ? progress.rows : [];
     var row = rows.filter(function (r) { return r.id === 'daily_loss'; })[0];
-    return row && row.counted_from === 'sod_higher' && row.reference && row.reference.firm_day ? row : null;
+    return row && ['sod_higher','sod_equity'].includes(row.counted_from) && row.reference && row.reference.firm_day ? row : null;
   }
   // Validates the inputs and builds what the review step shows, before anything is saved.
   function firmFigureReview(row, input, cur) {
@@ -640,11 +640,13 @@
     if (b.error) errors.balance = b.error;
     if (e.error) errors.equity = e.error;
     if (b.empty && e.empty) errors.form = 'Enter the opening balance, the opening equity, or both, as FundingPips shows them.';
+    if(row.counted_from==='sod_equity' && e.empty) errors.equity='Enter the starting equity shown by the firm.';
     var shown = String(input.shown || '').trim().slice(0, 64);
     if (Object.keys(errors).length) return { ok: false, errors: errors };
     var r = row.reference, entered = row.entered || {};
     var ob = b.value || r.opening_balance, oe = e.value || ob;
-    var base = Math.max(Number(ob), Number(oe));
+    var equityRule = row.counted_from === 'sod_equity';
+    var base = equityRule ? Number(oe) : Math.max(Number(ob), Number(oe));
     var limit = entered.unit === 'amount' ? Number(entered.value) : Number(entered.value) * base / 100;
     var lines = [
       ['Firm day', formatDate(r.firm_day + 'T12:00:00Z')],
@@ -652,9 +654,10 @@
       ['Source', 'FundingPips dashboard, entered by you' + (shown ? ' (shown ' + shown + ')' : '')],
       ['Opening balance', b.value ? formatMoney(b.value, cur) + ' \u00b7 entered' : formatMoney(r.opening_balance, cur) + ' \u00b7 not entered, TaliTrade\u2019s figure'],
       ['Opening equity', e.value ? formatMoney(e.value, cur) + ' \u00b7 entered' : 'not entered, taken as the opening balance'],
-      ['Reference', formatMoney(base.toFixed(2), cur) + ' (the higher of the two)'],
+      ['Reference', formatMoney(base.toFixed(2), cur) + (equityRule ? ' (starting equity)' : ' (the higher of the two)')],
       ['Limit and floor', formatMoney(limit.toFixed(2), cur) + ' \u00b7 floor ' + formatMoney((base - limit).toFixed(2), cur)]
     ];
+    if(equityRule) lines = lines.filter(function(line){return line[0] !== "Opening balance";});
     var body = { firm_day: r.firm_day };
     if (b.value) body.opening_balance = b.value;
     if (e.value) body.opening_equity = e.value;
