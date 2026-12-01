@@ -348,6 +348,32 @@ def test_daily_equity_uses_near_reset_reading_for_overnight_position():
     assert not row(pg.build(f, "UTC"), "daily_loss")["measurable"]
 
 
+def test_firm_opening_equity_with_overnight_swap_and_old_truncated_history():
+    f = firm_day(facts(daily_profile(dailyLoss=money(3, "percent", "sod_equity")),
+                       balance=Decimal("99500"), equity=Decimal("99400"), floating=Decimal("-100")))
+    start = f.firm_day["start"]
+    f.cash_truncated = True
+    f.reset = {"open_across": 1, "open_unknown": 0, "firm_day": start.date(),
+               "session_moves": [{"type": "SWAP", "amount": Decimal("-2"), "at": start + timedelta(hours=1)}]}
+    r = row(pg.build(f, "UTC"), "daily_loss")
+    assert r["status_label"] == "Needs opening equity" and r["action"]["id"] == "opening-equity"
+    f.reset["firm"] = {"equity": Decimal("99000")}
+    r = row(pg.build(f, "UTC"), "daily_loss")
+    assert (r["reference"]["amount"], r["limit"], r["remaining"]) == ("99000.00", "2970.00", "3370.00")
+    f.reset["session_moves"].append({"type": "WITHDRAWAL", "amount": Decimal("-100"), "at": start})
+    assert row(pg.build(f, "UTC"), "daily_loss")["remaining"] == "3470.00"
+
+
+def test_nonpilot_equity_rule_keeps_only_readings_near_its_configured_reset():
+    from app.services.matchtrader_api.engine import needs_equity_sample
+    rule = {"dailyLoss": {"base": "sod_equity"}, "dailyReset": "15:00", "dailyResetZone": "America/Chicago"}
+    reset = datetime(2026, 12, 1, 21, tzinfo=UTC)
+    assert needs_equity_sample(rule, reset - timedelta(minutes=5))
+    assert needs_equity_sample(rule, reset + timedelta(minutes=5))
+    assert not needs_equity_sample(rule, reset + timedelta(hours=1))
+    assert not needs_equity_sample({**rule, "dailyLoss": {"base": "sod_higher"}}, reset)
+
+
 def test_daily_loss_waits_for_trade_history_covering_the_day():
     start, _ = pg.last_reset(NOW, NY, "17:00")
     f = firm_day(facts(daily_profile(), closed=cov(queued=[(ms(start) - 5, ms(start) + 5)])))

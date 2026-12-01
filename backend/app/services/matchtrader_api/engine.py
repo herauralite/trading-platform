@@ -42,6 +42,19 @@ def default_client_factory(token: str, budget: ratelimit.AccountRateBudget):
     return api.MatchTraderApiClient(token, budget=budget)
 
 
+def needs_equity_sample(rules, observed_at):
+    from app.services.matchtrader_api.progress import ESTIMATE_WINDOW, last_reset, zone
+    rules = rules or {}
+    base = (rules.get("dailyLoss") or {}).get("base")
+    if not observed_at or not (base == "sod_equity" or base == "starting" and rules.get("dailyFrom") == "sod_equity"):
+        return False
+    tz, clock = zone(rules.get("dailyResetZone")), rules.get("dailyReset")
+    if not tz or not clock:
+        return False
+    before, after = last_reset(observed_at, tz, clock)
+    return min(observed_at - before, after - observed_at) <= ESTIMATE_WINDOW
+
+
 def account_key(connection: dict) -> str:
     return f"{connection['platform_host']}|{connection['external_login']}"
 
@@ -251,7 +264,8 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                                           summary=values.get("summary"), positions=values.get("positions"), pending=values.get("pending_orders"),
                                           results={name: into[name] for name, _ in wanted}, fetched_at=fetched_at, finish_request=finishing,
                                           release=final, live_in=next_live_in(),
-                                          keep_sample=config.firm_reset_enabled(connection_id, opened.get("user_id")))
+                                          keep_sample=(config.firm_reset_enabled(connection_id, opened.get("user_id"))
+                                                       or needs_equity_sample(opened.get("daily_rules"), fetched_at.get("summary"))))
                 except StaleWriter:
                     for name, _ in wanted:
                         into[name] = "fenced"

@@ -516,6 +516,12 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 @media(min-width:760px){.meters{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .meter{background:var(--s2);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;min-width:0}
 .meter-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+@media(min-width:760px){
+  .meters>.meter{display:grid;grid-template-rows:subgrid;grid-row:span 6;row-gap:6px;align-content:start}
+  .meters>.meter>.meter-top{grid-row:1}.meters>.meter>.meter-value{grid-row:2}
+  .meters>.meter>.meter-note{grid-row:3}.meters>.meter>.meter-bar{grid-row:4}
+  .meters>.meter>.meter-foot{grid-row:5}.meters>.meter>.meter-help{grid-row:6}
+}
 .meter-q{font-size:13px;font-weight:600;color:var(--t2);margin:0;letter-spacing:.2px}
 .meter-sub{font-size:12px;color:var(--t2);margin-top:2px}
 .meter-status{flex:none;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
@@ -3143,7 +3149,8 @@ document.getElementById('challengeBody')?.addEventListener('click',(ev)=>{
   const act=ev.target.closest('[data-meter-act]');
   if(act&&dashChallenge&&dashChallenge.meters&&window.TaliAccountSetup){
     const m=dashChallenge.meters[Number(act.getAttribute('data-meter-act'))];
-    if(m&&m.action) TaliAccountSetup.runAction(activeAcct,m.action);
+    if(m?.action?.id==='opening-equity'){openRules();firmFormAct('start');}
+    else if(m&&m.action) TaliAccountSetup.runAction(activeAcct,m.action);
   }
 });
 // Banners: a quiet setup prompt (dismissible; answers are kept) and sync problems that need attention.
@@ -3238,8 +3245,8 @@ function firmFiguresHtml(data,cur){
   if(f.step==='saved'&&f.result) h+=`<p class="ff-ok" role="status">${escapeHtml(f.result)}</p>`;
   if(f.step==='edit'||f.step==='error'){
     const err=(k)=>f.errors[k]?`<span class="ff-err" id="ffErr-${k}">${escapeHtml(f.errors[k])}</span>`:'';
-    h+=`<p class="ff-hint">Copy the day’s opening balance and equity exactly as FundingPips shows them.</p>`+
-      `<label class="ff-field">Opening balance (${escapeHtml(cur)})<input id="ffBalance" inputmode="decimal" autocomplete="off" value="${escapeHtml(f.balance)}"${f.errors.balance?' aria-invalid="true" aria-describedby="ffErr-balance"':''}>${err('balance')}</label>`+
+    h+=`<p class="ff-hint">${row.counted_from==='sod_equity'?'Copy today’s starting equity from FundingPips Trading Objectives.':'Copy the day’s opening balance and equity exactly as FundingPips shows them.'}</p>`+
+      `<label class="ff-field" ${row.counted_from==='sod_equity'?'hidden':''}>Opening balance (${escapeHtml(cur)})<input id="ffBalance" inputmode="decimal" autocomplete="off" value="${escapeHtml(f.balance)}"${f.errors.balance?' aria-invalid="true" aria-describedby="ffErr-balance"':''}>${err('balance')}</label>`+
       `<label class="ff-field">Opening equity (${escapeHtml(cur)})<input id="ffEquity" inputmode="decimal" autocomplete="off" value="${escapeHtml(f.equity)}"${f.errors.equity?' aria-invalid="true" aria-describedby="ffErr-equity"':''}>${err('equity')}</label>`+
       `<label class="ff-field">Time shown on FundingPips (optional)<input id="ffShown" maxlength="64" autocomplete="off" value="${escapeHtml(f.shown)}"></label>`+
       (f.errors.form?`<p class="ff-err" role="alert">${escapeHtml(f.errors.form)}</p>`:'')+
