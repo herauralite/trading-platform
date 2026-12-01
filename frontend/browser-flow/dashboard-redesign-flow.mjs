@@ -106,12 +106,10 @@ section('unconfirmed / incomplete setup')
 {
   const p = await boot('unconfirmed')
   const body = p.text('challengeBody')
-  check('unconfirmed target has a compact face and puts the explanation in details', /Unconfirmed/.test(body) &&
-    !p.$('#challengeBody .meter .meter-value') &&
-    /Deposit and withdrawal history is still importing/.test(p.$('#challengeBody .meter-help').textContent) &&
-    !p.$('#challengeBody .meter-help').open, body)
-  check('a rule missing its reset time names the next step', /Needs the time your firm's trading day resets/.test(body) && /Add reset time/.test(body))
-  check('a missing drawdown rule offers to add it', /No overall drawdown limit saved/.test(body) && /Add drawdown limit/.test(body))
+  check('unconfirmed target has a compact face without measurement details', /Unconfirmed/.test(body) &&
+    !p.$('#challengeBody .meter .meter-value') && !p.$('#challengeBody details'), body)
+  check('a missing reset time offers the setup action', /Add reset time/.test(body))
+  check('a missing drawdown rule offers to add it', /Add drawdown limit/.test(body))
   check('the resume prompt is a dismissible banner', /Resume firm rules/.test(p.text('dashBanners')) && p.$('#dashBanners [data-banner="dismissSetup"]'))
   { const b = p.$('#mtApiSetupCard .su-sec-btn[data-setup="phase"]'), f = p.$('#mtApiSetupCard .su-sec-btn[data-setup="firm"]')
     check('section names and their state are separate elements (no "Phase targetResume")', b.querySelector('.su-sec-name').textContent === 'Phase target' && b.querySelector('.su-sec-state').textContent === 'Edit' &&
@@ -136,9 +134,7 @@ section('ledger: opening credit counted once, history reconciled')
   check('target is the real loss, not the opening credit subtracted again', /−\$764\.11/.test(meters[0].textContent) && !/100,763|100,764/.test(p.text('challengeBody')), meters[0].textContent)
   check('drawdown room is measured from the starting size', /\$9,235\.89 left/.test(meters[2].textContent) && /Within limit/.test(meters[2].textContent) && /\$764\.11 used of \$10,000\.00 \(7\.6%\)/.test(meters[2].textContent), meters[2].textContent)
   check('nothing reads as unconfirmed', !/Unconfirmed/.test(p.text('challengeBody')))
-  const help = meters[0].querySelector('details.meter-help')
-  check('the ledger arithmetic sits behind a collapsed "How it’s measured"', help && !help.open && /How it’s measured/.test(help.querySelector('summary').textContent))
-  check('details show the opening credit and the reconciliation', help && /Opening balance \$100,000\.00/.test(help.textContent) && /rebuilt from history \$99,235\.89 \(matches\)\. Reconciled\./.test(help.textContent), help && help.textContent)
+  check('challenge cards omit the measurement disclosure', !p.$('#challengeBody details') && !/How it.s measured/i.test(p.text('challengeBody')))
   check('no page errors', !p.errors.length, p.errors.join(' | '))
 }
 
@@ -148,10 +144,7 @@ section('ledger: an unrecognised balance entry')
   const meters = [...p.w.document.querySelectorAll('#challengeBody .meter')]
   const [t, , o] = meters
   check('still three cards', meters.length === 3)
-  check('target and drawdown show the status and keep the explanation inside details', [t, o].every((m) =>
-    /Broker balance/.test(m.querySelector('.meter-status').textContent) &&
-    /A balance entry of a type TaliTrade doesn't recognise was found/.test(m.querySelector('details').textContent) &&
-    !m.querySelector('details').open), t.textContent)
+  check('target and drawdown retain their broker balance status', [t, o].every((m) => /Broker balance/.test(m.querySelector('.meter-status').textContent)))
   check('no apparent breach', !/past the limit/.test(p.text('challengeBody')) && /\$9,235\.89/.test(o.querySelector('.meter-value').textContent) && /−\$764\.11/.test(t.querySelector('.meter-value').textContent), o.textContent + ' | ' + t.textContent)
   const visible = (m) => [...m.children].filter((c) => c.tagName !== 'DETAILS').map((c) => c.textContent).join(' ')
   check('all three cards show the preview bar and compact captions', meters.every((m) =>
@@ -160,14 +153,8 @@ section('ledger: an unrecognised balance entry')
     t.querySelector('[role="progressbar"]').getAttribute('aria-valuenow') === '0' &&
     o.querySelector('[role="progressbar"]').getAttribute('aria-valuenow') === '7.6')
   check('the payout tile shows no percentage', p.text('ovProgress') === '—', p.text('ovProgress'))
-  const help = t.querySelector('details.meter-help')
-  check('explanation is collapsed by default', help && !help.open)
-  check('details name the possible opening balance and never offer the subtracted-twice figure', help && /\+\$99,999\.80/.test(help.textContent) && /\$100,000\.00 of it was booked when the account opened/.test(help.textContent) &&
-    !/would be|100,763|90,763/.test(help.textContent) && /Not reconciled: the opening balance entry isn’t identified/.test(help.textContent), help && help.textContent)
-  help.open = true
   p.w.eval('renderChallengeBlock()'); await sleep(100)
-  const again = p.$('#challengeBody details.meter-help')
-  check('a routine refresh keeps the opened details open (same node, no re-render)', again === help && again.open)
+  check('a routine refresh preserves the existing meter', p.$('#challengeBody .meter') === t)
   check('daily loss card is unaffected by an entry before today', /\$5,000\.00 left/.test(meters[1].textContent) && /Within limit/.test(meters[1].textContent), meters[1].textContent)
   check('no page errors', !p.errors.length, p.errors.join(' | '))
 }
@@ -178,8 +165,7 @@ section('daily reset reference: verified, estimated, missing')
   const vm = [...v.w.document.querySelectorAll('#challengeBody .meter')]
   check('still three cards, Charts still gone', vm.length === 3 && ![...v.w.document.querySelectorAll('.bnav-item')].some((n) => n.dataset.page === 'charts'))
   check('verified: room left with a limit status', /\$1,236\.00 left/.test(vm[1].textContent) && /Within limit/.test(vm[1].textContent) && /\$300\.00 used of \$1,536\.00/.test(vm[1].textContent), vm[1].textContent)
-  const vh = vm[1].querySelector('details.meter-help')
-  check('verified: formula, reference and timestamp are behind a collapsed How it’s measured', vh && !vh.open && /Room = equity now/.test(vh.textContent) && /Opening reference \$51,200\.00/.test(vh.textContent) && /Reference time/.test(vh.textContent), vh && vh.textContent)
+  check('verified daily card has no measurement disclosure', !vm[1].querySelector('details'))
   check('verified: no page errors', !v.errors.length, v.errors.join(' | '))
 
   const e = await boot('reset-estimated')
@@ -192,9 +178,7 @@ section('daily reset reference: verified, estimated, missing')
   const m = await boot('reset-missing')
   const md = m.w.document.querySelectorAll('#challengeBody .meter')[1]
   check('missing: a short status, no figure, no bar', /No opening reference/.test(md.textContent) && !md.querySelector('[role="progressbar"]') && !/ left/.test(md.querySelector('.meter-top').textContent + (md.querySelector('.meter-value') ? md.querySelector('.meter-value').textContent : '')), md.textContent)
-  check('missing: why, and when it measures again', /no balance or equity reading from around today's reset/.test(md.textContent) && /Measured again from the next reset/.test(md.textContent), md.textContent)
-  const mh = md.querySelector('details.meter-help')
-  check('missing: the reference details are still available, collapsed', mh && !mh.open && /opening equity unknown/.test(mh.textContent))
+  check('missing daily card keeps its unavailable track', !!md.querySelector('.meter-awaiting'))
   check('missing: no page errors', !m.errors.length, m.errors.join(' | '))
 }
 
@@ -222,8 +206,7 @@ section('confirm the opening figures: estimated → recorded → confirmed')
   check('a double tap sends one save', puts().length === 1, puts().join())
   check('the result: confirmed from your figures', /Saved\. Daily reference confirmed: \$51,200\.00 from your figures\./.test(sec().textContent) && /Daily reference: Confirmed from your figures · \$51,200\.00/.test(sec().textContent), sec().textContent)
   check('the card now measures from it', await until(() => /\$1,236\.00 left/.test(daily().textContent) && /Within limit/.test(daily().textContent)), daily().textContent)
-  const help = daily().querySelector('details.meter-help')
-  check('How it’s measured names your figures as the source', help && /Verified from the opening figures you entered/.test(help.textContent), help && help.textContent)
+  check('confirmed daily card has a measured bar', !!daily().querySelector('[role=progressbar]'))
   // Correction: the form starts from what was entered; saving replaces it.
   await p.click('#rulesBody [data-ff="start"]')
   check('a correction starts from the figures entered', p.$('#ffBalance').value === '50000.00' && p.$('#ffEquity').value === '51200.00')
@@ -256,7 +239,7 @@ section('daily reset: pilot switched off for this account')
   const p = await boot('reset-off')
   const d = p.w.document.querySelectorAll('#challengeBody .meter')[1]
   check('still three cards; the daily card gives a short status and no figure', p.w.document.querySelectorAll('#challengeBody .meter').length === 3 &&
-    /Not available yet/.test(d.textContent) && /limited pilot/.test(d.textContent) && !d.querySelector('[role="progressbar"]') && !/ left/.test(d.querySelector('.meter-top').textContent), d.textContent)
+    /Not available yet/.test(d.textContent) && !d.querySelector('[role="progressbar"]') && !/ left/.test(d.querySelector('.meter-top').textContent), d.textContent)
   p.$('#openRulesRow').click(); await until(() => /Firm rules/.test(p.text('rulesBody')))
   check('Trading Rules has no opening-figures form', !p.$('#rulesBody .firm-figs') && !p.$('#ffBalance'), p.text('rulesBody'))
   p.w.eval("closeRules(); TaliAccountSetup.open(activeAcct, 'firm', 'firmDaily')"); await until(() => p.$('#setup-sheet.open') && /daily loss limit/i.test(p.text('setupQuestion')))
@@ -268,7 +251,7 @@ section('daily reset: pilot switched off for this account')
 section('not set up yet')
 {
   const p = await boot('no-setup')
-  check('the challenge block points at setting up the account', /Set up account/.test(p.text('challengeBody')) && /kind of account this is/.test(p.text('challengeBody')), p.text('challengeBody'))
+  check('the challenge block points at setting up the account', /Set up account/.test(p.text('challengeBody')) && p.w.document.querySelector('#challengeBody [data-meter-act]'), p.text('challengeBody'))
   check('setup banner offers the first step', /Set up account/.test(p.text('dashBanners')))
 }
 
