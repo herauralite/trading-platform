@@ -1,0 +1,116 @@
+{
+  "daily": [
+    [
+      "room",
+      "Balance is $99,000 and the fixed balance floor is $90,000. How much room remains?",
+      [
+        "$1,000",
+        "$9,000",
+        "$10,000"
+      ],
+      1,
+      "Subtract the floor from the current balance."
+    ],
+    [
+      "equity",
+      "Balance is $100,000 with $400 in open losses. What is equity?",
+      [
+        "$99,600",
+        "$100,000",
+        "$100,400"
+      ],
+      0,
+      "Equity includes the floating loss."
+    ],
+    [
+      "reset",
+      "Where can you confirm when a challenge day resets?",
+      [
+        "Your local midnight",
+        "The last trade close",
+        "The firm’s account objectives"
+      ],
+      2,
+      "Use the reset defined for that account."
+    ],
+    [
+      "target",
+      "You start at $100,000 with an $8,000 target. What balance reaches it, assuming no cash transfers?",
+      [
+        "$108,000",
+        "$100,008",
+        "$92,000"
+      ],
+      0,
+      "Add the target amount to the starting balance."
+    ],
+    [
+      "flat",
+      "You have no open positions. Which figures are equal?",
+      [
+        "Profit and drawdown",
+        "Balance and equity",
+        "Target and floor"
+      ],
+      1,
+      "With no floating P&L, equity equals balance."
+    ],
+    [
+      "fees",
+      "A closed trade shows $95 net after a $5 fee. What goes into net P&L?",
+      [
+        "$90",
+        "$100",
+        "$95"
+      ],
+      2,
+      "The net result already includes the fee."
+    ],
+    [
+      "unused",
+      "A $3,000 loss allowance has $750 used. How much is left?",
+      [
+        "$2,250",
+        "$3,750",
+        "$750"
+      ],
+      0,
+      "Remaining room is the allowance minus usage."
+    ]
+  ],
+  "weekly": [
+    [
+      "week-equity",
+      "A position carries a loss across reset. What do you need to measure a starting-equity rule?",
+      [
+        "Only today’s balance",
+        "Equity at the firm’s reset",
+        "The last winning trade"
+      ],
+      1,
+      "A later balance cannot tell you the open P&L at reset."
+    ],
+    [
+      "week-cash",
+      "A deposit raised the balance this week. What should you check before calling it trading profit?",
+      [
+        "The deposit and trade results",
+        "How many trades won",
+        "The highest balance"
+      ],
+      0,
+      "Separate cash movements from trading results."
+    ],
+    [
+      "week-floor",
+      "A balance-based and an equity-based limit agreed while your account was flat. When might they differ?",
+      [
+        "On a calendar Monday",
+        "After a page refresh",
+        "While positions have floating P&L"
+      ],
+      2,
+      "Floating P&L changes equity while the position is open."
+    ]
+  ]
+}
