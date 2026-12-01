@@ -308,3 +308,51 @@ def test_fee_totals_are_compared_to_the_cent(ctx, monkeypatch, second, status, u
         else:
             assert rec["status"] == "reconciled" and rec["unknown"]["count"] == 0, rec
     run_db(ctx, scenario)
+
+
+def _swaps(now, *amounts):
+    return [{"id": f"S{i}", "comment": "", "amount": a, "timestamp": now - (20 - i) * DAY_MS, "type": "SWAP"} for i, a in enumerate(amounts)]
+
+
+def test_swap_credits_short_of_the_trades_never_invent_a_debit(ctx, monkeypatch):
+    """Ledger swap credits +2.00, closed trades include +7.00 of swap credit. ledger - trades = -5.00 is not a
+    charge any ledger row made: no unrecognised -5.00 entry, no change to the reconstructed balance; the
+    difference stays visible as unresolved. Balance 99,820.00 = 100,000 - 180.00 (the trades' nets)."""
+    async def scenario():
+        trades = lambda now: [fee_trade("f1", now - 20 * DAY_MS, "-300.00", "3.50"), fee_trade("f2", now - 10 * DAY_MS, "120.00", "3.50")]
+        body, r = await fee_progress(ctx, monkeypatch, trades=trades, balance=99820.00, ledgers=lambda now: _swaps(now, 1, 1))
+        rec = body["reconciliation"]
+        assert rec["unknown"] == {"count": 0, "amount": "0.00", "types": []}, rec
+        assert rec["reconstructed_balance"] == "99820.00" and rec["difference"] == "0.00", rec
+        fee = rec["fee_entries"]
+        assert fee["status"] == "unresolved" and fee["unmatched_amount"] == "-5.00", fee
+        assert "fee_entries_unresolved" in rec["gaps"] and rec["status"] != "reconciled", rec
+        assert "unexplained" not in r["phase_target"] and r["phase_target"]["current"] == "-180.00"
+    run_db(ctx, scenario)
+
+
+@pytest.mark.parametrize("trade_swaps, ledger, balance, status, unmatched, unknown", [
+    # mixed signs, the extra -5.00 is a ledger charge and the credits agree: a supported unrecognised debit
+    (("-0.10", "0.10"), (-0.1, 0.1, -5), 99815.00, "unmatched", "-5.00", "-5.00"),
+    # mixed signs netting to the same -5.00, but it comes from missing credits (+2.00 listed vs +7.00 carried)
+    (("-0.10", "7.00"), (-0.1, 2), 99820.00, "unresolved", "-5.00", None),
+    # both sides off: an extra -5.00 charge, and credits short by 1.00 - not attributable, so nothing is booked
+    (("-0.10", "2.00"), (-0.1, 1, -5), 99815.00, "unresolved", "-6.00", None),
+    # mixed signs, totals equal to the cent: counted once inside the trades
+    (("-0.10", "0.10"), (0.1, -0.1), 99820.00, "in_trade_results", "0.00", None),
+], ids=["mixed, supported debit", "mixed, missing credits", "mixed, both sides off", "mixed, exact"])
+def test_mixed_sign_fee_rows_are_judged_by_debits_and_credits(ctx, monkeypatch, trade_swaps, ledger, balance, status, unmatched, unknown):
+    async def scenario():
+        nets = ("-300.00", "120.00")
+        trades = lambda now: [fee_trade(f"m{i}", now - (20 - 10 * i) * DAY_MS, n, s) for i, (n, s) in enumerate(zip(nets, trade_swaps))]
+        body, _ = await fee_progress(ctx, monkeypatch, trades=trades, balance=balance, ledgers=lambda now: _swaps(now, *ledger))
+        rec = body["reconciliation"]
+        fee = rec["fee_entries"]
+        assert fee["status"] == status and fee["unmatched_amount"] == unmatched, fee
+        if unknown:
+            assert rec["unknown"] == {"count": 1, "amount": unknown, "types": [pg.FEE_RESIDUAL_TYPE]} and rec["difference"] == "0.00", rec
+        else:
+            assert rec["unknown"]["count"] == 0 and rec["reconstructed_balance"] == "99820.00", rec
+        if status == "unresolved":
+            assert "fee_entries_unresolved" in rec["gaps"] and rec["status"] != "reconciled", rec
+    run_db(ctx, scenario)

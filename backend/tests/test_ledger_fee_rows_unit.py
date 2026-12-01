@@ -82,3 +82,14 @@ def test_no_fee_rows_changes_nothing_and_real_adjustments_are_still_flagged():
 def test_fee_types_are_not_cash_rows():
     assert not pg.is_cash_entry_type("SWAP") and not pg.is_cash_entry_type("commission") and not pg.is_cash_entry_type("CLOSE_POSITION")
     assert pg.is_cash_entry_type("DEPOSIT") and pg.is_cash_entry_type("WITHDRAWAL") and pg.is_cash_entry_type("ADJUSTMENT") and pg.is_cash_entry_type(None)
+
+
+def test_a_credit_shortfall_is_never_booked_as_a_charge():
+    """Ledger swap credits +2.00, trades carry +7.00 of credit: -5.00 net, but no ledger row charged it."""
+    fee = {**fees(ledger="2.00", trades="7.00"), "ledger_debits": D("0"), "ledger_credits": D("2.00"), "trade_debits": D("0"), "trade_credits": D("7.00")}
+    out = pg.build(account(fee), "UTC")
+    rec = out["reconciliation"]
+    assert rec["fee_entries"]["status"] == "unresolved" and rec["fee_entries"]["unmatched_amount"] == "-5.00"
+    assert rec["fee_entries"]["by_sign"] == {"debits_unmatched": "0.00", "credits_unmatched": "-5.00"}
+    assert rec["unknown"]["count"] == 0 and rec["reconstructed_balance"] == "99587.63" and "fee_entries_unresolved" in rec["gaps"]
+    assert "unexplained" not in row(out, "phase_target")

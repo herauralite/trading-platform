@@ -283,6 +283,8 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
                COUNT(*) AS a_entries, COUNT(DISTINCT position_id) AS a_positions, COALESCE(SUM(net_profit), 0) AS a_net,
                COUNT(*) FILTER (WHERE net_profit IS NULL) AS a_unvalued, MAX(close_time) AS a_last,
                COALESCE(SUM(COALESCE(commission, 0) + COALESCE(swap, 0)), 0) AS a_fees,
+               COALESCE(SUM(LEAST(COALESCE(commission, 0), 0) + LEAST(COALESCE(swap, 0), 0)), 0) AS a_fee_debits,
+               COALESCE(SUM(GREATEST(COALESCE(commission, 0), 0) + GREATEST(COALESCE(swap, 0), 0)), 0) AS a_fee_credits,
                COUNT(*) FILTER (WHERE net_profit IS NOT NULL AND (profit IS NULL OR
                    ROUND(net_profit - profit - COALESCE(commission, 0) - COALESCE(swap, 0), 2) <> 0)) AS a_fees_unproven
         FROM mtapi_closed_positions WHERE connection_id = :id"""),
@@ -300,10 +302,14 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
     f.cash = [{"id": r["external_id"], "type": (r["entry_type"] or "").upper(), "amount": D(r["amount"]), "at": r["entry_time"]} for r in rows[:MAX_CASH_ROWS]]
     f.cash_truncated = len(rows) > MAX_CASH_ROWS
     # Fee rows as one total (no row cap): however many there are, they never crowd real cash out of the list above.
-    fee = (await conn.execute(text("""SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total, MIN(entry_time) AS first, MAX(entry_time) AS last
+    fee = (await conn.execute(text("""SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total, MIN(entry_time) AS first, MAX(entry_time) AS last,
+                                              COALESCE(SUM(amount) FILTER (WHERE amount < 0), 0) AS debits,
+                                              COALESCE(SUM(amount) FILTER (WHERE amount > 0), 0) AS credits
                                        FROM mtapi_ledgers WHERE connection_id = :id AND UPPER(entry_type) IN ('COMMISSION', 'SWAP')"""), params)).mappings().first()
     f.fees = {"rows": int(fee["n"] or 0), "ledger": D(fee["total"]) or Decimal(0), "first": fee["first"], "last": fee["last"],
-              "trades": D(agg["a_fees"]) or Decimal(0), "unproven": int(agg["a_fees_unproven"] or 0)}
+              "trades": D(agg["a_fees"]) or Decimal(0), "unproven": int(agg["a_fees_unproven"] or 0),
+              "ledger_debits": D(fee["debits"]) or Decimal(0), "ledger_credits": D(fee["credits"]) or Decimal(0),
+              "trade_debits": D(agg["a_fee_debits"]) or Decimal(0), "trade_credits": D(agg["a_fee_credits"]) or Decimal(0)}
 
     daily_base = (fr.get("dailyLoss") or {}).get("base")
     uses_opening_equity = daily_base == "sod_equity" or (daily_base == "starting" and fr.get("dailyFrom") == "sod_equity")
@@ -395,12 +401,14 @@ def fee_check(f: Facts) -> tuple[dict | None, dict | None]:
     the balance tolerance, so a one-cent difference is never absorbed. Outcomes:
 
     * ``in_trade_results`` - equal: the rows restate fees already inside the trade results; left out.
-    * ``unmatched`` - the rows charge more than the trades carry: the extra (a standalone fee, or a fee
-      on a position still open) can't be tied to a row, so it stays in the balance as one unrecognised
-      entry dated at the latest fee row, and every figure measured across it is Unconfirmed.
-    * ``unresolved`` - the trades carry more fees than the rows list. The difference is not money the
-      account received, so no entry is created and the reconstructed balance is not adjusted; the
-      reconciliation reports it as a gap.
+    * ``unmatched`` - the rows' debits (charges) exceed the trades' debits and the credits agree exactly:
+      the extra charge is in the ledger rows themselves (a standalone fee, or a fee on a position still
+      open). It can't be tied to a row, so it stays in the balance as one unrecognised entry dated at
+      the latest fee row, and every figure measured across it is Unconfirmed.
+    * ``unresolved`` - any other difference: the trades carry fees or credits the rows don't list, or
+      both sides are off. Debits and credits are compared separately, so a shortfall of credits is never
+      read as a charge (nor a shortfall of charges as a credit). No entry is created, the reconstructed
+      balance is not adjusted, and the reconciliation reports it as a gap.
     * ``insufficient_evidence`` - some trade has no net result or no fee breakdown, so the trades prove
       nothing about the rows. The rows' own total (real ledger amounts, nothing derived) stays in the
       balance as one unrecognised entry, and the reconciliation reports it as a gap."""
@@ -421,7 +429,14 @@ def fee_check(f: Facts) -> tuple[dict | None, dict | None]:
         left = ledger
     else:
         left = ledger - trades
-        status = "in_trade_results" if left == 0 else "unmatched" if left < 0 else "unresolved"
+        if left == 0:
+            status = "in_trade_results"
+        else:
+            cents = lambda key, fallback: (fees.get(key, fallback) or Decimal(0)).quantize(CENT, rounding=ROUND_HALF_UP)
+            debits = cents("ledger_debits", min(fees["ledger"], Decimal(0))) - cents("trade_debits", min(fees["trades"], Decimal(0)))
+            credits = cents("ledger_credits", max(fees["ledger"], Decimal(0))) - cents("trade_credits", max(fees["trades"], Decimal(0)))
+            status = "unmatched" if debits < 0 and credits == 0 and debits == left else "unresolved"
+            summary["by_sign"] = {"debits_unmatched": money(debits), "credits_unmatched": money(credits)}
         summary.update(status=status, unmatched_amount=money(left))
         if status != "unmatched":
             return summary, None
