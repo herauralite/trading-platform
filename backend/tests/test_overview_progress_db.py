@@ -380,3 +380,29 @@ def test_equal_net_totals_with_different_charges_and_credits_are_unresolved(ctx,
         assert rec["reconstructed_balance"] == "99820.00" and D(rec["reconstructed_balance"]) - D("100000") - D(rec["trades_net"]) == 0, rec
         assert "unexplained" not in r["phase_target"]
     run_db(ctx, scenario)
+
+
+@pytest.mark.parametrize("ledger, status, unmatched", [
+    # charges -1.004 vs -0.996 both round to -1.00, credits +0.006 vs +0.014 both to +0.01, but the nets are -1.00 vs -0.98
+    (("-1.004", "0.006"), "unresolved", "-0.02"),
+    (("-0.996", "0.014"), "in_trade_results", "0.00"),          # exact-match control, same fractional amounts on both sides
+], ids=["fractional-cent false match", "fractional exact match"])
+def test_fractional_fee_amounts_match_only_when_net_charges_and_credits_all_agree(ctx, monkeypatch, ledger, status, unmatched):
+    """Trades carry swap -0.996 and +0.014 (Decimal inputs end to end: JSON -> numeric -> Decimal). A match needs
+    the net, the charges and the credits each to agree in whole cents. Balance 99,820.00 = 100,000 - 180.00."""
+    async def scenario():
+        trades = lambda now: [fee_trade("x1", now - 20 * DAY_MS, "-300.00", "-0.996"), fee_trade("x2", now - 10 * DAY_MS, "120.00", "0.014")]
+        body, r = await fee_progress(ctx, monkeypatch, trades=trades, balance=99820.00, ledgers=lambda now: _swaps(now, *(float(D(a)) for a in ledger)))
+        stored = await q(ctx, "SELECT amount::text FROM mtapi_ledgers WHERE entry_type = 'SWAP' ORDER BY entry_time")
+        assert [D(x[0]) for x in stored] == [D(a) for a in ledger], stored                      # the exact fractional amounts reached the database
+        rec = body["reconciliation"]
+        fee = rec["fee_entries"]
+        assert fee["status"] == status and fee["unmatched_amount"] == unmatched, fee
+        assert rec["unknown"] == {"count": 0, "amount": "0.00", "types": []} and rec["reconstructed_balance"] == "99820.00", rec
+        if status == "unresolved":
+            assert fee["by_sign"] == {"debits_unmatched": "0.00", "credits_unmatched": "0.00"}, fee
+            assert "fee_entries_unresolved" in rec["gaps"] and rec["status"] != "reconciled", rec
+            assert "unexplained" not in r["phase_target"]
+        else:
+            assert rec["status"] == "reconciled" and rec["gaps"] == [], rec
+    run_db(ctx, scenario)
