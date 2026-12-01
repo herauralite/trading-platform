@@ -67,7 +67,7 @@ def test_fees_that_trades_do_not_break_down_are_never_assumed_included():
     the whole ledger fee total stays unrecognised."""
     out = pg.build(account(fees(unproven=1)), "UTC")
     rec = out["reconciliation"]
-    assert rec["unknown"]["amount"] == "-0.20" and rec["fee_entries"]["status"] == "unmatched"
+    assert rec["unknown"]["amount"] == "-0.20" and rec["fee_entries"]["status"] == "insufficient_evidence"
     assert rec["fee_entries"]["trades_without_fee_breakdown"] == 1 and row(out, "phase_target")["status"] == "unconfirmed"
 
 

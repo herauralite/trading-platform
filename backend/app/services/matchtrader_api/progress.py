@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
-from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -389,24 +389,42 @@ FEE_RESIDUAL_TYPE = "COMMISSION/SWAP (not in trade results)"
 def fee_check(f: Facts) -> tuple[dict | None, dict | None]:
     """(summary, unrecognised entry or None) for the COMMISSION/SWAP ledger rows.
 
-    The rows carry no position id, so a single row can't be tied to a trade. Their total can: when it
-    equals the commission + swap the closed trades report, and every trade's net result is its profit
-    plus those fees, the rows restate costs already inside the trade results and are left out. Otherwise
-    the part the trades don't account for is unknown: maybe a standalone fee that moved the balance,
-    maybe a fee on a position still open that hasn't. It stays in the balance as one unrecognised entry
-    dated at the latest fee row (so every window that could contain it sees it)."""
+    The rows carry no position id, so a single row can't be tied to a trade. Their total can, when the
+    trades are evidence: every closed trade has a net result, and each net result is its profit plus
+    commission plus swap. Both totals are compared in whole cents (Decimal, half-up), separately from
+    the balance tolerance, so a one-cent difference is never absorbed. Outcomes:
+
+    * ``in_trade_results`` - equal: the rows restate fees already inside the trade results; left out.
+    * ``unmatched`` - the rows charge more than the trades carry: the extra (a standalone fee, or a fee
+      on a position still open) can't be tied to a row, so it stays in the balance as one unrecognised
+      entry dated at the latest fee row, and every figure measured across it is Unconfirmed.
+    * ``unresolved`` - the trades carry more fees than the rows list. The difference is not money the
+      account received, so no entry is created and the reconstructed balance is not adjusted; the
+      reconciliation reports it as a gap.
+    * ``insufficient_evidence`` - some trade has no net result or no fee breakdown, so the trades prove
+      nothing about the rows. The rows' own total (real ledger amounts, nothing derived) stays in the
+      balance as one unrecognised entry, and the reconciliation reports it as a gap."""
     fees = f.fees
     if not fees or not fees.get("rows"):
         return None, None
-    ledger, trades, unproven = fees["ledger"], fees["trades"], fees.get("unproven", 0)
-    left = ledger if unproven else ledger - trades
-    status = "in_trade_results" if not unproven and abs(left) <= TOLERANCE else "unmatched"
-    summary = {"rows": fees["rows"], "ledger_amount": money(ledger), "in_trade_results": money(trades),
-               "unmatched_amount": money(left) if status == "unmatched" else "0.00", "status": status}
-    if unproven:
-        summary["trades_without_fee_breakdown"] = unproven
-    if status == "in_trade_results":
-        return summary, None
+    ledger = fees["ledger"].quantize(CENT, rounding=ROUND_HALF_UP)
+    trades = fees["trades"].quantize(CENT, rounding=ROUND_HALF_UP)
+    unproven = int(fees.get("unproven") or 0)
+    no_result = int((f.all_trades or {}).get("unvalued") or 0)
+    summary = {"rows": fees["rows"], "ledger_amount": money(ledger), "in_trade_results": money(trades)}
+    if unproven or no_result:
+        summary.update(status="insufficient_evidence", unmatched_amount=money(ledger))
+        if unproven:
+            summary["trades_without_fee_breakdown"] = unproven
+        if no_result:
+            summary["trades_without_result"] = no_result
+        left = ledger
+    else:
+        left = ledger - trades
+        status = "in_trade_results" if left == 0 else "unmatched" if left < 0 else "unresolved"
+        summary.update(status=status, unmatched_amount=money(left))
+        if status != "unmatched":
+            return summary, None
     return summary, {"id": None, "type": FEE_RESIDUAL_TYPE, "amount": left, "at": fees["last"], "first_at": fees["first"], "fee_residual": True}
 
 
@@ -668,11 +686,13 @@ def reconcile(f: Facts, cash: Cash) -> dict:
     others = [c for c in cash.unknown if c is not cash.ambiguous_opening]     # an ambiguous opening deposit is "opening_credit_unverified"
     if others:
         gaps.append("unknown_entries")
+    if cash.fees and cash.fees["status"] in ("unresolved", "insufficient_evidence"):
+        gaps.append("fee_entries_unresolved")
     opening = cash.funding["amount"] if cash.funding else Decimal(0)
     rebuilt = opening + flow_sum(deposits) + flow_sum(withdrawals) + flow_sum(cash.unknown) + trades_net
     diff = (f.balance - rebuilt) if f.balance is not None else None
     adds_up = None if diff is None else abs(diff) <= TOLERANCE
-    coverage_gap = any(g for g in gaps if g not in ("unknown_entries", "opening_credit_unverified"))
+    coverage_gap = any(g for g in gaps if g not in ("unknown_entries", "opening_credit_unverified", "fee_entries_unresolved"))
     status = "reconciled" if adds_up and not gaps else "mismatch" if adds_up is False and not coverage_gap else "incomplete"
     return {
         "status": status, "adds_up": adds_up, "gaps": gaps,

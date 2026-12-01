@@ -252,3 +252,59 @@ def test_hundreds_of_fee_rows_never_push_a_withdrawal_out_of_the_calculation(ctx
         t = r["phase_target"]
         assert t["current"] == "1000.00" and t["status"] != "unconfirmed" and t["cash_excluded"] == "-1000.00", t
     run_db(ctx, scenario)
+
+
+def test_trade_fees_larger_than_the_fee_rows_never_invent_a_credit(ctx, monkeypatch):
+    """Ledger fee rows -2.00, closed trades carry -7.00 of swap. ledger - trades = +5.00 is not money anyone
+    received: it must not appear as a cash or unrecognised entry, nor be added to the reconstructed balance.
+    The discrepancy stays visible as unresolved. Balance 99,820.00 = 100,000 - 180.00 (the trades' nets)."""
+    async def scenario():
+        trades = lambda now: [fee_trade("f1", now - 20 * DAY_MS, "-300.00", "-3.50"), fee_trade("f2", now - 10 * DAY_MS, "120.00", "-3.50")]
+        body, r = await fee_progress(ctx, monkeypatch, trades=trades, balance=99820.00,
+                                     ledgers=lambda now: [{"id": "S1", "comment": "", "amount": -1, "timestamp": now - 20 * DAY_MS, "type": "SWAP"},
+                                                          {"id": "S2", "comment": "", "amount": -1, "timestamp": now - 10 * DAY_MS, "type": "SWAP"}])
+        rec = body["reconciliation"]
+        assert rec["unknown"] == {"count": 0, "amount": "0.00", "types": []}, rec
+        assert rec["deposits"] == {"count": 0, "amount": "0.00"} and rec["reconstructed_balance"] == "99820.00", rec
+        fee = rec["fee_entries"]
+        assert fee["status"] == "unresolved" and fee["status"] != "in_trade_results" and fee["unmatched_amount"] == "5.00", fee
+        assert "fee_entries_unresolved" in rec["gaps"] and rec["status"] != "reconciled", rec
+        assert "5.00" not in str(r["phase_target"].get("unexplained")) and r["phase_target"]["current"] == "-180.00"
+    run_db(ctx, scenario)
+
+
+def test_a_trade_without_a_net_result_is_no_evidence_its_fees_are_included(ctx, monkeypatch):
+    """One closed trade has swap -0.10 but no netProfit. Ledger fee rows (-0.20) equal the trades' fee total
+    (-0.20) only by coincidence: that trade says nothing about what its net result contained."""
+    async def scenario():
+        trades = lambda now: [fee_trade("f1", now - 20 * DAY_MS, "-300.10", "-0.10"),
+                              {**fee_trade("f2", now - 10 * DAY_MS, "120.00", "-0.10"), "netProfit": None}]
+        body, _ = await fee_progress(ctx, monkeypatch, trades=trades, balance=99819.90,
+                                     ledgers=lambda now: [{"id": "S1", "comment": "", "amount": -0.1, "timestamp": now - 20 * DAY_MS, "type": "SWAP"},
+                                                          {"id": "S2", "comment": "", "amount": -0.1, "timestamp": now - 10 * DAY_MS, "type": "SWAP"}])
+        assert (await q(ctx, "SELECT COUNT(*) FROM mtapi_closed_positions WHERE net_profit IS NULL AND swap IS NOT NULL"))[0][0] == 1
+        rec = body["reconciliation"]
+        fee = rec["fee_entries"]
+        assert fee["status"] == "insufficient_evidence" and fee["trades_without_result"] == 1, fee
+        assert "trades_without_result" in rec["gaps"] and rec["trade_count"]["without_result"] == 1 and rec["status"] != "reconciled", rec
+    run_db(ctx, scenario)
+
+
+@pytest.mark.parametrize("second, status, unmatched, balance", [
+    (-0.11, "unmatched", "-0.01", 99819.89),          # -0.21 in fee rows vs -0.20 in trades: one cent no trade accounts for
+    (-0.10, "in_trade_results", "0.00", 99819.90),     # exact-match control
+], ids=["one cent apart", "exact match"])
+def test_fee_totals_are_compared_to_the_cent(ctx, monkeypatch, second, status, unmatched, balance):
+    async def scenario():
+        body, r = await fee_progress(ctx, monkeypatch, trades=TWO_TRADES, balance=balance,
+                                     ledgers=lambda now: [{"id": "S1", "comment": "", "amount": -0.1, "timestamp": now - 20 * DAY_MS, "type": "SWAP"},
+                                                          {"id": "S2", "comment": "", "amount": second, "timestamp": now - 10 * DAY_MS, "type": "SWAP"}])
+        rec = body["reconciliation"]
+        fee = rec["fee_entries"]
+        assert fee["status"] == status and fee["unmatched_amount"] == unmatched, fee
+        if status == "unmatched":
+            assert rec["unknown"] == {"count": 1, "amount": "-0.01", "types": [pg.FEE_RESIDUAL_TYPE]}, rec
+            assert r["phase_target"]["status"] == "unconfirmed" and r["phase_target"]["unexplained"]["amount"] == "-0.01"
+        else:
+            assert rec["status"] == "reconciled" and rec["unknown"]["count"] == 0, rec
+    run_db(ctx, scenario)
