@@ -17,11 +17,12 @@ from datetime import datetime, date, timezone, timedelta
 
 load_dotenv(Path(__file__).parent.parent / ".env")
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Response, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
+from app.services import challenge_companion
 from app.core.config import settings, normalize_origin
 from app.services.connector_ingest import (
     SYNC_WORKER_ID,
@@ -440,6 +441,7 @@ async def ensure_users_tables():
                 last_seen_at        TIMESTAMPTZ DEFAULT NOW()
             )
         """))
+        await conn.execute(text(challenge_companion.SCHEMA))
     async with engine.begin() as conn:
         await conn.execute(text("""
             CREATE TABLE IF NOT EXISTS prop_accounts (
@@ -1629,6 +1631,22 @@ async def telegram_login_oidc(data: TelegramOidcAuthData):
     accounts = await db_get_user_accounts(tg_profile["id"])
     logger.info("Telegram OIDC login: %s (%s accounts)", tg_profile.get("username") or tg_profile["id"], len(accounts))
     return build_auth_success_payload(tg_profile["id"], tg_profile.get("username"), tg_profile.get("first_name"), tg_profile.get("last_name"), tg_profile.get("photo_url"), accounts)
+
+
+@app.get("/challenges/companion")
+async def get_companion(response: Response, uid: str = Depends(get_required_telegram_user_id)):
+    from app.core.database import engine
+    response.headers["Cache-Control"] = "private, no-store"
+    async with engine.begin() as conn:
+        return await challenge_companion.profile(conn, uid)
+
+
+@app.post("/challenges/companion")
+async def update_companion(action: challenge_companion.Action, response: Response, uid: str = Depends(get_required_telegram_user_id)):
+    from app.core.database import engine
+    response.headers["Cache-Control"] = "private, no-store"
+    async with engine.begin() as conn:
+        return await challenge_companion.profile(conn, uid, action)
 
 
 @app.get("/auth/me")
