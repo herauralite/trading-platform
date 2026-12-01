@@ -400,7 +400,9 @@ def fee_check(f: Facts) -> tuple[dict | None, dict | None]:
     commission plus swap. Both totals are compared in whole cents (Decimal, half-up), separately from
     the balance tolerance, so a one-cent difference is never absorbed. Outcomes:
 
-    * ``in_trade_results`` - equal: the rows restate fees already inside the trade results; left out.
+    * ``in_trade_results`` - the rows' charges equal the trades' charges and the rows' credits equal the
+      trades' credits, each in whole cents: the rows restate fees already inside the trade results; left
+      out. Equal net totals alone are not a match.
     * ``unmatched`` - the rows' debits (charges) exceed the trades' debits and the credits agree exactly:
       the extra charge is in the ledger rows themselves (a standalone fee, or a fee on a position still
       open). It can't be tied to a row, so it stays in the balance as one unrecognised entry dated at
@@ -429,12 +431,13 @@ def fee_check(f: Facts) -> tuple[dict | None, dict | None]:
         left = ledger
     else:
         left = ledger - trades
-        if left == 0:
+        # Charges and credits are matched separately: equal nets alone never make a match (-7/+7 against -2/+2 nets to 0 on both sides).
+        cents = lambda key, fallback: (fees.get(key, fallback) or Decimal(0)).quantize(CENT, rounding=ROUND_HALF_UP)
+        debits = cents("ledger_debits", min(fees["ledger"], Decimal(0))) - cents("trade_debits", min(fees["trades"], Decimal(0)))
+        credits = cents("ledger_credits", max(fees["ledger"], Decimal(0))) - cents("trade_credits", max(fees["trades"], Decimal(0)))
+        if debits == 0 and credits == 0:
             status = "in_trade_results"
         else:
-            cents = lambda key, fallback: (fees.get(key, fallback) or Decimal(0)).quantize(CENT, rounding=ROUND_HALF_UP)
-            debits = cents("ledger_debits", min(fees["ledger"], Decimal(0))) - cents("trade_debits", min(fees["trades"], Decimal(0)))
-            credits = cents("ledger_credits", max(fees["ledger"], Decimal(0))) - cents("trade_credits", max(fees["trades"], Decimal(0)))
             status = "unmatched" if debits < 0 and credits == 0 and debits == left else "unresolved"
             summary["by_sign"] = {"debits_unmatched": money(debits), "credits_unmatched": money(credits)}
         summary.update(status=status, unmatched_amount=money(left))
