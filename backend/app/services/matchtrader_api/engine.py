@@ -42,17 +42,33 @@ def default_client_factory(token: str, budget: ratelimit.AccountRateBudget):
     return api.MatchTraderApiClient(token, budget=budget)
 
 
-def needs_equity_sample(rules, observed_at):
-    from app.services.matchtrader_api.progress import ESTIMATE_WINDOW, last_reset, zone
+def equity_reset_bounds(rules, observed_at):
+    from app.services.matchtrader_api.progress import last_reset, zone
     rules = rules or {}
     base = (rules.get("dailyLoss") or {}).get("base")
     if not observed_at or not (base == "sod_equity" or base == "starting" and rules.get("dailyFrom") == "sod_equity"):
-        return False
+        return None
     tz, clock = zone(rules.get("dailyResetZone")), rules.get("dailyReset")
     if not tz or not clock:
+        return None
+    return last_reset(observed_at, tz, clock)
+
+
+def needs_equity_sample(rules, observed_at):
+    from app.services.matchtrader_api.progress import ESTIMATE_WINDOW
+    bounds = equity_reset_bounds(rules, observed_at)
+    if not bounds:
         return False
-    before, after = last_reset(observed_at, tz, clock)
+    before, after = bounds
     return min(observed_at - before, after - observed_at) <= ESTIMATE_WINDOW
+
+
+def next_equity_poll_delay(rules, fetch_time, normal_delay):
+    """Bring the next routine read forward when it would otherwise skip the reset."""
+    bounds = equity_reset_bounds(rules, fetch_time)
+    if bounds is None:
+        return normal_delay
+    return min(normal_delay, (bounds[1] - fetch_time).total_seconds())
 
 
 def account_key(connection: dict) -> str:
@@ -199,11 +215,13 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
     # Spreads accounts apart a little (at most 5% of the interval, capped at 1.5 s) so the cadence stays close to the interval.
     live_jitter = (time.monotonic() % 1.0) * min(1.5, config.live_interval_seconds() * 0.05) if schedule else 0.0
 
+    live_interval = config.live_interval_seconds() + live_jitter
+
     def next_live_in() -> float | None:
         """Seconds from now until live data is due again: one interval after the last fetch began."""
         if not schedule or live_fetch_started is None:
             return None
-        return max(0.0, config.live_interval_seconds() + live_jitter - (time.monotonic() - live_fetch_started))
+        return max(0.0, live_interval - (time.monotonic() - live_fetch_started))
 
     async def finish_open_request(state: str, detail: str | None, resources: dict | None = None) -> None:
         """Report the request right now, without needing the lease (used when the lease is gone:
@@ -236,12 +254,14 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
 
             async def live_pass(into: dict, *, final: bool) -> None:
                 """Three broker reads side by side, then ONE statement that stores whatever succeeded."""
-                nonlocal request, released, live_fetch_started
+                nonlocal request, released, live_fetch_started, live_interval
                 live_fetch_started = time.monotonic()
                 wanted = [("summary", client.account_summary), ("positions", client.positions)]
                 if capabilities.get("pending_orders", True):
                     wanted.append(("pending_orders", client.pending_orders))
                 fetched_at = {name: now_utc() for name, _ in wanted}
+                live_interval = next_equity_poll_delay(opened.get("daily_rules"), fetched_at["summary"],
+                                                      config.live_interval_seconds() + live_jitter)
                 answers = await asyncio.gather(*(call() for _, call in wanted), return_exceptions=True)
                 values: dict[str, Any] = {}
                 for (name, _), answer in zip(wanted, answers):
@@ -280,7 +300,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                     metrics["live_seconds"] = round(time.monotonic() - t, 3)
                 if history:
                     await _history_pass(store, client, opened, generation, owner, capabilities, outcome, metrics, now_ms,
-                                        live_pass, live_ran=live)
+                                        live_pass, live_ran=live, next_live_in=next_live_in)
             except _Stop:
                 pass
             finally:
@@ -305,22 +325,25 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
     return outcome
 
 
-async def _history_pass(store, client, opened, generation, owner, capabilities, outcome, metrics, now_ms, live_pass, *, live_ran: bool) -> None:
+async def _history_pass(store, client, opened, generation, owner, capabilities, outcome, metrics, now_ms, live_pass, *, live_ran: bool, next_live_in) -> None:
     connection_id = opened["id"]
     t0 = time.monotonic()
     deadline = t0 + config.history_pass_seconds()            # covers planning, database work and nested live refreshes
     if live_ran:
-        live_due_at = t0 + config.live_interval_seconds()
+        delay = next_live_in()
+        live_due_at = t0 + (config.live_interval_seconds() if delay is None else delay)
     else:
-        live_due_at = t0 + max(0.0, float(opened.get("live_due_in") or 0.0))
+        delay = max(0.0, float(opened.get("live_due_in") or 0.0))
+        live_due_at = t0 + next_equity_poll_delay(opened.get("daily_rules"), now_utc(), delay)
 
     async def refresh_live_if_due() -> None:
         nonlocal live_due_at
         if live_pass is None or time.monotonic() < live_due_at:
             return
         refreshed: dict[str, Any] = {}
-        live_due_at = time.monotonic() + config.live_interval_seconds()
         await live_pass(refreshed, final=False)
+        delay = next_live_in()
+        live_due_at = time.monotonic() + (config.live_interval_seconds() if delay is None else delay)
         outcome.update({name: value for name, value in refreshed.items() if value != "ok" or name not in outcome})
         metrics["live_refreshes_during_history"] = metrics.get("live_refreshes_during_history", 0) + 1
 

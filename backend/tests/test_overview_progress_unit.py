@@ -380,6 +380,16 @@ def test_firm_opening_equity_with_overnight_swap_and_old_truncated_history():
     assert row(pg.build(f, "UTC"), "daily_loss")["remaining"] == "3470.00"
 
 
+def test_equity_poll_lands_on_configured_reset_then_resumes_normal_cadence():
+    from app.services.matchtrader_api.engine import next_equity_poll_delay
+    rule = {"dailyLoss": {"base": "sod_equity"}, "dailyReset": "14:00", "dailyResetZone": "America/Chicago"}
+    for reset in (datetime(2026, 12, 2, 20, tzinfo=UTC), datetime(2026, 6, 2, 19, tzinfo=UTC)):
+        assert next_equity_poll_delay(rule, reset - timedelta(seconds=9), 30) == 9
+        assert next_equity_poll_delay(rule, reset - timedelta(minutes=5), 30) == 30
+        assert next_equity_poll_delay(rule, reset, 30) == 30
+        assert next_equity_poll_delay({}, reset - timedelta(seconds=9), 30) == 30
+
+
 def test_nonpilot_equity_rule_keeps_only_readings_near_its_configured_reset():
     from app.services.matchtrader_api.engine import needs_equity_sample
     rule = {"dailyLoss": {"base": "sod_equity"}, "dailyReset": "15:00", "dailyResetZone": "America/Chicago"}
