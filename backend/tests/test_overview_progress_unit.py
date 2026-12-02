@@ -348,6 +348,22 @@ def test_daily_equity_uses_near_reset_reading_for_overnight_position():
     assert not row(pg.build(f, "UTC"), "daily_loss")["measurable"]
 
 
+def test_firm_day_equity_replaces_an_overnight_estimate_after_trade_closes():
+    f = firm_day(facts(daily_profile(dailyLoss=money(3, "percent", "sod_equity")),
+                       balance=Decimal("100085.03"), equity=Decimal("100085.03"), floating=Decimal("0")))
+    start = f.firm_day["start"]
+    f.reset = {"open_across": 1, "open_unknown": 0, "firm_day": start.date(),
+               "before": {"at": start - timedelta(minutes=1), "equity": Decimal("99045.71")}}
+    daily = row(pg.build(f, "UTC"), "daily_loss")
+    assert daily["remaining"] == "4010.69"
+    assert daily["reference"]["firm_day"] == start.date().isoformat()
+    assert daily["reference"]["status"] == "estimated"
+    f.reset["firm"] = {"equity": Decimal("99235.71")}
+    daily = row(pg.build(f, "UTC"), "daily_loss")
+    assert (daily["limit"], daily["floor"], daily["remaining"]) == ("2977.07", "96258.64", "3826.39")
+    assert daily["reference"]["source"] == "firm_record"
+
+
 def test_firm_opening_equity_with_overnight_swap_and_old_truncated_history():
     f = firm_day(facts(daily_profile(dailyLoss=money(3, "percent", "sod_equity")),
                        balance=Decimal("99500"), equity=Decimal("99400"), floating=Decimal("-100")))
