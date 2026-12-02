@@ -959,6 +959,9 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
                                 firm_entered={"equity": money(opening), "balance": money(firm.get("balance")),
                                               "shown_at": firm.get("shown_at")})
     if estimate is not None:
+        if rs.get("firm_day"):
+            row["reference"].update(status="estimated", source="near_reset_equity", firm_day=rs["firm_day"].isoformat(),
+                                    reset_at=iso(fd["start"]), opening_equity=money(opening), opening_balance=money(sod))
         row.update(status="estimated", status_label="Estimated", tone="neutral", alert_eligible=False,
                    sample_at=iso(estimate), estimate_reason="near_reset_equity")
     if unknown_today:
