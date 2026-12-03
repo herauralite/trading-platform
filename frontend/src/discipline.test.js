@@ -1,0 +1,263 @@
+// Discipline Phase 1 page (public/tali-discipline.js): pure helpers and the page against a fake server.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import jsdomPkg from 'jsdom'
+const { JSDOM } = jsdomPkg
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const script = fs.readFileSync(path.join(here, '..', 'public', 'tali-discipline.js'), 'utf8')
+const coreWindow = new JSDOM('', { runScripts: 'outside-only' }).window
+coreWindow.eval(script)
+const core = coreWindow.TaliDisciplineCore
+
+const ACTS = (ids) => Object.fromEntries(['prepare', 'plan', 'learn', 'reflect', 'guardian_review'].map((a) => [a, ids.includes(a) ? { at: '2026-12-03T09:00:00Z', source: 'user' } : null]))
+function baseState (over = {}) {
+  return { enabled: true, date: '2026-12-03', timezone: 'Europe/London', day_type: null, status: 'not_started', required: ['prepare', 'plan', 'learn', 'reflect'],
+    activities: ACTS([]), prepare: null, plan: null, reflect: null, learning: { daily_answered: false, period: '2026-12-03' },
+    consistency: { current: 0, longest: 0, completed_days: 0, days_since_last_routine: null, history: [{ date: '2026-12-02', state: 'before_start', status: 'not_started', day_type: null }, { date: '2026-12-03', state: 'today', status: 'not_started', day_type: null }] },
+    companion: { turtle: { body: 'moss', shell: 'moss', pattern: 'plain' }, skin: 'moss', hidden: false }, self_reported: true, ...over }
+}
+
+// ── pure helpers ──
+test('progress counts only the four required steps', () => {
+  assert.deepEqual({ ...core.progress(baseState()) }, { done: 0, total: 4, complete: false, text: '0 of 4 steps done' })
+  assert.equal(core.progress(baseState({ activities: ACTS(['guardian_review']) })).done, 0)
+  assert.equal(core.progress(baseState({ activities: ACTS(['prepare', 'plan', 'learn', 'reflect']) })).text, 'Routine complete')
+})
+
+test('mascot never urges trading, welcomes returning users, and backs rest days', () => {
+  const all = [baseState(), baseState({ consistency: { ...baseState().consistency, days_since_last_routine: 5 } }), baseState({ day_type: 'rest', activities: ACTS(['prepare', 'plan']) }),
+    baseState({ day_type: 'rest', activities: ACTS(['prepare', 'plan', 'learn', 'reflect']) }), baseState({ activities: ACTS(['prepare', 'plan', 'learn', 'reflect']) }),
+    baseState({ activities: ACTS(['reflect']), reflect: { data: { feeling: 'disappointed' } } })].map(core.mascotMessage)
+  assert.match(all[1], /^Welcome back/)
+  assert.match(all[2], /rest day can be a disciplined decision/)
+  assert.match(all[5], /Tomorrow is a fresh start/)
+  for (const m of all) {
+    assert.doesNotMatch(m, /\b(trade now|open a (trade|position)|don.t break|streak|lose your|hurry|last chance)\b/i)
+    assert.doesNotMatch(m, /fail|shame|lazy|missed/i)
+  }
+})
+
+test('emotional guidance is supportive and never promises results', () => {
+  assert.equal(core.emotionGuidance('stressed'), 'Consider whether today’s conditions are right for you to trade. Protecting your capital is progress too.')
+  assert.equal(core.emotionGuidance('tired'), 'A lighter session or a rest day may be the right choice.')
+  assert.equal(core.emotionGuidance('focused'), 'Define your boundaries before entering the market.')
+  for (const [id] of core.EMOTIONS) assert.doesNotMatch(core.emotionGuidance(id), /profit|win|guarantee|diagnos/i)
+})
+
+test('Guardian summary: confidence labels come from Guardian, missing data is never "fine"', () => {
+  const meter = (id, state, statusLabel, headline) => ({ id, state, statusLabel, headline })
+  const ready = (meters, extra = {}) => ({ state: 'ready', meters, ...extra })
+  assert.equal(core.guardianSummary({}).kind, 'none')
+  assert.match(core.guardianSummary({}).note, /works without an account/)
+  const legacy = core.guardianSummary({ account: 'Legacy 100K', isApi: false })
+  assert.equal(legacy.kind, 'legacy'); assert.equal(legacy.rows.length, 0); assert.equal(legacy.alerts, null)
+  const confirmed = core.guardianSummary({ account: 'FP', isApi: true, challenge: ready([meter('target', 'ok', 'On track', '+$1'), meter('daily', 'ok', 'Within limit', '$400 left'), meter('overall', 'ok', 'Within limit', '$900 left')]) })
+  assert.deepEqual(confirmed.rows.map((r) => [r.label, r.value, r.confidence]), [['Daily loss room', '$400 left', 'Confirmed'], ['Drawdown room', '$900 left', 'Confirmed']])
+  assert.match(confirmed.alerts, /Limit alerts: not available/)
+  const est = core.guardianSummary({ account: 'FP', isApi: true, challenge: ready([meter('daily', 'ok', 'Estimated', '$400 left'), meter('overall', 'unconfirmed', 'Unconfirmed', '$9')]) })
+  assert.deepEqual(est.rows.map((r) => [r.value, r.confidence]), [['$400 left', 'Estimated'], ['—', 'Unconfirmed']])
+  const missing = core.guardianSummary({ account: 'FP', isApi: true, challenge: ready([meter('daily', 'missing', 'Not set up')]) })
+  assert.deepEqual(missing.rows.map((r) => [r.value, r.confidence]), [['—', 'Unavailable']])
+  const stale = core.guardianSummary({ account: 'FP', isApi: true, stale: true, challenge: ready([meter('daily', 'ok', 'Within limit', '$400 left')]) })
+  assert.equal(stale.rows[0].confidence, 'Stale'); assert.match(stale.note, /delayed/)
+  assert.equal(core.guardianSummary({ account: 'FP', isApi: true, challenge: ready([meter('daily', 'ok', 'Within limit', '$1')], { stale: true }) }).rows[0].confidence, 'Stale')
+  assert.equal(core.guardianSummary({ account: 'FP', isApi: true, challenge: { state: 'error' } }).rows[0].value, 'Could not be loaded')
+  assert.equal(core.guardianSummary({ account: 'FP', isApi: true, challenge: null }).rows[0].value, 'Checking…')
+  for (const s of [confirmed, est, missing, stale]) assert.doesNotMatch(JSON.stringify(s), /verified|protected|compliant|alerts? (on|active)/i)
+})
+
+test('history cells use neutral words', () => {
+  const cells = core.historyCells({ history: [{ date: '2026-12-01', state: 'no_routine', status: 'not_started' }, { date: '2026-12-02', state: 'rest_complete', status: 'complete' }, { date: '2026-12-03', state: 'today', status: 'partial' }] })
+  assert.deepEqual(cells.map((c) => c.label), ['No routine recorded', 'Rest-day routine complete', 'Today, in progress'])
+})
+
+// ── the page ──
+function fakeServer ({ status = 200, state = baseState(), failNext = 0 } = {}) {
+  const s = { state: JSON.parse(JSON.stringify(state)), status, failNext, requests: [], seen: new Set() }
+  s.fetch = async (url, opts = {}) => {
+    const body = opts.body ? JSON.parse(opts.body) : null
+    s.requests.push({ url, method: opts.method || 'GET', body })
+    if (s.failNext > 0 && opts.method) { s.failNext--; throw new TypeError('network down') }
+    if (s.status !== 200) return { ok: false, status: s.status, json: async () => ({ detail: 'Not found' }) }
+    if (opts.method === 'PUT') {
+      if (body.date !== s.state.date) return { ok: false, status: 409, json: async () => ({ detail: { code: 'day_changed', message: 'Your discipline day has changed. Your view has been refreshed; review it and save again.' } }) }
+      const kind = url.split('/').pop()
+      if (!s.seen.has(body.request_id)) {
+        s.seen.add(body.request_id)
+        const prev = s.state[kind]
+        const data = { ...body }; delete data.date; delete data.request_id; delete data.expected_revision; delete data.account_ref
+        s.state[kind] = { revision: (prev ? prev.revision : 0) + 1, data, saved_at: '2026-12-03T10:00:00Z', first_saved_at: prev ? prev.first_saved_at : '2026-12-03T10:00:00Z', edited: !!prev }
+        s.state.activities[kind] = s.state.activities[kind] || { at: '2026-12-03T10:00:00Z', source: 'user' }
+        if (kind === 'plan') s.state.day_type = body.day_type
+      }
+    }
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(s.state)) }
+  }
+  return s
+}
+
+const openWindows = []
+test.after(() => { for (const w of openWindows) w.close() })
+
+async function mount (server, { active = true } = {}) {
+  const dom = new JSDOM(`<!doctype html><head></head><body>
+    <div id="page-dash" class="page${active ? '' : ' active'}"></div><div id="page-challenges" class="page"></div>
+    <div id="page-discipline" class="page${active ? ' active' : ''}"></div>
+    <nav><div class="bnav-item" data-page="dash"></div><div class="bnav-item" data-page="challenges"></div><div class="bnav-item" data-page="discipline" hidden></div></nav></body>`,
+  { runScripts: 'outside-only', url: 'https://www.talitrade.com/app', pretendToBeVisual: true })
+  const w = dom.window
+  openWindows.push(w)
+  w.authFetch = server.fetch
+  w.getSessionToken = () => 'token'
+  w.getTaliUser = () => ({ firstName: 'Sam' })
+  w.document.querySelectorAll('.bnav-item').forEach((n) => n.addEventListener('click', () => {
+    w.document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'))
+    w.document.getElementById('page-' + n.dataset.page).classList.add('active')
+  }))
+  w.eval(script)
+  const $ = (q) => w.document.querySelector(q)
+  const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 5)) }
+  await settle()
+  return { w, $, settle, text: () => w.document.getElementById('page-discipline').textContent }
+}
+
+test('rollout off: the nav item stays hidden and nothing renders', async () => {
+  const server = fakeServer({ status: 404 })
+  const { $ } = await mount(server, { active: false })
+  assert.equal($('.bnav-item[data-page="discipline"]').hidden, true)
+  assert.match(server.requests[0].url, /^\/discipline\/today\?tz=/)
+})
+
+test('rollout on: the nav item appears; new user sees four open steps and no invented numbers', async () => {
+  const { $, text } = await mount(fakeServer())
+  assert.equal($('.bnav-item[data-page="discipline"]').hidden, false)
+  assert.match(text(), /0 of 4 steps done/)
+  assert.match(text(), /Good (morning|afternoon|evening), Sam/)
+  assert.match(text(), /No account connected/)
+  assert.equal($('.dsc-bar').getAttribute('aria-valuenow'), '0')
+  assert.ok($('form[data-form="prepare"]') && $('form[data-form="plan"]') && $('form[data-form="reflect"]'))
+  assert.match(text(), /not a measure of trading results/)
+})
+
+test('loading never shows progress numbers; a load error offers retry', async () => {
+  let release
+  const server = fakeServer()
+  const slow = server.fetch
+  server.fetch = (u, o) => new Promise((r) => { release = () => r(slow(u, o)) })
+  const { text, settle } = await mount(server)
+  assert.match(text(), /Loading your routine/)
+  assert.doesNotMatch(text(), /steps done|in a row|\d+ of 4/)
+  release(); await settle()
+  assert.match(text(), /0 of 4 steps done/)
+
+  const broken = fakeServer(); broken.status = 500
+  const b = await mount(broken)
+  assert.match(b.text(), /could not be loaded\. Nothing has been lost/)
+  broken.status = 200
+  b.$('[data-reload]').click(); await b.settle()
+  assert.match(b.text(), /0 of 4 steps done/)
+})
+
+test('preparation: guidance follows the chosen feeling, then saves and shows partial progress', async () => {
+  const server = fakeServer()
+  const { $, text, settle, w } = await mount(server)
+  const stressed = $('input[name="emotion"][value="stressed"]')
+  stressed.checked = true; stressed.dispatchEvent(new w.Event('change', { bubbles: true }))
+  assert.match($('[data-guidance]').textContent, /Protecting your capital is progress too/)
+  $('[data-intention="Avoid revenge trading"]').click()
+  assert.equal($('[name="intention"]').value, 'Avoid revenge trading')
+  $('form[data-form="prepare"]').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle()
+  const put = server.requests.find((r) => r.method === 'PUT')
+  assert.deepEqual({ ...put.body, request_id: 'x' }, { date: '2026-12-03', request_id: 'x', emotion: 'stressed', intention: 'Avoid revenge trading' })
+  assert.match(text(), /1 of 4 steps done/)
+  assert.match(text(), /Preparation saved/)
+  assert.equal(w.document.activeElement.id, 'dsc-h-prepare')
+})
+
+test('a failed save keeps the answers and retries with the same request id (applied once)', async () => {
+  const server = fakeServer({ failNext: 1 })
+  const { $, settle, w, text } = await mount(server)
+  const intention = $('[name="intention"]'); intention.value = 'Follow my plan'
+  intention.dispatchEvent(new w.Event('input', { bubbles: true }))
+  const submit = () => $('form[data-form="prepare"]').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }))
+  submit(); await settle()
+  assert.match($('.dsc-form-error').textContent, /Your answers are still here/)
+  assert.equal($('[name="intention"]').value, 'Follow my plan')
+  assert.equal($('form[data-form="prepare"] [type=submit]').disabled, false)
+  submit(); await settle()
+  const puts = server.requests.filter((r) => r.method === 'PUT')
+  assert.equal(puts.length, 2)
+  assert.equal(puts[0].body.request_id, puts[1].body.request_id)
+  assert.match(text(), /1 of 4 steps done/)
+})
+
+test('rest day: trading boundaries hide and are not sent; the step completes without any trade', async () => {
+  const server = fakeServer()
+  const { $, settle, w, text } = await mount(server)
+  const rest = $('input[name="day_type"][value="rest"]')
+  rest.checked = true; rest.dispatchEvent(new w.Event('change', { bubbles: true }))
+  assert.equal($('[data-trading-fields]').hidden, true)
+  $('[name="max_trades"]').value = '3'
+  $('form[data-form="plan"]').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle()
+  const put = server.requests.find((r) => r.method === 'PUT')
+  assert.equal(put.body.day_type, 'rest'); assert.equal(put.body.max_trades, undefined)
+  assert.match(text(), /A rest day can be a disciplined decision/)
+  assert.match(text(), /Your routine still counts today/)
+})
+
+test('trading plan: boundaries are labelled personal and never claim to enforce anything', async () => {
+  const { $, w, text } = await mount(fakeServer())
+  const trading = $('input[name="day_type"][value="trading"]')
+  trading.checked = true; trading.dispatchEvent(new w.Event('change', { bubbles: true }))
+  assert.equal($('[data-trading-fields]').hidden, false)
+  assert.match(text(), /do not change broker settings, block or close trades, or replace your prop firm’s rules/)
+  for (const n of ['risk_per_trade_pct', 'daily_stop_value', 'max_trades']) assert.ok($(`[name="${n}"]`).closest('label'), n + ' has a label')
+})
+
+test('the day changed (midnight): the save is refused, the view refreshes to the new day', async () => {
+  const server = fakeServer()
+  const { $, settle, w, text } = await mount(server)
+  server.state = baseState({ date: '2026-12-04' })
+  $('[name="intention"]').value = 'x'
+  $('form[data-form="prepare"]').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle()
+  assert.match(text(), /Your discipline day has changed/)
+  assert.match(text(), /0 of 4 steps done/)
+  assert.equal(server.state.prepare, null)
+})
+
+test('reflection needs one answer; private wording; complete routine message', async () => {
+  const server = fakeServer({ state: baseState({ activities: ACTS(['prepare', 'plan', 'learn']), day_type: 'trading' }) })
+  const { $, settle, w, text } = await mount(server)
+  $('form[data-form="reflect"]').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle()
+  assert.match($('form[data-form="reflect"] .dsc-form-error').textContent, /at least one question/)
+  assert.equal(server.requests.filter((r) => r.method === 'PUT').length, 0)
+  assert.match(text(), /Never shared or shown on leaderboards/)
+  const yes = $('input[name="followed_plan"][value="partly"]'); yes.checked = true
+  $('form[data-form="reflect"]').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle()
+  assert.match(text(), /Routine complete for today/)
+  assert.equal($('.dsc-bar').getAttribute('aria-valuenow'), '4')
+})
+
+test('the lesson and Guardian buttons go to the existing pages', async () => {
+  const server = fakeServer()
+  const { $, settle, w } = await mount(server)
+  $('[data-learn]').click()
+  assert.ok(w.document.getElementById('page-challenges').classList.contains('active'))
+  w.document.querySelector('.bnav-item[data-page="discipline"]').click(); await settle()
+  $('[data-guardian]').click(); await settle()
+  assert.ok(w.document.getElementById('page-dash').classList.contains('active'))
+  const post = server.requests.find((r) => r.method === 'POST')
+  assert.equal(post.url, '/discipline/today/activity'); assert.equal(post.body.activity, 'guardian_review')
+})
+
+test('inputs are labelled and radios are grouped for keyboard and screen readers', async () => {
+  const { w } = await mount(fakeServer())
+  const page = w.document.getElementById('page-discipline')
+  for (const el of page.querySelectorAll('input:not([type=radio]),select,textarea')) assert.ok(el.closest('label') || el.getAttribute('aria-label'), el.name + ' is labelled')
+  for (const r of page.querySelectorAll('input[type=radio]')) assert.ok(r.closest('fieldset').querySelector('legend'), r.name + ' grouped')
+  for (const b of page.querySelectorAll('button')) assert.ok(b.textContent.trim(), 'button has text')
+})
