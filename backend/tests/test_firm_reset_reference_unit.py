@@ -1,8 +1,10 @@
 """Daily loss room against the higher of the opening balance and the opening equity (FundingPips
 2 Step), with the opening reference's status: verified, estimated, stale or missing.
 
-Synthetic facts, no database. The $50K account, its 5 % daily option and its 00:00 Europe/Athens
-reset are placeholders for the audit account until the trader confirms them."""
+Synthetic facts, no database. The $50K account and its 5 % daily option are placeholders for the audit
+account. Its reset is the 20:00 UTC the firm's own dashboard counted down to on 2026-11-30 and 2026-12-03
+(progress.FUNDINGPIPS_DASHBOARD_RESET_UTC); a FundingPips account saved at the documented 00:00 platform
+time (22:00 UTC in winter) disagrees with it and is not verified (see the reset-conflict tests)."""
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -11,15 +13,15 @@ from tests.test_overview_progress_unit import cov, facts
 
 D = Decimal
 UTC = timezone.utc
-NOW = datetime(2026, 11, 17, 20, 30, tzinfo=UTC)                 # 22:30 in Athens (UTC+2 in November)
-RESET = datetime(2026, 11, 16, 22, 0, tzinfo=UTC)                # 00:00 Athens on Nov 17
+NOW = datetime(2026, 11, 17, 18, 30, tzinfo=UTC)                 # 22.5 h after the reset
+RESET = datetime(2026, 11, 16, 20, 0, tzinfo=UTC)                # 20:00 UTC, opens the Nov 17 firm day
 ATHENS = pg.zone("Europe/Athens")
 
 
-def profile(daily="5", unit="percent"):
+def profile(daily="5", unit="percent", reset=("20:00", "UTC")):
     return {"status": "saved", "type": "evaluation", "size": {"amount": "50000", "currency": "USD"},
             "evaluation": {"phaseCount": 2, "currentPhase": 1, "phaseTarget": {"value": "8", "unit": "percent", "base": "starting"}},
-            "firmRules": {"dailyLoss": {"value": daily, "unit": unit, "base": "sod_higher"}, "dailyReset": "00:00", "dailyResetZone": "Europe/Athens",
+            "firmRules": {"dailyLoss": {"value": daily, "unit": unit, "base": "sod_higher"}, "dailyReset": reset[0], "dailyResetZone": reset[1],
                           "overall": {"value": "10", "unit": "percent", "base": "starting"}, "overallMode": "static", "overallRef": "equity"}}
 
 
@@ -158,16 +160,47 @@ def test_a_seasonal_switch_window_makes_the_reset_uncertain_for_fundingpips_only
     reset is only an estimate. Another broker with the same settings is not flagged."""
     now = datetime(2026, 3, 12, 12, 0, tzinfo=UTC)
     reset = datetime(2026, 3, 11, 22, 0, tzinfo=UTC)
-    d = daily(account(balance="50000", equity="50000", now=now, reset=reset))
+    d = daily(account(balance="50000", equity="50000", now=now, reset=reset, prof=profile(reset=("00:00", "Europe/Athens"))))
     assert d["reference"]["reset_uncertain"] is True and d["status"] == "estimated" and d["estimate_reason"] == "reset_uncertain" and d["alert_eligible"] is False
     assert d["reference"]["schedule_source"] == pg.FUNDINGPIPS_SCHEDULE_SOURCE
-    other = daily(account(balance="50000", equity="50000", now=now, reset=reset, broker="Other Firm"))
+    other = daily(account(balance="50000", equity="50000", now=now, reset=reset, broker="Other Firm", prof=profile(reset=("00:00", "Europe/Athens"))))
     assert other["reference"]["reset_uncertain"] is False and other["status"] == "within"
     assert daily(account(balance="50000", equity="50000"))["reference"]["reset_uncertain"] is False      # November: both agree
 
 
+ATHENS_RESET = datetime(2026, 11, 16, 22, 0, tzinfo=UTC)          # 00:00 Athens = the documented "platform time"
+
+
+def test_a_fundingpips_reset_that_disagrees_with_the_firm_dashboard_is_never_verified():
+    """Winter: the firm's dashboard counts down to 20:00 UTC; an account saved at the documented 00:00
+    platform time (22:00 UTC) would measure the day from a different instant, so a flat reset that would
+    otherwise verify is only an estimate, says why, and never feeds an alert."""
+    athens = daily(account(balance="50400", equity="50250", closed_today="400", reset=ATHENS_RESET,
+                           now=datetime(2026, 11, 17, 20, 30, tzinfo=UTC), prof=profile(reset=("00:00", "Europe/Athens"))))
+    assert athens["reference"]["reset_conflict"] is True and athens["reference"]["dashboard_reset_utc"] == "20:00"
+    assert athens["status"] == "estimated" and athens["estimate_reason"] == "reset_conflict" and athens["alert_eligible"] is False
+    # Same figures with the reset the dashboard shows: verified as before.
+    ok = daily(account(balance="50400", equity="50250", closed_today="400"))
+    assert ok["reference"]["reset_conflict"] is False and ok["reference"]["status"] == "verified" and ok["alert_eligible"] is True
+    # 00:00 Dubai is the same instant as 20:00 UTC: no conflict.
+    dubai = daily(account(balance="50400", equity="50250", closed_today="400", prof=profile(reset=("00:00", "Asia/Dubai"))))
+    assert dubai["reference"]["reset_conflict"] is False
+    # Another firm with the same saved reset is not judged against FundingPips' dashboard.
+    other = daily(account(balance="50400", equity="50250", closed_today="400", reset=ATHENS_RESET, broker="Other Firm",
+                          now=datetime(2026, 11, 17, 20, 30, tzinfo=UTC), prof=profile(reset=("00:00", "Europe/Athens"))))
+    assert other["reference"]["reset_conflict"] is False and other["reference"]["dashboard_reset_utc"] is None
+
+
+def test_the_dashboard_reading_is_not_applied_in_summer_where_it_was_never_observed():
+    july = datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
+    d = daily(account(balance="50000", equity="50000", now=july, reset=datetime(2026, 7, 14, 21, 0, tzinfo=UTC),
+                      prof=profile(reset=("00:00", "Europe/Athens"))))
+    assert d["reference"]["reset_conflict"] is False
+
+
 def test_firm_day_names_the_session_the_reset_opens():
-    assert pg.firm_day(RESET, ATHENS).isoformat() == "2026-11-17"                                       # 00:00 Athens
+    assert pg.firm_day(ATHENS_RESET, ATHENS).isoformat() == "2026-11-17"                                # 00:00 Athens
+    assert pg.firm_day(RESET, pg.zone("UTC")).isoformat() == "2026-11-17"                               # 20:00 UTC
     ny = pg.zone("America/New_York")
     assert pg.firm_day(datetime(2026, 11, 16, 22, 0, tzinfo=UTC), ny).isoformat() == "2026-11-17"      # 17:00 New York
 
@@ -234,10 +267,10 @@ def test_firm_figures_beat_any_stored_record_and_a_weaker_record_is_ignored():
 def test_an_uncertain_reset_is_never_stored_or_shown_as_verified_even_with_firm_figures():
     now = datetime(2026, 3, 12, 12, 0, tzinfo=UTC)
     reset = datetime(2026, 3, 11, 22, 0, tzinfo=UTC)
-    flat = daily(account(balance="50000", equity="50000", now=now, reset=reset))
+    flat = daily(account(balance="50000", equity="50000", now=now, reset=reset, prof=profile(reset=("00:00", "Europe/Athens"))))
     assert flat["reference"]["status"] == "estimated" and flat["reference"]["estimate_reason"] == "reset_uncertain"
     firm = {"balance": D("50000"), "equity": D("51200"), "shown_at": "00:00", "entered_at": reset + timedelta(hours=1)}
-    d = daily(account(**HELD, now=now, reset=reset, firm=firm))
+    d = daily(account(**HELD, now=now, reset=reset, firm=firm, prof=profile(reset=("00:00", "Europe/Athens"))))
     assert d["reference"]["source"] == "firm_record" and d["reference"]["status"] == "estimated" and d["status"] == "estimated"
     assert d["estimate_reason"] == "reset_uncertain" and d["alert_eligible"] is False and d["ratio_percent"] is None
 

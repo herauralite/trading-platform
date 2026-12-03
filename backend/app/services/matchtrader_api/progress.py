@@ -50,6 +50,14 @@ SAMPLE_LOOKBACK = timedelta(hours=24)     # readings further back than this are 
 # reset instant is uncertain, and nothing measured from it is verified.
 FUNDINGPIPS_RESET_CANDIDATES = (("00:00", "Europe/Athens"), ("17:00", "America/New_York"))
 FUNDINGPIPS_SCHEDULE_SOURCE = "https://help.fundingpips.com/hc/en-us/articles/34501809112081-2-Step-Standard#violations"
+# The firm's own dashboard ("Resets In" countdown) contradicts that page: on Match-Trader 2-Step Standard
+# (read 2026-11-30) and 2-Step Pro Phase 1 and Phase 2 accounts (read 2026-12-03 13:10 UTC) the next reset
+# was 20:00:00 UTC, two hours before 00:00 UTC+2. Which instant the firm's daily-loss figures actually use
+# is unconfirmed, so a FundingPips account whose saved reset falls anywhere else on such a day is not
+# verified. Only winter readings exist: the check applies only while both the EU and US clocks are on
+# standard time, and must be re-read after the March 2027 switches before it is extended.
+FUNDINGPIPS_DASHBOARD_RESET_UTC = "20:00"
+FUNDINGPIPS_DASHBOARD_READ_ON = ("2026-11-30", "2026-12-03")
 
 DEFINITIONS = {
     "daily_pnl": "Sum of the broker's net result (commission and swap already included, never subtracted again) of every closing entry whose close time falls on the current calendar day in the dashboard time zone. A position closed in parts counts each part once; entries are stored once per broker uid, so a re-sent trade is not counted twice. Open positions and deposits/withdrawals are not included.",
@@ -892,7 +900,7 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     opening = sod
     estimate = None
     if counted_from == "sod_equity":
-        if not f.reset or reset_uncertain(f, fr):
+        if not f.reset or reset_uncertain(f, fr) or reset_conflict(f, fr):
             return unavailable(row, "The firm's daily reset could not be confirmed.", label="Check reset")
         rs = f.reset
         unknown = cash.unknown
@@ -988,6 +996,22 @@ def reset_uncertain(f: Facts, fr: dict) -> bool:
     return len({last_reset(cut, zone(z), h)[0] for h, z in FUNDINGPIPS_RESET_CANDIDATES}) > 1
 
 
+def reset_conflict(f: Facts, fr: dict) -> bool:
+    """For a FundingPips account, whether its saved reset puts today's reset at a different instant from
+    the one the firm's dashboard counts down to (see FUNDINGPIPS_DASHBOARD_RESET_UTC). Winter only."""
+    if not re.search(r"funding\s*pips", f.broker_name or "", re.I) or not fr.get("dailyReset"):
+        return False
+    tz = zone(fr.get("dailyResetZone")) or timezone.utc
+    cut = f.summary_at or f.now
+    if any(cut.astimezone(ZoneInfo(z)).dst() for z in ("Europe/Athens", "America/New_York")):
+        return False
+    try:
+        saved = last_reset(cut, tz, fr["dailyReset"])[0]
+    except (TypeError, ValueError):
+        return True
+    return saved != last_reset(cut, timezone.utc, FUNDINGPIPS_DASHBOARD_RESET_UTC)[0]
+
+
 REF_RANK = {"missing": 0, "stale": 1, "estimated": 2, "verified": 3}
 
 
@@ -1005,6 +1029,9 @@ def opening_reference(f: Facts, fr: dict, opening_balance: Decimal, cash_list: l
     if ref["reset_uncertain"] and ref["status"] == "verified":
         # The firm's reset instant itself is uncertain today: whatever the reference rests on, it's an estimate.
         ref.update(status="estimated", estimate_reason="reset_uncertain")
+    elif ref.get("reset_conflict") and ref["status"] == "verified":
+        # The saved reset disagrees with the firm's own dashboard: measured from a different instant.
+        ref.update(status="estimated", estimate_reason="reset_conflict")
     return ref
 
 
@@ -1016,7 +1043,9 @@ def compute_reference(f: Facts, fr: dict, opening_balance: Decimal, cash_list: l
     ref = {"kind": "sod_higher", "firm_day": rs["firm_day"].isoformat(), "reset_at": iso(reset_at), "opening_balance": money(opening_balance),
            "opening_equity": None, "amount": None, "status": "missing", "source": None, "at": None, "gap_seconds": None,
            "positions_open_at_reset": None if (rs["open_unknown"] or f.positions is None) else rs["open_across"],
-           "reset_uncertain": reset_uncertain(f, fr), "schedule_source": FUNDINGPIPS_SCHEDULE_SOURCE if re.search(r"funding\s*pips", f.broker_name or "", re.I) else None}
+           "reset_uncertain": reset_uncertain(f, fr), "reset_conflict": reset_conflict(f, fr),
+           "dashboard_reset_utc": FUNDINGPIPS_DASHBOARD_RESET_UTC if re.search(r"funding\s*pips", f.broker_name or "", re.I) else None,
+           "schedule_source": FUNDINGPIPS_SCHEDULE_SOURCE if re.search(r"funding\s*pips", f.broker_name or "", re.I) else None}
     firm = rs.get("firm")
     if firm and (firm["balance"] is not None or firm["equity"] is not None):
         # The firm's own figures for the day, copied by the trader: the reference itself.

@@ -19,7 +19,7 @@ test('verified reference: room left, a limit status, and the reference behind Ho
   assert.equal(d.state, 'ok'); assert.equal(d.statusLabel, 'Within limit'); assert.equal(d.headline, '$1,236.00 left')
   assert.equal(d.barLabel, '$300.00 used of $1,536.00 (19.5%)')
   assert.ok(d.help.some((s) => /^Room = equity now − \(opening reference − limit\)/.test(s)), d.help)
-  assert.ok(d.help.some((s) => /Opening reference \$51,200\.00: balance \$50,000\.00, equity \$51,200\.00 at the 00:00 Europe\/Athens reset/.test(s)), d.help)
+  assert.ok(d.help.some((s) => /Opening reference \$51,200\.00: balance \$50,000\.00, equity \$51,200\.00 at the 20:00 UTC reset/.test(s)), d.help)
   assert.ok(d.help.some((s) => /Verified from the opening figures you entered/.test(s)), d.help)
   assert.ok(d.help.some((s) => /Limit \$1,536\.00 \(3% of the reference\); floor \$49,664\.00\./.test(s)), d.help)
 })
@@ -40,7 +40,7 @@ test('missing reference: a short status, a reason and no figure', () => {
   assert.equal(d.state, 'unavailable'); assert.equal(d.statusLabel, 'No opening reference'); assert.equal(d.headline, undefined)
   assert.equal(d.reason, 'TaliTrade has no balance or equity reading from around today\'s reset.')
   assert.equal(d.next, 'Measured again from the next reset.')
-  assert.ok(d.help.some((s) => /Opening balance \$50,000\.00 at the 00:00 Europe\/Athens reset .*; opening equity unknown\./.test(s)), d.help)
+  assert.ok(d.help.some((s) => /Opening balance \$50,000\.00 at the 20:00 UTC reset .*; opening equity unknown\./.test(s)), d.help)
   assert.ok(d.help.some((s) => /A position was open at the reset and there is no balance reading near it\./.test(s)), d.help)
 })
 
@@ -60,4 +60,15 @@ test('an uncertain reset time reads as an estimate in How it’s measured, whate
   assert.ok(d.help.some((s) => /^Estimated from the opening figures you entered/.test(s)), d.help)
   assert.ok(!d.help.some((s) => /^Verified/.test(s)), d.help)
   assert.ok(d.help.some((s) => /doesn’t say on which dates its platform time moves/.test(s)), d.help)
+})
+
+test('a saved reset that disagrees with the firm dashboard reads as an estimate and says why', () => {
+  const p = JSON.parse(JSON.stringify(cases.verified))
+  const row = p.rows.find((r) => r.id === 'daily_loss')
+  Object.assign(row, { status: 'estimated', status_label: 'Estimated', tone: 'neutral', fraction: null, ratio_percent: null, alert_eligible: false, estimate_reason: 'reset_conflict' })
+  Object.assign(row.reference, { status: 'estimated', reset_conflict: true, dashboard_reset_utc: '20:00', estimate_reason: 'reset_conflict' })
+  const d = dailyMeter(p)
+  assert.equal(d.statusLabel, 'Estimated')
+  assert.ok(!d.help.some((s) => /^Verified/.test(s)), d.help)
+  assert.ok(d.help.some((s) => /dashboard counted down to 20:00 UTC/.test(s)), d.help)
 })

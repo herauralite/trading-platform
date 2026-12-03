@@ -531,7 +531,9 @@
       // An estimate always says why it is one; it is never presented as a confirmed reading.
       m.reason = row.estimate_reason === 'reset_uncertain'
         ? 'Your firm’s reset time can’t be confirmed today (its clock-change date is not published), so this is an estimate.'
-        : 'TaliTrade could not verify your opening equity at today’s reset, so this is an estimate.';
+        : row.estimate_reason === 'reset_conflict'
+          ? 'Your saved reset time differs from the one FundingPips’ dashboard counts down to, so today is measured from a different moment and this is an estimate.'
+          : 'TaliTrade could not verify your opening equity at today’s reset, so this is an estimate.';
       m.next = row.action ? null : 'Not used for alerts. It is measured again from the next reset.';
     }
     if (kind === 'target') {
@@ -588,6 +590,7 @@
     if (r.status === 'estimated') out.push('Estimates are never used for alerts.');
     if (r.status === 'stale') out.push('The nearest balance reading was ' + gapText(r.gap_seconds) + ' from the reset (' + utcText(r.at) + '), too far to stand in for it.');
     if (r.status === 'missing') out.push(r.positions_open_at_reset == null ? 'TaliTrade can\u2019t tell whether a position was open at the reset, and has no balance reading near it.' : 'A position was open at the reset and there is no balance reading near it.');
+    if (r.reset_conflict) out.push('FundingPips’ own dashboard counted down to ' + (r.dashboard_reset_utc || '20:00') + ' UTC (read 30 Nov and 3 Dec 2026); this account is saved with a different reset (' + utcText(r.reset_at) + '). Its help page says 00:00 platform time (22:00 UTC in winter). Until the firm confirms which one its daily loss uses, today is an estimate. You can change the reset in Trading Rules.');
     if (r.reset_uncertain) out.push('FundingPips doesn\u2019t say on which dates its platform time moves between UTC+2 and UTC+3; today the two possible reset times differ, so this is an estimate.');
     if (row.limit) out.push('Limit ' + formatMoney(row.limit, cur) + (row.limit_percent ? ' (' + formatPercent(row.limit_percent) + ' of the reference)' : '') + '; floor ' + formatMoney(row.floor, cur) + '.');
     return out;

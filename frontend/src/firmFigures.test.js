@@ -38,7 +38,7 @@ test('review shows the date, reset, source and which values were entered, before
   assert.ok(rv.ok)
   const l = Object.fromEntries(rv.lines)
   assert.equal(l['Firm day'], 'Nov 17, 2026')
-  assert.equal(l.Reset, '00:00 Europe/Athens (Nov 16, 22:00 UTC)')
+  assert.equal(l.Reset, '20:00 UTC (Nov 16, 20:00 UTC)')
   assert.equal(l.Source, 'FundingPips dashboard, entered by you (shown 00:00 17 Nov)')
   assert.equal(l['Opening balance'], '$50,000.00 · entered')
   assert.equal(l['Opening equity'], '$51,200.00 · entered')
