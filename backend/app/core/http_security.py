@@ -104,8 +104,11 @@ class HttpsRedirectMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             headers = {k.lower(): v for k, v in scope.get("headers") or []}
-            host = headers.get(b"host", b"").decode("latin-1").split(":")[0].lower()
-            if host in HTTPS_REDIRECT_HOSTS and _visitor_scheme(headers) == "http":
+            # Railway may present its own domain in Host and the public one in X-Forwarded-Host.
+            names = {headers.get(b"host", b"").decode("latin-1").split(":")[0].lower(),
+                     headers.get(b"x-forwarded-host", b"").decode("latin-1").split(",")[0].strip().split(":")[0].lower()}
+            host = next((n for n in names if n in HTTPS_REDIRECT_HOSTS), None)
+            if host and _visitor_scheme(headers) == "http":
                 from starlette.requests import Request
 
                 from app.core.auth_rate_limit import resolve_client

@@ -219,7 +219,8 @@ def test_client_address_endpoint_reports_resolution_without_hop_addresses(source
             body = res.json()
             assert body["client_address"] == "198.51.100.77"
             assert body["source"] == "cf-connecting-ip" and body["via_cloudflare"] is True
-            assert set(body) == {"client_address", "source", "via_cloudflare", "forwarding_headers"}
+            assert set(body) == {"client_address", "source", "via_cloudflare", "forwarding_headers", "forwarded_for_shape"}
+            assert body["forwarded_for_shape"] == ["private", "x-real-ip"]
             assert body["forwarding_headers"] == ["cf-connecting-ip", "x-forwarded-for", "x-real-ip"]
             assert "162.158.3.3" not in res.text and "10.9.9.9" not in res.text
             assert res.headers["cache-control"] == "no-store"
@@ -461,6 +462,10 @@ def test_plain_http_visitor_through_cloudflare_is_redirected_with_path_and_query
             assert res.headers["location"] == "https://api.talitrade.com/auth/me?x=1&y=two"
             post = await http.post("/auth/telegram", json={}, headers={**CF_EDGE, "CF-Visitor": '{"scheme":"http"}'})
             assert post.status_code == 308   # method and body kept by the client on 308
+            # Railway presents its own domain in Host and the public one in X-Forwarded-Host.
+            res = await http.get("/health", headers={**CF_EDGE, "Host": "trading-platform-production-0614.up.railway.app",
+                                                     "X-Forwarded-Host": "api.talitrade.com", "CF-Visitor": '{"scheme":"http"}'})
+            assert res.status_code == 308 and res.headers["location"] == "https://api.talitrade.com/health"
     run(go())
 
 
@@ -481,24 +486,38 @@ def test_https_and_untrusted_or_foreign_requests_are_not_redirected():
     run(go())
 
 
-def test_behind_cloudflare_without_cf_connecting_ip_the_visitor_comes_from_the_appended_xff_entry(source):
-    """Production shape (2026-12-03): Railway sets X-Real-IP to the Cloudflare edge and drops
-    CF-Connecting-IP; Cloudflare appended the visitor to X-Forwarded-For. (Public addresses on purpose:
-    documentation ranges are not global and are treated like proxy hops.)"""
-    edge = "172.68.27.186"
-    r = auth_rate_limit.resolve_client(_request("93.184.216.34", x_real_ip=edge))
+def test_behind_cloudflare_without_cf_connecting_ip_the_visitor_is_left_of_the_cloudflare_edge(source):
+    """Production shape (2026-12-03): Railway sets X-Real-IP to the Cloudflare edge, drops CF-Connecting-IP,
+    and the chain is "<visitor>, <Cloudflare edge>, <Railway edge (public DataPacket address)>"."""
+    edge, railway = "172.68.27.186", "89.222.103.193"
+    r = auth_rate_limit.resolve_client(_request(f"93.184.216.34, {edge}, {railway}", x_real_ip=edge))
     assert (r.key, r.source, r.via_cloudflare) == ("93.184.216.34", "x-forwarded-for", True)
-    # Client-written entries are to the left of Cloudflare's and are never reached.
-    assert auth_rate_limit.client_address(_request("6.6.6.6, 7.7.7.7, 93.184.216.34", x_real_ip=edge)) == "93.184.216.34"
-    # Proxy entries on the right (Cloudflare edge, Railway-internal) are skipped.
-    assert auth_rate_limit.client_address(_request("93.184.216.34, 172.68.27.186, 100.64.0.7, 10.0.0.2", x_real_ip=edge)) == "93.184.216.34"
+    # The Railway edge (public, not Cloudflare) is never taken for the visitor.
+    assert railway not in {auth_rate_limit.client_address(_request(f"45.33.32.156, {edge}, {railway}", x_real_ip=edge))}
+    # Client-written entries are left of the one Cloudflare appended and are never reached.
+    assert auth_rate_limit.client_address(_request(f"6.6.6.6, {edge}, 93.184.216.34, {edge}, {railway}", x_real_ip=edge)) == "93.184.216.34"
     # Two visitors behind the same Cloudflare edge get different buckets; IPv6 is grouped per /64.
-    assert auth_rate_limit.client_address(_request("45.33.32.156", x_real_ip=edge)) == "45.33.32.156"
-    assert auth_rate_limit.client_address(_request("2a00:1450:4001:81a::200e", x_real_ip="2606:4700::1")) == "2a00:1450:4001:81a::/64"
-    # Nothing usable (only proxy hops, or a malformed chain): stay on the Cloudflare edge, never guess.
-    r = auth_rate_limit.resolve_client(_request("172.68.27.186, 10.0.0.2", x_real_ip=edge))
-    assert (r.key, r.source) == (edge, "x-real-ip")
-    assert auth_rate_limit.client_address(_request("93.184.216.34, garbage", x_real_ip=edge)) == edge
+    assert auth_rate_limit.client_address(_request(f"45.33.32.156, {edge}, {railway}", x_real_ip=edge)) == "45.33.32.156"
+    v6edge = "2606:4700::1"
+    assert auth_rate_limit.client_address(_request(f"2a00:1450:4001:81a::200e, {v6edge}, {railway}", x_real_ip=v6edge)) == "2a00:1450:4001:81a::/64"
+
+
+def test_unexpected_chains_keep_the_cloudflare_edge_and_never_guess(source):
+    edge, railway = "172.68.27.186", "89.222.103.193"
+    for chain in (f"93.184.216.34, {railway}",          # edge missing from the chain
+                  f"{edge}, {railway}",                  # nothing left of the edge
+                  f"10.0.0.5, {edge}, {railway}",        # private address where the visitor should be
+                  f"104.16.0.9, {edge}, {railway}",      # another Cloudflare address there
+                  f"93.184.216.34, garbage, {edge}"):    # malformed chain
+        r = auth_rate_limit.resolve_client(_request(chain, x_real_ip=edge))
+        assert (r.key, r.source) == (edge, "x-real-ip"), chain
+
+
+def test_chain_shape_reveals_no_addresses():
+    import hashlib
+    edge = "172.68.27.186"
+    shape = auth_rate_limit.chain_shape(_request(f"93.184.216.34, 10.0.0.1, 104.16.0.9, {edge}, x", x_real_ip=edge))
+    assert shape == [hashlib.sha256(b"93.184.216.34").hexdigest()[:8], "private", "cloudflare", "x-real-ip", "malformed"]
 
 
 def test_xff_is_never_used_when_the_peer_is_not_cloudflare(source):
