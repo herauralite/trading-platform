@@ -3442,8 +3442,9 @@ if(window.TaliMatchTrader){
       if(riskMeta)riskMeta.textContent='Not available for API accounts yet';
       // No risk rules run for API accounts, so the alert card must not claim limits are safe or monitored.
       const aTitle=document.getElementById('alertTitle'),aSub=document.getElementById('alertSub'),aPill=document.getElementById('alertPill'),aIco=document.getElementById('alertIco'),aBar=document.getElementById('alertBar');
-      if(aTitle)aTitle.textContent='Risk alerts not available';
-      if(aSub)aSub.textContent='Risk limits are not monitored for API accounts yet';
+      if(aTitle)aTitle.textContent='Limit alerts not available';
+      // Daily loss and drawdown ARE calculated for API accounts (account card); what is missing is any alert.
+      if(aSub)aSub.textContent='Daily loss and drawdown are shown on the account card, but TaliTrade does not send limit alerts for API accounts yet';
       if(aPill){aPill.textContent='Not set up';aPill.style.cssText='color:var(--t3);background:transparent;border:1px solid var(--border)';}
       if(aIco){aIco.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';aIco.style.background='transparent';aIco.style.border='1px solid var(--border)';aIco.style.color='var(--t3)';}
       if(aBar)aBar.style.borderColor='';
