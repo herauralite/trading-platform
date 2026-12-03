@@ -29,6 +29,7 @@ caller, so the configuration can be checked after every deploy without reading l
 from __future__ import annotations
 
 import hashlib
+import hmac
 import ipaddress
 import logging
 import math
@@ -45,6 +46,17 @@ logger = logging.getLogger(__name__)
 TRUSTED_PROXY_HOPS_ENV = "TALITRADE_TRUSTED_PROXY_HOPS"
 DISABLED_ENV = "TALITRADE_RATE_LIMIT_DISABLED"
 CLIENT_IP_SOURCE_ENV = "TALITRADE_CLIENT_IP_SOURCE"
+# Railway drops CF-Connecting-IP and rewrites X-Forwarded-For, so behind Cloudflare the visitor's address only
+# reaches the app if our own Cloudflare zone adds it (Rules -> Transform Rules -> Modify Request Header):
+#   set X-TaliTrade-Visitor-IP = ip.src (dynamic)   and   X-TaliTrade-Edge-Secret = <this secret> (static).
+# The secret proves the header came from OUR zone: any Cloudflare customer could otherwise route requests to the
+# Railway domain through their own zone (peer = a Cloudflare address) and set whatever headers they like.
+EDGE_SECRET_ENV = "TALITRADE_EDGE_HEADER_SECRET"
+EDGE_VISITOR_HEADER = "x-talitrade-visitor-ip"
+EDGE_SECRET_HEADER = "x-talitrade-edge-secret"
+# While Cloudflare visitors can only be keyed by the Cloudflare edge address, one bucket is shared by every
+# trader behind that edge. Those shared buckets (only those) get this many times the per-client budget.
+SHARED_EDGE_FACTOR = 10
 CLIENT_IP_SOURCES = ("railway", "forwarded-for", "peer")
 
 # Cloudflare's published edge ranges (https://www.cloudflare.com/ips-v4/ and /ips-v6/, read 2026-12-03).
@@ -229,6 +241,7 @@ class ClientAddress:
     key: str          # what the limiter buckets on (IPv6 collapsed to its /64)
     source: str       # which header or connection field it came from
     via_cloudflare: bool
+    shared: bool = False   # keyed on a Cloudflare edge address that many visitors share
 
 
 def _from_forwarded_for(request: Request) -> ClientAddress:
@@ -259,14 +272,32 @@ def resolve_client(request: Request) -> ClientAddress:
     if edge_seen is None:
         return _from_forwarded_for(request)
     if _is_cloudflare(edge_seen):
+        visitor = _edge_header_visitor(request)
+        if visitor is not None:
+            return ClientAddress(_key(visitor), "edge-header", True)
         visitor = _parse_ip(request.headers.get("cf-connecting-ip"))
         if visitor is not None:
             return ClientAddress(_key(visitor), "cf-connecting-ip", True)
         visitor = _cloudflare_appended_visitor(request)
         if visitor is not None:
             return ClientAddress(_key(visitor), "x-forwarded-for", True)
-        return ClientAddress(_key(edge_seen), "x-real-ip", True)
+        return ClientAddress(_key(edge_seen), "x-real-ip", True, shared=True)
     return ClientAddress(_key(edge_seen), "x-real-ip", False)
+
+
+def edge_secret() -> str:
+    value = os.getenv(EDGE_SECRET_ENV, "").strip()
+    return value if len(value) >= 32 else ""
+
+
+def _edge_header_visitor(request: Request):
+    """The visitor address our own Cloudflare zone added, accepted only with the matching secret."""
+    secret = edge_secret()
+    presented = request.headers.get(EDGE_SECRET_HEADER, "")
+    if not secret or not presented or not hmac.compare_digest(presented.encode(), secret.encode()):
+        return None
+    visitor = _parse_ip(request.headers.get(EDGE_VISITOR_HEADER))
+    return visitor if visitor is not None and visitor.is_global else None
 
 
 def _cloudflare_appended_visitor(request: Request):
@@ -316,7 +347,10 @@ def client_address(request: Request) -> str:
 
 
 async def check_request(request: Request, policy: Policy) -> None:
-    await limiter.check(policy, client_address(request))
+    resolved = resolve_client(request)
+    if resolved.shared:
+        policy = Policy(policy.name, policy.limit * SHARED_EDGE_FACTOR, policy.window_seconds)
+    await limiter.check(policy, resolved.key)
 
 
 async def check_user(user_id: str, policy: Policy) -> None:
