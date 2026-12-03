@@ -8,16 +8,14 @@
 //   scrapeAndSyncHistory() every 60s
 //                    →  scrapeClosedPositionRows()
 //                    →  POST /extension/trade  (sole DB writer for analytics)
+// Every API call goes through the extension's service worker (background.js, op 'data' | 'trade' |
+// 'link'): a fetch from here would carry the FundingPips page origin and be refused by the API's CORS
+// policy, and the credentials stay in the worker instead of this script.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const BASE_URL     = 'https://api.talitrade.com';
-const BACKEND_URL  = BASE_URL + '/extension/data';
-const JOURNAL_URL  = BASE_URL + '/extension/trade';
 const POLL_MS      = 5000;
 const SCRAPE_MS    = 60000;
 const TALI_STORAGE_KEY = 'tali_telegram_uid';  // key in chrome.storage.local
-const TALI_SESSION_TOKEN_KEY = 'tali_session_token';
-const TALI_INGEST_TOKEN_KEY = 'tali_ingest_token';  // revocable ingest-only credential
 
 // ─── Telegram user helpers ────────────────────────────────────────────────────
 // The web app (talitrade.com) and this content script run on different origins,
@@ -26,8 +24,6 @@ const TALI_INGEST_TOKEN_KEY = 'tali_ingest_token';  // revocable ingest-only cre
 // and we read it here. Falls back to null gracefully if not set yet.
 let _cachedTelegramUserId = null;
 let _telegramUserIdLoaded = false;
-let _cachedSessionToken = null;
-let _sessionTokenLoaded = false;
 
 function normalizeTelegramUserId(value) {
   if (value == null) return null;
@@ -45,22 +41,6 @@ function clearTelegramUserIdCache() {
   _telegramUserIdLoaded = false;
 }
 
-function normalizeSessionToken(value) {
-  if (value == null) return null;
-  const str = String(value).trim();
-  return str || null;
-}
-
-function setCachedSessionToken(value) {
-  _cachedSessionToken = normalizeSessionToken(value);
-  _sessionTokenLoaded = true;
-}
-
-function clearSessionTokenCache() {
-  _cachedSessionToken = null;
-  _sessionTokenLoaded = false;
-}
-
 async function getTelegramUserId() {
   if (_telegramUserIdLoaded) return _cachedTelegramUserId;
   try {
@@ -70,37 +50,30 @@ async function getTelegramUserId() {
   } catch(e) { return null; }
 }
 
-async function getSessionToken() {
-  if (_sessionTokenLoaded) return _cachedSessionToken;
+// One API call through the service worker. Resolves to a Response-like object, or null when the
+// extension has no sign-in yet (the caller keeps its queue for later). Network failures, timeouts and a
+// reloaded extension ("context invalidated") throw, so callers keep their queues and retry.
+let _warnedNotSignedIn = false;
+async function taliApi(op, payload) {
+  let reply;
   try {
-    const result = await chrome.storage.local.get(TALI_SESSION_TOKEN_KEY);
-    setCachedSessionToken(result[TALI_SESSION_TOKEN_KEY]);
-    return _cachedSessionToken;
-  } catch(e) { return null; }
-}
-
-// Credential for /extension/data and /extension/trade. Prefers the ingest-only token the
-// dashboard hands over at sign-in; falls back to the session token for older dashboards.
-// Read from storage each time so a new sign-in or sign-out takes effect immediately.
-async function getIngestCredential() {
-  try {
-    const result = await chrome.storage.local.get([TALI_INGEST_TOKEN_KEY, TALI_SESSION_TOKEN_KEY]);
-    return normalizeSessionToken(result[TALI_INGEST_TOKEN_KEY]) || normalizeSessionToken(result[TALI_SESSION_TOKEN_KEY]);
-  } catch(e) { return null; }
-}
-
-let _warnedMissingIngestCredential = false;
-async function buildIngestHeaders() {
-  const credential = await getIngestCredential();
-  if (!credential) {
-    if (!_warnedMissingIngestCredential) {
-      console.warn('TaliTrade: not signed in. Open www.talitrade.com/app and sign in to enable syncing.');
-      _warnedMissingIngestCredential = true;
-    }
-    return null;
+    reply = await chrome.runtime.sendMessage({ type: 'TALI_API', op, payload });
+  } catch (e) {
+    throw new Error('relay_unavailable');
   }
-  _warnedMissingIngestCredential = false;
-  return { 'Content-Type': 'application/json', Authorization: 'Bearer ' + credential };
+  if (!reply) throw new Error('relay_unavailable');
+  if (!reply.status) {
+    if (reply.error === 'not_signed_in') {
+      if (!_warnedNotSignedIn) {
+        console.warn('TaliTrade: not signed in. Open www.talitrade.com/app and sign in to enable syncing.');
+        _warnedNotSignedIn = true;
+      }
+      return null;
+    }
+    throw new Error(reply.error || 'network');
+  }
+  _warnedNotSignedIn = false;
+  return { ok: !!reply.ok, status: reply.status, json: async () => (reply.body == null ? {} : reply.body) };
 }
 
 if (chrome?.storage?.onChanged) {
@@ -114,12 +87,6 @@ if (chrome?.storage?.onChanged) {
       else clearTelegramUserIdCache();
       if (nextUid !== prevUid) linkedAccountsThisSession.clear();
     }
-
-    if (changes[TALI_SESSION_TOKEN_KEY]) {
-      const nextToken = normalizeSessionToken(changes[TALI_SESSION_TOKEN_KEY].newValue);
-      if (nextToken) setCachedSessionToken(nextToken);
-      else clearSessionTokenCache();
-    }
   });
 }
 
@@ -128,22 +95,17 @@ if (chrome?.storage?.onChanged) {
 const linkedAccountsThisSession = new Set();
 async function ensureAccountLinked(accountId, accountType, accountSize, accountLabel) {
   const tgUid = await getTelegramUserId();
-  const sessionToken = await getSessionToken();
   const sessionLinkKey = tgUid && accountId ? `${tgUid}:${accountId}` : null;
-  if (!sessionLinkKey || !sessionToken || linkedAccountsThisSession.has(sessionLinkKey)) return;
+  if (!sessionLinkKey || linkedAccountsThisSession.has(sessionLinkKey)) return;
   linkedAccountsThisSession.add(sessionLinkKey);  // optimistic — avoids duplicate calls
   try {
-    const params = new URLSearchParams({
-      account_id:       accountId,
-      account_type:     accountType  || '',
-      account_size:     accountSize  || 0,   // 0 not '' — FastAPI expects int
-      label:            accountLabel || accountId,
-      broker:           'fundingpips',
+    const res = await taliApi('link', {
+      account_id:   accountId,
+      account_type: accountType  || '',
+      account_size: accountSize  || 0,   // 0 not '' — FastAPI expects int
+      label:        accountLabel || accountId,
     });
-    const res = await fetch(BASE_URL + '/auth/link-account?' + params.toString(), {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + sessionToken },
-    });
+    if (!res) throw new Error('not_signed_in');
     if (!res.ok) throw new Error(`link_failed_${res.status}`);
     console.log(`TaliTrade: account ${accountId} linked via canonical session contract`);
   } catch(e) {
@@ -594,13 +556,8 @@ async function poll() {
   });
 
   try {
-    const ingestHeaders = await buildIngestHeaders();
-    if (!ingestHeaders) return;  // pendingNotifications kept; retried once signed in
-    const res = await fetch(BACKEND_URL, {
-      method: 'POST',
-      headers: ingestHeaders,
-      body:    JSON.stringify(payload),
-    });
+    const res = await taliApi('data', payload);
+    if (!res) return;  // not signed in: pendingNotifications kept; retried once signed in
     if (!res.ok) {
       console.warn(`TaliTrade: extension/data returned HTTP ${res.status}`);
       return;
@@ -1011,13 +968,8 @@ async function scrapeAndSyncHistory(config) {
     };
 
     try {
-      const ingestHeaders = await buildIngestHeaders();
-      if (!ingestHeaders) break;  // not signed in: leave trades unsynced so they retry later
-      const res = await fetch(JOURNAL_URL, {
-        method:  'POST',
-        headers: ingestHeaders,
-        body:    JSON.stringify(trade),
-      });
+      const res = await taliApi('trade', trade);
+      if (!res) break;  // not signed in: leave trades unsynced so they retry later
       if (!res.ok) {
         // Do not mark as synced: a rejected trade (e.g. expired sign-in) must be retried.
         console.warn(`TaliTrade: extension/trade returned HTTP ${res.status}`);

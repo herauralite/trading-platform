@@ -18,18 +18,25 @@ function loadExtension(respond) {
     document: { body: { innerText: '', click() {} }, querySelectorAll: () => [], querySelector: () => null },
     chrome: {
       storage: {
-        local: { get: async () => ({ tali_ingest_token: 'tti_test', tali_session_token: 'session', tali_telegram_uid: '5550001' }) },
+        local: { get: async () => ({ tali_telegram_uid: '5550001' }) },   // no tokens: those live in the worker
         onChanged: { addListener() {} },
       },
+      runtime: {
+        // The service-worker relay (background.js). Replies have the relay's shape: {ok, status, body}
+        // or {ok: false, status: 0, error} for network failures and a missing sign-in.
+        sendMessage: async (msg) => {
+          assert.equal(msg.type, 'TALI_API')
+          if (msg.op !== 'data') return { ok: true, status: 200, body: {} }
+          const payload = JSON.parse(JSON.stringify(msg.payload))   // extension messaging serializes, like this
+          dataRequests.push(payload)
+          const next = await respond(dataRequests.length, payload)
+          if (next instanceof Error) return { ok: false, status: 0, error: 'network' }
+          if (next === 'not_signed_in') return { ok: false, status: 0, error: 'not_signed_in' }
+          return { ok: next.status >= 200 && next.status < 300, status: next.status, body: next.body }
+        },
+      },
     },
-    fetch: async (url, init) => {
-      if (!String(url).endsWith('/extension/data')) return { ok: true, status: 200, json: async () => ({}) }
-      const body = JSON.parse(init.body)
-      dataRequests.push(body)
-      const next = await respond(dataRequests.length, body)
-      if (next instanceof Error) throw next
-      return { ok: next.status >= 200 && next.status < 300, status: next.status, json: async () => next.body }
-    },
+    fetch: async () => { throw new Error('content.js must not call fetch: the page origin is refused by CORS') },
   }
   vm.createContext(sandbox)
   vm.runInContext(SOURCE, sandbox, { filename: 'content.js' })
@@ -121,4 +128,13 @@ test('a close queued while a request is in flight survives that request being ac
   await inFlight
   assert.deepEqual(ext.queue(), ['NAS100'])
   assert.deepEqual(ext.sent(), [['US30']])
+})
+
+test('without a sign-in the queue is kept and nothing is treated as delivered', async () => {
+  const ext = loadExtension(scripted('not_signed_in'))
+  ext.enqueue(close('US30', 50))
+  await ext.poll()
+  assert.deepEqual(ext.queue(), ['US30'])
+  await ext.poll()   // signed in now: delivered and cleared
+  assert.deepEqual(ext.queue(), [])
 })

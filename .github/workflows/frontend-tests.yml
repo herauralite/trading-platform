@@ -26,5 +26,5 @@ jobs:
       - run: npm test
       - name: Build and browser flows (jsdom against the built dist)
         run: npm run test:flow
-      - name: Extension queue behavior (content.js)
-        run: node --test ../extension/content.queue.test.mjs
+      - name: Extension queue behavior (content.js) and service-worker relay (background.js)
+        run: node --test ../extension/content.queue.test.mjs ../extension/background.relay.test.mjs
