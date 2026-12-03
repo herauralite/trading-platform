@@ -1499,7 +1499,11 @@ async def health_client_address(request: Request):
     resolved = auth_rate_limit.resolve_client(request)
     return JSONResponse(
         headers={"Cache-Control": "no-store"},
-        content={"client_address": resolved.key, "source": resolved.source, "via_cloudflare": resolved.via_cloudflare},
+        content={"client_address": resolved.key, "source": resolved.source, "via_cloudflare": resolved.via_cloudflare,
+                 # Header NAMES only (no values): shows what the proxies pass on, e.g. whether CF-Visitor arrives.
+                 "forwarding_headers": sorted(h for h in request.headers.keys()
+                                              if h in ("cf-connecting-ip", "cf-visitor", "cf-ray", "true-client-ip",
+                                                       "x-forwarded-for", "x-forwarded-proto", "x-real-ip", "forwarded"))},
     )
 
 
