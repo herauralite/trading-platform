@@ -1,3 +1,4 @@
+import math
 import os
 import logging
 import httpx
@@ -1109,11 +1110,29 @@ async def db_get_green_streak(account_id: str = None) -> int:
     return streak
 
 
+def limit_usage_percent(used, limit) -> int | None:
+    """Whole-number share of a loss limit that has been used, or None when the limit is not known.
+    No default limit is ever assumed: a percentage of an invented limit would look like a confirmed
+    rule reading (this is how a figure such as -1259% could appear)."""
+    try:
+        used_f, limit_f = float(used if used is not None else 0), float(limit)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(used_f) or not math.isfinite(limit_f) or limit_f <= 0:
+        return None
+    return round(used_f / limit_f * 100)
+
+
+def limit_usage_text(label: str, used, limit) -> str:
+    pct = limit_usage_percent(used, limit)
+    return f"{label}: {pct}%" if pct is not None else f"{label}: limit not confirmed"
+
+
 def row_to_trade(row: dict) -> dict:
     def iso(v): return v.isoformat() if v and hasattr(v, "isoformat") else v
     pnl         = row.get("pnl") or 0
     daily_used  = row.get("daily_loss_used")  or 0
-    daily_limit = row.get("daily_loss_limit") or 500
+    daily_limit = row.get("daily_loss_limit")
     return {
         "accountId":        row.get("account_id"),
         "accountType":      row.get("account_type"),
@@ -1130,7 +1149,7 @@ def row_to_trade(row: dict) -> dict:
         "dailyLossLimit":   daily_limit,
         "overallLossUsed":  row.get("overall_loss_used"),
         "overallLossLimit": row.get("overall_loss_limit"),
-        "dailyPct":         round(daily_used / daily_limit * 100) if daily_limit else 0,
+        "dailyPct":         limit_usage_percent(daily_used, daily_limit),
         "closedAt":         iso(row.get("closed_at")),
         "loggedAt":         iso(row.get("logged_at")),
         "source":           row.get("source") or "scraper",
@@ -2831,10 +2850,11 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
         if not telegram_configured:
             break
         pnl = ct.get("pnl") or 0; icon = "✅" if pnl > 0 else "❌"
-        daily_pct   = round((ct.get("dailyLossUsed")  or 0) / (ct.get("dailyLossLimit")  or 500)  * 100)
-        overall_pct = round((ct.get("overallLossUsed") or 0) / (ct.get("overallLossLimit") or 1000) * 100)
+        # Percentages only against limits the extension actually reported; never an assumed default.
+        usage_line = " | ".join([limit_usage_text("Daily", ct.get("dailyLossUsed"), ct.get("dailyLossLimit")),
+                                 limit_usage_text("Overall", ct.get("overallLossUsed"), ct.get("overallLossLimit"))])
         bal = ct.get("balanceAfter"); bal_line = f"Balance: ${bal:,.2f}\n" if bal else ""
-        message = f"{icon} <b>Trade Closed</b>\nAccount: {account_id}\n{ct.get('symbol','?')} {ct.get('direction','?')} | <b>{'+'if pnl>=0 else ''}{pnl:.2f}</b>\n{bal_line}Daily: {daily_pct}% | Overall: {overall_pct}%"
+        message = f"{icon} <b>Trade Closed</b>\nAccount: {account_id}\n{ct.get('symbol','?')} {ct.get('direction','?')} | <b>{'+'if pnl>=0 else ''}{pnl:.2f}</b>\n{bal_line}{usage_line}"
         try:
             await community_bot.deliver(tg_uid, "closed_trade:" + closed_trade_fingerprint(account_id, ct), message,
                                         require_subscription=False, parse_mode="HTML", settle_permanent_failures=True)
