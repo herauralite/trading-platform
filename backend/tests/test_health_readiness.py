@@ -138,6 +138,7 @@ def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch):
                  "ensure_demo_scores_table", "setup_telegram_webhook"):
         monkeypatch.setattr(main, name, stub(name))
     monkeypatch.setattr(main.ingest_auth, "ensure_integration_tokens_table", stub("tokens"))
+    monkeypatch.setattr(main.auth_rate_limit, "ensure_schema", stub("auth_rate_limit_schema"))
     monkeypatch.setattr(main.mt_api_config, "api_enabled", lambda: False)
     monkeypatch.setattr(main.mt_api_config, "worker_enabled", lambda: False)
     monkeypatch.setattr(main.setup_config, "enabled", lambda: False)
@@ -170,6 +171,7 @@ def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch):
     # Every schema step runs inside the cross-instance lock; the Telegram webhook call runs after it.
     assert calls.index("community_bot_setup") < calls.index("lock:release") < calls.index("setup_telegram_webhook")
     assert "community_bot_setup" in calls and "setup_telegram_webhook" in calls
+    assert calls.index("auth_rate_limit_schema") < calls.index("lock:release")
 
 
 _FAILING_APP = '''

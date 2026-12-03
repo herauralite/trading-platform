@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, SecretStr
 
-from app.core import ingest_auth
+from app.core import auth_rate_limit, ingest_auth
 from app.core.ingest_auth import Principal
 from app.services.matchtrader_api import history_import, market, worker, client as api, config, crypto, engine, ratelimit, read_models, reconcile, reference
 from app.services.matchtrader_api.store import IdentityConflict, SqlStore, StaleWriter
@@ -177,6 +177,7 @@ def _encryptor(token: str, user_id: str, identity: dict):
 
 @router.post("/connections")
 async def connect(body: TokenBody, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.PROVIDER_CONNECT)
     token = _submitted_token(body)
     if not crypto.is_configured():
         raise HTTPException(status_code=503, detail="Token storage is not configured on this server")
@@ -267,6 +268,7 @@ async def get_trades(connection_id: int, response: Response, limit: int = 50, cu
 
 @router.post("/connections/{connection_id}/rotate")
 async def rotate(connection_id: int, body: TokenBody, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.PROVIDER_CONNECT)
     store = get_store()
     connection = await _owned(store, connection_id, principal)
     token = _submitted_token(body)

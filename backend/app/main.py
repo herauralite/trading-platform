@@ -90,6 +90,8 @@ from app.services.account_setup import config as setup_config, routes as setup_r
 from app.services.account_setup.store import SetupStore
 from app.core.ingest_auth import Principal
 from app.core import execution_gate
+from app.core import http_security
+from app.core import auth_rate_limit
 from app.core.auth_session import (
     DEFAULT_SESSION_TTL_SECONDS,
     create_session_token,
@@ -1327,6 +1329,7 @@ async def _run_schema_steps(step):
     await step("backfill_legacy_prop_accounts", backfill_legacy_prop_accounts_to_trading_accounts)
     await step("ensure_waitlist_table", ensure_waitlist_table)
     await step("ensure_demo_scores_table", ensure_demo_scores_table)
+    await step("auth_rate_limit_schema", auth_rate_limit.ensure_schema)
     await step("community_bot_setup", community_bot.setup)
 
 
@@ -1375,11 +1378,14 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=FRONTEND_ALLOWED_ORIGINS,
-    allow_origin_regex=r"chrome-extension://.*",
+    # No wildcard extension grant: only explicitly configured extension ids (see app/core/http_security.py).
+    allow_origin_regex=http_security.extension_origin_regex(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "Cache-Control", "Pragma", "X-Requested-With"],
+    expose_headers=["Retry-After", "X-Tali-Auth-Mode", "X-Tali-Config-Version"],
 )
+app.add_middleware(http_security.SecurityHeadersMiddleware)
 
 # Ingestion payloads are small JSON documents; refuse anything far beyond that up front.
 MAX_INGEST_BODY_BYTES = 512 * 1024
@@ -1466,7 +1472,7 @@ async def health_db():
 class WaitlistJoin(BaseModel):
     telegram_username: str
 
-@app.post("/waitlist")
+@app.post("/waitlist", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.WAITLIST))])
 async def join_waitlist(data: WaitlistJoin):
     username = data.telegram_username.strip().lstrip("@")
     if not username or len(username) < 5:
@@ -1603,7 +1609,7 @@ class TelegramOidcAuthData(BaseModel):
     redirect_uri: str | None = None
 
 
-@app.post("/auth/telegram")
+@app.post("/auth/telegram", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.AUTH_LOGIN))])
 async def telegram_login(data: TelegramAuthData):
     payload = data.dict(exclude_none=True)
     is_valid, reason = verify_telegram_auth(payload)
@@ -1617,7 +1623,7 @@ async def telegram_login(data: TelegramAuthData):
     return build_auth_success_payload(str(data.id), data.username, data.first_name, data.last_name, data.photo_url, accounts)
 
 
-@app.post("/auth/telegram/oidc")
+@app.post("/auth/telegram/oidc", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.AUTH_LOGIN))])
 async def telegram_login_oidc(data: TelegramOidcAuthData):
     if not telegram_oidc_enabled():
         return JSONResponse(status_code=400, content={"detail": "Telegram OIDC not enabled", "reason": "oidc_not_enabled"})
@@ -1666,6 +1672,7 @@ async def get_me(session_user_id: str = Depends(get_required_telegram_user_id)):
 @app.post("/auth/extension-token")
 async def create_extension_token(principal: Principal = Depends(ingest_auth.require_session_principal)):
     """Mint a revocable, ingest-only credential for the browser extension. The token is shown once."""
+    await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.EXTENSION_TOKEN)
     minted = await ingest_auth.mint_extension_token(principal.user_id)
     logger.info("Extension token issued user=%s", principal.user_id)
     return {"ok": True, "token": minted["token"], "token_type": "extension_ingest", "expires_at": minted["expires_at"]}
@@ -1695,6 +1702,7 @@ async def link_account(
     resolved_uid = str(session_user_id).strip()
     if not str(account_id or "").strip():
         return JSONResponse(status_code=400, content={"detail": "account_id is required"})
+    await auth_rate_limit.check_user(resolved_uid, auth_rate_limit.ACCOUNT_LINK)
     # An account id can be claimed only if nobody else already owns it.
     account_id = await ingest_auth.authorize_account_write(resolved_uid, account_id)
     await db_link_account(resolved_uid, account_id, account_type, account_size, label, broker)
@@ -2051,6 +2059,7 @@ async def create_public_api_beta_provider_connection(provider_type: str, payload
 @app.post("/providers/public-api/alpaca_api/connect")
 async def connect_alpaca_public_api_provider(payload: AlpacaApiConnectRequest, session_user_id: str = Depends(get_required_telegram_user_id)):
     resolved_uid = str(session_user_id).strip()
+    await auth_rate_limit.check_user(resolved_uid, auth_rate_limit.PROVIDER_CONNECT)
     label = str(payload.label or "").strip()
     if not label:
         raise HTTPException(status_code=400, detail="label is required")
@@ -2064,6 +2073,7 @@ async def connect_alpaca_public_api_provider(payload: AlpacaApiConnectRequest, s
 @app.post("/providers/public-api/tradelocker_api/connect")
 async def connect_tradelocker_public_api_provider(payload: TradeLockerApiConnectRequest, session_user_id: str = Depends(get_required_telegram_user_id)):
     resolved_uid = str(session_user_id).strip()
+    await auth_rate_limit.check_user(resolved_uid, auth_rate_limit.PROVIDER_CONNECT)
     label = str(payload.label or "").strip()
     if not label:
         raise HTTPException(status_code=400, detail="label is required")
@@ -2083,6 +2093,7 @@ async def connect_fundingpips_prop_firm_provider(
     session_user_id: str = Depends(get_required_telegram_user_id),
 ):
     resolved_uid = str(session_user_id).strip()
+    await auth_rate_limit.check_user(resolved_uid, auth_rate_limit.PROVIDER_CONNECT)
     email = str(payload.email or "").strip()
     password = str(payload.password or "").strip()
     label = str(payload.label or "").strip() or None
