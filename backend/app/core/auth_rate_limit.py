@@ -15,8 +15,10 @@ Measured on production 2026-12-03: keying on the right-most ``X-Forwarded-For`` 
 from any network and over either path, into the same few buckets (a Railway-internal hop), so the
 default source is now the Railway-set ``X-Real-IP`` ("the client's remote IP" per Railway's docs).
 When that address is a published Cloudflare edge address, the visitor is Cloudflare's
-``CF-Connecting-IP``; the header is ignored from any other peer, so a caller hitting the Railway
-domain directly cannot choose its own identity with it. IPv6 callers are bucketed per /64, the
+``CF-Connecting-IP`` if it arrived (Railway drops it in production) or else the right-most public,
+non-Cloudflare entry of ``X-Forwarded-For`` (the one Cloudflare appended). Both are ignored from any other
+peer, so a caller hitting the Railway domain directly cannot choose its own identity; verified in production
+2026-12-03 that Railway overwrites a client-sent ``X-Real-IP``. IPv6 callers are bucketed per /64, the
 smallest block a single subscriber normally controls.
 
 ``TALITRADE_CLIENT_IP_SOURCE`` selects the source: ``railway`` (default, above), ``forwarded-for``
@@ -260,8 +262,28 @@ def resolve_client(request: Request) -> ClientAddress:
         visitor = _parse_ip(request.headers.get("cf-connecting-ip"))
         if visitor is not None:
             return ClientAddress(_key(visitor), "cf-connecting-ip", True)
+        visitor = _cloudflare_appended_visitor(request)
+        if visitor is not None:
+            return ClientAddress(_key(visitor), "x-forwarded-for", True)
         return ClientAddress(_key(edge_seen), "x-real-ip", True)
     return ClientAddress(_key(edge_seen), "x-real-ip", False)
+
+
+def _cloudflare_appended_visitor(request: Request):
+    """Behind Cloudflare, Railway does not pass CF-Connecting-IP on (measured 2026-12-03), but Cloudflare
+    appends the visitor's address to X-Forwarded-For. Only called when the peer Railway saw is a Cloudflare
+    edge. Walking from the right, proxy entries (Cloudflare ranges, private/internal addresses) are skipped;
+    the first public address is the one Cloudflare appended. Anything a client wrote into the header sits to
+    the left of it and is never reached."""
+    entries = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+    for raw in reversed(entries[-8:]):
+        address = _parse_ip(raw)
+        if address is None:
+            return None                      # malformed chain: do not guess
+        if _is_cloudflare(address) or not address.is_global:
+            continue
+        return address
+    return None
 
 
 def client_address(request: Request) -> str:

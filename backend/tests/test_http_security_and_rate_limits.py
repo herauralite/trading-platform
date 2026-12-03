@@ -219,7 +219,8 @@ def test_client_address_endpoint_reports_resolution_without_hop_addresses(source
             body = res.json()
             assert body["client_address"] == "198.51.100.77"
             assert body["source"] == "cf-connecting-ip" and body["via_cloudflare"] is True
-            assert set(body) == {"client_address", "source", "via_cloudflare"}
+            assert set(body) == {"client_address", "source", "via_cloudflare", "forwarding_headers"}
+            assert body["forwarding_headers"] == ["cf-connecting-ip", "x-forwarded-for", "x-real-ip"]
             assert "162.158.3.3" not in res.text and "10.9.9.9" not in res.text
             assert res.headers["cache-control"] == "no-store"
     run(go())
@@ -478,3 +479,29 @@ def test_https_and_untrusted_or_foreign_requests_are_not_redirected():
             # Malformed header: ignored.
             assert (await http.get("/health", headers={**CF_EDGE, "CF-Visitor": "{not json"})).status_code == 200
     run(go())
+
+
+def test_behind_cloudflare_without_cf_connecting_ip_the_visitor_comes_from_the_appended_xff_entry(source):
+    """Production shape (2026-12-03): Railway sets X-Real-IP to the Cloudflare edge and drops
+    CF-Connecting-IP; Cloudflare appended the visitor to X-Forwarded-For. (Public addresses on purpose:
+    documentation ranges are not global and are treated like proxy hops.)"""
+    edge = "172.68.27.186"
+    r = auth_rate_limit.resolve_client(_request("93.184.216.34", x_real_ip=edge))
+    assert (r.key, r.source, r.via_cloudflare) == ("93.184.216.34", "x-forwarded-for", True)
+    # Client-written entries are to the left of Cloudflare's and are never reached.
+    assert auth_rate_limit.client_address(_request("6.6.6.6, 7.7.7.7, 93.184.216.34", x_real_ip=edge)) == "93.184.216.34"
+    # Proxy entries on the right (Cloudflare edge, Railway-internal) are skipped.
+    assert auth_rate_limit.client_address(_request("93.184.216.34, 172.68.27.186, 100.64.0.7, 10.0.0.2", x_real_ip=edge)) == "93.184.216.34"
+    # Two visitors behind the same Cloudflare edge get different buckets; IPv6 is grouped per /64.
+    assert auth_rate_limit.client_address(_request("45.33.32.156", x_real_ip=edge)) == "45.33.32.156"
+    assert auth_rate_limit.client_address(_request("2a00:1450:4001:81a::200e", x_real_ip="2606:4700::1")) == "2a00:1450:4001:81a::/64"
+    # Nothing usable (only proxy hops, or a malformed chain): stay on the Cloudflare edge, never guess.
+    r = auth_rate_limit.resolve_client(_request("172.68.27.186, 10.0.0.2", x_real_ip=edge))
+    assert (r.key, r.source) == (edge, "x-real-ip")
+    assert auth_rate_limit.client_address(_request("93.184.216.34, garbage", x_real_ip=edge)) == edge
+
+
+def test_xff_is_never_used_when_the_peer_is_not_cloudflare(source):
+    # Direct to Railway with a forged chain: X-Real-IP (overwritten by Railway) wins.
+    r = auth_rate_limit.resolve_client(_request("93.184.216.34", x_real_ip="99.88.73.192"))
+    assert (r.key, r.source, r.via_cloudflare) == ("99.88.73.192", "x-real-ip", False)
