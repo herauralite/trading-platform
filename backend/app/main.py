@@ -1489,6 +1489,25 @@ async def health_db():
     return JSONResponse(status_code=503, content={"status": "unavailable", "database": "unavailable"})
 
 
+@app.get("/health/client-address")
+async def health_client_address(request: Request):
+    """The address the rate limiter counts this request against, so proxy configuration can be checked
+    after a deploy. It only reflects the caller's own request; raw proxy-hop addresses are not returned."""
+    resolved = auth_rate_limit.resolve_client(request)
+    forwarded = [p for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+    return JSONResponse(
+        headers={"Cache-Control": "no-store"},
+        content={
+            "client_address": resolved.key,
+            "source": resolved.source,
+            "via_cloudflare": resolved.via_cloudflare,
+            "configured_source": auth_rate_limit.client_ip_source(),
+            "x_real_ip_present": bool(request.headers.get("x-real-ip")),
+            "forwarded_for_entries": len(forwarded),
+        },
+    )
+
+
 # ─── Waitlist ─────────────────────────────────────────────────────────────────
 class WaitlistJoin(BaseModel):
     telegram_username: str

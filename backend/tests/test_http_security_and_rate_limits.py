@@ -139,13 +139,21 @@ def test_store_failure_falls_back_to_per_process_limit_not_open():
     run(go())
 
 
-def _request(xff=None, peer="10.0.0.9"):
+def _request(xff=None, peer="10.0.0.9", **extra):
     headers = [(b"x-forwarded-for", xff.encode())] if xff else []
+    headers += [(k.replace("_", "-").encode(), v.encode()) for k, v in extra.items()]
     return Request({"type": "http", "headers": headers, "client": (peer, 1234), "method": "GET", "path": "/"})
 
 
-def test_client_address_ignores_spoofed_forwarded_entries(monkeypatch):
+@pytest.fixture
+def source(monkeypatch):
     monkeypatch.delenv(auth_rate_limit.TRUSTED_PROXY_HOPS_ENV, raising=False)
+    monkeypatch.delenv(auth_rate_limit.CLIENT_IP_SOURCE_ENV, raising=False)
+    return lambda value: monkeypatch.setenv(auth_rate_limit.CLIENT_IP_SOURCE_ENV, value)
+
+
+def test_forwarded_for_mode_ignores_spoofed_left_entries(source, monkeypatch):
+    source("forwarded-for")
     # The client prepends a fake address; the edge proxy appends the real one.
     assert auth_rate_limit.client_address(_request("6.6.6.6, 203.0.113.7")) == "203.0.113.7"
     assert auth_rate_limit.client_address(_request(None)) == "10.0.0.9"
@@ -153,6 +161,68 @@ def test_client_address_ignores_spoofed_forwarded_entries(monkeypatch):
     assert auth_rate_limit.client_address(_request("6.6.6.6, 203.0.113.7")) == "10.0.0.9"
     monkeypatch.setenv(auth_rate_limit.TRUSTED_PROXY_HOPS_ENV, "2")
     assert auth_rate_limit.client_address(_request("6.6.6.6, 203.0.113.7, 10.1.1.1")) == "203.0.113.7"
+    # A malformed entry never becomes a bucket of its own.
+    monkeypatch.setenv(auth_rate_limit.TRUSTED_PROXY_HOPS_ENV, "1")
+    assert auth_rate_limit.client_address(_request("not-an-ip")) == "10.0.0.9"
+
+
+def test_railway_mode_uses_the_edge_set_real_ip(source):
+    # Direct to the Railway domain: X-Real-IP is the caller; a forged X-Forwarded-For is irrelevant.
+    r = auth_rate_limit.resolve_client(_request("6.6.6.6", x_real_ip="203.0.113.7"))
+    assert (r.key, r.source, r.via_cloudflare) == ("203.0.113.7", "x-real-ip", False)
+
+
+def test_railway_mode_unwraps_cloudflare_only_from_cloudflare_peers(source):
+    # Through Cloudflare: Railway sees a Cloudflare edge address; the visitor is CF-Connecting-IP.
+    r = auth_rate_limit.resolve_client(_request(x_real_ip="162.158.10.20", cf_connecting_ip="198.51.100.4"))
+    assert (r.key, r.source, r.via_cloudflare) == ("198.51.100.4", "cf-connecting-ip", True)
+    # Bypassing Cloudflare with a forged CF-Connecting-IP does not pick the bucket.
+    r = auth_rate_limit.resolve_client(_request(x_real_ip="203.0.113.7", cf_connecting_ip="198.51.100.4"))
+    assert r.key == "203.0.113.7"
+    # Cloudflare peer without the header (unexpected): stay on the edge address rather than fail open.
+    r = auth_rate_limit.resolve_client(_request(x_real_ip="2606:4700::1"))
+    assert r.via_cloudflare and r.source == "x-real-ip"
+
+
+def test_distinct_networks_get_distinct_buckets_and_ipv6_is_grouped_per_64(source):
+    keys = {auth_rate_limit.client_address(_request(x_real_ip="162.158.1.1", cf_connecting_ip=v))
+            for v in ("198.51.100.4", "203.0.113.9", "2001:db8:1:2::5")}
+    assert len(keys) == 3
+    a = auth_rate_limit.client_address(_request(x_real_ip="162.158.1.1", cf_connecting_ip="2001:db8:1:2::5"))
+    b = auth_rate_limit.client_address(_request(x_real_ip="162.158.1.1", cf_connecting_ip="2001:db8:1:2:ffff::9"))
+    assert a == b == "2001:db8:1:2::/64"
+    assert auth_rate_limit.client_address(_request(x_real_ip="::ffff:203.0.113.7")) == "203.0.113.7"
+    assert auth_rate_limit.client_address(_request(x_real_ip="203.0.113.7:4431")) == "203.0.113.7"
+    assert auth_rate_limit.client_address(_request(x_real_ip="[2001:db8::1]:443")) == "2001:db8::/64"
+
+
+def test_railway_mode_falls_back_when_real_ip_missing_or_malformed(source):
+    assert auth_rate_limit.client_address(_request("203.0.113.7")) == "203.0.113.7"
+    assert auth_rate_limit.client_address(_request("203.0.113.7", x_real_ip="garbage")) == "203.0.113.7"
+    assert auth_rate_limit.client_address(_request(None, x_real_ip="x" * 200)) == "10.0.0.9"
+
+
+def test_peer_mode_and_unknown_mode(source):
+    source("peer")
+    assert auth_rate_limit.client_address(_request("203.0.113.7", x_real_ip="198.51.100.4")) == "10.0.0.9"
+    source("bogus")
+    assert auth_rate_limit.client_ip_source() == "railway"
+
+
+def test_client_address_endpoint_reports_resolution_without_hop_addresses(source):
+    async def go():
+        async with client() as http:
+            res = await http.get("/health/client-address",
+                                 headers={"X-Real-IP": "162.158.3.3", "CF-Connecting-IP": "198.51.100.77",
+                                          "X-Forwarded-For": "10.9.9.9, 162.158.3.3"})
+            assert res.status_code == 200
+            body = res.json()
+            assert body["client_address"] == "198.51.100.77"
+            assert body["source"] == "cf-connecting-ip" and body["via_cloudflare"] is True
+            assert body["forwarded_for_entries"] == 2
+            assert "162.158.3.3" not in res.text and "10.9.9.9" not in res.text
+            assert res.headers["cache-control"] == "no-store"
+    run(go())
 
 
 # ── rate limiting: endpoints ─────────────────────────────────────────────────
@@ -176,6 +246,18 @@ def test_telegram_login_is_rate_limited_per_client_address():
             # Another client is unaffected.
             res = await http.post("/auth/telegram", json=body, headers={"X-Forwarded-For": "198.51.100.2"})
             assert res.status_code == 401
+            # Production shape: two traders behind the same Cloudflare edge keep separate budgets, and a
+            # forged CF-Connecting-IP sent straight to the Railway domain cannot escape the caller's own.
+            cf = {"X-Real-IP": "162.158.1.1", "X-Forwarded-For": "100.64.0.2"}
+            for _ in range(auth_rate_limit.AUTH_LOGIN.limit):
+                await http.post("/auth/telegram", json=body, headers={**cf, "CF-Connecting-IP": "203.0.113.50"})
+            res = await http.post("/auth/telegram", json=body, headers={**cf, "CF-Connecting-IP": "203.0.113.50"})
+            assert res.status_code == 429
+            res = await http.post("/auth/telegram", json=body, headers={**cf, "CF-Connecting-IP": "203.0.113.51"})
+            assert res.status_code == 401
+            res = await http.post("/auth/telegram", json=body,
+                                  headers={"X-Real-IP": "203.0.113.50", "CF-Connecting-IP": "203.0.113.99"})
+            assert res.status_code == 429
     run(go())
 
 
