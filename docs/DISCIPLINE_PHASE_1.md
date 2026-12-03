@@ -46,7 +46,9 @@ trading frequency, position size, profit, or trading to keep a run alive.
 7. **Routine progress.** Four steps with a progress bar; routine consistency (days in a row, longest
    run, routines completed) and a 4-week calendar: complete, rest-day routine complete, partly done,
    no routine recorded (neutral grey, never red), before you started (blank).
-8. **Return the next day.** A new day starts at local midnight. The mascot welcomes returning users
+8. **Return the next day.** A new day starts at local midnight. If yesterday was started but not
+   reflected on, a compact "Yesterday's reflection" prompt offers a late reflection for the whole of
+   today (see Completion rules). The mascot welcomes returning users
    ("Welcome back. Today is another opportunity to practice.") and never mentions losing a run.
 
 **Rest-day journey:** prepare (for example "Tired", where the guidance suggests a lighter session or
@@ -72,7 +74,28 @@ automation, virtual currency, mascot customization, subscriptions, payments, das
   re-complete anything.
 * A day is *complete* when all four required activities are recorded, *partial* with one to three,
   *not started* with none.
-* Only today is writable. Past days are read-only, so nothing is completed retroactively.
+* Only today is writable, with one exception, the **late-reflection grace**:
+  * During today, the trader may save or correct the reflection for the **immediately preceding**
+    day, if that day exists and had at least one required step done on it. A late reflection never
+    creates a past day.
+  * It is stored on that day with its real submission time. When it completes the step, the activity
+    source is `user_late`, and the page shows "Reflected late, on <date> at <time>".
+  * Preparation, plan and learning are never accepted late, so no pre-trade commitment can be made
+    after the fact, and a plan cannot be edited on a past day.
+  * Effect on consistency: a late reflection can complete yesterday only if its other three steps
+    were done on the day itself. That is the honest outcome (the reflection is about that day), and it
+    changes nothing for today.
+  * Two days later the day is read-only. Nothing else about past days can change.
+  * Interaction with the day rules: "yesterday" is derived from the server-resolved today, so the
+    forward-only rule and the weekly time-zone limit are unchanged.
+  * Why: without it, a reflection typed just before midnight and submitted just after was refused, and
+    the reload discarded the typed text. The page now keeps the date each form was shown for, so such
+    a reflection is filed to the day it was written about, never silently into the new day.
+* Learning counts when today's Challenges daily question has been **answered, right or wrong**. A
+  wrong answer earns no XP in Challenges (unchanged quiz scoring) but still shows the explanation, so
+  it counts as learning participation. Discipline never awards XP.
+* The page names the next open step ("Next: Plan your day…") and each step indicator jumps to its card,
+  so it is always clear why a routine is incomplete.
 
 ### Routine consistency
 * *Current*: consecutive complete days ending today, or ending yesterday while today is still open
@@ -104,10 +127,11 @@ automation, virtual currency, mascot customization, subscriptions, payments, das
 | GET | `/discipline/today?tz=<IANA>&view=page` | | Today's state. `tz` is adopted under the Challenges once-a-week rule. `view=page` logs `page_opened`. |
 | PUT | `/discipline/today/prepare` | `date, request_id, expected_revision?, emotion?, intention?` | |
 | PUT | `/discipline/today/plan` | `date, request_id, expected_revision?, day_type, account_ref?, risk_per_trade_pct?, daily_stop_value?, daily_stop_unit?, max_trades?, session?, instruments?, setups?, stop_conditions?, notes?` | `account_ref` must be the caller's own active account (`mtapi:<id>` or a linked account id). |
-| PUT | `/discipline/today/reflect` | `date, request_id, expected_revision?, followed_plan?, respected_boundaries?, impulsive?, feeling?, went_well?, improve?, lesson?` | At least one answer. |
+| PUT | `/discipline/today/reflect` | `date, request_id, expected_revision?, followed_plan?, respected_boundaries?, impulsive?, feeling?, went_well?, improve?, lesson?` | At least one answer. `date` may also be **yesterday** (late-reflection grace, see Completion rules). |
 | POST | `/discipline/today/activity` | `date, activity: "guardian_review"` | Optional activity. |
 
-Every write returns the full state. Errors: **409** `{code: "day_changed"}` (the date is no longer
+Every write returns the full state of **today**, including `previous_day` (yesterday's summary when it
+was started: status, activities, reflection, `reflected_late`, `reflect_open_until`). Errors: **409** `{code: "day_changed"}` (the date is no longer
 today) or `{code: "revision_conflict"}` (stale `expected_revision`); **422** validation or ownership;
 **429** after 40 revisions of one entry in a day. No route accepts a user id: identity comes only from
 the session.
@@ -139,8 +163,10 @@ Guarantees:
   the latest day stays today. Zone changes are limited to once a week. So zone changes cannot create
   extra days or reopen completed ones.
 * DST: local dates come from `zoneinfo`, so 23- and 25-hour days are ordinary single dates.
-* Midnight races: every write carries the date the form was opened on. After midnight it gets 409
-  `day_changed` and the page reloads the new day. No write lands on the wrong day.
+* Midnight races: every form remembers the date it was shown for, and every write carries that date.
+  After midnight, preparation and plan get 409 `day_changed` and the page reloads the new day. A
+  reflection is filed to the day it was written about (late-reflection grace). No write lands on the
+  wrong day, and unsaved typing in other cards is kept when the page re-renders.
 * Concurrency: writes lock the day row (`SELECT … FOR UPDATE`), so they are serialized across
   instances. The first visit uses `INSERT … ON CONFLICT DO NOTHING`.
 * Retries: a repeated `request_id` is a no-op that returns current state. The page reuses the
@@ -182,15 +208,71 @@ service was added. Success measures (preparation rate, reflection rate, completi
 return, weekly consistency, completion among non-trading users) can be computed from these lines
 or from the tables. No baselines exist yet.
 
-### Deployment and recovery
-* Deploy: merge to `main` → Railway auto-deploys. The new startup step creates three tables (tens of
-  milliseconds). The flag defaults off, so users see nothing until `TALITRADE_DISCIPLINE` is set.
-* Enable: set `TALITRADE_DISCIPLINE=<owner telegram id>` first, verify, then widen.
-* Disable / rollback: remove the variable (instant, data kept) or redeploy the previous image (the
-  three tables are left unused). To remove data entirely (owner decision only):
+### Controlled rollout procedure (`TALITRADE_DISCIPLINE`)
+The variable is read on every request (no cache), on the **backend** (Railway service
+`scintillating-connection`, the one serving api.talitrade.com). The frontend has no flag of its own:
+it shows the tab only when `GET /discipline/today` answers 200 for the signed-in user. So a user who is
+not enabled cannot reach Discipline by opening the page directly (the page asks the server, gets 404,
+hides the tab and returns to the dashboard) or by calling the API (every route answers 404).
+Authorization still comes first: every route requires a user session (401 without one; extension
+ingest tokens are refused), and the flag only narrows who among signed-in users may use it.
+
+| State | Value | Backend | Frontend |
+|---|---|---|---|
+| 1. Off (default) | unset, empty, `off`, `false`, `0`, `no` | every `/discipline/*` route → 404 | tab hidden, page unreachable |
+| 2. One user | `<telegram user id>` (comma-separate for more) | 200 only for listed ids; 404 for everyone else | tab only for listed users |
+| 3. Everyone | `all` (or `on`, `true`, `1`, `yes`) | 200 for every signed-in user | tab for everyone |
+
+All three are covered by tests: `test_rollout_flag` (parsing, including `1010` ≠ `101`),
+`test_routes_end_to_end` (a valid session not in the list gets 404 on GET and PUT; switching to
+`off` gives 404 while saved rows stay; switching to `all` restores the same data), and the page tests
+(tab hidden on 404, direct page activation returns to the dashboard).
+
+Schema safety when off: the three tables are created at startup regardless of the flag (additive,
+`IF NOT EXISTS`, under the existing cross-instance schema lock, after `users` because of the foreign
+key; `test_lifespan_runs_every_step…` checks the order). Nothing reads or writes them while the flag
+is off. No existing table changes.
+
+**Steps (owner, Railway dashboard):**
+1. After the Discipline PR is merged and deployed, confirm `TALITRADE_DISCIPLINE` is **not set** on
+   `scintillating-connection`. Check that the app still works and that `GET https://api.talitrade.com/discipline/today`
+   with your session answers 404.
+2. Find your Telegram user id. It is the `telegram_user_id` returned by `GET /auth/me` while signed in
+   (the same id the account-ownership checks use).
+3. Set `TALITRADE_DISCIPLINE=<that id>` and save. Railway redeploys the service with the new variable.
+   Wait for the deploy to finish and `/health/ready` to return 200.
+4. Reload TaliTrade: the Discipline tab appears with a small dot for you only. A second account (or a
+   signed-in tester) must still see no tab.
+5. Run the owner acceptance test below.
+6. Widening later = a comma list of beta ids. `all` only with separate approval.
+
+**Disable / rollback:**
+* Fast, keeps data: delete the variable (or set it to `off`) and let Railway redeploy. The tab disappears
+  on the next page load; saved discipline data stays in the tables untouched. Re-enabling shows it again.
+* Code rollback: redeploy the previous Railway deployment. The three tables are left in place, unused.
+  The frontend's nav item stays hidden because the old backend has no `/discipline` route (404).
+* Data removal (owner decision only, irreversible):
   `DROP TABLE discipline_activities, discipline_entries, discipline_days;`
-* The frontend is static (Vercel). The nav item depends on the backend answering 200, so a frontend
-  deployed before the backend shows nothing.
+* The frontend is static (Vercel) and can ship before or after the backend. With no backend route the
+  tab never appears.
+
+### Owner acceptance test (your account, after step 3)
+1. Open TaliTrade on your phone (and in the Telegram Mini App). The Discipline tab is visible and
+   marked new. Open it: greeting, Pace, "0 of 4 steps done", "Next: Prepare".
+2. Check in (any feeling, or skip), add an intention, Finish preparation → 1 of 4.
+3. Start the plan (Trading day, a risk value), then save the preparation again via Edit → the plan
+   fields you typed are still there. Commit the plan → 2 of 4, "Committed <time>".
+4. Account awareness: your API account's daily loss and drawdown rooms with Guardian's labels, plus
+   "Limit alerts: not available for this account". Review in Guardian opens the dashboard.
+5. Open today's lesson → Challenges. Note your XP, answer, and confirm XP changed only by the quiz's own
+   reward (wrong = no XP). Back in Discipline → 3 of 4.
+6. Reflect (one answer is enough) → "Routine complete". Calendar: today complete, earlier days before
+   you started.
+7. Next day: open Discipline before reflecting on the previous day's routine if you skipped it, and check
+   that "Yesterday's reflection" appears, saves as reflected late, and that today stays at 0 of 4.
+8. Rest day: choose Rest day on a later day and complete the routine without trading. It counts.
+9. Disable test: ask for the variable to be removed, confirm the tab disappears, re-enable, and confirm
+   your history is intact.
 
 ---
 
@@ -222,9 +304,51 @@ Future verified features need:
 
 ---
 
-## 5. Remaining stabilization items (unchanged by this branch; not signed off)
-Railway billing resolution; independent network verification of client identity; SSE reconnection
-and resumed-event verification; Telegram commands, Mini App parity and live notifications; browser
-extension v1.2 runtime verification; live duplicate-XP test on a designated account; Neon credential
-revocation (unconfirmed); GitHub Support ticket #5095878 (open). The API-account alert-disclosure
-defect is fixed in this branch (commit "Show API accounts that limit alerts are not available…").
+## 5. Production gates kept separate from Discipline (not signed off)
+Completed and not reopened without new evidence: API HTTPS enforcement, trusted Cloudflare visitor
+identity, Worker deployment, GitHub Support ticket submission (#5095878), signed-in dashboard and
+observed synchronization. Historical Neon credential revocation is unconfirmed, but the owner has
+**accepted that residual risk**; it is not an open authorization.
+
+Still to verify in production: Railway billing status; two independent network identity checks; live
+SSE reconnect and resumed updates; Telegram commands and Mini App; authorized notification delivery;
+browser extension v1.2 runtime; live duplicate-XP protection; the Guardian alert-disclosure hotfix
+(PR #187) visible in production.
+
+## 6. Product review (Dec 3, trader's view) and screenshots
+Defects found and fixed while using the page as a trader (synthetic preview data):
+| Found | Fix |
+|---|---|
+| Saving one card re-rendered the page and **erased unsaved typing** in other cards (a half-filled plan was lost on saving the check-in) | Touched forms are kept across re-renders, matched by card and date; regression test |
+| A reflection typed before midnight and submitted after was refused and its text lost; a background refresh could have filed it on the new day | Each form keeps its own date; late-reflection grace files it to the right day |
+| Nothing said which step was next; step indicators were not actionable | "Next: …" line; each step jumps to its card |
+| Save buttons only dimmed | "Saving…" label while saving |
+| Five intention suggestions stacked into a tall column on phones | One scrollable row of small chips |
+| "(optional)" dropped onto its own line under labels | Kept on the label line |
+| Calendar cells had no dates; "before you started" and "no routine" were not explained | Day numbers; legend entries for both |
+| Raw zone id "(America/Los_Angeles)" in the greeting | "Los Angeles time" (full id on hover) |
+| "Nice work." after a wrong quiz answer | Neutral: "Right or wrong, the explanation is the lesson." |
+| The tab appeared without any cue | Small dot until first opened ("Discipline, new" for screen readers) |
+| Guardian figures still loading when the page opened stayed "Checking…" | The account card refreshes on its own (forms untouched) |
+| Yesterday's late-reflection form was a full form at the top of the page | A compact prompt that expands on request |
+
+Remaining improvements (not defects; for after owner feedback): week-day headers on the calendar; an
+optional evening reminder (needs Telegram parity first); a summary of the week's reflections;
+showing legacy (extension) account figures in the account card.
+
+Screenshots (`docs/discipline-phase-1-screenshots/`, local preview with synthetic fixtures only: no real
+account, balance, identifier or reflection):
+| File | Shows |
+|---|---|
+| m00 | Dashboard with the Discipline tab's "new" dot (375 px) |
+| m01 | First-time Discipline experience |
+| m02 | Morning preparation with "Stressed" guidance and intention |
+| m03, m04 | Personal trading plan, details, boundary statement, no-account card |
+| m05, m06 | Partial routine (2 of 4) and committed plan |
+| m07, m08 | Challenges daily lesson; lesson done and reflection form |
+| m09, m10 | Completed routine; saved reflection and calendar |
+| m11 | Returning user after missed days ("Welcome back…") |
+| m12, m13 | Rest-day selection; committed rest day with Guardian read-out |
+| m14 | Four-week consistency calendar with history |
+| d01, d02 | Desktop 1366 px: partial routine with Guardian (Confirmed), reflection and calendar |
+| d03, d04 | Desktop: unconfirmed Guardian data (Unavailable) and the late-reflection prompt, then saved |
