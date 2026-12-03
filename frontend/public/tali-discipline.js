@@ -133,6 +133,12 @@
     try { return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }); } catch { return iso; }
   }
 
+  // "America/New_York" -> "New York time"; UTC stays "UTC".
+  function zoneLabel(tz) {
+    if (!tz || tz === 'UTC' || tz === 'Etc/UTC') return 'UTC';
+    return String(tz).split('/').pop().replace(/_/g, ' ') + ' time';
+  }
+
   function formatTime(iso) {
     try { return new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
   }
@@ -140,7 +146,7 @@
   var core = { REQUIRED: REQUIRED, EMOTIONS: EMOTIONS, DAY_TYPES: DAY_TYPES, REST_TYPES: REST_TYPES, INTENTIONS: INTENTIONS,
     emotionGuidance: emotionGuidance, dayTypeLabel: dayTypeLabel, steps: steps, progress: progress, greeting: greeting,
     mascotMessage: mascotMessage, meterConfidence: meterConfidence, guardianSummary: guardianSummary,
-    historyCells: historyCells, requestId: requestId, formatDay: formatDay };
+    historyCells: historyCells, requestId: requestId, formatDay: formatDay, zoneLabel: zoneLabel };
   global.TaliDisciplineCore = core;
 
   // ── page ──────────────────────────────────────────────────────────────────
@@ -150,10 +156,10 @@
   var CSS = '' +
     '#page-discipline{--dsc-ok:#5fd0a5;--dsc-rest:#8fb3ff}' +
     '@media(min-width:1024px){#page-discipline{max-width:1080px;padding-inline:clamp(14px,2vw,28px)}}' +
-    '.dsc{display:grid;gap:12px;grid-template-areas:"hero" "progress" "prepare" "plan" "guardian" "learn" "reflect" "history"}' +
-    '@media(min-width:1024px){.dsc{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);grid-template-areas:"hero hero" "progress progress" "prepare guardian" "plan learn" "reflect history";align-items:start}}' +
+    '.dsc{display:grid;gap:12px;grid-template-areas:"hero" "prev" "progress" "prepare" "plan" "guardian" "learn" "reflect" "history"}' +
+    '@media(min-width:1024px){.dsc{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);grid-template-areas:"hero hero" "prev prev" "progress progress" "prepare guardian" "plan learn" "reflect history";align-items:start}}' +
     '.dsc>*{min-width:0}.dsc-hero{grid-area:hero}.dsc-progress{grid-area:progress}.dsc-prepare{grid-area:prepare}.dsc-plan{grid-area:plan}' +
-    '.dsc-guardian{grid-area:guardian}.dsc-learn{grid-area:learn}.dsc-reflect{grid-area:reflect}.dsc-history{grid-area:history}' +
+    '.dsc-guardian{grid-area:guardian}.dsc-learn{grid-area:learn}.dsc-reflect{grid-area:reflect}.dsc-history{grid-area:history}.dsc-prev{grid-area:prev}.dsc-prev:empty{display:none}' +
     '.dsc h1{font-size:clamp(20px,4.5vw,26px);font-weight:700;letter-spacing:-.02em;margin:0}' +
     '.dsc h2{font-size:15px;font-weight:650;margin:0;color:var(--text)}' +
     '.dsc p{margin:0}.dsc .muted{color:var(--t2);font-size:13px;line-height:1.5}.dsc .fine{color:var(--t3);font-size:12px;line-height:1.5}' +
@@ -168,7 +174,8 @@
     '.dsc-state{font-size:11px;font-weight:600;padding:3px 9px;border-radius:100px;border:1px solid var(--border);color:var(--t3);white-space:nowrap}' +
     '.dsc-state.is-done{color:var(--dsc-ok);border-color:rgba(95,208,165,.35);background:rgba(95,208,165,.08)}' +
     '.dsc-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}' +
-    '.dsc-step{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;font-size:11px;color:var(--t3)}' +
+    '.dsc-step button{display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;min-height:52px;text-align:center;font:inherit;font-size:11px;color:inherit;background:none;border:0;padding:2px;cursor:pointer;border-radius:8px}' +
+    '.dsc-step{color:var(--t3)}' +
     '.dsc-step i{width:26px;height:26px;border-radius:50%;border:1.5px solid var(--s3);display:flex;align-items:center;justify-content:center;font-style:normal;font-size:13px;color:transparent}' +
     '.dsc-step.is-done{color:var(--text)}.dsc-step.is-done i{background:var(--dsc-ok);border-color:var(--dsc-ok);color:#0f2a22}' +
     '.dsc-bar{height:6px;border-radius:6px;background:var(--s2);overflow:hidden}.dsc-bar span{display:block;height:100%;background:var(--dsc-ok);border-radius:6px;transition:width .4s var(--out)}' +
@@ -191,6 +198,9 @@
     '.dsc details>summary{cursor:pointer;font-size:13px;color:var(--blue);padding:4px 0;list-style:none}.dsc details>summary::-webkit-details-marker{display:none}' +
     '.dsc details>summary:before{content:"+ "}.dsc details[open]>summary:before{content:"− "}' +
     '.dsc details>.dsc-more{display:flex;flex-direction:column;gap:10px;margin-top:10px}' +
+    '.dsc-ideas{display:flex;gap:6px;overflow-x:auto;margin-top:8px;padding-bottom:4px;scrollbar-width:thin}' +
+    '.dsc-ideas button{flex:none;white-space:nowrap;min-height:36px;padding:0 12px;border-radius:100px;border:1px dashed var(--s3);background:transparent;color:var(--t2);font:inherit;font-size:12.5px;cursor:pointer}' +
+    '.dsc-ideas button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}' +
     '.dsc-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}' +
     '.dsc-btn{min-height:44px;padding:0 18px;border-radius:10px;font:inherit;font-size:13px;font-weight:600;border:1px solid transparent;cursor:pointer}' +
     '.dsc-btn.primary{background:var(--blue);color:#fff}.dsc-btn.quiet{background:transparent;color:var(--t2);border-color:var(--s3)}' +
@@ -207,13 +217,18 @@
     '.dsc-cal li.s-complete{background:var(--dsc-ok)}.dsc-cal li.s-rest_complete{background:var(--dsc-rest)}' +
     '.dsc-cal li.s-partial{background:linear-gradient(135deg,var(--dsc-ok) 0 50%,var(--s2) 50%);opacity:.75}' +
     '.dsc-cal li.s-before_start{background:transparent;border-color:var(--border)}.dsc-cal li.s-no_routine{background:var(--s2)}' +
+    '.dsc-dn{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:var(--t3)}.dsc-cal li.s-complete .dsc-dn,.dsc-cal li.s-rest_complete .dsc-dn,.dsc-cal li.t-complete .dsc-dn{color:#0f2a22}.dsc-cal li.s-today .dsc-dn{color:var(--text)}' +
     '.dsc-cal li.s-today{border:2px solid var(--blue)}.dsc-cal li.s-today.t-complete{background:var(--dsc-ok)}' +
     '.dsc-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:11.5px;color:var(--t3)}.dsc-legend span:before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:var(--k)}' +
+    '.dsc-legend .dsc-lg-none:before{border:1px solid var(--s3);box-sizing:border-box}' +
+    '.dsc-legend .dsc-lg-before:before{background:transparent;border:1px solid var(--t3);box-sizing:border-box}' +
     '.dsc-stats{display:flex;gap:18px}.dsc-stat b{display:block;font-family:"JetBrains Mono",monospace;font-size:22px;color:var(--text)}.dsc-stat small{font-size:11.5px;color:var(--t3)}' +
     '.dsc-notice{font-size:13px;color:var(--text);background:var(--s2);border:1px solid var(--s3);border-radius:10px;padding:10px 12px}.dsc-notice:empty{display:none}' +
     '.dsc-loading{padding:40px 16px;text-align:center;color:var(--t3);font-size:13px}' +
+    '.bnav-item[data-page=discipline] .bnav-icon{position:relative}.dsc-new{position:absolute;top:0;right:-3px;width:8px;height:8px;border-radius:50%;background:var(--blue);border:1.5px solid var(--s1)}' +
     '.sr-only-dsc{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}';
 
+  var prevOpen = false;
   var page, nav, root, state = null, busy = false, dirty = false, editing = {}, pending = {}, notice = '', loadSeq = 0, loadError = false;
 
   function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -288,8 +303,8 @@
       '<form data-form="prepare" novalidate><fieldset><legend>How are you feeling? <span class="fine">(optional)</span></legend>' + chips('emotion', EMOTIONS, d.emotion) + '</fieldset>' +
       '<p class="dsc-guidance" data-guidance' + (d.emotion ? '' : ' hidden') + '>' + esc(emotionGuidance(d.emotion)) + '</p>' +
       '<p class="fine">This is a personal check-in, not an assessment. Skip it if you prefer.</p>' +
-      '<label class="dsc-field" style="margin-top:12px">Today’s intention <span class="fine" style="font-weight:400">(optional)</span><input type="text" name="intention" maxlength="200" autocomplete="off" value="' + esc(d.intention || '') + '" placeholder="e.g. Wait for high-quality setups"></label>' +
-      '<div class="dsc-chips" style="margin-top:8px" aria-label="Intention ideas">' + INTENTIONS.map(function (t) { return '<button type="button" class="dsc-chip-btn dsc-btn quiet" style="min-height:36px;padding:0 11px;font-weight:500" data-intention="' + esc(t) + '">' + esc(t) + '</button>'; }).join('') + '</div>' +
+      '<label class="dsc-field" style="margin-top:12px"><span>Today’s intention <span class="fine" style="font-weight:400">(optional)</span></span><input type="text" name="intention" maxlength="200" autocomplete="off" value="' + esc(d.intention || '') + '" placeholder="e.g. Wait for high-quality setups"></label>' +
+      '<div class="dsc-ideas" role="group" aria-label="Intention ideas">' + INTENTIONS.map(function (t) { return '<button type="button" data-intention="' + esc(t) + '">' + esc(t) + '</button>'; }).join('') + '</div>' +
       '<div class="dsc-actions" style="margin-top:14px"><button type="submit" class="dsc-btn primary">' + (p ? 'Save changes' : 'Finish preparation') + '</button>' + (p ? '<button type="button" class="dsc-btn quiet" data-cancel="prepare">Cancel</button>' : '') + '</div></form>');
   }
 
@@ -302,7 +317,7 @@
       '<select name="daily_stop_unit" aria-label="Personal daily stop unit"><option value="percent"' + (d.daily_stop_unit !== 'amount' ? ' selected' : '') + '>%</option><option value="amount"' + (d.daily_stop_unit === 'amount' ? ' selected' : '') + '>amount</option></select></span></label>' +
       '<label class="dsc-field">Max trades<input type="number" name="max_trades" inputmode="numeric" min="0" max="100" step="1" value="' + esc(d.max_trades == null ? '' : d.max_trades) + '"></label></div>' +
       '<details' + (d.setups || d.session || d.instruments || d.stop_conditions || (state.plan && state.plan.account_ref) ? ' open' : '') + '><summary>More details</summary><div class="dsc-more">' +
-      '<label class="dsc-field">Account <span class="fine" style="font-weight:400">(optional)</span><select name="account_ref">' + accountOptions(state.plan && state.plan.account_ref) + '</select></label>' +
+      '<label class="dsc-field"><span>Account <span class="fine" style="font-weight:400">(optional)</span></span><select name="account_ref">' + accountOptions(state.plan && state.plan.account_ref) + '</select></label>' +
       '<label class="dsc-field">Session<input type="text" name="session" maxlength="60" placeholder="e.g. London open" value="' + esc(d.session || '') + '"></label>' +
       '<label class="dsc-field">Instruments<input type="text" name="instruments" maxlength="120" placeholder="e.g. EURUSD, NAS100" value="' + esc(d.instruments || '') + '"></label>' +
       '<label class="dsc-field">Setups I will wait for<textarea name="setups" maxlength="300" rows="2">' + esc(d.setups || '') + '</textarea></label>' +
@@ -332,7 +347,7 @@
         return '<label class="dsc-type"><input type="radio" name="day_type" value="' + t[0] + '"' + (d.day_type === t[0] ? ' checked' : '') + ' required><span><b>' + esc(t[1]) + '</b><small>' + esc(t[2]) + '</small></span></label>';
       }).join('') + '</div></fieldset>' +
       '<div style="margin-top:12px;display:flex;flex-direction:column;gap:10px">' + planFields(d) +
-      '<label class="dsc-field">Notes <span class="fine" style="font-weight:400">(optional)</span><textarea name="notes" maxlength="500" rows="2">' + esc(d.notes || '') + '</textarea></label></div>' +
+      '<label class="dsc-field"><span>Notes <span class="fine" style="font-weight:400">(optional)</span></span><textarea name="notes" maxlength="500" rows="2">' + esc(d.notes || '') + '</textarea></label></div>' +
       '<div style="margin-top:12px">' + boundary + '</div>' +
       '<div class="dsc-actions" style="margin-top:12px"><button type="submit" class="dsc-btn primary">' + (p ? 'Update plan' : 'Commit plan') + '</button>' + (p ? '<button type="button" class="dsc-btn quiet" data-cancel="plan">Cancel</button>' : '') + '</div></form>');
   }
@@ -352,34 +367,60 @@
   function learnView() {
     var done = !!(state.activities || {}).learn;
     return card('learn', 'Daily lesson', done, done
-      ? '<p class="muted">Today’s question is answered in Challenges. Nice work.</p><p class="fine">Learning XP is earned in Challenges only, once per question.</p>'
+      ? '<p class="muted">Today’s question is answered in Challenges. Right or wrong, the explanation is the lesson.</p><p class="fine">Learning XP is earned in Challenges only, once per question.</p>'
       : '<p class="muted">One short, practical risk question in Challenges, about a minute.</p><div class="dsc-actions"><button type="button" class="dsc-btn primary" data-learn>Open today’s lesson</button></div><p class="fine">It counts here as soon as you answer, right or wrong.</p>');
   }
 
-  function reflectView() {
-    var r = state.reflect, d = (r && r.data) || {}, rest = REST_TYPES.indexOf(state.day_type) >= 0;
+  // One reflection card for today ('reflect') and, during the grace day, yesterday ('reflect-prev').
+  function reflectionCard(key, title, entry, dayType, date, intro, late) {
+    var d = (entry && entry.data) || {}, rest = REST_TYPES.indexOf(dayType) >= 0;
     var ANS = function (k) { return (ANSWERS.concat(IMPULSIVE, FEELINGS).filter(function (a) { return a[0] === d[k]; })[0] || [])[1]; };
-    if (r && !editing.reflect) {
+    if (entry && !editing[key]) {
       var rows = [['followed_plan', 'Followed my plan'], ['respected_boundaries', 'Respected my boundaries'], ['impulsive', 'Impulsive decisions'], ['feeling', 'How I feel about my decisions']]
         .filter(function (x) { return d[x[0]]; }).map(function (x) { return '<dt>' + x[1] + '</dt><dd>' + esc(ANS(x[0])) + '</dd>'; }).join('') +
         [['went_well', 'Went well'], ['improve', 'Improve tomorrow'], ['lesson', 'Lesson']].filter(function (x) { return d[x[0]]; })
           .map(function (x) { return '<dt>' + x[1] + '</dt><dd>' + esc(d[x[0]]) + '</dd>'; }).join('');
-      return card('reflect', 'End-of-day reflection', true, '<dl class="dsc-summary">' + rows + '</dl><p class="fine">Private to you. Self-reported, not a record of your trading.</p>' +
-        savedLine(r, 'Saved') + '<div class="dsc-actions"><button type="button" class="dsc-btn quiet" data-edit="reflect">Edit</button></div>');
+      return card(key, title, true, '<dl class="dsc-summary">' + rows + '</dl><p class="fine">Private to you. Self-reported, not a record of your trading.</p>' +
+        (late ? '<p class="fine">Reflected late, on ' + esc(formatDay(entry.first_saved_at.slice(0, 10))) + ' at ' + esc(formatTime(entry.first_saved_at)) + '.</p>' : savedLine(entry, 'Saved')) +
+        '<div class="dsc-actions"><button type="button" class="dsc-btn quiet" data-edit="' + key + '">Edit</button></div>');
     }
-    return card('reflect', 'End-of-day reflection', !!r,
-      '<p class="muted">' + (rest ? 'Even on a rest day, a minute of reflection helps. Answer what applies.' : 'About a minute. A good day is about decisions, not profit. Answer what applies.') + '</p>' +
-      '<form data-form="reflect" novalidate style="display:flex;flex-direction:column;gap:14px">' +
+    var form = reflectionForm(key, entry, d, date);
+    if (key === 'reflect-prev' && !entry) {
+      return card(key, title, false, '<p class="muted">' + esc(intro) + '</p>' +
+        '<details class="dsc-prev-details"' + (prevOpen ? ' open' : '') + '><summary>Reflect on ' + esc(formatDay(date)) + '</summary><div style="margin-top:12px">' + form + '</div></details>');
+    }
+    return card(key, title, !!entry,
+      '<p class="muted">' + esc(intro || (rest ? 'Even on a rest day, a minute of reflection helps. Answer what applies.' : 'About a minute. A good day is about decisions, not profit. Answer what applies.')) + '</p>' +
+      form);
+  }
+
+  function reflectionForm(key, entry, d, date) {
+    return '<form data-form="' + key + '" data-date="' + esc(date) + '" novalidate style="display:flex;flex-direction:column;gap:14px">' +
       '<fieldset><legend>Did you follow your plan?</legend>' + chips('followed_plan', ANSWERS, d.followed_plan) + '</fieldset>' +
       '<fieldset><legend>Did you respect your personal boundaries?</legend>' + chips('respected_boundaries', ANSWERS, d.respected_boundaries) + '</fieldset>' +
       '<fieldset><legend>Any impulsive decisions?</legend>' + chips('impulsive', IMPULSIVE, d.impulsive) + '</fieldset>' +
       '<fieldset><legend>How do you feel about your decisions?</legend>' + chips('feeling', FEELINGS, d.feeling) + '</fieldset>' +
-      '<label class="dsc-field">One lesson from today<input type="text" name="lesson" maxlength="300" value="' + esc(d.lesson || '') + '"></label>' +
+      '<label class="dsc-field">One lesson from ' + (key === 'reflect' ? 'today' : 'that day') + '<input type="text" name="lesson" maxlength="300" value="' + esc(d.lesson || '') + '"></label>' +
       '<details' + (d.went_well || d.improve ? ' open' : '') + '><summary>More notes</summary><div class="dsc-more">' +
       '<label class="dsc-field">What went well?<textarea name="went_well" maxlength="300" rows="2">' + esc(d.went_well || '') + '</textarea></label>' +
       '<label class="dsc-field">What would you improve tomorrow?<textarea name="improve" maxlength="300" rows="2">' + esc(d.improve || '') + '</textarea></label></div></details>' +
       '<p class="fine">Private to you. Never shared or shown on leaderboards.</p>' +
-      '<div class="dsc-actions"><button type="submit" class="dsc-btn primary">' + (r ? 'Save changes' : 'Save reflection') + '</button>' + (r ? '<button type="button" class="dsc-btn quiet" data-cancel="reflect">Cancel</button>' : '') + '</div></form>');
+      '<div class="dsc-actions"><button type="submit" class="dsc-btn primary">' + (entry ? 'Save changes' : 'Save reflection') + '</button>' + (entry ? '<button type="button" class="dsc-btn quiet" data-cancel="' + key + '">Cancel</button>' : '') + '</div></form>';
+  }
+
+  function reflectView() {
+    return reflectionCard('reflect', 'End-of-day reflection', state.reflect, state.day_type, state.date);
+  }
+
+  // Grace: yesterday's reflection, offered only when yesterday was started and not yet reflected on
+  // (or was reflected on late today, to show it was saved). Never shown for a day with no steps.
+  function previousView() {
+    var prev = state.previous_day;
+    var reflectedOnTheDay = prev && prev.activities && prev.activities.reflect && !prev.reflected_late;
+    if (!prev || reflectedOnTheDay || (prev.reflect && !prev.reflected_late) || (prev.activities && prev.activities.reflect && !prev.reflect)) return '';
+    var title = 'Yesterday’s reflection';
+    var intro = 'Didn’t get to it last night? You can still reflect on ' + formatDay(prev.date) + ' until the end of today. It is saved to that day, marked as reflected late.';
+    return '<div class="dsc-prev">' + reflectionCard('reflect-prev', title, prev.reflect, prev.day_type, prev.date, intro, prev.reflected_late) + '</div>';
   }
 
   function historyView() {
@@ -388,9 +429,9 @@
       '<div class="dsc-stats"><div class="dsc-stat"><b>' + (c.current || 0) + '</b><small>' + (c.current === 1 ? 'day in a row' : 'days in a row') + '</small></div>' +
       '<div class="dsc-stat"><b>' + (c.longest || 0) + '</b><small>longest run</small></div><div class="dsc-stat"><b>' + (c.completed_days || 0) + '</b><small>routines completed</small></div></div>' +
       '<ul class="dsc-cal" aria-label="Last 4 weeks">' + cells.map(function (x) {
-        return '<li class="s-' + x.state + (x.state === 'today' ? ' t-' + x.status : '') + '" title="' + esc(formatDay(x.date) + ': ' + x.label) + '"><span class="sr-only-dsc">' + esc(formatDay(x.date) + ': ' + x.label) + '</span></li>';
+        return '<li class="s-' + x.state + (x.state === 'today' ? ' t-' + x.status : '') + '" title="' + esc(formatDay(x.date) + ': ' + x.label) + '"><span class="dsc-dn" aria-hidden="true">' + Number(x.date.slice(8, 10)) + '</span><span class="sr-only-dsc">' + esc(formatDay(x.date) + ': ' + x.label) + '</span></li>';
       }).join('') + '</ul>' +
-      '<div class="dsc-legend" aria-hidden="true"><span style="--k:var(--dsc-ok)">Complete</span><span style="--k:var(--dsc-rest)">Rest-day routine</span><span style="--k:linear-gradient(135deg,var(--dsc-ok) 50%,var(--s2) 50%)">Partly done</span><span style="--k:var(--s2)">No routine</span></div>' +
+      '<div class="dsc-legend" aria-hidden="true"><span style="--k:var(--dsc-ok)">Complete</span><span style="--k:var(--dsc-rest)">Rest-day routine</span><span style="--k:linear-gradient(135deg,var(--dsc-ok) 50%,var(--s2) 50%)">Partly done</span><span class="dsc-lg-none" style="--k:var(--s2)">No routine</span>' + (cells.some(function (x) { return x.state === 'before_start'; }) ? '<span class="dsc-lg-before">Before you started</span>' : '') + '</div>' +
       '<p class="fine">Counts days you completed your own routine. A rest-day routine counts the same, and no trade is ever needed. It is not a measure of trading results or of whether an account stayed within its limits.</p></section>';
   }
 
@@ -403,20 +444,23 @@
       return;
     }
     var p = progress(state), pct = Math.round(100 * p.done / p.total);
-    var stepsHtml = steps(state).map(function (s) { return '<li class="dsc-step' + (s.done ? ' is-done' : '') + '"><i aria-hidden="true">✓</i>' + esc(s.label) + '<span class="sr-only-dsc">' + (s.done ? ', done' : ', to do') + '</span></li>'; }).join('');
+    var stepsHtml = steps(state).map(function (s) { return '<li class="dsc-step' + (s.done ? ' is-done' : '') + '"><button type="button" data-step="' + s.id + '"><i aria-hidden="true">✓</i>' + esc(s.label) + '<span class="sr-only-dsc">' + (s.done ? ', done' : ', to do') + '</span></button></li>'; }).join('');
+    var next = steps(state).filter(function (s) { return !s.done; })[0];
+    var nextHtml = next ? '<p class="fine dsc-next">Next: ' + esc(next.label) + (next.id === 'reflect' ? ' (best at the end of your session)' : next.id === 'learn' ? ' (one question in Challenges)' : '') + '. Guardian review is optional.</p>' : '';
     var pace = '';
     var comp = state.companion || {};
     if (!comp.hidden && global.TaliPace && comp.turtle) { try { pace = '<div class="quest dsc-pace" aria-hidden="true">' + global.TaliPace.mini(comp.turtle, comp.skin) + '</div>'; } catch { pace = ''; } }
     var hour = new Date().getHours();
+    var drafts = captureDrafts();
     root.innerHTML = '<div class="dsc">' +
       '<section class="dsc-hero" aria-labelledby="dsc-h1">' + pace + '<div class="dsc-say"><h1 id="dsc-h1">' + esc(greeting(hour, userName())) + '</h1>' +
-      '<p class="fine">' + esc(formatDay(state.date)) + ' · your discipline day (' + esc(state.timezone) + ')</p>' +
+      '<p class="fine" title="Your discipline day follows ' + esc(state.timezone) + '">' + esc(formatDay(state.date)) + ' · ' + esc(zoneLabel(state.timezone)) + '</p>' +
       '<p class="dsc-bubble" role="status">' + esc(mascotMessage(state)) + '</p></div></section>' +
       '<section class="dsc-card dsc-progress" aria-labelledby="dsc-h-progress"><div class="dsc-card-head"><h2 id="dsc-h-progress">Today’s routine</h2><span class="dsc-state' + (p.complete ? ' is-done' : '') + '">' + esc(p.text) + '</span></div>' +
       '<div class="dsc-bar" role="progressbar" aria-label="Routine progress" aria-valuemin="0" aria-valuemax="' + p.total + '" aria-valuenow="' + p.done + '" aria-valuetext="' + esc(p.text) + '"><span style="width:' + pct + '%"></span></div>' +
-      '<ol class="dsc-steps">' + stepsHtml + '</ol><div class="dsc-notice" role="status" aria-live="polite">' + esc(notice) + '</div></section>' +
-      prepareView() + planView() + guardianView() + learnView() + reflectView() + historyView() + '</div>';
-    dirty = false;
+      '<ol class="dsc-steps">' + stepsHtml + '</ol>' + nextHtml + '<div class="dsc-notice" role="status" aria-live="polite">' + esc(notice) + '</div></section>' +
+      previousView() + prepareView() + planView() + guardianView() + learnView() + reflectView() + historyView() + '</div>';
+    dirty = restoreDrafts(drafts);
     scheduleGuardian();
   }
 
@@ -435,6 +479,37 @@
       if (next.outerHTML !== old.outerHTML && !old.contains(doc.activeElement)) old.replaceWith(next);
       scheduleGuardian();
     }, 1500);
+  }
+
+  // Saving one card re-renders the page. Unsaved typing in the OTHER cards is kept: values of touched
+  // forms are captured and put back, matched by form family and the date the form was shown for, so a
+  // draft never moves to a different day (yesterday's reflection reappears in the late-reflection card).
+  function captureDrafts() {
+    if (!root) return [];
+    return Array.prototype.slice.call(root.querySelectorAll('form[data-form][data-touched]')).filter(function (f) { return !f.dataset.skipDraft; }).map(function (f) {
+      return { family: f.dataset.form.replace('-prev', ''), date: f.dataset.date || '', open: Array.prototype.map.call(f.querySelectorAll('details'), function (d) { return d.open; }),
+        fields: Array.prototype.map.call(f.elements, function (el) { return { name: el.name, type: el.type, value: el.value, checked: el.checked }; }).filter(function (x) { return x.name; }) };
+    });
+  }
+
+  function restoreDrafts(drafts) {
+    var restored = false;
+    drafts.forEach(function (d) {
+      var form = Array.prototype.filter.call(root.querySelectorAll('form[data-form]'), function (f) {
+        return f.dataset.form.replace('-prev', '') === d.family && (f.dataset.date || '') === d.date;
+      })[0];
+      if (!form) return;
+      d.fields.forEach(function (x) {
+        var el = x.type === 'radio' ? form.querySelector('input[name="' + x.name + '"][value="' + x.value + '"]') : form.querySelector('[name="' + x.name + '"]');
+        if (!el) return;
+        if (x.type === 'radio') { if (x.checked) el.checked = true; } else el.value = x.value;
+      });
+      Array.prototype.forEach.call(form.querySelectorAll('details'), function (det, i) { if (d.open[i]) det.open = true; });
+      var emo = form.querySelector('input[name="emotion"]:checked'); if (emo) onChange({ target: emo });
+      var dt = form.querySelector('input[name="day_type"]:checked'); if (dt) onChange({ target: dt });
+      form.dataset.touched = '1'; restored = true;
+    });
+    return restored;
   }
 
   function readForm(form) {
@@ -481,13 +556,15 @@
   async function save(kind, body, path, method) {
     if (busy) return;
     busy = true;
-    var form = root.querySelector('[data-form="' + kind + '"]'), btn = form && form.querySelector('[type=submit]');
-    if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+    var form = root.querySelector('[data-form="' + kind + '"]'), btn = form && form.querySelector('[type=submit]'), label = btn && btn.textContent;
+    if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Saving…'; }
     // The same request id is reused until the server confirms, so a retried save is applied once.
     var sig = JSON.stringify(body);
     if (!pending[kind] || pending[kind].sig !== sig) pending[kind] = { id: core.requestId(), sig: sig };
-    var payload = Object.assign({ date: state.date, request_id: pending[kind].id }, body);
-    var entry = state[kind];
+    // The date the form was SHOWN for: a background refresh after midnight must never move a reflection
+    // typed for yesterday into the new day (the server files it as a late reflection, or refuses).
+    var payload = Object.assign({ date: (form && form.dataset.date) || state.date, request_id: pending[kind].id }, body);
+    var entry = kind === 'reflect-prev' ? (state.previous_day || {}).reflect : state[kind];
     if (entry && kind !== 'activity') payload.expected_revision = entry.revision;
     try {
       var res = await global.authFetch(path, { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -504,16 +581,19 @@
       if (!res.ok) throw new Error('status ' + res.status);
       state = await res.json();
       pending[kind] = null; editing[kind] = false;
-      notice = kind === 'prepare' ? 'Preparation saved.' : kind === 'plan' ? 'Plan committed.' : kind === 'reflect' ? 'Reflection saved.' : '';
-      if (progress(state).complete && kind !== 'activity') notice = 'Routine complete for today. See you tomorrow.';
+      if (form) form.dataset.skipDraft = '1';      // saved: its draft is now the server's copy
+      var filedLate = payload.date !== state.date;
+      notice = filedLate ? 'Saved as your reflection for ' + formatDay(payload.date) + ' (reflected late).'
+        : kind === 'prepare' ? 'Preparation saved.' : kind === 'plan' ? 'Plan committed.' : kind === 'reflect' ? 'Reflection saved.' : '';
+      if (!filedLate && progress(state).complete && kind !== 'activity') notice = 'Routine complete for today. See you tomorrow.';
       render();
-      var head = root.querySelector('#dsc-h-' + (kind === 'activity' ? 'guardian' : kind));
+      var head = root.querySelector('#dsc-h-' + (kind === 'activity' ? 'guardian' : filedLate && !root.querySelector('#dsc-h-' + kind) ? 'progress' : kind));
       if (head) { head.setAttribute('tabindex', '-1'); try { head.focus({ preventScroll: true }); } catch { /* ignore */ } }
     } catch {
       setFormNotice(form, 'Could not save. Your answers are still here. Check your connection and try again.');
     } finally {
       busy = false;
-      if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+      if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = label; }
     }
   }
 
@@ -527,9 +607,11 @@
   function onClick(e) {
     var t = e.target;
     if (t.closest('[data-reload]')) { load(); return; }
+    var st = t.closest('[data-step]');
+    if (st) { var target = st.dataset.step === 'learn' ? '#dsc-h-learn' : '#dsc-h-' + st.dataset.step; var h = root.querySelector(target); if (h) { h.setAttribute('tabindex', '-1'); try { h.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch { /* older browsers */ } try { h.focus({ preventScroll: true }); } catch { /* ignore */ } } return; }
     var ed = t.closest('[data-edit]'); if (ed) { editing[ed.dataset.edit] = true; notice = ''; render(); var f = root.querySelector('[data-form="' + ed.dataset.edit + '"] input,[data-form="' + ed.dataset.edit + '"] textarea'); if (f) f.focus(); return; }
     var cn = t.closest('[data-cancel]'); if (cn) { editing[cn.dataset.cancel] = false; render(); return; }
-    var it = t.closest('[data-intention]'); if (it) { var inp = root.querySelector('[name="intention"]'); if (inp) { inp.value = it.dataset.intention; dirty = true; inp.focus(); } return; }
+    var it = t.closest('[data-intention]'); if (it) { var inp = root.querySelector('[name="intention"]'); if (inp) { inp.value = it.dataset.intention; dirty = true; inp.form.dataset.touched = '1'; inp.focus(); } return; }
     if (t.closest('[data-learn]')) { goTo('challenges'); return; }
     if (t.closest('[data-guardian]')) {
       if (state && !(state.activities || {}).guardian_review && !busy) save('activity', { activity: 'guardian_review' }, '/discipline/today/activity', 'POST');
@@ -538,8 +620,8 @@
   }
 
   function onChange(e) {
-    var t = e.target;
-    if (t.closest('form')) dirty = true;
+    var t = e.target, f = t.closest && t.closest('form');
+    if (f) { dirty = true; f.dataset.touched = '1'; }
     if (t.name === 'emotion') { var g = root.querySelector('[data-guidance]'); if (g) { g.textContent = emotionGuidance(t.value); g.hidden = false; } }
     if (t.name === 'day_type') { var tf = root.querySelector('[data-trading-fields]'); if (tf) tf.hidden = !(t.value === 'trading' || t.value === 'observation'); }
   }
@@ -550,12 +632,19 @@
     var kind = form.dataset.form, body = readForm(form);
     if (kind === 'plan' && !body.day_type) { setFormNotice(form, 'Choose what kind of day it is.'); return; }
     if (kind === 'plan' && !('account_ref' in body)) body.account_ref = null;
-    if (kind === 'reflect' && !Object.keys(body).length) { setFormNotice(form, 'Answer at least one question to finish your reflection.'); return; }
-    save(kind, body, '/discipline/today/' + kind, 'PUT');
+    if (/^reflect/.test(kind) && !Object.keys(body).length) { setFormNotice(form, 'Answer at least one question to finish your reflection.'); return; }
+    save(kind, body, '/discipline/today/' + kind.replace('-prev', ''), 'PUT');
   }
 
+  var SEEN_KEY = 'tali_discipline_seen_v1';
   function setAvailable(on) {
-    if (nav) nav.hidden = !on;
+    if (nav) {
+      nav.hidden = !on;
+      var seen = false; try { seen = global.localStorage.getItem(SEEN_KEY) === '1'; } catch { seen = true; }
+      var dot = nav.querySelector('.dsc-new');
+      if (on && !seen && !dot) { dot = doc.createElement('span'); dot.className = 'dsc-new'; dot.setAttribute('aria-hidden', 'true'); (nav.querySelector('.bnav-icon') || nav).appendChild(dot); nav.setAttribute('aria-label', 'Discipline, new'); }
+      if ((seen || !on) && dot) { dot.remove(); nav.removeAttribute('aria-label'); }
+    }
     if (!on && page && page.classList.contains('active')) goTo('dash');
   }
 
@@ -567,12 +656,17 @@
     root = doc.createElement('div'); page.appendChild(root);
     root.addEventListener('click', onClick);
     root.addEventListener('change', onChange);
-    root.addEventListener('input', function (e) { if (e.target.closest('form')) dirty = true; });
+    root.addEventListener('input', function (e) { var f = e.target.closest('form'); if (f) { dirty = true; f.dataset.touched = '1'; } });
     root.addEventListener('submit', onSubmit);
+    root.addEventListener('toggle', function (e) { if (e.target.classList && e.target.classList.contains('dsc-prev-details')) prevOpen = e.target.open; }, true);
     var wasActive = false;
     new global.MutationObserver(function () {
       var active = page.classList.contains('active');
-      if (active && !wasActive) load({ quiet: true, view: true });
+      if (active && !wasActive) {
+        try { global.localStorage.setItem(SEEN_KEY, '1'); } catch { /* private mode */ }
+        var dot = nav && nav.querySelector('.dsc-new'); if (dot) { dot.remove(); nav.removeAttribute('aria-label'); }
+        load({ quiet: true, view: true });
+      }
       wasActive = active;
     }).observe(page, { attributes: true, attributeFilter: ['class'] });
     global.addEventListener('focus', function () { if (page.classList.contains('active') && !busy) load({ quiet: true }); });

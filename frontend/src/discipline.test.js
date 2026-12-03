@@ -83,6 +83,12 @@ function fakeServer ({ status = 200, state = baseState(), failNext = 0 } = {}) {
     s.requests.push({ url, method: opts.method || 'GET', body })
     if (s.failNext > 0 && opts.method) { s.failNext--; throw new TypeError('network down') }
     if (s.status !== 200) return { ok: false, status: s.status, json: async () => ({ detail: 'Not found' }) }
+    if (opts.method === 'PUT' && s.state.previous_day && body.date === s.state.previous_day.date && url.endsWith('/reflect')) {
+      const data = { ...body }; delete data.date; delete data.request_id; delete data.expected_revision
+      s.state.previous_day = { ...s.state.previous_day, reflect: { revision: 1, data, saved_at: '2026-12-04T07:00:00Z', first_saved_at: '2026-12-04T07:00:00Z', edited: false }, reflected_late: true, status: 'complete' }
+      s.lateSaves = (s.lateSaves || 0) + 1
+      return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(s.state)) }
+    }
     if (opts.method === 'PUT') {
       if (body.date !== s.state.date) return { ok: false, status: 409, json: async () => ({ detail: { code: 'day_changed', message: 'Your discipline day has changed. Your view has been refreshed; review it and save again.' } }) }
       const kind = url.split('/').pop()
@@ -260,4 +266,109 @@ test('inputs are labelled and radios are grouped for keyboard and screen readers
   for (const el of page.querySelectorAll('input:not([type=radio]),select,textarea')) assert.ok(el.closest('label') || el.getAttribute('aria-label'), el.name + ' is labelled')
   for (const r of page.querySelectorAll('input[type=radio]')) assert.ok(r.closest('fieldset').querySelector('legend'), r.name + ' grouped')
   for (const b of page.querySelectorAll('button')) assert.ok(b.textContent.trim(), 'button has text')
+})
+
+const YESTERDAY = { date: '2026-12-02', day_type: 'trading', status: 'partial', activities: { prepare: { at: 'x' }, plan: { at: 'x' }, learn: { at: 'x' }, reflect: null }, reflect: null, reflected_late: false, reflect_open_until: '2026-12-03' }
+
+test('late reflection: yesterday is offered, clearly labelled, and saved to yesterday', async () => {
+  const server = fakeServer({ state: baseState({ previous_day: YESTERDAY }) })
+  const { $, settle, w, text } = await mount(server)
+  const form = $('form[data-form="reflect-prev"]')
+  assert.ok(form, 'yesterday card shown')
+  assert.equal(form.dataset.date, '2026-12-02')
+  assert.match($('.dsc-reflect-prev').textContent, /Yesterday’s reflection/)
+  assert.match($('.dsc-reflect-prev').textContent, /until the end of today\. It is saved to that day, marked as reflected late/)
+  form.querySelector('input[name="followed_plan"][value="yes"]').checked = true
+  form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle()
+  const put = server.requests.find((r) => r.method === 'PUT')
+  assert.equal(put.url, '/discipline/today/reflect'); assert.equal(put.body.date, '2026-12-02')
+  assert.match(text(), /Saved as your reflection for .*December 2.* \(reflected late\)/)
+  assert.match($('.dsc-reflect-prev').textContent, /Reflected late, on/)
+  assert.match(text(), /0 of 4 steps done/)                     // nothing moved into today
+  assert.equal(server.state.reflect, null)
+})
+
+test('no late-reflection card when yesterday was reflected on the day, or not started', async () => {
+  const done = await mount(fakeServer({ state: baseState({ previous_day: { ...YESTERDAY, reflect: { revision: 1, data: { lesson: 'x' }, saved_at: 'a', first_saved_at: 'a', edited: false } } }) }))
+  assert.equal(done.$('form[data-form="reflect-prev"]'), null); assert.equal(done.$('.dsc-reflect-prev'), null)
+  const none = await mount(fakeServer({ state: baseState({ previous_day: null }) }))
+  assert.equal(none.$('.dsc-reflect-prev'), null)
+})
+
+test('a background refresh after midnight never moves a typed reflection into the new day', async () => {
+  const server = fakeServer({ state: baseState({ activities: ACTS(['prepare', 'plan', 'learn']), day_type: 'trading' }) })
+  const { $, settle, w } = await mount(server)
+  const form = $('form[data-form="reflect"]')
+  form.querySelector('[name="lesson"]').value = 'Waited for my setup'
+  form.querySelector('[name="lesson"]').dispatchEvent(new w.Event('input', { bubbles: true }))
+  // Midnight passes; the window regains focus and the page quietly reloads the new day.
+  server.state = baseState({ date: '2026-12-04', previous_day: { ...YESTERDAY, date: '2026-12-03' } })
+  w.dispatchEvent(new w.Event('focus')); await settle()
+  assert.equal($('form[data-form="reflect"] [name="lesson"]').value, 'Waited for my setup')   // typing kept
+  $('form[data-form="reflect"]').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle()
+  const put = server.requests.filter((r) => r.method === 'PUT').pop()
+  assert.equal(put.body.date, '2026-12-03')                    // the day it was written for
+  assert.equal(server.state.reflect, null)                     // not filed on Dec 4
+  assert.equal(server.lateSaves, 1)
+})
+
+test('steps are actionable, the next step is named, and saving says so', async () => {
+  let release
+  const server = fakeServer()
+  const { $, settle, w, text } = await mount(server)
+  assert.match(text(), /Next: Prepare\. Guardian review is optional\./)
+  const step = $('[data-step="reflect"]')
+  assert.equal(step.tagName, 'BUTTON')
+  step.click()
+  assert.equal(w.document.activeElement.id, 'dsc-h-reflect')
+  const slow = server.fetch
+  server.fetch = (u, o) => o && o.method ? new Promise((r) => { release = () => r(slow(u, o)) }) : slow(u, o)
+  w.authFetch = server.fetch
+  $('form[data-form="prepare"]').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle()
+  const btn = $('form[data-form="prepare"] [type=submit]')
+  assert.equal(btn.textContent, 'Saving…'); assert.equal(btn.disabled, true)
+  release(); await settle()
+  assert.match(text(), /Next: Plan your day/)
+})
+
+test('the Discipline tab is marked new until first opened', async () => {
+  const { $, w, settle } = await mount(fakeServer(), { active: false })
+  const nav = $('.bnav-item[data-page="discipline"]')
+  assert.ok(nav.querySelector('.dsc-new')); assert.equal(nav.getAttribute('aria-label'), 'Discipline, new')
+  nav.click(); await settle()
+  assert.equal(nav.querySelector('.dsc-new'), null)
+  assert.equal(w.localStorage.getItem('tali_discipline_seen_v1'), '1')
+})
+
+test('saving one card keeps unsaved typing in the other cards', async () => {
+  const server = fakeServer()
+  const { $, settle, w } = await mount(server)
+  const trading = $('input[name="day_type"][value="trading"]'); trading.click()
+  const risk = $('[name="risk_per_trade_pct"]'); risk.value = '0.5'; risk.dispatchEvent(new w.Event('input', { bubbles: true }))
+  const setups = $('[name="setups"]'); setups.value = 'London retest'; setups.dispatchEvent(new w.Event('input', { bubbles: true }))
+  $('form[data-form="plan"] details').open = true
+  const lesson = $('form[data-form="reflect"] [name="lesson"]'); lesson.value = 'Draft lesson'; lesson.dispatchEvent(new w.Event('input', { bubbles: true }))
+  $('form[data-form="prepare"]').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle()
+  assert.ok($('.dsc-prepare').textContent.includes('✓ Done'))
+  assert.equal($('input[name="day_type"][value="trading"]').checked, true)
+  assert.equal($('[data-trading-fields]').hidden, false)
+  assert.equal($('[name="risk_per_trade_pct"]').value, '0.5')
+  assert.equal($('[name="setups"]').value, 'London retest')
+  assert.equal($('form[data-form="plan"] details').open, true)
+  assert.equal($('form[data-form="reflect"] [name="lesson"]').value, 'Draft lesson')
+  // The saved card is not refilled from its draft, and a later save still sends the kept plan.
+  $('form[data-form="plan"]').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true })); await settle()
+  const plan = server.requests.filter((r) => r.method === 'PUT' && r.url.endsWith('/plan')).pop()
+  assert.equal(plan.body.risk_per_trade_pct, 0.5); assert.equal(plan.body.setups, 'London retest')
+  assert.equal($('form[data-form="reflect"] [name="lesson"]').value, 'Draft lesson')
+})
+
+test('not enabled: opening the page directly shows nothing and returns to the dashboard', async () => {
+  const server = fakeServer({ status: 404 })
+  const { w, settle } = await mount(server, { active: true })     // as if navigated straight to Discipline
+  await settle()
+  assert.ok(w.document.getElementById('page-dash').classList.contains('active'))
+  assert.equal(w.document.getElementById('page-discipline').classList.contains('active'), false)
+  assert.doesNotMatch(w.document.getElementById('page-discipline').textContent, /steps done|reflection|plan/i)
+  assert.equal(w.document.querySelector('.bnav-item[data-page="discipline"]').hidden, true)
 })

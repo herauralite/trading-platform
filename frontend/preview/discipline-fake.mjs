@@ -20,7 +20,8 @@ export const DISCIPLINE_SEEDS = {
     history: [[6, REQUIRED, 'trading'], [5, REQUIRED, 'trading'], [4, ['prepare', 'plan', 'learn'], 'trading'], [3, REQUIRED, 'rest'], [2, REQUIRED, 'trading'], [1, REQUIRED, 'no_trade']],
     today: { prepare: { emotion: 'focused', intention: 'Wait for high-quality setups' }, plan: { day_type: 'trading', risk_per_trade_pct: 0.5, daily_stop_value: 1.5, daily_stop_unit: 'percent', max_trades: 3, setups: 'London open retest' } }
   },
-  unconfirmed: { history: [[2, REQUIRED, 'trading'], [1, REQUIRED, 'trading']], today: { prepare: { emotion: 'tired' }, plan: { day_type: 'rest' }, learn: true } }
+  // Yesterday started but not reflected on: offers the late reflection.
+  unconfirmed: { history: [[3, REQUIRED, 'trading'], [2, REQUIRED, 'trading'], [1, ['prepare', 'plan', 'learn'], 'trading']], today: { prepare: { emotion: 'tired' }, plan: { day_type: 'rest' }, learn: true } }
 }
 
 export function createDisciplineFake (scenario, { now = () => Date.now(), enabled = true } = {}) {
@@ -80,7 +81,11 @@ export function createDisciplineFake (scenario, { now = () => Date.now(), enable
     const t = today(), row = dayRow(t)
     if (dailyAnswered === t && !row.activities.learn) row.activities.learn = { at: new Date(now()).toISOString(), source: 'challenges' }
     const acts = {}; for (const a of [...REQUIRED, 'guardian_review']) acts[a] = row.activities[a] || null
-    return { enabled: true, date: t, timezone: tz || 'UTC', day_type: row.day_type, status: status(row.activities), required: REQUIRED, activities: acts,
+    const y = shift(t, -1), yr = days[y]
+    const prevOk = yr && REQUIRED.some((a) => yr.activities[a])
+    const previous_day = prevOk ? { date: y, day_type: yr.day_type, status: status(yr.activities), activities: Object.fromEntries(REQUIRED.map((a) => [a, yr.activities[a] || null])),
+      reflect: latest(yr, 'reflect'), reflected_late: (yr.activities.reflect || {}).source === 'user_late', reflect_open_until: t } : null
+    return { previous_day, enabled: true, date: t, timezone: tz || 'UTC', day_type: row.day_type, status: status(row.activities), required: REQUIRED, activities: acts,
       prepare: latest(row, 'prepare'), plan: latest(row, 'plan'), reflect: latest(row, 'reflect'),
       learning: { daily_answered: !!row.activities.learn, period: t }, consistency: consistency(t),
       companion: { turtle: companion.turtle, skin: companion.skin, hidden: companion.hide }, self_reported: true }
@@ -117,8 +122,10 @@ export function createDisciplineFake (scenario, { now = () => Date.now(), enable
       requests.push(method + ' ' + p)
       if (p === '/discipline/today' && method === 'GET') return ok(state())
       const body = JSON.parse(bodyText || '{}')
-      if (body.date !== today()) return ok({ detail: { code: 'day_changed', message: 'Your discipline day has changed. Your view has been refreshed; review it and save again.', date: today() } }, 409)
-      const row = dayRow(today())
+      const yesterday = shift(today(), -1)
+      const late = p === '/discipline/today/reflect' && body.date === yesterday && days[yesterday] && REQUIRED.some((a) => days[yesterday].activities[a])
+      if (body.date !== today() && !late) return ok({ detail: { code: 'day_changed', message: 'Your discipline day has changed. Your view has been refreshed; review it and save again.', date: today() } }, 409)
+      const row = late ? days[yesterday] : dayRow(today())
       if (p === '/discipline/today/activity') { if (!row.activities[body.activity]) row.activities[body.activity] = { at: new Date(now()).toISOString(), source: 'user' }; return ok(state()) }
       const kind = (/^\/discipline\/today\/(prepare|plan|reflect)$/.exec(p) || [])[1]
       if (!kind || method !== 'PUT') return ok({ detail: 'Not Found' }, 404)
@@ -133,7 +140,7 @@ export function createDisciplineFake (scenario, { now = () => Date.now(), enable
       if (kind === 'plan' && ['rest', 'no_trade'].includes(data.day_type)) for (const k of ['risk_per_trade_pct', 'daily_stop_value', 'daily_stop_unit', 'max_trades', 'session', 'instruments', 'setups', 'stop_conditions']) delete data[k]
       list.push({ revision: rev + 1, data, account_ref: kind === 'plan' && !['rest', 'no_trade'].includes(data.day_type) ? accountRef : null, request_id: body.request_id, at: new Date(now()).toISOString() })
       if (kind === 'plan') row.day_type = data.day_type
-      if (!row.activities[kind]) row.activities[kind] = { at: new Date(now()).toISOString(), source: 'user' }
+      if (!row.activities[kind]) row.activities[kind] = { at: new Date(now()).toISOString(), source: late ? 'user_late' : 'user' }
       return ok(state())
     }
   }
