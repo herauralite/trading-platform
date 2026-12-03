@@ -275,6 +275,9 @@ and verified first.
    curl -s -H "X-Real-IP: 203.0.113.9" -H "CF-Connecting-IP: 203.0.113.9" https://trading-platform-production-0614.up.railway.app/health/client-address
    # expect still YOUR IP. If it shows 203.0.113.9, Railway passes X-Real-IP through: set
    # TALITRADE_CLIENT_IP_SOURCE=forwarded-for and tell Claude the three outputs.
+   curl -s -o /dev/null -w "%{http_code} %{redirect_url}
+" "http://api.talitrade.com/health?x=1"
+   # expect 308 https://api.talitrade.com/health?x=1 (or 301 once Cloudflare "Always Use HTTPS" is on)
    ```
 6. **Smoke test** (signed in, no trades placed): sign in on www.talitrade.com/app; dashboard loads your accounts
    with live/stale labels; open an account's daily-loss card and read "How it's measured"; Challenges loads
