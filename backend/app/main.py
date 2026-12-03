@@ -1554,20 +1554,26 @@ async def waitlist_count():
 
 # ─── Demo Leaderboard ─────────────────────────────────────────────────────────
 class DemoScore(BaseModel):
-    # Identity comes from the session. A client-sent telegram_user_id is accepted for compatibility and ignored.
+    # Identity AND the public display name/photo come from the signed-in user's stored Telegram profile.
+    # Client-sent telegram_user_id / telegram_username / photo_url are accepted for compatibility and
+    # ignored, so nobody can post a leaderboard row under another trader's @handle.
     telegram_user_id: str | None = None
-    telegram_username: str = Field(min_length=1, max_length=64)
+    telegram_username: str | None = Field(default=None, max_length=64)
     photo_url: str | None = Field(default=None, max_length=512)
     pnl: float = Field(ge=-1_000_000_000, le=1_000_000_000, allow_inf_nan=False)
 
 @app.post("/demo/score")
 async def save_demo_score(data: DemoScore, session_user_id: str = Depends(get_required_telegram_user_id)):
     from app.core.database import engine
-    photo = data.photo_url if data.photo_url and data.photo_url.startswith("https://") else None
     async with engine.begin() as conn:
-        await conn.execute(text("""
+        saved = await conn.execute(text("""
             INSERT INTO demo_scores (telegram_user_id, telegram_username, photo_url, best_pnl, updated_at)
-            VALUES (:uid, :username, :photo, :pnl, NOW())
+            SELECT u.telegram_user_id,
+                   COALESCE(NULLIF(u.telegram_username, ''), NULLIF(u.first_name, ''), 'trader'),
+                   CASE WHEN u.photo_url LIKE 'https://%' THEN u.photo_url END,
+                   :pnl, NOW()
+            FROM users u
+            WHERE u.telegram_user_id = :uid
             ON CONFLICT (telegram_user_id) DO UPDATE SET
                 telegram_username = EXCLUDED.telegram_username,
                 photo_url         = COALESCE(EXCLUDED.photo_url, demo_scores.photo_url),
@@ -1576,13 +1582,10 @@ async def save_demo_score(data: DemoScore, session_user_id: str = Depends(get_re
                     WHEN EXCLUDED.best_pnl > demo_scores.best_pnl THEN NOW()
                     ELSE demo_scores.updated_at
                 END
-        """), {
-            "uid":      str(session_user_id).strip(),
-            "username": data.telegram_username.strip().lstrip("@"),
-            "photo":    photo,
-            "pnl":      data.pnl,
-        })
-    logger.info(f"Demo score saved: @{data.telegram_username} pnl={data.pnl}")
+        """), {"uid": str(session_user_id).strip(), "pnl": data.pnl})
+    if not saved.rowcount:
+        return JSONResponse(status_code=404, content={"detail": "Sign in again to save a score"})
+    logger.info("Demo score saved: user=%s pnl=%s", str(session_user_id).strip(), data.pnl)
     return {"ok": True}
 
 @app.get("/demo/leaderboard")

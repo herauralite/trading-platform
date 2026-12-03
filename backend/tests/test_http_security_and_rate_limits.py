@@ -330,6 +330,8 @@ class _FakeConn:
         self.log.append((str(stmt), dict(params or {})))
 
         class R:
+            rowcount = 1
+
             def mappings(self):
                 class M:
                     def all(self):
@@ -372,12 +374,60 @@ def test_demo_score_requires_session_and_ignores_client_user_id(monkeypatch):
             assert not fake.log
             res = await http.post("/demo/score", json=body, headers={"Authorization": "Bearer " + create_session_token("123")})
             assert res.status_code == 200, res.text
-            _, params = fake.log[-1]
-            assert params["uid"] == "123" and params["username"] == "mallory" and params["photo"] is None
+            sql, params = fake.log[-1]
+            assert params == {"uid": "123", "pnl": 50}  # nothing client-chosen besides the score
+            assert "FROM users u" in sql and "mallory" not in str(params)
             bad = await http.post("/demo/score", json={**body, "pnl": 1e30},
                                   headers={"Authorization": "Bearer " + create_session_token("123")})
             assert bad.status_code == 422
             board = (await http.get("/demo/leaderboard")).json()["leaderboard"]
             assert board and all("telegram_user_id" not in row for row in board)
             assert "telegram_user_id" not in fake.log[-1][0].split("FROM")[0]
+    run(go())
+
+
+def test_demo_score_sql_uses_stored_profile_on_postgres(monkeypatch):
+    url = os.getenv("TALITRADE_TEST_DATABASE_URL", "")
+    if "test" not in url.rsplit("/", 1)[-1]:
+        pytest.skip("requires disposable PostgreSQL")
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from app.core import database
+    from app.core.auth_session import create_session_token
+
+    async def go():
+        schema = "demo_test_" + uuid4().hex
+        admin = create_async_engine(url)
+        db = create_async_engine(url, connect_args={"server_settings": {"search_path": schema}})
+        async with admin.begin() as c:
+            await c.execute(text(f"CREATE SCHEMA {schema}"))
+        monkeypatch.setattr(database, "engine", db)
+        try:
+            async with db.begin() as c:
+                await c.execute(text("CREATE TABLE users (telegram_user_id TEXT PRIMARY KEY, telegram_username TEXT,"
+                                     " first_name TEXT, last_name TEXT, photo_url TEXT)"))
+                await c.execute(text("CREATE TABLE demo_scores (telegram_user_id TEXT PRIMARY KEY, telegram_username"
+                                     " TEXT NOT NULL, photo_url TEXT, best_pnl FLOAT NOT NULL DEFAULT 0,"
+                                     " updated_at TIMESTAMPTZ DEFAULT NOW())"))
+                await c.execute(text("INSERT INTO users VALUES ('123','alice','Alice',NULL,'https://t.me/a.jpg'),"
+                                     " ('124',NULL,'Bob',NULL,'http://insecure/b.jpg')"))
+            body = {"telegram_username": "victim", "photo_url": "https://evil/x.png"}
+            async with client() as http:
+                for uid, pnl in (("123", 50), ("123", 20), ("124", 70)):
+                    res = await http.post("/demo/score", json={**body, "pnl": pnl},
+                                          headers={"Authorization": "Bearer " + create_session_token(uid)})
+                    assert res.status_code == 200, res.text
+                res = await http.post("/demo/score", json={**body, "pnl": 1},
+                                      headers={"Authorization": "Bearer " + create_session_token("999")})
+                assert res.status_code == 404  # no stored profile, nothing written
+                board = (await http.get("/demo/leaderboard")).json()["leaderboard"]
+            assert board == [
+                {"telegram_username": "Bob", "photo_url": None, "best_pnl": 70.0},
+                {"telegram_username": "alice", "photo_url": "https://t.me/a.jpg", "best_pnl": 50.0},
+            ]
+        finally:
+            await db.dispose()
+            async with admin.begin() as c:
+                await c.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+            await admin.dispose()
     run(go())
