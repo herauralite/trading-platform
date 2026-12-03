@@ -208,7 +208,7 @@ section('confirm the opening figures: estimated → recorded → confirmed')
   check('starts Estimated on the main dashboard, which has no form', /Estimated/.test(daily().textContent) && !p.$('#challengeBody .firm-figs') && !p.$('#page-dash input#ffBalance'))
   p.$('#openRulesRow').click(); await until(() => p.$('#rulesBody .firm-figs'))
   const sec = () => p.$('#rulesBody .firm-figs')
-  check('Trading Rules shows the firm day, reset and current reference', /Firm day Nov 17, 2026 · reset 00:00 Europe\/Athens/.test(sec().textContent) && /Daily reference: Estimated · \$51,180\.00/.test(sec().textContent), sec().textContent)
+  check('Trading Rules shows the firm day, reset and current reference', /Firm day Nov 17, 2026 · reset 20:00 UTC/.test(sec().textContent) && /Daily reference: Estimated · \$51,180\.00/.test(sec().textContent), sec().textContent)
   await p.click('#rulesBody [data-ff="start"]')
   p.$('#ffBalance').value = '50000.123'; p.$('#ffEquity').value = '0'
   await p.click('#rulesBody [data-ff="review"]')
@@ -216,7 +216,7 @@ section('confirm the opening figures: estimated → recorded → confirmed')
   p.$('#ffBalance').value = '50,000.00'; p.$('#ffEquity').value = '51200'; p.$('#ffShown').value = '00:00'
   await p.click('#rulesBody [data-ff="review"]')
   const review = sec().querySelector('.ff-review').textContent
-  check('review lists date, reset, source and the values entered', /Firm dayNov 17, 2026/.test(review) && /Reset00:00 Europe\/Athens \(Nov 16, 22:00 UTC\)/.test(review) && /SourceFundingPips dashboard, entered by you \(shown 00:00\)/.test(review) &&
+  check('review lists date, reset, source and the values entered', /Firm dayNov 17, 2026/.test(review) && /Reset20:00 UTC \(Nov 16, 20:00 UTC\)/.test(review) && /SourceFundingPips dashboard, entered by you \(shown 00:00\)/.test(review) &&
     /Opening balance\$50,000\.00 · entered/.test(review) && /Opening equity\$51,200\.00 · entered/.test(review) && /floor \$49,664\.00/.test(review), review)
   check('nothing is saved at review', puts().length === 0)
   p.$('#rulesBody [data-ff="save"]').click(); p.$('#rulesBody [data-ff="save"]').click()       // a double tap

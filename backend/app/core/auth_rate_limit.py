@@ -9,14 +9,25 @@ no state an attacker can use to lock a real user out for longer.
 If the database cannot be reached the limiter does not fail open: it falls back to an in-process
 counter with the same policy and logs a warning.
 
-Client address: the API runs behind Railway's edge proxy, so ``request.client`` is the proxy. The edge
-appends the address it saw to ``X-Forwarded-For``; anything to the left of that was supplied by the
-client and is ignored. ``TALITRADE_TRUSTED_PROXY_HOPS`` (default 1) says how many proxies append to
-the header; 0 means the header is never trusted.
+Client address (see ``resolve_client``). Production is client -> Cloudflare (api.talitrade.com is
+proxied) -> Railway edge -> app; the Railway domain is also reachable directly, bypassing Cloudflare.
+Measured on production 2026-12-03: keying on the right-most ``X-Forwarded-For`` entry put every caller,
+from any network and over either path, into the same few buckets (a Railway-internal hop), so the
+default source is now the Railway-set ``X-Real-IP`` ("the client's remote IP" per Railway's docs).
+When that address is a published Cloudflare edge address, the visitor is Cloudflare's
+``CF-Connecting-IP``; the header is ignored from any other peer, so a caller hitting the Railway
+domain directly cannot choose its own identity with it. IPv6 callers are bucketed per /64, the
+smallest block a single subscriber normally controls.
+
+``TALITRADE_CLIENT_IP_SOURCE`` selects the source: ``railway`` (default, above), ``forwarded-for``
+(right-most ``TALITRADE_TRUSTED_PROXY_HOPS`` entry of ``X-Forwarded-For``, the previous behaviour) or
+``peer`` (the TCP peer only). ``GET /health/client-address`` reports what the API resolved for the
+caller, so the configuration can be checked after every deploy without reading logs.
 """
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import logging
 import math
 import os
@@ -31,6 +42,19 @@ logger = logging.getLogger(__name__)
 
 TRUSTED_PROXY_HOPS_ENV = "TALITRADE_TRUSTED_PROXY_HOPS"
 DISABLED_ENV = "TALITRADE_RATE_LIMIT_DISABLED"
+CLIENT_IP_SOURCE_ENV = "TALITRADE_CLIENT_IP_SOURCE"
+CLIENT_IP_SOURCES = ("railway", "forwarded-for", "peer")
+
+# Cloudflare's published edge ranges (https://www.cloudflare.com/ips-v4/ and /ips-v6/, read 2026-12-03).
+# They change rarely; a stale list fails safe (the Cloudflare edge address is used as the key, i.e.
+# coarser buckets), never open.
+CLOUDFLARE_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
+    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
+    "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17",
+    "162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+    "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32",
+    "2a06:98c0::/29", "2c0f:f248::/32",
+))
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS auth_rate_limits (
     bucket       TEXT PRIMARY KEY,
@@ -165,15 +189,83 @@ def trusted_proxy_hops() -> int:
         return 1
 
 
-def client_address(request: Request) -> str:
-    """The client address as seen by the outermost trusted proxy (see module docstring)."""
+def client_ip_source() -> str:
+    value = os.getenv(CLIENT_IP_SOURCE_ENV, "").strip().lower()
+    return value if value in CLIENT_IP_SOURCES else "railway"
+
+
+def _parse_ip(value: str | None):
+    """An address from a header value, tolerating a port or IPv6 brackets; None when malformed."""
+    raw = str(value or "").strip()
+    if not raw or len(raw) > 64:
+        return None
+    if raw.startswith("["):
+        raw = raw[1:].split("]", 1)[0]
+    elif raw.count(":") == 1:  # IPv4 with a port
+        raw = raw.split(":", 1)[0]
+    try:
+        address = ipaddress.ip_address(raw)
+    except ValueError:
+        return None
+    if address.version == 6 and address.ipv4_mapped:
+        return address.ipv4_mapped
+    return address
+
+
+def _is_cloudflare(address) -> bool:
+    return any(address.version == net.version and address in net for net in CLOUDFLARE_NETWORKS)
+
+
+def _key(address) -> str:
+    if address.version == 6:
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return str(address)
+
+
+@dataclass(frozen=True)
+class ClientAddress:
+    key: str          # what the limiter buckets on (IPv6 collapsed to its /64)
+    source: str       # which header or connection field it came from
+    via_cloudflare: bool
+
+
+def _from_forwarded_for(request: Request) -> ClientAddress:
     hops = trusted_proxy_hops()
     forwarded = request.headers.get("x-forwarded-for", "")
     if hops and forwarded:
         parts = [p.strip() for p in forwarded.split(",") if p.strip()]
         if len(parts) >= hops:
-            return parts[-hops]
-    return request.client.host if request.client else "unknown"
+            address = _parse_ip(parts[-hops])
+            if address is not None:
+                return ClientAddress(_key(address), "x-forwarded-for", False)
+    return _from_peer(request)
+
+
+def _from_peer(request: Request) -> ClientAddress:
+    address = _parse_ip(request.client.host if request.client else None)
+    return ClientAddress(_key(address) if address is not None else "unknown", "peer", False)
+
+
+def resolve_client(request: Request) -> ClientAddress:
+    """Which client a request is counted against (see module docstring)."""
+    source = client_ip_source()
+    if source == "peer":
+        return _from_peer(request)
+    if source == "forwarded-for":
+        return _from_forwarded_for(request)
+    edge_seen = _parse_ip(request.headers.get("x-real-ip"))
+    if edge_seen is None:
+        return _from_forwarded_for(request)
+    if _is_cloudflare(edge_seen):
+        visitor = _parse_ip(request.headers.get("cf-connecting-ip"))
+        if visitor is not None:
+            return ClientAddress(_key(visitor), "cf-connecting-ip", True)
+        return ClientAddress(_key(edge_seen), "x-real-ip", True)
+    return ClientAddress(_key(edge_seen), "x-real-ip", False)
+
+
+def client_address(request: Request) -> str:
+    return resolve_client(request).key
 
 
 async def check_request(request: Request, policy: Policy) -> None:

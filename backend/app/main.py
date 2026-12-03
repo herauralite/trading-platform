@@ -1407,6 +1407,7 @@ app.add_middleware(
     expose_headers=["Retry-After", "X-Tali-Auth-Mode", "X-Tali-Config-Version"],
 )
 app.add_middleware(http_security.SecurityHeadersMiddleware)
+app.add_middleware(http_security.HttpsRedirectMiddleware)   # added last = outermost: runs before everything else
 
 # Ingestion payloads are small JSON documents; refuse anything far beyond that up front.
 MAX_INGEST_BODY_BYTES = 512 * 1024
@@ -1489,6 +1490,19 @@ async def health_db():
     return JSONResponse(status_code=503, content={"status": "unavailable", "database": "unavailable"})
 
 
+@app.get("/health/client-address")
+async def health_client_address(request: Request):
+    """The address the rate limiter counts this request against, so proxy configuration can be checked
+    after a deploy. It only reflects the caller's own request; raw proxy-hop addresses are not returned."""
+    # Read-only: resolves the caller's own address and never touches limiter counters. Nothing about
+    # other callers, the proxy chain, the configured mode or counter state is returned.
+    resolved = auth_rate_limit.resolve_client(request)
+    return JSONResponse(
+        headers={"Cache-Control": "no-store"},
+        content={"client_address": resolved.key, "source": resolved.source, "via_cloudflare": resolved.via_cloudflare},
+    )
+
+
 # ─── Waitlist ─────────────────────────────────────────────────────────────────
 class WaitlistJoin(BaseModel):
     telegram_username: str
@@ -1535,20 +1549,26 @@ async def waitlist_count():
 
 # ─── Demo Leaderboard ─────────────────────────────────────────────────────────
 class DemoScore(BaseModel):
-    # Identity comes from the session. A client-sent telegram_user_id is accepted for compatibility and ignored.
+    # Identity AND the public display name/photo come from the signed-in user's stored Telegram profile.
+    # Client-sent telegram_user_id / telegram_username / photo_url are accepted for compatibility and
+    # ignored, so nobody can post a leaderboard row under another trader's @handle.
     telegram_user_id: str | None = None
-    telegram_username: str = Field(min_length=1, max_length=64)
+    telegram_username: str | None = Field(default=None, max_length=64)
     photo_url: str | None = Field(default=None, max_length=512)
     pnl: float = Field(ge=-1_000_000_000, le=1_000_000_000, allow_inf_nan=False)
 
 @app.post("/demo/score")
 async def save_demo_score(data: DemoScore, session_user_id: str = Depends(get_required_telegram_user_id)):
     from app.core.database import engine
-    photo = data.photo_url if data.photo_url and data.photo_url.startswith("https://") else None
     async with engine.begin() as conn:
-        await conn.execute(text("""
+        saved = await conn.execute(text("""
             INSERT INTO demo_scores (telegram_user_id, telegram_username, photo_url, best_pnl, updated_at)
-            VALUES (:uid, :username, :photo, :pnl, NOW())
+            SELECT u.telegram_user_id,
+                   COALESCE(NULLIF(u.telegram_username, ''), NULLIF(u.first_name, ''), 'trader'),
+                   CASE WHEN u.photo_url LIKE 'https://%' THEN u.photo_url END,
+                   :pnl, NOW()
+            FROM users u
+            WHERE u.telegram_user_id = :uid
             ON CONFLICT (telegram_user_id) DO UPDATE SET
                 telegram_username = EXCLUDED.telegram_username,
                 photo_url         = COALESCE(EXCLUDED.photo_url, demo_scores.photo_url),
@@ -1557,13 +1577,10 @@ async def save_demo_score(data: DemoScore, session_user_id: str = Depends(get_re
                     WHEN EXCLUDED.best_pnl > demo_scores.best_pnl THEN NOW()
                     ELSE demo_scores.updated_at
                 END
-        """), {
-            "uid":      str(session_user_id).strip(),
-            "username": data.telegram_username.strip().lstrip("@"),
-            "photo":    photo,
-            "pnl":      data.pnl,
-        })
-    logger.info(f"Demo score saved: @{data.telegram_username} pnl={data.pnl}")
+        """), {"uid": str(session_user_id).strip(), "pnl": data.pnl})
+    if not saved.rowcount:
+        return JSONResponse(status_code=404, content={"detail": "Sign in again to save a score"})
+    logger.info("Demo score saved: user=%s pnl=%s", str(session_user_id).strip(), data.pnl)
     return {"ok": True}
 
 @app.get("/demo/leaderboard")
@@ -2652,28 +2669,80 @@ async def upcoming_news():
     return "\n".join(lines)
 
 
+def _money(value) -> str | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return f"${number:,.2f}" if math.isfinite(number) else None
+
+
+def _limit_block(label: str, meter: dict) -> str:
+    """One loss meter for the legacy /status reply. Only a positive limit the source actually reported is
+    used; nothing is assumed. A missing reading is shown as missing, never as 0 % used."""
+    meter = meter if isinstance(meter, dict) else {}
+    used, limit = meter.get("used"), meter.get("limit")
+    pct = limit_usage_percent(used, limit)
+    used_text = _money(used)
+    if pct is None:
+        detail = f"Used: {used_text}" if used_text else "No reading reported"
+        return f"⚪ <b>{label}</b>  limit not confirmed\n  {detail}"
+    icon = "🚨" if pct >= 90 else "🔴" if pct >= 75 else "⚠️" if pct >= 50 else "✅"
+    filled = max(0, min(10, round(pct / 10)))
+    remaining = float(limit) - float(used or 0)
+    if remaining >= 0:
+        remaining_text = f"<b>{_money(remaining)}</b>"
+    else:
+        remaining_text = f"<b>-{_money(-remaining)}</b> (limit exceeded)"
+    bar = "█" * filled + "░" * (10 - filled)
+    return (f"{icon} <b>{label}</b>  {pct}%\n  {bar}  {used_text or '$0.00'} / {_money(limit)}\n"
+            f"  Remaining: {remaining_text}")
+
+
+def format_legacy_status(acct_id: str, acct: dict, payout_text: str, now: datetime | None = None) -> str:
+    """Text of the legacy (extension-fed) /status reply."""
+    def figure(key):
+        return _money(acct.get(key)) or "not reported"
+    size = acct.get("accountSize")
+    try:
+        size_text = f" | ${float(size) / 1000:,.0f}K" if size and float(size) > 0 else ""
+    except (TypeError, ValueError):
+        size_text = ""
+    try:
+        profit = float(acct.get("profit"))
+        profit_text = f"{'+' if profit >= 0 else ''}{profit:,.2f}"
+    except (TypeError, ValueError):
+        profit_text = "not reported"
+    last = str(acct.get("last_updated") or "")
+    age_line = "🕐 Last update time unknown"
+    if last:
+        try:
+            age = ((now or datetime.utcnow()) - datetime.fromisoformat(last)).total_seconds()
+            age_line = f"🕐 {last[:19].replace('T', ' ')} UTC ({max(0, int(age // 60))} min ago)"
+        except ValueError:
+            age_line = f"🕐 {last[:19]} UTC"
+    risk = acct.get("riskPerTradeIdea") or {}
+    risk_block = ""
+    if risk.get("applicable"):
+        risk_block = _limit_block("Trade Idea Risk", {"used": risk.get("combined"), "limit": risk.get("limit")}) + "\n\n"
+    rule = "─" * 28
+    account_type = acct.get("accountType") or "account type not reported"
+    return (f"📊 <b>TaliTrade — {acct_id}</b>\n<i>{account_type}{size_text}</i>\n{rule}\n\n"
+            f"💰 Balance: <b>{figure('balance')}</b>\n📈 Equity: <b>{figure('equity')}</b>\n"
+            f"📉 P&L: <b>{profit_text}</b>\n\n{rule}\n"
+            f"{risk_block}{_limit_block('Daily Loss', acct.get('dailyLoss'))}\n\n"
+            f"{_limit_block('Overall Loss', acct.get('overallLoss'))}\n\n"
+            f"{rule}\n{payout_text}\n\n{age_line}")
+
+
 async def handle_status(chat_id: str, tg_uid: str = None):
     acct_id = await get_user_primary_account(tg_uid) if tg_uid else get_primary_account_id()
     acct    = get_live_account(acct_id)
     if not acct:
         await send_telegram("📡 No live data — open FundingPips in your browser first.", chat_id=chat_id)
         return
-    balance  = acct.get("balance") or 0; equity   = acct.get("equity")  or 0; profit   = acct.get("profit")  or 0
-    risk     = acct.get("riskPerTradeIdea") or {}; daily    = acct.get("dailyLoss")   or {}; overall  = acct.get("overallLoss") or {}
-    acct_typ = acct.get("accountType", "unknown"); acct_sz  = acct.get("accountSize", 10000); last = (acct.get("last_updated") or "")[:19].replace("T", " ")
-    def bar(pct):
-        f = round((pct or 0) / 10); return "█" * f + "░" * (10 - f)
-    def icon(pct):
-        if pct is None: return "⚪"
-        if pct >= 90:   return "🚨"
-        if pct >= 75:   return "🔴"
-        if pct >= 50:   return "⚠️"
-        return "✅"
-    risk_line = ""
-    if risk.get("applicable"):
-        risk_line = (f"{icon(risk.get('pct'))} <b>Trade Idea Risk</b>  {risk.get('pct',0)}%\n  {bar(risk.get('pct',0))}  ${risk.get('combined',0):.0f} / ${risk.get('limit',300):.0f}\n  Remaining: <b>${risk.get('remaining',300):.0f}</b>\n\n")
     ev = await evaluate_payout_eligibility(acct_id, acct)
-    await send_telegram(f"📊 <b>TaliTrade — {acct_id}</b>\n<i>{acct_typ} | ${acct_sz/1000:.0f}K</i>\n{'─'*28}\n\n💰 Balance: <b>${balance:.2f}</b>\n📈 Equity: <b>${equity:.2f}</b>\n📉 P&L: <b>{'+'if profit>=0 else ''}{profit:.2f}</b>\n\n{'─'*28}\n{risk_line}{icon(daily.get('pct'))} <b>Daily Loss</b>  {daily.get('pct',0)}%\n  {bar(daily.get('pct',0))}  ${daily.get('used',0):.0f} / ${daily.get('limit',500):.0f}\n  Remaining: <b>${daily.get('remaining',500):.0f}</b>\n\n{icon(overall.get('pct'))} <b>Overall Loss</b>  {overall.get('pct',0)}%\n  {bar(overall.get('pct',0))}  ${overall.get('used',0):.0f} / ${overall.get('limit',1000):.0f}\n  Remaining: <b>${overall.get('remaining',1000):.0f}</b>\n\n{'─'*28}\n{format_payout_status(ev, short=True)}\n\n🕐 {last} UTC", chat_id=chat_id)
+    await send_telegram(format_legacy_status(acct_id, acct, format_payout_status(ev, short=True)), chat_id=chat_id)
 
 
 async def handle_today(chat_id: str, tg_uid: str = None):

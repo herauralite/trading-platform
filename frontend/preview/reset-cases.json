@@ -52,7 +52,7 @@
   },
   "reconciliation": {
    "adds_up": false,
-   "balance_at": "2026-11-17T20:29:50Z",
+   "balance_at": "2026-11-17T18:29:50Z",
    "broker_balance": "50000.00",
    "deposits": {
     "amount": "0.00",
@@ -63,7 +63,7 @@
    "gaps": [],
    "opening_credit": {
     "amount": "50000.00",
-    "at": "2026-10-08T20:30:00Z",
+    "at": "2026-10-08T18:30:00Z",
     "basis": "deposit_type"
    },
    "reconstructed_balance": "54200.00",
@@ -89,7 +89,7 @@
   "rows": [
    {
     "alert_eligible": false,
-    "balance_at": "2026-11-17T20:29:50Z",
+    "balance_at": "2026-11-17T18:29:50Z",
     "baseline": {
      "amount": "50000.00",
      "kind": "starting_size"
@@ -112,7 +112,7 @@
     "open_pnl_excluded": "900.00",
     "opening": {
      "amount": "50000.00",
-     "at": "2026-10-08T20:30:00Z",
+     "at": "2026-10-08T18:30:00Z",
      "basis": "deposit_type"
     },
     "over_by": null,
@@ -132,14 +132,14 @@
     "cash_since_reset": null,
     "closed_entries": 0,
     "counted_from": "sod_higher",
-    "day_start": "2026-11-16T22:00:00Z",
+    "day_start": "2026-11-16T20:00:00Z",
     "definition": "daily_loss_higher",
     "entered": {
      "base": "sod_higher",
      "unit": "percent",
      "value": "3"
     },
-    "equity_at": "2026-11-17T20:29:50Z",
+    "equity_at": "2026-11-17T18:29:50Z",
     "equity_now": "50900.00",
     "estimate_reason": "poll_after_reset",
     "floor": "49644.60",
@@ -156,22 +156,25 @@
     "realized_since_reset": "0.00",
     "reference": {
      "amount": "51180.00",
-     "at": "2026-11-16T22:02:00Z",
+     "at": "2026-11-16T20:02:00Z",
+     "dashboard_reset_utc": "20:00",
      "firm_day": "2026-11-17",
      "gap_seconds": 120,
      "kind": "sod_higher",
      "opening_balance": "50000.00",
      "opening_equity": "51180.00",
      "positions_open_at_reset": 1,
-     "reset_at": "2026-11-16T22:00:00Z",
+     "reset_at": "2026-11-16T20:00:00Z",
+     "reset_conflict": false,
+     "reset_conflict_reason": null,
      "reset_uncertain": false,
      "schedule_source": "https://help.fundingpips.com/hc/en-us/articles/34501809112081-2-Step-Standard#violations",
      "source": "poll_after_reset",
      "status": "estimated"
     },
     "remaining": "1255.40",
-    "reset": "00:00",
-    "reset_zone": "Europe/Athens",
+    "reset": "20:00",
+    "reset_zone": "UTC",
     "source": "Firm rule",
     "stale": false,
     "status": "estimated",
@@ -203,7 +206,7 @@
     "notes": [],
     "opening": {
      "amount": "50000.00",
-     "at": "2026-10-08T20:30:00Z",
+     "at": "2026-10-08T18:30:00Z",
      "basis": "deposit_type"
     },
     "ratio_percent": "0.0",
@@ -222,7 +225,7 @@
     "used": "0.00"
    }
   ],
-  "server_time": "2026-11-17T20:30:00Z",
+  "server_time": "2026-11-17T18:30:00Z",
   "setup": "saved",
   "time_zone": "UTC"
  },
@@ -279,7 +282,7 @@
   },
   "reconciliation": {
    "adds_up": false,
-   "balance_at": "2026-11-17T20:29:50Z",
+   "balance_at": "2026-11-17T18:29:50Z",
    "broker_balance": "50000.00",
    "deposits": {
     "amount": "0.00",
@@ -290,7 +293,7 @@
    "gaps": [],
    "opening_credit": {
     "amount": "50000.00",
-    "at": "2026-10-08T20:30:00Z",
+    "at": "2026-10-08T18:30:00Z",
     "basis": "deposit_type"
    },
    "reconstructed_balance": "54200.00",
@@ -316,7 +319,7 @@
   "rows": [
    {
     "alert_eligible": false,
-    "balance_at": "2026-11-17T20:29:50Z",
+    "balance_at": "2026-11-17T18:29:50Z",
     "baseline": {
      "amount": "50000.00",
      "kind": "starting_size"
@@ -339,7 +342,7 @@
     "open_pnl_excluded": "900.00",
     "opening": {
      "amount": "50000.00",
-     "at": "2026-10-08T20:30:00Z",
+     "at": "2026-10-08T18:30:00Z",
      "basis": "deposit_type"
     },
     "over_by": null,
@@ -357,7 +360,7 @@
    {
     "alert_eligible": false,
     "counted_from": "sod_higher",
-    "day_start": "2026-11-16T22:00:00Z",
+    "day_start": "2026-11-16T20:00:00Z",
     "definition": "daily_loss_higher",
     "entered": {
      "base": "sod_higher",
@@ -372,20 +375,23 @@
     "reference": {
      "amount": null,
      "at": null,
+     "dashboard_reset_utc": "20:00",
      "firm_day": "2026-11-17",
      "gap_seconds": null,
      "kind": "sod_higher",
      "opening_balance": "50000.00",
      "opening_equity": null,
      "positions_open_at_reset": 1,
-     "reset_at": "2026-11-16T22:00:00Z",
+     "reset_at": "2026-11-16T20:00:00Z",
+     "reset_conflict": false,
+     "reset_conflict_reason": null,
      "reset_uncertain": false,
      "schedule_source": "https://help.fundingpips.com/hc/en-us/articles/34501809112081-2-Step-Standard#violations",
      "source": null,
      "status": "missing"
     },
-    "reset": "00:00",
-    "reset_zone": "Europe/Athens",
+    "reset": "20:00",
+    "reset_zone": "UTC",
     "source": "Firm rule",
     "status": "missing",
     "status_label": "No opening reference",
@@ -414,7 +420,7 @@
     "notes": [],
     "opening": {
      "amount": "50000.00",
-     "at": "2026-10-08T20:30:00Z",
+     "at": "2026-10-08T18:30:00Z",
      "basis": "deposit_type"
     },
     "ratio_percent": "0.0",
@@ -433,7 +439,7 @@
     "used": "0.00"
    }
   ],
-  "server_time": "2026-11-17T20:30:00Z",
+  "server_time": "2026-11-17T18:30:00Z",
   "setup": "saved",
   "time_zone": "UTC"
  },
@@ -490,7 +496,7 @@
   },
   "reconciliation": {
    "adds_up": false,
-   "balance_at": "2026-11-17T20:29:50Z",
+   "balance_at": "2026-11-17T18:29:50Z",
    "broker_balance": "50000.00",
    "deposits": {
     "amount": "0.00",
@@ -501,7 +507,7 @@
    "gaps": [],
    "opening_credit": {
     "amount": "50000.00",
-    "at": "2026-10-08T20:30:00Z",
+    "at": "2026-10-08T18:30:00Z",
     "basis": "deposit_type"
    },
    "reconstructed_balance": "54200.00",
@@ -527,7 +533,7 @@
   "rows": [
    {
     "alert_eligible": false,
-    "balance_at": "2026-11-17T20:29:50Z",
+    "balance_at": "2026-11-17T18:29:50Z",
     "baseline": {
      "amount": "50000.00",
      "kind": "starting_size"
@@ -550,7 +556,7 @@
     "open_pnl_excluded": "900.00",
     "opening": {
      "amount": "50000.00",
-     "at": "2026-10-08T20:30:00Z",
+     "at": "2026-10-08T18:30:00Z",
      "basis": "deposit_type"
     },
     "over_by": null,
@@ -579,8 +585,8 @@
     "kind": "limit",
     "measurable": false,
     "reason": "This daily limit is in a limited pilot and isn't turned on for this account.",
-    "reset": "00:00",
-    "reset_zone": "Europe/Athens",
+    "reset": "20:00",
+    "reset_zone": "UTC",
     "source": "Firm rule",
     "status": "unavailable",
     "status_label": "Not available yet",
@@ -609,7 +615,7 @@
     "notes": [],
     "opening": {
      "amount": "50000.00",
-     "at": "2026-10-08T20:30:00Z",
+     "at": "2026-10-08T18:30:00Z",
      "basis": "deposit_type"
     },
     "ratio_percent": "0.0",
@@ -628,7 +634,7 @@
     "used": "0.00"
    }
   ],
-  "server_time": "2026-11-17T20:30:00Z",
+  "server_time": "2026-11-17T18:30:00Z",
   "setup": "saved",
   "time_zone": "UTC"
  },
@@ -685,7 +691,7 @@
   },
   "reconciliation": {
    "adds_up": false,
-   "balance_at": "2026-11-17T20:29:50Z",
+   "balance_at": "2026-11-17T18:29:50Z",
    "broker_balance": "50000.00",
    "deposits": {
     "amount": "0.00",
@@ -696,7 +702,7 @@
    "gaps": [],
    "opening_credit": {
     "amount": "50000.00",
-    "at": "2026-10-08T20:30:00Z",
+    "at": "2026-10-08T18:30:00Z",
     "basis": "deposit_type"
    },
    "reconstructed_balance": "54200.00",
@@ -722,7 +728,7 @@
   "rows": [
    {
     "alert_eligible": false,
-    "balance_at": "2026-11-17T20:29:50Z",
+    "balance_at": "2026-11-17T18:29:50Z",
     "baseline": {
      "amount": "50000.00",
      "kind": "starting_size"
@@ -745,7 +751,7 @@
     "open_pnl_excluded": "900.00",
     "opening": {
      "amount": "50000.00",
-     "at": "2026-10-08T20:30:00Z",
+     "at": "2026-10-08T18:30:00Z",
      "basis": "deposit_type"
     },
     "over_by": null,
@@ -765,14 +771,14 @@
     "cash_since_reset": null,
     "closed_entries": 0,
     "counted_from": "sod_higher",
-    "day_start": "2026-11-16T22:00:00Z",
+    "day_start": "2026-11-16T20:00:00Z",
     "definition": "daily_loss_higher",
     "entered": {
      "base": "sod_higher",
      "unit": "percent",
      "value": "3"
     },
-    "equity_at": "2026-11-17T20:29:50Z",
+    "equity_at": "2026-11-17T18:29:50Z",
     "equity_now": "50900.00",
     "floor": "49664.00",
     "fraction": 0.1953125,
@@ -789,6 +795,7 @@
     "reference": {
      "amount": "51200.00",
      "at": "2026-11-16T23:00:00Z",
+     "dashboard_reset_utc": "20:00",
      "firm_day": "2026-11-17",
      "firm_entered": {
       "balance": "50000.00",
@@ -803,15 +810,17 @@
      "opening_equity": "51200.00",
      "positions_open_at_reset": 1,
      "rebuilt_opening_balance": "50000.00",
-     "reset_at": "2026-11-16T22:00:00Z",
+     "reset_at": "2026-11-16T20:00:00Z",
+     "reset_conflict": false,
+     "reset_conflict_reason": null,
      "reset_uncertain": false,
      "schedule_source": "https://help.fundingpips.com/hc/en-us/articles/34501809112081-2-Step-Standard#violations",
      "source": "firm_record",
      "status": "verified"
     },
     "remaining": "1236.00",
-    "reset": "00:00",
-    "reset_zone": "Europe/Athens",
+    "reset": "20:00",
+    "reset_zone": "UTC",
     "source": "Firm rule",
     "stale": false,
     "status": "within",
@@ -843,7 +852,7 @@
     "notes": [],
     "opening": {
      "amount": "50000.00",
-     "at": "2026-10-08T20:30:00Z",
+     "at": "2026-10-08T18:30:00Z",
      "basis": "deposit_type"
     },
     "ratio_percent": "0.0",
@@ -862,7 +871,7 @@
     "used": "0.00"
    }
   ],
-  "server_time": "2026-11-17T20:30:00Z",
+  "server_time": "2026-11-17T18:30:00Z",
   "setup": "saved",
   "time_zone": "UTC"
  }

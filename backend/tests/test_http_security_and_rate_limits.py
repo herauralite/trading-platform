@@ -139,13 +139,21 @@ def test_store_failure_falls_back_to_per_process_limit_not_open():
     run(go())
 
 
-def _request(xff=None, peer="10.0.0.9"):
+def _request(xff=None, peer="10.0.0.9", **extra):
     headers = [(b"x-forwarded-for", xff.encode())] if xff else []
+    headers += [(k.replace("_", "-").encode(), v.encode()) for k, v in extra.items()]
     return Request({"type": "http", "headers": headers, "client": (peer, 1234), "method": "GET", "path": "/"})
 
 
-def test_client_address_ignores_spoofed_forwarded_entries(monkeypatch):
+@pytest.fixture
+def source(monkeypatch):
     monkeypatch.delenv(auth_rate_limit.TRUSTED_PROXY_HOPS_ENV, raising=False)
+    monkeypatch.delenv(auth_rate_limit.CLIENT_IP_SOURCE_ENV, raising=False)
+    return lambda value: monkeypatch.setenv(auth_rate_limit.CLIENT_IP_SOURCE_ENV, value)
+
+
+def test_forwarded_for_mode_ignores_spoofed_left_entries(source, monkeypatch):
+    source("forwarded-for")
     # The client prepends a fake address; the edge proxy appends the real one.
     assert auth_rate_limit.client_address(_request("6.6.6.6, 203.0.113.7")) == "203.0.113.7"
     assert auth_rate_limit.client_address(_request(None)) == "10.0.0.9"
@@ -153,6 +161,82 @@ def test_client_address_ignores_spoofed_forwarded_entries(monkeypatch):
     assert auth_rate_limit.client_address(_request("6.6.6.6, 203.0.113.7")) == "10.0.0.9"
     monkeypatch.setenv(auth_rate_limit.TRUSTED_PROXY_HOPS_ENV, "2")
     assert auth_rate_limit.client_address(_request("6.6.6.6, 203.0.113.7, 10.1.1.1")) == "203.0.113.7"
+    # A malformed entry never becomes a bucket of its own.
+    monkeypatch.setenv(auth_rate_limit.TRUSTED_PROXY_HOPS_ENV, "1")
+    assert auth_rate_limit.client_address(_request("not-an-ip")) == "10.0.0.9"
+
+
+def test_railway_mode_uses_the_edge_set_real_ip(source):
+    # Direct to the Railway domain: X-Real-IP is the caller; a forged X-Forwarded-For is irrelevant.
+    r = auth_rate_limit.resolve_client(_request("6.6.6.6", x_real_ip="203.0.113.7"))
+    assert (r.key, r.source, r.via_cloudflare) == ("203.0.113.7", "x-real-ip", False)
+
+
+def test_railway_mode_unwraps_cloudflare_only_from_cloudflare_peers(source):
+    # Through Cloudflare: Railway sees a Cloudflare edge address; the visitor is CF-Connecting-IP.
+    r = auth_rate_limit.resolve_client(_request(x_real_ip="162.158.10.20", cf_connecting_ip="198.51.100.4"))
+    assert (r.key, r.source, r.via_cloudflare) == ("198.51.100.4", "cf-connecting-ip", True)
+    # Bypassing Cloudflare with a forged CF-Connecting-IP does not pick the bucket.
+    r = auth_rate_limit.resolve_client(_request(x_real_ip="203.0.113.7", cf_connecting_ip="198.51.100.4"))
+    assert r.key == "203.0.113.7"
+    # Cloudflare peer without the header (unexpected): stay on the edge address rather than fail open.
+    r = auth_rate_limit.resolve_client(_request(x_real_ip="2606:4700::1"))
+    assert r.via_cloudflare and r.source == "x-real-ip"
+
+
+def test_distinct_networks_get_distinct_buckets_and_ipv6_is_grouped_per_64(source):
+    keys = {auth_rate_limit.client_address(_request(x_real_ip="162.158.1.1", cf_connecting_ip=v))
+            for v in ("198.51.100.4", "203.0.113.9", "2001:db8:1:2::5")}
+    assert len(keys) == 3
+    a = auth_rate_limit.client_address(_request(x_real_ip="162.158.1.1", cf_connecting_ip="2001:db8:1:2::5"))
+    b = auth_rate_limit.client_address(_request(x_real_ip="162.158.1.1", cf_connecting_ip="2001:db8:1:2:ffff::9"))
+    assert a == b == "2001:db8:1:2::/64"
+    assert auth_rate_limit.client_address(_request(x_real_ip="::ffff:203.0.113.7")) == "203.0.113.7"
+    assert auth_rate_limit.client_address(_request(x_real_ip="203.0.113.7:4431")) == "203.0.113.7"
+    assert auth_rate_limit.client_address(_request(x_real_ip="[2001:db8::1]:443")) == "2001:db8::/64"
+
+
+def test_railway_mode_falls_back_when_real_ip_missing_or_malformed(source):
+    assert auth_rate_limit.client_address(_request("203.0.113.7")) == "203.0.113.7"
+    assert auth_rate_limit.client_address(_request("203.0.113.7", x_real_ip="garbage")) == "203.0.113.7"
+    assert auth_rate_limit.client_address(_request(None, x_real_ip="x" * 200)) == "10.0.0.9"
+
+
+def test_peer_mode_and_unknown_mode(source):
+    source("peer")
+    assert auth_rate_limit.client_address(_request("203.0.113.7", x_real_ip="198.51.100.4")) == "10.0.0.9"
+    source("bogus")
+    assert auth_rate_limit.client_ip_source() == "railway"
+
+
+def test_client_address_endpoint_reports_resolution_without_hop_addresses(source):
+    async def go():
+        async with client() as http:
+            res = await http.get("/health/client-address",
+                                 headers={"X-Real-IP": "162.158.3.3", "CF-Connecting-IP": "198.51.100.77",
+                                          "X-Forwarded-For": "10.9.9.9, 162.158.3.3"})
+            assert res.status_code == 200
+            body = res.json()
+            assert body["client_address"] == "198.51.100.77"
+            assert body["source"] == "cf-connecting-ip" and body["via_cloudflare"] is True
+            assert set(body) == {"client_address", "source", "via_cloudflare"}
+            assert "162.158.3.3" not in res.text and "10.9.9.9" not in res.text
+            assert res.headers["cache-control"] == "no-store"
+    run(go())
+
+
+def test_client_address_endpoint_never_counts_against_or_reveals_limits(monkeypatch):
+    async def must_not_be_called(*a, **k):
+        raise AssertionError("the diagnostic endpoint must not touch limiter state")
+    monkeypatch.setattr(auth_rate_limit.limiter, "check", must_not_be_called)
+
+    async def go():
+        async with client() as http:
+            for _ in range(auth_rate_limit.AUTH_LOGIN.limit * 3):
+                res = await http.get("/health/client-address", headers={"X-Real-IP": "203.0.113.70"})
+                assert res.status_code == 200
+            assert "hits" not in res.text and "retry" not in res.text.lower()
+    run(go())
 
 
 # ── rate limiting: endpoints ─────────────────────────────────────────────────
@@ -176,6 +260,18 @@ def test_telegram_login_is_rate_limited_per_client_address():
             # Another client is unaffected.
             res = await http.post("/auth/telegram", json=body, headers={"X-Forwarded-For": "198.51.100.2"})
             assert res.status_code == 401
+            # Production shape: two traders behind the same Cloudflare edge keep separate budgets, and a
+            # forged CF-Connecting-IP sent straight to the Railway domain cannot escape the caller's own.
+            cf = {"X-Real-IP": "162.158.1.1", "X-Forwarded-For": "100.64.0.2"}
+            for _ in range(auth_rate_limit.AUTH_LOGIN.limit):
+                await http.post("/auth/telegram", json=body, headers={**cf, "CF-Connecting-IP": "203.0.113.50"})
+            res = await http.post("/auth/telegram", json=body, headers={**cf, "CF-Connecting-IP": "203.0.113.50"})
+            assert res.status_code == 429
+            res = await http.post("/auth/telegram", json=body, headers={**cf, "CF-Connecting-IP": "203.0.113.51"})
+            assert res.status_code == 401
+            res = await http.post("/auth/telegram", json=body,
+                                  headers={"X-Real-IP": "203.0.113.50", "CF-Connecting-IP": "203.0.113.99"})
+            assert res.status_code == 429
     run(go())
 
 
@@ -248,6 +344,8 @@ class _FakeConn:
         self.log.append((str(stmt), dict(params or {})))
 
         class R:
+            rowcount = 1
+
             def mappings(self):
                 class M:
                     def all(self):
@@ -290,12 +388,93 @@ def test_demo_score_requires_session_and_ignores_client_user_id(monkeypatch):
             assert not fake.log
             res = await http.post("/demo/score", json=body, headers={"Authorization": "Bearer " + create_session_token("123")})
             assert res.status_code == 200, res.text
-            _, params = fake.log[-1]
-            assert params["uid"] == "123" and params["username"] == "mallory" and params["photo"] is None
+            sql, params = fake.log[-1]
+            assert params == {"uid": "123", "pnl": 50}  # nothing client-chosen besides the score
+            assert "FROM users u" in sql and "mallory" not in str(params)
             bad = await http.post("/demo/score", json={**body, "pnl": 1e30},
                                   headers={"Authorization": "Bearer " + create_session_token("123")})
             assert bad.status_code == 422
             board = (await http.get("/demo/leaderboard")).json()["leaderboard"]
             assert board and all("telegram_user_id" not in row for row in board)
             assert "telegram_user_id" not in fake.log[-1][0].split("FROM")[0]
+    run(go())
+
+
+def test_demo_score_sql_uses_stored_profile_on_postgres(monkeypatch):
+    url = os.getenv("TALITRADE_TEST_DATABASE_URL", "")
+    if "test" not in url.rsplit("/", 1)[-1]:
+        pytest.skip("requires disposable PostgreSQL")
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from app.core import database
+    from app.core.auth_session import create_session_token
+
+    async def go():
+        schema = "demo_test_" + uuid4().hex
+        admin = create_async_engine(url)
+        db = create_async_engine(url, connect_args={"server_settings": {"search_path": schema}})
+        async with admin.begin() as c:
+            await c.execute(text(f"CREATE SCHEMA {schema}"))
+        monkeypatch.setattr(database, "engine", db)
+        try:
+            async with db.begin() as c:
+                await c.execute(text("CREATE TABLE users (telegram_user_id TEXT PRIMARY KEY, telegram_username TEXT,"
+                                     " first_name TEXT, last_name TEXT, photo_url TEXT)"))
+                await c.execute(text("CREATE TABLE demo_scores (telegram_user_id TEXT PRIMARY KEY, telegram_username"
+                                     " TEXT NOT NULL, photo_url TEXT, best_pnl FLOAT NOT NULL DEFAULT 0,"
+                                     " updated_at TIMESTAMPTZ DEFAULT NOW())"))
+                await c.execute(text("INSERT INTO users VALUES ('123','alice','Alice',NULL,'https://t.me/a.jpg'),"
+                                     " ('124',NULL,'Bob',NULL,'http://insecure/b.jpg')"))
+            body = {"telegram_username": "victim", "photo_url": "https://evil/x.png"}
+            async with client() as http:
+                for uid, pnl in (("123", 50), ("123", 20), ("124", 70)):
+                    res = await http.post("/demo/score", json={**body, "pnl": pnl},
+                                          headers={"Authorization": "Bearer " + create_session_token(uid)})
+                    assert res.status_code == 200, res.text
+                res = await http.post("/demo/score", json={**body, "pnl": 1},
+                                      headers={"Authorization": "Bearer " + create_session_token("999")})
+                assert res.status_code == 404  # no stored profile, nothing written
+                board = (await http.get("/demo/leaderboard")).json()["leaderboard"]
+            assert board == [
+                {"telegram_username": "Bob", "photo_url": None, "best_pnl": 70.0},
+                {"telegram_username": "alice", "photo_url": "https://t.me/a.jpg", "best_pnl": 50.0},
+            ]
+        finally:
+            await db.dispose()
+            async with admin.begin() as c:
+                await c.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+            await admin.dispose()
+    run(go())
+
+
+# ── HTTPS enforcement behind Cloudflare ──────────────────────────────────────
+
+CF_EDGE = {"Host": "api.talitrade.com", "X-Real-IP": "162.158.10.20", "CF-Connecting-IP": "198.51.100.4"}
+
+
+def test_plain_http_visitor_through_cloudflare_is_redirected_with_path_and_query():
+    async def go():
+        async with client() as http:
+            res = await http.get("/auth/me?x=1&y=two", headers={**CF_EDGE, "CF-Visitor": '{"scheme":"http"}'})
+            assert res.status_code == 308
+            assert res.headers["location"] == "https://api.talitrade.com/auth/me?x=1&y=two"
+            post = await http.post("/auth/telegram", json={}, headers={**CF_EDGE, "CF-Visitor": '{"scheme":"http"}'})
+            assert post.status_code == 308   # method and body kept by the client on 308
+    run(go())
+
+
+def test_https_and_untrusted_or_foreign_requests_are_not_redirected():
+    async def go():
+        async with client() as http:
+            # HTTPS visitor (SSE, extension, Telegram webhook all use HTTPS): untouched.
+            assert (await http.get("/health", headers={**CF_EDGE, "CF-Visitor": '{"scheme":"https"}'})).status_code == 200
+            # CF-Visitor from a peer that is not Cloudflare is not believed.
+            res = await http.get("/health", headers={"Host": "api.talitrade.com", "X-Real-IP": "203.0.113.7",
+                                                     "CF-Visitor": '{"scheme":"http"}'})
+            assert res.status_code == 200
+            # Unknown host: never used as a redirect target.
+            res = await http.get("/health", headers={**CF_EDGE, "Host": "evil.example", "CF-Visitor": '{"scheme":"http"}'})
+            assert res.status_code == 200
+            # Malformed header: ignored.
+            assert (await http.get("/health", headers={**CF_EDGE, "CF-Visitor": "{not json"})).status_code == 200
     run(go())

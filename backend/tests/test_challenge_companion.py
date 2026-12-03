@@ -82,7 +82,10 @@ def test_profile_challenges(monkeypatch):
                 weekly = wrong["quizzes"]["weekly"]
                 wk = dict(question=weekly["item"][0], period=weekly["period"])
                 wk_right = str(bank["weekly"]["item"][3])
-                won = (await act(wrong, "weekly", wk_right, **wk)).json()
+                # Two submissions racing (double tap / network retry): exactly one is applied and paid.
+                race = await asyncio.gather(act(wrong, "weekly", wk_right, **wk), act(wrong, "weekly", wk_right, **wk))
+                assert sorted(r.status_code for r in race) == [200, 409]
+                won = next(r for r in race if r.status_code == 200).json()
                 assert won["xp"] == 160 and won["quizzes"]["weekly"]["result"]["correct"] is True
                 assert (await act(won, "weekly", wk_right, **wk)).status_code == 409
                 # A forged question id is refused.

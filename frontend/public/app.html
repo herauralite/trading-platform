@@ -3442,8 +3442,9 @@ if(window.TaliMatchTrader){
       if(riskMeta)riskMeta.textContent='Not available for API accounts yet';
       // No risk rules run for API accounts, so the alert card must not claim limits are safe or monitored.
       const aTitle=document.getElementById('alertTitle'),aSub=document.getElementById('alertSub'),aPill=document.getElementById('alertPill'),aIco=document.getElementById('alertIco'),aBar=document.getElementById('alertBar');
-      if(aTitle)aTitle.textContent='Risk alerts not available';
-      if(aSub)aSub.textContent='Risk limits are not monitored for API accounts yet';
+      if(aTitle)aTitle.textContent='Limit alerts not available';
+      // Daily loss and drawdown ARE calculated for API accounts (account card); what is missing is any alert.
+      if(aSub)aSub.textContent='Daily loss and drawdown are shown on the account card, but TaliTrade does not send limit alerts for API accounts yet';
       if(aPill){aPill.textContent='Not set up';aPill.style.cssText='color:var(--t3);background:transparent;border:1px solid var(--border)';}
       if(aIco){aIco.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';aIco.style.background='transparent';aIco.style.border='1px solid var(--border)';aIco.style.color='var(--t3)';}
       if(aBar)aBar.style.borderColor='';
@@ -3601,19 +3602,25 @@ function getRiskStatus(pct){
 }
 
 function setBar(idx,pct,used,limit,remaining,chips){
-  const c=Math.min(100,Math.max(0,pct||0)),st=getRiskStatus(c);
+  // Legacy (extension) meters. A missing reading or a limit the source did not report is shown as
+  // "not confirmed", never as 0 % / Safe; a breach above 100 % keeps its real figure (only the bar is capped).
+  const known=Number.isFinite(Number(pct))&&pct!==null&&pct!==''&&Number(limit)>0;
+  const real=known?Math.max(0,Number(pct)):null,c=known?Math.min(100,real):0;
+  const st=known?getRiskStatus(real):{cls:'safe-c',tagCls:'tag-blue',tagTxt:'Not confirmed',pctCls:'txt-dim',barCls:'bar-blue'};
   const card=document.getElementById('rcard'+idx),bar=document.getElementById('rb'+idx);
   const pctEl=document.getElementById('rp'+idx),tag=document.getElementById('r'+idx+'tag');
   card.className='rcard rip '+st.cls;
   bar.className='bar-fill '+st.barCls;bar.style.width=c+'%';
-  pctEl.textContent=Math.round(c);pctEl.parentElement.className='rpct '+st.pctCls;
+  pctEl.textContent=known?Math.round(real):'—';pctEl.parentElement.className='rpct '+st.pctCls;
   tag.className='tag '+st.tagCls;tag.textContent=st.tagTxt;
-  const sub=document.getElementById('r'+idx+'sub');if(sub)sub.textContent='Max '+usd(limit);
+  const sub=document.getElementById('r'+idx+'sub');if(sub)sub.textContent=Number(limit)>0?'Max '+usd(limit):'Limit not confirmed';
   const ul=document.getElementById('r'+idx+'usedLbl'),ll=document.getElementById('r'+idx+'leftLbl');
   const uv=document.getElementById('r'+idx+'usedVal'),rv=document.getElementById('r'+idx+'remVal');
-  if(ul)ul.textContent=usd(used)+' used';if(ll)ll.textContent=usd(remaining)+' left';
-  if(uv)uv.textContent=usd(used);if(rv)rv.textContent=usd(remaining);
+  const usedTxt=Number.isFinite(Number(used))&&used!==null?usd(used):'—',remTxt=known&&Number.isFinite(Number(remaining))&&remaining!==null?usd(remaining):'—';
+  if(ul)ul.textContent=usedTxt+' used';if(ll)ll.textContent=remTxt+' left';
+  if(uv)uv.textContent=usedTxt;if(rv)rv.textContent=remTxt;
   const ch=document.getElementById('r'+idx+'chips');
+  if(ch&&!known){ch.innerHTML='';return;}
   if(ch&&chips)ch.innerHTML=chips.map(c=>`<div class="chip chip-${c.cls} rip">${c.label}</div>`).join('');
 }
 
@@ -4055,25 +4062,25 @@ function renderPayout(ev){
     // Evaluation phase
     const profitPct=ev.profit_pct||0;
     const profitUsd=ev.profit_usd||0;
-    const targetPct=ev.target_pct||8;
-    const targetUsd=ev.target_usd||0;
+    const targetPct=Number(ev.target_pct)>0?Number(ev.target_pct):null;   // no assumed 8 %: unknown stays unknown
+    const targetUsd=Number(ev.target_usd)>0?Number(ev.target_usd):null;
     const progress=Math.min(100,ev.profit_progress||0);
     const tradingDays=ev.trading_days||0;
-    const minDays=ev.min_trading_days||3;
+    const minDays=Number(ev.min_trading_days)>0?Number(ev.min_trading_days):null;   // no assumed minimum
     const nextPhase=(ev.next_phase||'master').replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
 
     hero.className='payout-hero rip'+(breached?' breached':'');
     labelEl.textContent='Phase Progress';
     amtEl.textContent=profitPct.toFixed(2)+'%';
     amtEl.className='ph-hero-amount '+(profitPct>0?'txt-green':profitPct<0?'txt-red':'txt-dim');
-    splitEl.textContent='Target: '+targetPct+'%  ('+usd(targetUsd)+')';
+    splitEl.textContent=targetPct!==null?'Target: '+targetPct+'%'+(targetUsd!==null?'  ('+usd(targetUsd)+')':''):'Target: not confirmed';
 
     if(allPassed){badge.textContent='Pass!';badge.className='ph-badge eligible';}
     else if(breached){badge.textContent='Breached';badge.className='ph-badge breached';}
     else{badge.textContent='In Progress';badge.className='ph-badge phase';}
     overviewState.payout={
       progressVal:(Math.round(progress)||0)+'%',
-      progressSub:'Target '+targetPct+'% · '+tradingDays+'/'+minDays+' trading days',
+      progressSub:(targetPct!==null?'Target '+targetPct+'%':'Target not confirmed')+' · '+tradingDays+(minDays!==null?'/'+minDays:'')+' trading days',
       progressTone:allPassed?'txt-green':breached?'txt-red':'txt-blue'
     };
     renderOverviewCards();
@@ -4087,11 +4094,11 @@ function renderPayout(ev){
     document.getElementById('ppNext').textContent='→ '+nextPhase;
     document.getElementById('ppProfit').textContent=(profitUsd>=0?'+':'')+usd(profitUsd);
     document.getElementById('ppProfit').className='phase-stat-v '+(profitUsd>0?'txt-green':profitUsd<0?'txt-red':'');
-    document.getElementById('ppTarget').textContent=usd(targetUsd);
+    document.getElementById('ppTarget').textContent=targetUsd!==null?usd(targetUsd):'Not confirmed';
     document.getElementById('ppBar').style.width=progress+'%';
     document.getElementById('ppBar').className='bar-fill '+(progress>=100?'bar-green':'bar-blue');
     document.getElementById('ppPct').textContent=Math.round(progress)+'%';
-    document.getElementById('ppDays').textContent=tradingDays+'/'+minDays+' days';
+    document.getElementById('ppDays').textContent=tradingDays+(minDays!==null?'/'+minDays:'')+' days';
   }
   dashboardState.payout={...(overviewState.payout||{})};
   renderDashboardCards();

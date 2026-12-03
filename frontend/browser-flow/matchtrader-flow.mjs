@@ -387,7 +387,7 @@ section('existing accounts with the simplified picker')
   check('the API account card shows the broker name detected from the provider', sheet.includes('Fake Broker · API · DEMO') && sheet.includes('…0001') && sheet.includes('Legacy 100K'), sheet.slice(0, 260))
   p.w.eval("switchAccount('mtapi:7')"); await sleep(700)
   check('switching to the API account shows its data', p.w.eval('activeAcct') === 'mtapi:7' && p.text('ovBalance') === '$50,123.45', p.w.eval('activeAcct') + ' ' + p.text('ovBalance'))
-  check('an API account does not claim its risk limits are safe or monitored', p.text('alertTitle') === 'Risk alerts not available' && p.text('alertSub') === 'Risk limits are not monitored for API accounts yet' && !/monitoring active/.test(p.text('alertSub')), p.text('alertTitle') + ' | ' + p.text('alertSub'))
+  check('an API account says limit alerts are not sent and never claims monitoring', p.text('alertTitle') === 'Limit alerts not available' && /does not send limit alerts for API accounts yet/.test(p.text('alertSub')) && !/monitoring active/.test(p.text('alertSub')), p.text('alertTitle') + ' | ' + p.text('alertSub'))
   check('Overall P&L separates the first closed trade from where the import starts', /^Net of fees · closed trades from Nov 10 · history imported from /.test(p.text('ovOverallSub') || p.w.document.body.textContent.match(/Net of fees · closed trades from[^\n]*/)?.[0] || ''), (p.w.document.body.textContent.match(/(Net of fees|Imported period)[^·]*·[^·]*/) || [''])[0])
   const before = backend.db.requests.length
   p.w.eval("switchAccount('900100')"); await sleep(700)

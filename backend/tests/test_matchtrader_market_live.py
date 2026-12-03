@@ -90,7 +90,18 @@ def now_minute_ms() -> int:
     return int(time.time()) // 60 * 60 * 1000
 
 
+def clear_of_minute_rollover(margin: float = 15.0) -> None:
+    """The seeded 'forming' candle belongs to the current wall-clock minute, and the worker only treats a
+    candle as forming while its minute lasts. If the minute rolled over between seeding and the poll pass
+    (likely on a loaded machine near :59), the sample was dropped and the test failed for a reason that has
+    nothing to do with the code under test. Start each seed with at least ``margin`` seconds left."""
+    left = 60 - time.time() % 60
+    if left < margin:
+        time.sleep(left + 0.05)
+
+
 def seed_us30(account, *, bid=44100.5, ask=44102.5, close=None, provider_ms=None, session_open=True, name="DJI30"):
+    clear_of_minute_rollover()
     minute = now_minute_ms()
     account["symbols"] = [market_symbol("EURUSD", session_open=session_open),
                           market_symbol(name, type_="CFD", base="USD", quote="USD", precision=1, session_open=session_open)]
@@ -134,7 +145,9 @@ def test_us30_live_quotes_one_shared_request_per_interval_for_every_tab(live):
         for _ in range(10):
             await live.http.get(f"{P}/{cid}/market/live", headers=auth(ALICE))
         assert len(calls(live, "/v1/quotes")) == before + 1
-        (rows_, wait), = await q(live, "SELECT COUNT(*), MAX(EXTRACT(EPOCH FROM next_due_at - NOW())) FROM mtapi_market_feeds WHERE key LIKE 'live:%'")
+        # The delay the worker scheduled, measured inside the row (one statement, one NOW()), so a slow test
+        # machine spending seconds on the ten reads above cannot make it look shorter.
+        (rows_, wait), = await q(live, "SELECT COUNT(*), MAX(EXTRACT(EPOCH FROM next_due_at - last_attempt_at)) FROM mtapi_market_feeds WHERE key LIKE 'live:%'")
         assert rows_ == 1 and 3 <= float(wait) <= 6.5
         assert await market_round(live) == 0                                             # not due yet: no broker call
         (ticker_wait,), = await q(live, "SELECT EXTRACT(EPOCH FROM next_due_at - NOW()) FROM mtapi_market_feeds WHERE key = 'quotes'")

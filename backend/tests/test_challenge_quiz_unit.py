@@ -120,3 +120,32 @@ def test_question_bank_is_well_formed_and_practical():
     assert not {"candle", "inside-bar"} & daily  # low-value chart trivia removed
     # No firm-specific rule is asserted as fact: firm names do not appear in the bank.
     assert "fundingpips" not in json.dumps(c.BANK).lower()
+
+
+def test_moving_the_time_zone_ahead_then_back_cannot_reopen_an_answered_day():
+    """Answer 2 Dec, move the zone ahead and answer 3 Dec early, then (a week later in the scenario,
+    when a change is allowed again) move back so the learning day is 2 Dec again: it stays answered."""
+    s = state()
+    d2, d3 = datetime(2026, 12, 2).date(), datetime(2026, 12, 3).date()
+    for day in (d2, d3):
+        q = c.periods(day)
+        c.apply(s, action("daily", q["daily"]["item"][3], q["daily"]), q, day)
+    assert s["xp"] == 40
+    back = c.periods(d2)
+    assert c.public_quizzes(back, s)["daily"]["result"] == {"completed": True}
+    with pytest.raises(HTTPException) as err:
+        c.apply(s, action("daily", back["daily"]["item"][3], back["daily"]), back, d2)
+    assert err.value.status_code == 409 and s["xp"] == 40
+
+
+def test_moving_back_across_a_monday_cannot_reopen_an_answered_week():
+    s = state()
+    mon, sun = datetime(2026, 12, 7).date(), datetime(2026, 12, 6).date()
+    q = c.periods(sun)
+    c.apply(s, action("weekly", q["weekly"]["item"][3], q["weekly"]), q, sun)      # week of 30 Nov
+    q = c.periods(mon)
+    c.apply(s, action("weekly", q["weekly"]["item"][3], q["weekly"]), q, mon)      # week of 7 Dec
+    back = c.periods(sun)
+    with pytest.raises(HTTPException):
+        c.apply(s, action("weekly", back["weekly"]["item"][3], back["weekly"]), back, sun)
+    assert s["xp"] == 120

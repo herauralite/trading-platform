@@ -1,5 +1,12 @@
 # Stabilization, security and production-readiness sprint — December 2026
 
+> **Superseded in part — read `STABILIZATION_CLOSEOUT_2026-12.md` first.** This branch merged as PR #180
+> (`b8c8f03`) and deployed on 2026-12-03. The closeout found that the client address described in rows 1.3
+> and E3 (right-most `X-Forwarded-For`, `TALITRADE_TRUSTED_PROXY_HOPS=1`) is a shared Railway hop in production
+> (api.talitrade.com is behind Cloudflare), that row 1.2's "the extension uses host_permissions" holds only for
+> its background worker, that rewards were not fully "keyed by date" (row 4.2), and that FundingPips' dashboard
+> resets at 20:00 UTC (row 2.2). Those statements below are kept as written for the record.
+
 Branch `stabilization/sprint-2026-12`, based on `origin/main` 9685e10 (after PR #179). Not merged, not deployed.
 Every finding below was checked against the code at 9685e10 and, where possible, against production
 (read-only HTTP requests to talitrade.com and api.talitrade.com). Nothing was rotated, force-pushed,

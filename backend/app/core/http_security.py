@@ -5,12 +5,16 @@ Authentication is bearer-only (Authorization header; the API sets no cookies), s
 cannot ride a signed-in user's session. CORS is still kept to known origins so no other page or
 extension can read API responses on a user's behalf with a token it obtained elsewhere.
 
-The TaliTrade browser extension does not need a CORS grant: its manifest declares
-``host_permissions`` for api.talitrade.com, which exempts its background requests from CORS.
-Extension origins are therefore refused unless a specific extension id is configured.
+Extension origins are refused unless a specific extension id is configured. The legacy TaliTrade
+extension's manifest grants ``host_permissions`` for api.talitrade.com, which exempts requests made by
+its background service worker. Its content script (extension/content.js), however, calls the API from
+the FundingPips page, and Chrome sends those with the page's origin (https://mtr-platform.fundingpips.com),
+which is not allowed here and never matched the old ``chrome-extension://`` wildcard either. Restoring
+that path means moving those fetches into the background worker, not allowing the third-party origin.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 
@@ -69,3 +73,50 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+# Hosts the API answers on through Cloudflare. A plain-HTTP request to one of them is redirected to the same
+# path over HTTPS; nothing else is ever used as a redirect target (no open redirect via the Host header).
+HTTPS_REDIRECT_HOSTS = frozenset({"api.talitrade.com"})
+
+
+def _visitor_scheme(headers: dict[bytes, bytes]) -> str | None:
+    raw = headers.get(b"cf-visitor")
+    if not raw or len(raw) > 200:
+        return None
+    try:
+        value = json.loads(raw.decode("latin-1"))
+    except ValueError:
+        return None
+    return value.get("scheme") if isinstance(value, dict) else None
+
+
+class HttpsRedirectMiddleware:
+    """308 a plain-HTTP visitor to HTTPS. Cloudflare reaches the origin over HTTPS and Railway's own domain
+    already redirects HTTP, so the only plain-HTTP leg is visitor -> Cloudflare, which Cloudflare reports in
+    ``CF-Visitor``. That header is believed only when the request really came from a Cloudflare edge (see
+    auth_rate_limit.resolve_client). Cloudflare's "Always Use HTTPS" setting is the primary control; this is
+    the application's own guarantee if that setting is off."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            headers = {k.lower(): v for k, v in scope.get("headers") or []}
+            host = headers.get(b"host", b"").decode("latin-1").split(":")[0].lower()
+            if host in HTTPS_REDIRECT_HOSTS and _visitor_scheme(headers) == "http":
+                from starlette.requests import Request
+
+                from app.core.auth_rate_limit import resolve_client
+                if resolve_client(Request(scope)).via_cloudflare:
+                    query = scope.get("query_string") or b""
+                    location = f"https://{host}{scope.get('raw_path', b'').decode('latin-1') or scope['path']}"
+                    if query:
+                        location += "?" + query.decode("latin-1")
+                    await send({"type": "http.response.start", "status": 308,
+                                "headers": [(b"location", location.encode("latin-1")), (b"content-length", b"0"),
+                                            (b"cache-control", b"no-store")]})
+                    await send({"type": "http.response.body", "body": b""})
+                    return
+        await self.app(scope, receive, send)
