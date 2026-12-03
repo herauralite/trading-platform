@@ -219,9 +219,23 @@ def test_client_address_endpoint_reports_resolution_without_hop_addresses(source
             body = res.json()
             assert body["client_address"] == "198.51.100.77"
             assert body["source"] == "cf-connecting-ip" and body["via_cloudflare"] is True
-            assert body["forwarded_for_entries"] == 2
+            assert set(body) == {"client_address", "source", "via_cloudflare"}
             assert "162.158.3.3" not in res.text and "10.9.9.9" not in res.text
             assert res.headers["cache-control"] == "no-store"
+    run(go())
+
+
+def test_client_address_endpoint_never_counts_against_or_reveals_limits(monkeypatch):
+    async def must_not_be_called(*a, **k):
+        raise AssertionError("the diagnostic endpoint must not touch limiter state")
+    monkeypatch.setattr(auth_rate_limit.limiter, "check", must_not_be_called)
+
+    async def go():
+        async with client() as http:
+            for _ in range(auth_rate_limit.AUTH_LOGIN.limit * 3):
+                res = await http.get("/health/client-address", headers={"X-Real-IP": "203.0.113.70"})
+                assert res.status_code == 200
+            assert "hits" not in res.text and "retry" not in res.text.lower()
     run(go())
 
 
@@ -430,4 +444,37 @@ def test_demo_score_sql_uses_stored_profile_on_postgres(monkeypatch):
             async with admin.begin() as c:
                 await c.execute(text(f"DROP SCHEMA {schema} CASCADE"))
             await admin.dispose()
+    run(go())
+
+
+# ── HTTPS enforcement behind Cloudflare ──────────────────────────────────────
+
+CF_EDGE = {"Host": "api.talitrade.com", "X-Real-IP": "162.158.10.20", "CF-Connecting-IP": "198.51.100.4"}
+
+
+def test_plain_http_visitor_through_cloudflare_is_redirected_with_path_and_query():
+    async def go():
+        async with client() as http:
+            res = await http.get("/auth/me?x=1&y=two", headers={**CF_EDGE, "CF-Visitor": '{"scheme":"http"}'})
+            assert res.status_code == 308
+            assert res.headers["location"] == "https://api.talitrade.com/auth/me?x=1&y=two"
+            post = await http.post("/auth/telegram", json={}, headers={**CF_EDGE, "CF-Visitor": '{"scheme":"http"}'})
+            assert post.status_code == 308   # method and body kept by the client on 308
+    run(go())
+
+
+def test_https_and_untrusted_or_foreign_requests_are_not_redirected():
+    async def go():
+        async with client() as http:
+            # HTTPS visitor (SSE, extension, Telegram webhook all use HTTPS): untouched.
+            assert (await http.get("/health", headers={**CF_EDGE, "CF-Visitor": '{"scheme":"https"}'})).status_code == 200
+            # CF-Visitor from a peer that is not Cloudflare is not believed.
+            res = await http.get("/health", headers={"Host": "api.talitrade.com", "X-Real-IP": "203.0.113.7",
+                                                     "CF-Visitor": '{"scheme":"http"}'})
+            assert res.status_code == 200
+            # Unknown host: never used as a redirect target.
+            res = await http.get("/health", headers={**CF_EDGE, "Host": "evil.example", "CF-Visitor": '{"scheme":"http"}'})
+            assert res.status_code == 200
+            # Malformed header: ignored.
+            assert (await http.get("/health", headers={**CF_EDGE, "CF-Visitor": "{not json"})).status_code == 200
     run(go())

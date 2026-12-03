@@ -11,7 +11,7 @@ permissions:
 jobs:
   node-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
@@ -24,5 +24,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm test
+      - name: Build and browser flows (jsdom against the built dist)
+        run: npm run test:flow
       - name: Extension queue behavior (content.js)
         run: node --test ../extension/content.queue.test.mjs

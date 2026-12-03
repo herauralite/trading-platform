@@ -1407,6 +1407,7 @@ app.add_middleware(
     expose_headers=["Retry-After", "X-Tali-Auth-Mode", "X-Tali-Config-Version"],
 )
 app.add_middleware(http_security.SecurityHeadersMiddleware)
+app.add_middleware(http_security.HttpsRedirectMiddleware)   # added last = outermost: runs before everything else
 
 # Ingestion payloads are small JSON documents; refuse anything far beyond that up front.
 MAX_INGEST_BODY_BYTES = 512 * 1024
@@ -1493,18 +1494,12 @@ async def health_db():
 async def health_client_address(request: Request):
     """The address the rate limiter counts this request against, so proxy configuration can be checked
     after a deploy. It only reflects the caller's own request; raw proxy-hop addresses are not returned."""
+    # Read-only: resolves the caller's own address and never touches limiter counters. Nothing about
+    # other callers, the proxy chain, the configured mode or counter state is returned.
     resolved = auth_rate_limit.resolve_client(request)
-    forwarded = [p for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
     return JSONResponse(
         headers={"Cache-Control": "no-store"},
-        content={
-            "client_address": resolved.key,
-            "source": resolved.source,
-            "via_cloudflare": resolved.via_cloudflare,
-            "configured_source": auth_rate_limit.client_ip_source(),
-            "x_real_ip_present": bool(request.headers.get("x-real-ip")),
-            "forwarded_for_entries": len(forwarded),
-        },
+        content={"client_address": resolved.key, "source": resolved.source, "via_cloudflare": resolved.via_cloudflare},
     )
 
 
