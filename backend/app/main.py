@@ -91,6 +91,7 @@ from app.services.account_setup.store import SetupStore
 from app.core.ingest_auth import Principal
 from app.core import execution_gate
 from app.core import http_security
+from app.core import config_check
 from app.core import auth_rate_limit
 from app.core.auth_session import (
     DEFAULT_SESSION_TTL_SECONDS,
@@ -1338,6 +1339,7 @@ async def lifespan(app: FastAPI):
     logger.info("Starting TaliTrade...")
     health.startup_state.reset()
     step = health.run_startup_step
+    await step("validate_configuration", config_check.validate)
     async with schema_lock.startup_schema_lock():
         await _run_schema_steps(step)
     from app.services import community_bot
