@@ -5,7 +5,111 @@ Railway production 12:27Z and Vercel production). Branch `closeout/stabilization
 `b8c8f03`. Work done 2026-12-03. Nothing here was rotated, force-pushed, migrated destructively, merged
 or deployed. Read-only production checks are dated below.
 
-## 0. Final release gate (second pass, 2026-12-03) — read this first
+## FINAL — production sign-off (2026-12-03 16:25 UTC) — read this first
+
+### F.1 Release status
+
+| | |
+|---|---|
+| Production commit | **`b46c115`** (merge of #184) — Railway `scintillating-connection` production: success 16:20Z; Vercel Production: success |
+| Merged today | #181 → `f20aa37` (15:38Z), #182 → `fa8ddb7` (16:03Z), #183 → `e30655f` (16:11Z), #184 → `b46c115` (16:19Z). All by merge commit, no force-push, no checks bypassed |
+| CI | All six checks green on every merged head (`feef0af`, `dbbc74b`, `ff5f2c5`, `27f32c4`): `pytest`, `pytest-postgres` (incl. PgBouncer), `node-test` (unit + build + browser flows + extension relay), `gitleaks` ×2, Vercel |
+| Schema | No schema change in #181–#184 |
+| Recovery point | Previous production `b8c8f03` (GitHub deployment 8255788431). Rollback = Railway → Deployments → redeploy the `b8c8f03` deployment, or revert PRs on `main`; no data migration to undo |
+| Health | `/health`, `/health/ready` (startup ok, database ok), `/health/db` 200 throughout; readiness sampled every ~20 s during and after each deploy, 0 failures, 0.3–0.8 s |
+
+### F.2 Verified in production
+
+| Check | Result |
+|---|---|
+| Railway overwrites client forwarding headers (direct `*.up.railway.app`) | **Verified.** Forged `X-Real-IP`, `CF-Connecting-IP`, `X-Forwarded-For`, `True-Client-IP` all ignored; resolved the real caller |
+| Auth rate limit, same client (direct path, own address only) | **Verified.** 20 attempts allowed, 21st → 429 with `Retry-After`; still 429 with each forged header; the equivalent `/auth/telegram` shares the budget |
+| Auth rate limit, different client | **Verified.** A different identity (Cloudflare path) answered normally (400) while the first was limited |
+| Cloudflare path identity | **Measured, partly resolved.** Railway drops `CF-Connecting-IP` and rewrites `X-Forwarded-For` to `<Cloudflare edge>, <Railway edge>` (DataPacket 89.222.103.193, edge atl1): the visitor address does not reach the app. Cloudflare visitors are therefore keyed on the Cloudflare edge address — never forgeable (forged headers verified ignored), but shared by traders behind the same edge. Until owner action C3, those shared buckets get 10× the budget (200 / 5 min) so traders do not lock each other out; direct and per-visitor buckets keep 20 |
+| Security headers | HSTS, CSP `default-src 'none'`, `X-Frame-Options: DENY`, nosniff, `no-referrer` on API responses; `/health/client-address` `Cache-Control: no-store` |
+| CORS | `www.talitrade.com` allowed; arbitrary `chrome-extension://` and `mtr-platform.fundingpips.com` refused |
+| HTTPS | Cloudflare → Railway is HTTPS (Railway serves a valid Let's Encrypt cert for `api.talitrade.com`, expires 2026-12-30, auto-renewed). **Visitor → Cloudflare over plain HTTP still answers 200**: the app-level redirect (CF-Visitor) does not trigger behind Railway. Fix is owner action C1 |
+| Other | `/demo/score` and `/challenges/companion` 401 without a session; leaderboard returns no ids; `/orders` 403 (execution gate); `/docs` 404; frontend `/`, `/app`, `/privacy` 200, no console errors; served bundles contain the new reset explanations, legacy-meter fix and API-account alert copy |
+
+### F.3 Item classification
+
+| Item | Classification |
+|---|---|
+| Independent rate-limit identities — direct path | Completed and verified |
+| Independent rate-limit identities — Cloudflare path | **Requires owner action** (C3; until then shared edge buckets with 10× budget, not forgeable) |
+| Trusted proxy handling | Completed and verified (forgeries ignored on both paths) |
+| API HTTPS redirect | **Requires owner action** (C1) |
+| No invented limits; legacy `/status` and meters; payout hero | Deployed, awaiting live verification (needs your signed-in dashboard and Telegram, D1) |
+| Risk-meter confidence; scoped FundingPips reset uncertainty | Deployed, awaiting live verification (D1) |
+| Leaderboard identity from stored profile | Deployed; unauthenticated write refused (verified); signed-in write awaiting D1 |
+| Quiz server authority, duplicate-XP protection | Deployed; unauthenticated access refused (verified); covered by Postgres race tests; live check D1 |
+| Match-Trader alert description | Deployed (copy served, verified) |
+| Extension service-worker relay (v1.2) | Deployed in repo; **requires owner action** to install and test on a real FundingPips account (D2) |
+| Neon leaked credential | **Critical release blocker** until C2 |
+| GitHub historical refs | Requires owner action (C4); cleanup only once C2 is done |
+| FundingPips reset rule | Safely deferred (estimates only; support message ready) |
+| Match-Trader limit alerts | Safely deferred (future Guardian project) |
+| Terms of Service | Requires owner action (legal); not published |
+| Old clone retirement | Requires owner action (§11); nothing deleted |
+| `market_live` intermittent | Safely deferred: 1 uncaptured failure in 30 local runs on 2026-12-03, 0 in the next 20 and 0 in CI since; no new evidence, not investigated further |
+
+### F.4 Owner actions (only what needs you)
+
+**C1 — Cloudflare: force HTTPS and strict origin TLS** (does not block Discipline; do now)
+1. dash.cloudflare.com → zone `talitrade.com` → **SSL/TLS → Edge Certificates → Always Use HTTPS → On**.
+2. **SSL/TLS → Overview → Configure → Full (strict)** (compatible: Railway presents a valid certificate for `api.talitrade.com`).
+3. Expect: `curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" http://api.talitrade.com/health` → `301 https://api.talitrade.com/health`; `https://api.talitrade.com/health/ready` still 200; the dashboard still loads. If anything breaks after step 2, set mode back to **Full** and tell me.
+
+**C2 — Neon: revoke the leaked credential** (critical blocker)
+1. console.neon.tech → the project whose host matches the old `DATABASE_URL` (compare host names only).
+2. Dependencies: production uses Railway Postgres (`*.railway.internal`), not Neon. In Neon open **Monitoring** for the last 7 days: expect no connections. If you see any, stop and tell me what they are.
+3. **Roles** → the role from the old URL → **Delete** (or **Reset password** if step 2 found a real user, then update that user's config).
+4. If the project holds nothing you need: **Settings → Delete project**.
+5. Expect: the role is gone. Production is unaffected (check `https://api.talitrade.com/health/ready` = 200). Evidence: dated screenshot of the Roles page. Deleting the role is the proof the old credential no longer works — do not try to log in with it.
+
+**C3 — Cloudflare: pass the real visitor address (makes Cloudflare-path rate limits per trader)**
+1. Generate a secret (PowerShell): `[Convert]::ToBase64String((1..48 | % {Get-Random -Max 256}))`.
+2. Railway → project → API service (`scintillating-connection`) → **Variables** → add `TALITRADE_EDGE_HEADER_SECRET` = the secret → deploy.
+3. Cloudflare → zone `talitrade.com` → **Rules → Transform Rules → Modify Request Header → Create rule** "TaliTrade visitor IP": *When* Hostname equals `api.talitrade.com`; *Then* **Set dynamic** `X-TaliTrade-Visitor-IP` = `ip.src`; **Set static** `X-TaliTrade-Edge-Secret` = the same secret → **Deploy**.
+4. Expect: `curl -s https://api.talitrade.com/health/client-address` → `"source":"edge-header"`, `client_address` = your public IP, `"shared_edge_bucket":false`. Send me that output.
+Alternative (simpler, loses the Cloudflare proxy for the API): set the `api` DNS record to **DNS only** (grey cloud). The direct Railway path is already verified per-client and Railway redirects HTTP itself.
+
+**C4 — GitHub Support** (after C2): open `docs/security/GITHUB_SUPPORT_REQUEST.md`, replace the bracketed "Credential status" line with what C2 established, send it at support.github.com/contact → "Removing sensitive data". Re-checked today: 7 commits still public, 136 closed-PR refs, 0 tags, no current branch affected.
+
+**C5 — FundingPips:** send the message in `docs/FUNDINGPIPS_RESET_EVIDENCE.md`. Do not change account resets unless you want to; TaliTrade already treats every unobserved case as an estimate.
+
+**C6 — Terms:** answer `docs/legal/TERMS_OWNER_QUESTIONNAIRE.md` (1–3 and 11 block publishing). Nothing is published until then.
+
+**C7 — Old clone:** follow §11 when convenient; I will delete nothing.
+
+**D1 — Live smoke test (10 minutes, signed in, no trades).** Expected result in brackets.
+1. www.talitrade.com/app → sign in [accounts load; each card Live or Stale with an age].
+2. Open an account's daily-loss card → "How it's measured" [status and reason shown; a FundingPips account reads "Estimated" with the reset explanation unless it is a 2-phase evaluation saved at 20:00 UTC].
+3. API account alert card [“Limit alerts not available … does not send limit alerts for API accounts yet”].
+4. Telegram bot: `/status`, `/accounts`, `/alerts` [one reply each; unknown limits read "limit not confirmed", never $500/$1,000].
+5. Bot menu → Mini App [signs in, same accounts].
+6. Leave the dashboard open 2 minutes, toggle Wi-Fi off/on [figures resume updating; stale label while offline].
+7. Challenges → answer today's question [result + explanation; answering again is refused; XP added once].
+
+**D2 — Extension v1.2.** Chrome/Opera → `chrome://extensions` (Opera: `opera://extensions`) → Developer mode → if TaliTrade Monitor is installed from a folder, **Reload** it from the updated `extension/` folder of a current clone; otherwise **Load unpacked** → `extension/`. Then sign in at www.talitrade.com/app (hands the extension its session), open a FundingPips Match-Trader account at `mtr-platform.fundingpips.com`, wait 1 minute. Expect: in the extension's **service worker** console no errors; the FundingPips page console shows no `CORS` errors; the TaliTrade dashboard shows that account as Live. If it was distributed through a store, publish 1.2 there.
+
+### F.5 Deferred limitations (later work must not assume otherwise)
+
+- **Cloudflare-path identity** until C3: per-edge buckets (10× budget). Do not build per-user abuse heuristics on client IP until C3 is verified.
+- **FundingPips reset:** verified only for 2-phase evaluations on Match-Trader in winter. Discipline may award "verified" daily achievements only from references with status `verified` and `reset_uncertain` = `reset_conflict` = false.
+- **Match-Trader limit alerts:** none are sent. Discipline must read per-account capability (figures available / confirmed / alerts supported) and never treat a connected account as protected.
+- **Extension accounts:** figures come from the extension; real-browser behaviour of v1.2 unverified until D2.
+- **`market_live`:** one unexplained local failure on record (see F.3).
+
+### F.6 Release decision
+
+**CONDITIONAL GO.**
+
+Met: production deployed and healthy; trusted-proxy handling verified (no forgeable identity on either path); per-client limits verified on the direct path; every code-side defect found is fixed, deployed and covered by CI.
+
+Not met: **C2 (Neon revocation)** — a previously exposed credential may still be active; and the Cloudflare-path limit is per edge, not per trader, until C3. When C2 is confirmed and C3's check shows `"source":"edge-header"`, stabilization is formally closed and **TaliTrade Discipline — Phase 1: The Daily Discipline Loop** can begin. C1 should be done the same day; C4–C7 and D1–D2 do not block the next phase.
+
+## 0. Release gate, second pass (pre-merge; superseded by FINAL above)
 
 ### 0.1 Release status
 
