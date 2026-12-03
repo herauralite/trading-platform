@@ -1504,7 +1504,8 @@ async def health_client_address(request: Request):
                  "forwarding_headers": sorted(h for h in request.headers.keys()
                                               if h in ("cf-connecting-ip", "cf-visitor", "cf-ray", "true-client-ip",
                                                        "x-forwarded-for", "x-forwarded-proto", "x-real-ip", "forwarded",
-                                                       "x-forwarded-host")),
+                                                       "x-forwarded-host", "x-talitrade-visitor-ip", "x-talitrade-edge-secret")),
+                 "shared_edge_bucket": resolved.shared,
                  "forwarded_for_shape": auth_rate_limit.chain_shape(request)},
     )
 

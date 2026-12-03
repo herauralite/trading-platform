@@ -219,7 +219,7 @@ def test_client_address_endpoint_reports_resolution_without_hop_addresses(source
             body = res.json()
             assert body["client_address"] == "198.51.100.77"
             assert body["source"] == "cf-connecting-ip" and body["via_cloudflare"] is True
-            assert set(body) == {"client_address", "source", "via_cloudflare", "forwarding_headers", "forwarded_for_shape"}
+            assert set(body) == {"client_address", "source", "via_cloudflare", "forwarding_headers", "forwarded_for_shape", "shared_edge_bucket"}
             assert body["forwarded_for_shape"] == ["private", "x-real-ip"]
             assert body["forwarding_headers"] == ["cf-connecting-ip", "x-forwarded-for", "x-real-ip"]
             assert "162.158.3.3" not in res.text and "10.9.9.9" not in res.text
@@ -524,3 +524,40 @@ def test_xff_is_never_used_when_the_peer_is_not_cloudflare(source):
     # Direct to Railway with a forged chain: X-Real-IP (overwritten by Railway) wins.
     r = auth_rate_limit.resolve_client(_request("93.184.216.34", x_real_ip="99.88.73.192"))
     assert (r.key, r.source, r.via_cloudflare) == ("99.88.73.192", "x-real-ip", False)
+
+
+SECRET = "s" * 40
+
+
+def test_edge_header_visitor_needs_cloudflare_peer_and_the_secret(source, monkeypatch):
+    monkeypatch.setenv(auth_rate_limit.EDGE_SECRET_ENV, SECRET)
+    edge, railway = "172.68.27.186", "89.222.103.193"
+    ok = {"x_real_ip": edge, "x_talitrade_visitor_ip": "93.184.216.34", "x_talitrade_edge_secret": SECRET}
+    r = auth_rate_limit.resolve_client(_request(f"{edge}, {railway}", **ok))
+    assert (r.key, r.source, r.via_cloudflare, r.shared) == ("93.184.216.34", "edge-header", True, False)
+    # Wrong or missing secret: ignored (someone else's Cloudflare zone cannot set it).
+    r = auth_rate_limit.resolve_client(_request(f"{edge}, {railway}", **{**ok, "x_talitrade_edge_secret": "nope"}))
+    assert (r.key, r.shared) == (edge, True)
+    # Direct to Railway with the right secret but no Cloudflare peer: X-Real-IP wins.
+    r = auth_rate_limit.resolve_client(_request(railway, **{**ok, "x_real_ip": "99.88.73.192"}))
+    assert r.key == "99.88.73.192"
+    # A short secret is not accepted as configuration at all.
+    monkeypatch.setenv(auth_rate_limit.EDGE_SECRET_ENV, "short")
+    assert auth_rate_limit.resolve_client(_request(f"{edge}, {railway}", **{**ok, "x_talitrade_edge_secret": "short"})).key == edge
+
+
+def test_only_shared_cloudflare_edge_buckets_get_the_larger_budget(source, monkeypatch):
+    monkeypatch.delenv(auth_rate_limit.EDGE_SECRET_ENV, raising=False)
+    body = {"id": 42, "auth_date": 1, "hash": "00"}
+    shared = {"X-Real-IP": "172.68.27.186", "X-Forwarded-For": "172.68.27.186, 89.222.103.193"}
+    direct = {"X-Real-IP": "93.184.216.34", "X-Forwarded-For": "93.184.216.34, 89.222.103.193"}
+
+    async def go():
+        async with client() as http:
+            limit = auth_rate_limit.AUTH_LOGIN.limit
+            codes = [(await http.post("/auth/telegram", json=body, headers=direct)).status_code for _ in range(limit + 1)]
+            assert codes[-1] == 429 and set(codes[:-1]) == {401}
+            factor = auth_rate_limit.SHARED_EDGE_FACTOR
+            codes = [(await http.post("/auth/telegram", json=body, headers=shared)).status_code for _ in range(limit * factor + 1)]
+            assert codes[-1] == 429 and set(codes[:-1]) == {401}
+    run(go())
