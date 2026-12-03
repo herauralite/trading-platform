@@ -1,9 +1,25 @@
-"""Profile-owned Challenges state. The server derives awards and serializes purchases."""
+"""Profile-owned Challenges state. The server derives awards and serializes purchases.
+
+Quizzes are server-authoritative:
+* The question payload never contains the correct answer or its explanation until the trader has
+  answered that period's question.
+* Each daily/weekly question accepts ONE answer per period. A correct answer earns XP once; a wrong
+  answer earns nothing for that period but still shows the correct answer and why (learning without
+  being able to guess through the options for XP).
+* The learning day follows the trader's own time zone (an IANA name the browser reports and the
+  server stores). Without one it falls back to UTC. Rewards are keyed by the period date, so a time
+  zone change can never pay the same day twice, and the zone can change at most once a week.
+  This learning day is unrelated to any prop firm's trading-day reset.
+
+XP and these quizzes measure learning practice only. They are not evidence that a trader follows
+their risk rules in live trading.
+"""
 import json
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -17,6 +33,10 @@ LOOKS = {"moss": 0, "tide": 100, "cap": 250, "graffiti": 500, "chain": 750,
 SCHEMA = """CREATE TABLE IF NOT EXISTS challenge_companions (
     owner_id TEXT PRIMARY KEY REFERENCES users(telegram_user_id) ON DELETE CASCADE,
     revision BIGINT NOT NULL DEFAULT 0, profile JSONB NOT NULL)"""
+DEFAULT_TIMEZONE = "UTC"
+TIMEZONE_CHANGE_INTERVAL = timedelta(days=7)
+QUIZ_REWARD = {"daily": 20, "weekly": 60}
+PRACTICE_BONUS = 75
 
 
 class Action(BaseModel):
@@ -34,11 +54,63 @@ def colorway(previous=None):
             return new
 
 
+def valid_timezone(name: str | None) -> str | None:
+    """The IANA zone name if it is a real zone, else None."""
+    name = str(name or "").strip()
+    if not name or len(name) > 64 or ".." in name or name.startswith("/"):
+        return None
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+    return name
+
+
+def learning_day(now: datetime, tz_name: str | None) -> date:
+    return now.astimezone(ZoneInfo(valid_timezone(tz_name) or DEFAULT_TIMEZONE)).date()
+
+
+def adopt_timezone(s: dict, requested: str | None, now: datetime) -> None:
+    """Store the browser's zone the first time, then allow a change at most once a week."""
+    tz = valid_timezone(requested)
+    if not tz or tz == s.get("tz"):
+        return
+    changed = s.get("tzChangedAt")
+    if s.get("tz") and changed:
+        try:
+            if now - datetime.fromisoformat(changed) < TIMEZONE_CHANGE_INTERVAL:
+                return
+        except ValueError:
+            pass
+    s["tz"], s["tzChangedAt"] = tz, now.isoformat()
+
+
 def periods(day):
     monday = day - timedelta(days=day.weekday())
     epoch = day.fromisoformat("1970-01-01")
     return {k: {"period": d.isoformat(), "item": BANK[k][n % len(BANK[k])]}
             for k, d, n in [("daily", day, (day - epoch).days), ("weekly", monday, (monday - epoch).days // 7)]}
+
+
+def public_quizzes(quizzes: dict, s: dict) -> dict:
+    """What the browser may see: the question and choices, and the answer only once this period's
+    question has been answered."""
+    out = {}
+    for kind, quiz in quizzes.items():
+        qid, prompt, choices, correct, why = quiz["item"]
+        entry = {"period": quiz["period"], "item": [qid, prompt, choices], "reward": QUIZ_REWARD[kind]}
+        attempt = s.get(kind + "Attempt") or {}
+        legacy_win = s.get(kind) == quiz["period"] and s.get(kind + "Question") == qid
+        if attempt.get("period") == quiz["period"] and attempt.get("question") == qid:
+            entry["result"] = {"choice": attempt.get("choice"), "correct": bool(attempt.get("correct")),
+                               "answer": correct, "why": why, "xp": attempt.get("xp", 0)}
+        elif legacy_win:  # answered correctly before attempts were recorded
+            entry["result"] = {"choice": correct, "correct": True, "answer": correct, "why": why,
+                               "xp": s.get(kind + "Reward") or 0}
+        elif s.get(kind) == quiz["period"]:
+            entry["result"] = {"completed": True}
+        out[kind] = entry
+    return out
 
 
 def apply(s, action, quizzes, day):
@@ -65,31 +137,39 @@ def apply(s, action, quizzes, day):
             raise HTTPException(409, "Challenge period changed")
         if v not in ("0", "1", "2"):
             raise HTTPException(422, "Invalid answer")
-        if int(v) == quiz["item"][3] and s.get(k) != action.period:
-            reward = 20 if k == "daily" else 60
+        attempt = s.get(k + "Attempt") or {}
+        if s.get(k) == action.period or attempt.get("period") == action.period:
+            raise HTTPException(409, "Already answered for this period")
+        correct = int(v) == quiz["item"][3]
+        reward = 0
+        if correct:
+            reward = QUIZ_REWARD[k]
             if k == "daily":
                 week = quizzes["weekly"]["period"]
                 if s.get("practiceWeek") != week:
                     s.update(practiceWeek=week, practiceDays=0)
                 s["practiceDays"] += 1
                 if s["practiceDays"] == 3:
-                    reward += 75
+                    reward += PRACTICE_BONUS
             s[k + "Question"] = action.question
             s[k] = action.period
             s[k + "Reward"] = reward
             s["xp"] += reward
+        s[k + "Attempt"] = {"period": action.period, "question": action.question, "choice": int(v),
+                            "correct": correct, "xp": reward}
     else:
         raise HTTPException(422, "Challenge action unavailable")
 
 
-async def profile(conn, owner, action=None):
+async def profile(conn, owner, action=None, tz: str | None = None, now: datetime | None = None):
+    now = now or datetime.now(timezone.utc)
     initial = {"turtle": colorway(), "xp": 0, "shuffleCount": 0, "skin": "moss"}
     params = {"owner": owner}
     await conn.execute(text("""INSERT INTO challenge_companions(owner_id, profile)
         VALUES (:owner, CAST(:data AS jsonb)) ON CONFLICT DO NOTHING"""), {**params, "data": json.dumps(initial)})
     revision, s = (await conn.execute(text("""SELECT revision, profile FROM challenge_companions
         WHERE owner_id=:owner FOR UPDATE"""), params)).one()
-    before = s.copy()
+    before = json.loads(json.dumps(s))
     if not s.get("imported") or not s.get("linked"):
         linked, imported = (await conn.execute(text("""SELECT
             EXISTS(SELECT 1 FROM mtapi_connections WHERE user_id=:owner)
@@ -100,7 +180,9 @@ async def profile(conn, owner, action=None):
             if observed and not s.get(key):
                 s[key] = True
                 s["xp"] += 25
-    today = datetime.now(timezone.utc).date()
+    if action is None:
+        adopt_timezone(s, tz, now)
+    today = learning_day(now, s.get("tz"))
     quizzes = periods(today)
     if action:
         if action.revision != revision:
@@ -110,4 +192,4 @@ async def profile(conn, owner, action=None):
         revision += 1
         await conn.execute(text("""UPDATE challenge_companions SET profile=CAST(:data AS jsonb), revision=:revision
             WHERE owner_id=:owner"""), {**params, "revision": revision, "data": json.dumps(s)})
-    return {**s, "revision": revision, "quizzes": quizzes}
+    return {**s, "revision": revision, "quizzes": public_quizzes(quizzes, s), "timezone": s.get("tz") or DEFAULT_TIMEZONE}

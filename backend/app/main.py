@@ -1663,11 +1663,12 @@ async def telegram_login_oidc(data: TelegramOidcAuthData):
 
 
 @app.get("/challenges/companion")
-async def get_companion(response: Response, uid: str = Depends(get_required_telegram_user_id)):
+async def get_companion(response: Response, tz: str | None = None, uid: str = Depends(get_required_telegram_user_id)):
+    """``tz``: the browser's IANA time zone; sets the trader's learning day (see challenge_companion)."""
     from app.core.database import engine
     response.headers["Cache-Control"] = "private, no-store"
     async with engine.begin() as conn:
-        return await challenge_companion.profile(conn, uid)
+        return await challenge_companion.profile(conn, uid, tz=tz)
 
 
 @app.post("/challenges/companion")

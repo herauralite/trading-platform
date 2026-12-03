@@ -1,6 +1,8 @@
 """Profile persistence, evidence-based awards, duplicate requests and competing purchases."""
 import asyncio
+import json
 import os
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import httpx
@@ -63,14 +65,32 @@ def test_profile_challenges(monkeypatch):
                 reviewed = (await act(updated, "review", "Follow the plan")).json()
                 assert reviewed["xp"] == 100 and (await act(reviewed, "review", "again")).status_code == 422
                 quiz = reviewed["quizzes"]["daily"]
+                # The answer and explanation are not sent before the question is answered.
+                assert len(quiz["item"]) == 3 and "result" not in quiz
+                assert '"answer"' not in json.dumps(reviewed["quizzes"])
                 answer = dict(question=quiz["item"][0], period=quiz["period"])
-                right = str(quiz["item"][3])
-                wrong = (await act(reviewed, "daily", str((int(right)+1)%3), **answer)).json()
+                bank = companion.periods(companion.learning_day(datetime.now(timezone.utc), "UTC"))
+                right = str(bank["daily"]["item"][3])
+                wrong = (await act(reviewed, "daily", str((int(right) + 1) % 3), **answer)).json()
                 assert wrong["xp"] == 100
-                won = (await act(wrong, "daily", right, **answer)).json()
-                assert won["xp"] == 120
-                assert (await act(won, "daily", right, **answer)).json()["xp"] == 120
-                assert await read(bob) == b
+                result = wrong["quizzes"]["daily"]["result"]
+                assert result["correct"] is False and str(result["answer"]) == right and result["why"]
+                # One answer per period: guessing again (even the right answer) is refused and pays nothing.
+                assert (await act(wrong, "daily", right, **answer)).status_code == 409
+                assert (await read(alice))["xp"] == 100
+                # Weekly: a correct first answer pays once; a repeat is refused.
+                weekly = wrong["quizzes"]["weekly"]
+                wk = dict(question=weekly["item"][0], period=weekly["period"])
+                wk_right = str(bank["weekly"]["item"][3])
+                won = (await act(wrong, "weekly", wk_right, **wk)).json()
+                assert won["xp"] == 160 and won["quizzes"]["weekly"]["result"]["correct"] is True
+                assert (await act(won, "weekly", wk_right, **wk)).status_code == 409
+                # A forged question id is refused.
+                assert (await act(won, "daily", right, question="other", period=quiz["period"])).status_code == 409
+                # The browser's time zone is stored for the learning day; a bogus one is ignored.
+                assert (await http.get(path + "?tz=America/Los_Angeles", headers=alice)).json()["timezone"] == "America/Los_Angeles"
+                assert (await http.get(path + "?tz=Not/AZone", headers=bob)).json()["timezone"] == "UTC"
+                assert {k: v for k, v in (await read(bob)).items() if k != "timezone"} == {k: v for k, v in b.items() if k != "timezone"}
         finally:
             await db.dispose()
             async with admin.begin() as c:
