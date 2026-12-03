@@ -92,6 +92,12 @@ def periods(day):
             for k, d, n in [("daily", day, (day - epoch).days), ("weekly", monday, (monday - epoch).days // 7)]}
 
 
+def latest_answered(s: dict, kind: str) -> str:
+    """The latest period (ISO date) this kind was answered for, or "" (ISO dates compare as strings)."""
+    attempt = s.get(kind + "Attempt") or {}
+    return max(str(s.get(kind) or ""), str(attempt.get("period") or ""))
+
+
 def public_quizzes(quizzes: dict, s: dict) -> dict:
     """What the browser may see: the question and choices, and the answer only once this period's
     question has been answered."""
@@ -107,7 +113,7 @@ def public_quizzes(quizzes: dict, s: dict) -> dict:
         elif legacy_win:  # answered correctly before attempts were recorded
             entry["result"] = {"choice": correct, "correct": True, "answer": correct, "why": why,
                                "xp": s.get(kind + "Reward") or 0}
-        elif s.get(kind) == quiz["period"]:
+        elif s.get(kind) == quiz["period"] or quiz["period"] < latest_answered(s, kind):
             entry["result"] = {"completed": True}
         out[kind] = entry
     return out
@@ -137,8 +143,9 @@ def apply(s, action, quizzes, day):
             raise HTTPException(409, "Challenge period changed")
         if v not in ("0", "1", "2"):
             raise HTTPException(422, "Invalid answer")
-        attempt = s.get(k + "Attempt") or {}
-        if s.get(k) == action.period or attempt.get("period") == action.period:
+        # Periods only move forward: a time zone moved back a day (after moving it ahead) would otherwise
+        # reopen a date that was already answered under the other zone and pay it again.
+        if action.period <= latest_answered(s, k):
             raise HTTPException(409, "Already answered for this period")
         correct = int(v) == quiz["item"][3]
         reward = 0
