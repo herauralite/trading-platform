@@ -191,11 +191,12 @@ def test_a_fundingpips_reset_that_disagrees_with_the_firm_dashboard_is_never_ver
     assert other["reference"]["reset_conflict"] is False and other["reference"]["dashboard_reset_utc"] is None
 
 
-def test_the_dashboard_reading_is_not_applied_in_summer_where_it_was_never_observed():
+def test_summer_is_unconfirmed_until_observed_rather_than_resting_on_the_contradicted_help_page():
     july = datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
     d = daily(account(balance="50000", equity="50000", now=july, reset=datetime(2026, 7, 14, 21, 0, tzinfo=UTC),
                       prof=profile(reset=("00:00", "Europe/Athens"))))
-    assert d["reference"]["reset_conflict"] is False
+    assert d["reference"]["reset_conflict_reason"] == "season_not_observed"
+    assert d["status"] == "estimated" and d["alert_eligible"] is False
 
 
 def test_firm_day_names_the_session_the_reset_opens():
@@ -318,3 +319,15 @@ def test_the_pilots_confirmed_3_percent_option():
     assert (d["limit"], d["floor"], d["remaining"], d["used"], d["ratio_percent"], d["alert_eligible"]) == ("1536.00", "49664.00", "1236.00", "300.00", "19.5", True)
     e = daily(account(**HELD, after=sample(2, "51180"), prof=profile("3")))
     assert (e["limit"], e["floor"], e["remaining"], e["status"], e["alert_eligible"]) == ("1535.40", "49644.60", "1255.40", "estimated", False)
+
+
+def test_a_fundingpips_program_that_was_never_observed_is_not_verified_in_winter_whatever_its_reset():
+    """Only 2-phase evaluations were observed. A funded (master) account, even saved at 20:00 UTC, has no
+    observation behind it: its daily figures are estimates and never feed an alert."""
+    master = profile()
+    master["type"] = "master"
+    d = daily(account(balance="50400", equity="50250", closed_today="400", prof=master))
+    assert d["reference"]["reset_conflict"] is True and d["reference"]["reset_conflict_reason"] == "program_not_observed"
+    assert d["status"] == "estimated" and d["alert_eligible"] is False
+    observed = daily(account(balance="50400", equity="50250", closed_today="400"))
+    assert observed["reference"]["reset_conflict_reason"] is None and observed["reference"]["status"] == "verified"

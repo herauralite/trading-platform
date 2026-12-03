@@ -72,3 +72,13 @@ test('a saved reset that disagrees with the firm dashboard reads as an estimate 
   assert.ok(!d.help.some((s) => /^Verified/.test(s)), d.help)
   assert.ok(d.help.some((s) => /dashboard counted down to 20:00 UTC/.test(s)), d.help)
 })
+
+test('an account type the reset was never observed for says so', () => {
+  const p = JSON.parse(JSON.stringify(cases.verified))
+  const row = p.rows.find((r) => r.id === 'daily_loss')
+  Object.assign(row, { status: 'estimated', status_label: 'Estimated', tone: 'neutral', fraction: null, ratio_percent: null, alert_eligible: false, estimate_reason: 'reset_conflict' })
+  Object.assign(row.reference, { status: 'estimated', reset_conflict: true, reset_conflict_reason: 'program_not_observed', estimate_reason: 'reset_conflict' })
+  const d = dailyMeter(p)
+  assert.ok(d.help.some((s) => /only seen FundingPips’ reset time for 2-phase evaluations/.test(s)), d.help)
+  assert.ok(!d.help.some((s) => /^Verified/.test(s)), d.help)
+})
