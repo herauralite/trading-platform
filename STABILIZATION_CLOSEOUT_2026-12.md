@@ -13,7 +13,7 @@ or deployed. Read-only production checks are dated below.
 |---|---|
 | Production commit | `b8c8f03` (PR #180), Railway deploy success 12:27Z; `/health/ready` 200 |
 | PR #181 | Draft, mergeable, no review comments. **Not merged: needs your explicit authorization** (merging deploys to production) |
-| CI on PR head | see the PR; every commit up to `1107812` was green on all six checks; later commits are checked before the merge request |
+| CI on PR head | `c75e3ca`: all six checks green (`pytest`, `pytest-postgres` with PgBouncer, `node-test` now incl. build + browser flows + extension relay, `gitleaks` ×2, Vercel); later commits are docs-only |
 | Railway / production health after #181 | Pending merge |
 
 ### 0.2 What the second pass changed in PR #181
@@ -44,7 +44,7 @@ or deployed. Read-only production checks are dated below.
 | Suite | Result |
 |---|---|
 | Backend, no database | 519 passed, 142 skipped |
-| Backend, PostgreSQL | 652 passed / 0 failed (first pass, run alone); guard tests: remote host refused, non-test name refused, concurrent run refused, first run unaffected (29/29) |
+| Backend, PostgreSQL | **656 passed, 0 failed, 5 skipped** on the final branch (run alone); guard tests: remote host refused, non-test name refused, concurrent run refused, first run unaffected (29/29) |
 | Frontend unit | 146/146 |
 | Browser flows | 110/110, 98/98, 106/106 |
 | Extension | content queue 7/7, service-worker relay 6/6 |
