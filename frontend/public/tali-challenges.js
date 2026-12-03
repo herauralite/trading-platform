@@ -162,7 +162,7 @@
   }
   // The server sends the answer only after this period's question has been answered (one answer per period).
   function quizRow(kind){
-    const [id,prompt,choices]=quiz(kind);
+    const [,prompt,choices]=quiz(kind);
     const key=periodKey(kind), result=state.quizzes[kind].result, reward=state.quizzes[kind].reward;
     const next=kind==='daily'?'A new question tomorrow.':'A new scenario next week.';
     let body;
@@ -220,7 +220,7 @@
     session=token;
     if(!token){notice.textContent='';return;}
     try{
-      let zone='';try{zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch{}
+      let zone='';try{zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch{zone='';}
       const res=await authFetch('/challenges/companion'+(zone?'?tz='+encodeURIComponent(zone):''));
       if(!res.ok)throw Error();
       const data=await res.json();
