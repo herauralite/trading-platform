@@ -1,0 +1,301 @@
+"""CORS allowlist, security headers and authentication rate limits."""
+import asyncio
+import os
+from uuid import uuid4
+
+import httpx
+import pytest
+from starlette.requests import Request
+
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test_db")
+os.environ.setdefault("SECRET_KEY", "test-secret-key")
+
+from app.core import auth_rate_limit, http_security  # noqa: E402
+from app.core.auth_rate_limit import Limiter, MemoryBackend, Policy, RateLimited  # noqa: E402
+from app.main import app  # noqa: E402
+
+EXT_A = "a" * 32
+EXT_B = "abcdefghijklmnopabcdefghijklmnop"
+
+
+def client():
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+# ── CORS ──────────────────────────────────────────────────────────────────────
+
+def test_unknown_extension_origin_gets_no_cors_grant():
+    async def go():
+        async with client() as http:
+            res = await http.get("/health", headers={"Origin": "chrome-extension://" + EXT_B})
+            assert res.status_code == 200
+            assert "access-control-allow-origin" not in res.headers
+            pre = await http.options("/auth/me", headers={"Origin": "chrome-extension://" + EXT_B,
+                                                          "Access-Control-Request-Method": "GET",
+                                                          "Access-Control-Request-Headers": "authorization"})
+            assert pre.status_code == 400
+            assert "access-control-allow-origin" not in pre.headers
+    run(go())
+
+
+def test_disallowed_web_origin_gets_no_cors_grant():
+    async def go():
+        async with client() as http:
+            res = await http.get("/health", headers={"Origin": "https://evil.example"})
+            assert "access-control-allow-origin" not in res.headers
+    run(go())
+
+
+def test_production_frontend_origin_keeps_credentialed_cors():
+    async def go():
+        async with client() as http:
+            pre = await http.options("/auth/me", headers={"Origin": "https://www.talitrade.com",
+                                                          "Access-Control-Request-Method": "GET",
+                                                          "Access-Control-Request-Headers": "authorization,content-type"})
+            assert pre.status_code == 200
+            assert pre.headers["access-control-allow-origin"] == "https://www.talitrade.com"
+            assert pre.headers["access-control-allow-credentials"] == "true"
+    run(go())
+
+
+def test_extension_origin_regex_only_matches_configured_ids():
+    assert http_security.extension_origin_regex("") is None
+    assert http_security.extension_origin_regex("not-an-id, ../../") is None
+    import re
+    rx = re.compile(http_security.extension_origin_regex(f"{EXT_A}, {EXT_A.upper()}"))
+    assert rx.match("chrome-extension://" + EXT_A)
+    assert not rx.match("chrome-extension://" + EXT_B)
+    assert not rx.match("chrome-extension://" + EXT_A + ".evil")
+
+
+# ── security headers ─────────────────────────────────────────────────────────
+
+def test_security_headers_on_every_response():
+    async def go():
+        async with client() as http:
+            for path in ("/health", "/does-not-exist", "/auth/me"):
+                res = await http.get(path)
+                assert res.headers["x-content-type-options"] == "nosniff"
+                assert res.headers["x-frame-options"] == "DENY"
+                assert "max-age=" in res.headers["strict-transport-security"]
+                assert "frame-ancestors 'none'" in res.headers["content-security-policy"]
+    run(go())
+
+
+def test_api_documentation_stays_unpublished():
+    async def go():
+        async with client() as http:
+            for path in ("/docs", "/redoc", "/openapi.json"):
+                assert (await http.get(path)).status_code == 404
+    run(go())
+
+
+# ── rate limiting: unit ──────────────────────────────────────────────────────
+
+class Clock:
+    def __init__(self, t=1_000_000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def test_limit_allows_normal_use_then_429_then_recovers():
+    clock = Clock(1_000_020.0)
+    lim = Limiter(primary=MemoryBackend(), clock=clock)
+    pol = Policy("t", limit=3, window_seconds=60)
+
+    async def go():
+        for _ in range(3):
+            await lim.check(pol, "1.2.3.4")
+        with pytest.raises(RateLimited) as err:
+            await lim.check(pol, "1.2.3.4")
+        assert err.value.status_code == 429
+        assert 1 <= err.value.retry_after <= 60
+        assert err.value.headers["Retry-After"] == str(err.value.retry_after)
+        await lim.check(pol, "5.6.7.8")  # other callers are unaffected
+        clock.t += err.value.retry_after  # next window: no lingering lockout
+        await lim.check(pol, "1.2.3.4")
+    run(go())
+
+
+def test_store_failure_falls_back_to_per_process_limit_not_open():
+    class Broken:
+        async def hit(self, bucket, window_start):
+            raise ConnectionError("db down")
+
+    lim = Limiter(primary=Broken(), clock=Clock())
+    pol = Policy("t", limit=2, window_seconds=60)
+
+    async def go():
+        await lim.check(pol, "k")
+        await lim.check(pol, "k")
+        with pytest.raises(RateLimited):
+            await lim.check(pol, "k")
+    run(go())
+
+
+def _request(xff=None, peer="10.0.0.9"):
+    headers = [(b"x-forwarded-for", xff.encode())] if xff else []
+    return Request({"type": "http", "headers": headers, "client": (peer, 1234), "method": "GET", "path": "/"})
+
+
+def test_client_address_ignores_spoofed_forwarded_entries(monkeypatch):
+    monkeypatch.delenv(auth_rate_limit.TRUSTED_PROXY_HOPS_ENV, raising=False)
+    # The client prepends a fake address; the edge proxy appends the real one.
+    assert auth_rate_limit.client_address(_request("6.6.6.6, 203.0.113.7")) == "203.0.113.7"
+    assert auth_rate_limit.client_address(_request(None)) == "10.0.0.9"
+    monkeypatch.setenv(auth_rate_limit.TRUSTED_PROXY_HOPS_ENV, "0")
+    assert auth_rate_limit.client_address(_request("6.6.6.6, 203.0.113.7")) == "10.0.0.9"
+    monkeypatch.setenv(auth_rate_limit.TRUSTED_PROXY_HOPS_ENV, "2")
+    assert auth_rate_limit.client_address(_request("6.6.6.6, 203.0.113.7, 10.1.1.1")) == "203.0.113.7"
+
+
+# ── rate limiting: endpoints ─────────────────────────────────────────────────
+
+def test_telegram_login_is_rate_limited_per_client_address():
+    body = {"id": 42, "auth_date": 1, "hash": "00"}
+
+    async def go():
+        async with client() as http:
+            statuses = []
+            for _ in range(auth_rate_limit.AUTH_LOGIN.limit + 1):
+                res = await http.post("/auth/telegram", json=body, headers={"X-Forwarded-For": "198.51.100.1"})
+                statuses.append(res.status_code)
+            assert set(statuses[:-1]) == {401}  # invalid signature, but counted
+            assert statuses[-1] == 429
+            assert int(res.headers["retry-after"]) >= 1
+            assert "Too many attempts" in res.json()["detail"]
+            # Spoofing a different left-hand address does not reset the budget.
+            res = await http.post("/auth/telegram", json=body, headers={"X-Forwarded-For": "1.1.1.1, 198.51.100.1"})
+            assert res.status_code == 429
+            # Another client is unaffected.
+            res = await http.post("/auth/telegram", json=body, headers={"X-Forwarded-For": "198.51.100.2"})
+            assert res.status_code == 401
+    run(go())
+
+
+def test_extension_token_minting_is_rate_limited_per_user(monkeypatch):
+    from app.core import ingest_auth
+    from app.core.auth_session import create_session_token
+
+    async def mint(user_id):
+        return {"token": "t", "expires_at": "2030-01-01T00:00:00Z"}
+    monkeypatch.setattr(ingest_auth, "mint_extension_token", mint)
+    headers = {"Authorization": "Bearer " + create_session_token("777")}
+
+    async def go():
+        async with client() as http:
+            codes = [(await http.post("/auth/extension-token", headers=headers)).status_code
+                     for _ in range(auth_rate_limit.EXTENSION_TOKEN.limit + 1)]
+            assert codes[:-1] == [200] * auth_rate_limit.EXTENSION_TOKEN.limit and codes[-1] == 429
+            other = {"Authorization": "Bearer " + create_session_token("778")}
+            assert (await http.post("/auth/extension-token", headers=other)).status_code == 200
+    run(go())
+
+
+# ── rate limiting: shared PostgreSQL store (two instances, one budget) ───────
+
+def test_postgres_store_enforces_one_budget_across_instances():
+    url = os.getenv("TALITRADE_TEST_DATABASE_URL", "")
+    if "test" not in url.rsplit("/", 1)[-1]:
+        pytest.skip("requires disposable PostgreSQL")
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    async def go():
+        schema = "rl_test_" + uuid4().hex
+        admin = create_async_engine(url)
+        db = create_async_engine(url, connect_args={"server_settings": {"search_path": schema}})
+        async with admin.begin() as c:
+            await c.execute(text(f"CREATE SCHEMA {schema}"))
+        try:
+            async with db.begin() as c:
+                await c.execute(text(auth_rate_limit.SCHEMA))
+            clock = Clock(2_000_010.0)
+            pol = Policy("pg", limit=5, window_seconds=60)
+            # Two "instances": separate limiters (and separate memory) over the same table.
+            a = Limiter(primary=auth_rate_limit.PostgresBackend(db), clock=clock)
+            b = Limiter(primary=auth_rate_limit.PostgresBackend(db), clock=clock)
+            results = await asyncio.gather(*[(a if i % 2 else b).check(pol, "203.0.113.9") for i in range(8)],
+                                           return_exceptions=True)
+            limited = [r for r in results if isinstance(r, RateLimited)]
+            assert len(limited) == 3, results
+            clock.t += 60
+            await a.check(pol, "203.0.113.9")  # new window
+            async with db.connect() as c:
+                buckets = (await c.execute(text("SELECT bucket FROM auth_rate_limits"))).scalars().all()
+            assert buckets and all("203.0.113.9" not in bkt for bkt in buckets)  # addresses stored hashed
+        finally:
+            await db.dispose()
+            async with admin.begin() as c:
+                await c.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+            await admin.dispose()
+    run(go())
+
+
+# ── authorization: demo scores are written only for the signed-in user ─────
+
+class _FakeConn:
+    def __init__(self, log):
+        self.log = log
+
+    async def execute(self, stmt, params=None):
+        self.log.append((str(stmt), dict(params or {})))
+
+        class R:
+            def mappings(self):
+                class M:
+                    def all(self):
+                        return [{"telegram_username": "alice", "photo_url": None, "best_pnl": 12.0}]
+                return M()
+        return R()
+
+
+class _FakeEngine:
+    def __init__(self):
+        self.log = []
+
+    def begin(self):
+        return self._ctx()
+
+    connect = begin
+
+    def _ctx(self):
+        engine = self
+
+        class Ctx:
+            async def __aenter__(self):
+                return _FakeConn(engine.log)
+
+            async def __aexit__(self, *exc):
+                return False
+        return Ctx()
+
+
+def test_demo_score_requires_session_and_ignores_client_user_id(monkeypatch):
+    from app.core import database
+    from app.core.auth_session import create_session_token
+    fake = _FakeEngine()
+    monkeypatch.setattr(database, "engine", fake)
+    body = {"telegram_user_id": "999", "telegram_username": "@mallory", "photo_url": "javascript:alert(1)", "pnl": 50}
+
+    async def go():
+        async with client() as http:
+            assert (await http.post("/demo/score", json=body)).status_code == 401
+            assert not fake.log
+            res = await http.post("/demo/score", json=body, headers={"Authorization": "Bearer " + create_session_token("123")})
+            assert res.status_code == 200, res.text
+            _, params = fake.log[-1]
+            assert params["uid"] == "123" and params["username"] == "mallory" and params["photo"] is None
+            bad = await http.post("/demo/score", json={**body, "pnl": 1e30},
+                                  headers={"Authorization": "Bearer " + create_session_token("123")})
+            assert bad.status_code == 422
+            board = (await http.get("/demo/leaderboard")).json()["leaderboard"]
+            assert board and all("telegram_user_id" not in row for row in board)
+            assert "telegram_user_id" not in fake.log[-1][0].split("FROM")[0]
+    run(go())

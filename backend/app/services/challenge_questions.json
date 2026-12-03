@@ -12,17 +12,6 @@
       "The spread is the ask minus the bid."
     ],
     [
-      "candle",
-      "A five-minute candle has a long upper wick. What does that tell you?",
-      [
-        "The next candle will close lower",
-        "Price traded above both the open and the close",
-        "Most trades were sells"
-      ],
-      1,
-      "The wick records prices reached during the interval. It does not tell you the next move."
-    ],
-    [
       "risk-unit",
       "You planned to risk $80 and closed the trade up $120. What was the result in R?",
       [
@@ -67,17 +56,6 @@
       "Four contracts times $25 is $100 of planned risk. Actual fills and fees can change the loss."
     ],
     [
-      "inside-bar",
-      "Which candle sits entirely inside the previous candle’s range?",
-      [
-        "A higher high and higher low",
-        "A lower high and higher low",
-        "A higher high and lower low"
-      ],
-      1,
-      "Both extremes must fall within the previous candle’s high and low."
-    ],
-    [
       "journal",
       "Which journal entry helps you check whether you followed your entry rule?",
       [
@@ -87,6 +65,138 @@
       ],
       0,
       "Recording the signal and your response lets you compare the execution with your plan."
+    ],
+    [
+      "daily-room",
+      "Your daily loss limit is $2,000. You are down $1,600 today and have nothing open. How much room is left before the limit?",
+      [
+        "$400",
+        "$1,600",
+        "$2,000"
+      ],
+      0,
+      "Room left is the limit minus today's loss: $2,000 − $1,600 = $400."
+    ],
+    [
+      "balance-equity",
+      "Your balance is $50,000 and an open trade shows −$700. What is your equity?",
+      [
+        "$50,700",
+        "$49,300",
+        "$50,000"
+      ],
+      1,
+      "Equity is the balance plus the profit or loss of open positions."
+    ],
+    [
+      "floating-loss",
+      "You have closed nothing today, but an open trade is down $900. Can that floating loss count toward a daily loss limit?",
+      [
+        "No, only closed trades ever count",
+        "Yes, if the rule is measured on equity",
+        "Only after the trade is closed"
+      ],
+      1,
+      "Rules measured on equity include open losses. Check how your firm measures its limit."
+    ],
+    [
+      "static-floor",
+      "A $100,000 account has a static $10,000 drawdown limit. Your balance climbs to $106,000. Where is the floor?",
+      [
+        "$90,000",
+        "$96,000",
+        "$106,000"
+      ],
+      0,
+      "A static floor stays at the starting balance minus the limit, however high the balance goes."
+    ],
+    [
+      "trailing-floor",
+      "A $100,000 account has a $10,000 drawdown that trails your highest balance. Your balance peaked at $104,000. Where is the floor now?",
+      [
+        "$90,000",
+        "$94,000",
+        "$104,000"
+      ],
+      1,
+      "A trailing floor follows the peak: $104,000 − $10,000 = $94,000."
+    ],
+    [
+      "risk-percent",
+      "You risk 1% of a $50,000 account per trade. What is the most you plan to lose on one trade?",
+      [
+        "$50",
+        "$500",
+        "$5,000"
+      ],
+      1,
+      "1% of $50,000 is $500. Slippage can make the actual loss larger."
+    ],
+    [
+      "reset-boundary",
+      "Your firm's trading day resets at 22:00 UTC. You lose $300 at 21:30 UTC and $200 at 22:30 UTC. How much counts toward the new day?",
+      [
+        "$500",
+        "$300",
+        "$200"
+      ],
+      2,
+      "Only the loss after the reset belongs to the new trading day."
+    ],
+    [
+      "contracts",
+      "Your stop is 20 points away and each point is worth $5 per contract. With $200 of planned risk, how many contracts fit before costs?",
+      [
+        "1",
+        "2",
+        "4"
+      ],
+      1,
+      "One contract risks 20 × $5 = $100, so $200 covers two."
+    ],
+    [
+      "overtrading",
+      "You have taken your planned maximum number of trades today and another setup appears. What does a plan that limits overtrading say?",
+      [
+        "Take it at double size",
+        "Skip it and note it in your journal",
+        "Take it only if the last trade lost"
+      ],
+      1,
+      "A trade limit only protects you if it holds when a tempting setup appears."
+    ],
+    [
+      "revenge",
+      "You just took a loss and want to win it back right away. Which response protects your account?",
+      [
+        "Re-enter at once with a larger size",
+        "Pause and check whether your plan has a valid setup",
+        "Remove your stop to give the next trade room"
+      ],
+      1,
+      "Pausing breaks the urge to chase a loss. Larger size or no stop adds risk."
+    ],
+    [
+      "preservation",
+      "You are $150 from your daily loss limit and see a setup with $300 of planned risk. Which choice preserves capital?",
+      [
+        "Take it as planned",
+        "Skip it, or cut the size so the stop fits inside $150",
+        "Take it without a stop"
+      ],
+      1,
+      "A stop wider than your remaining room means one loss could breach the limit."
+    ],
+    [
+      "trading-plan",
+      "Which of these belongs in a written trading plan?",
+      [
+        "Entry rule, stop placement and maximum daily loss",
+        "Only the markets you like",
+        "Your profit goal for the month"
+      ],
+      0,
+      "A plan defines what you do and how much you can lose, so you can check whether you followed it."
     ]
   ],
   "weekly": [
@@ -144,6 +254,39 @@
       ],
       2,
       "The stop triggers an order. Its execution depends on available liquidity."
+    ],
+    [
+      "floor-buffer",
+      "Your account is $50 above its drawdown floor. An open trade's stop would lose $80. What happens if it is hit?",
+      [
+        "Nothing, it is only $30 over",
+        "The account goes past its drawdown floor",
+        "The firm adds the $30 back"
+      ],
+      1,
+      "A loss past the floor breaks the rule, however small the overshoot."
+    ],
+    [
+      "tightest-limit",
+      "You have $800 of daily room and $500 of overall drawdown room left. What is the most you can lose today without breaking a rule?",
+      [
+        "$800",
+        "$500",
+        "$1,300"
+      ],
+      1,
+      "The tighter limit applies. Both rules must hold at the same time."
+    ],
+    [
+      "process",
+      "You followed your plan on five days in a row and lost money on three of them. What does that say?",
+      [
+        "Discipline only counts on profitable days",
+        "Your process was consistent; results vary from day to day",
+        "You should change the plan immediately"
+      ],
+      1,
+      "Following a plan and the day's result are separate. Judge the plan over many trades."
     ]
   ]
 }

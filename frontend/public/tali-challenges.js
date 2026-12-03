@@ -86,9 +86,12 @@
     @keyframes win-stamp{0%{transform:scale(.65) rotate(-15deg)}65%{transform:scale(1.12) rotate(4deg)}100%{transform:none}}
     @keyframes xp-rise{from{transform:translateY(6px);opacity:.3}to{transform:none;opacity:1}}
     .quest .answer-note{color:var(--mint);margin-top:10px}
+    .quest .quiz-miss{background:#2a2418;border:1px solid #8a7140;border-radius:10px;padding:12px 14px;color:#f3ead8}
+    .quest .quiz-miss p{margin:6px 0 4px;color:#e0d5bf}.quest .quiz-miss small,.quest .quiz-note{display:block;color:#a9b4bf;font-size:12px;margin-top:6px}
+    .quest .quiz-miss:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
   `;
   document.head.append(style);
-  let state, wardrobeOpen=false, busy=false, session='', openPanel='', lastAnswer=null;
+  let state, wardrobeOpen=false, busy=false, session='', openPanel='';
   const milestones = [
     ['Link your first account',25,'Connect a trading account'],
     ['Import your first closed trade',25,'Earned once, from a broker import'],
@@ -157,13 +160,18 @@
   function panel(id,title,status,aside,body){
     return `<details data-panel="${id}" ${openPanel===id?'open':''}><summary class="qline"><span><strong>${title}</strong><small>${status}</small></span><span class="qxp">${aside}</span></summary><div class="activity-body">${body}</div></details>`;
   }
+  // The server sends the answer only after this period's question has been answered (one answer per period).
   function quizRow(kind){
-    const [id,prompt,choices,correct,why]=quiz(kind);
-    const key=periodKey(kind), done=state[kind]===key;
-    const body=done && state[kind+'Question']!==id ? '<p>Completed for this period.</p>' : `<p>${prompt}</p>`+
-      (done?`<div class="quiz-win" tabindex="-1"><span class="win-check" aria-hidden="true">✓</span><div class="win-line"><strong>Correct!</strong><b class="win-xp">${state[kind+'Reward']?'+'+state[kind+'Reward']+' XP earned':''}</b></div><strong class="win-answer">${choices[correct]}</strong><p>${why}</p></div>`:choices.map((c,i)=>`<button class="choice" data-quiz="${kind}" data-period="${key}" data-option="${i}">${c}</button>`).join(''));
-    const feedback=!done&&lastAnswer?.id===id?`<div role="status" class="answer-note">Try again. ${why}</div>`:'';
-    return panel(kind,kind==='daily'?'Daily risk quiz':'Weekly scenario',done?'✓ Completed':'Choose an answer',kind==='daily'?'+20 XP':'+60 XP',body+feedback);
+    const [,prompt,choices]=quiz(kind);
+    const key=periodKey(kind), result=state.quizzes[kind].result, reward=state.quizzes[kind].reward;
+    const next=kind==='daily'?'A new question tomorrow.':'A new scenario next week.';
+    let body;
+    if(result&&result.completed) body='<p>Completed for this period.</p>';
+    else if(result&&result.correct) body=`<p>${prompt}</p><div class="quiz-win" tabindex="-1"><span class="win-check" aria-hidden="true">✓</span><div class="win-line"><strong>Correct!</strong><b class="win-xp">${result.xp?'+'+result.xp+' XP earned':''}</b></div><strong class="win-answer">${choices[result.answer]}</strong><p>${result.why}</p></div>`;
+    else if(result) body=`<p>${prompt}</p><div class="quiz-miss" role="status" tabindex="-1"><strong>Not quite.</strong> You chose “${choices[result.choice]}”.<br>The answer: <strong>${choices[result.answer]}</strong><p>${result.why}</p><small>No XP this time. ${next}</small></div>`;
+    else body=`<p>${prompt}</p>`+choices.map((c,i)=>`<button class="choice" data-quiz="${kind}" data-period="${key}" data-option="${i}">${c}</button>`).join('')+'<small class="quiz-note">One answer per '+(kind==='daily'?'day':'week')+'.</small>';
+    const status=!result?'Choose an answer':result.completed||result.correct?'✓ Completed':'Answered';
+    return panel(kind,kind==='daily'?'Daily risk quiz':'Weekly scenario',status,'+'+reward+' XP',body);
   }
   function practiceView(period){
     const days=state.practiceWeek===period.week?(state.practiceDays||0):0;
@@ -194,7 +202,7 @@
     ${looks.slice(1).map(([id,name,cost])=>`<button type="button" data-look="${id}" aria-pressed="${id===shown[0]}"><span class="swatch">${portrait([id,name],level,true)}</span>${name}<small>${id===equipped[0]?'Equipped':cost>xp?cost.toLocaleString()+' XP':'Unlocked'}</small></button>`).join('')}</div>
     ${shown[0]!==equipped[0]?`<button class="equip" data-equip ${shown[2]>xp?'disabled':''}>${shown[2]>xp?'Try-on · unlock at '+shown[2].toLocaleString()+' XP':'Equip '+shown[1]}</button>`:''}
     <label><input type="checkbox" data-hide ${state.hide?'checked':''}> Hide companion</label></details>
-    ${practiceView(period)}<h3>Your milestones</h3><div class="qlist milestone-list">${milestones.map(([name,points,hint],i)=>`<div class="qrow"><div><strong>${name}</strong><small>${earned[i]?'✓ Completed':i===6?'Awaiting firm confirmation':hint}</small></div><span class="qxp">+${points} XP</span></div>${i===2&&state.imported&&!earned[i]?'<form class="qjournal"><label>Trade reflection<textarea required maxlength="400" rows="2" placeholder="What would you repeat or change?"></textarea></label><button>Save review · earn 50 XP</button></form>':''}`).join('')}</div>`;
+    ${practiceView(period)}<p class="quiz-note">XP tracks learning practice. It is not a record of how you trade.</p><h3>Your milestones</h3><div class="qlist milestone-list">${milestones.map(([name,points,hint],i)=>`<div class="qrow"><div><strong>${name}</strong><small>${earned[i]?'✓ Completed':i===6?'Awaiting firm confirmation':hint}</small></div><span class="qxp">+${points} XP</span></div>${i===2&&state.imported&&!earned[i]?'<form class="qjournal"><label>Trade reflection<textarea required maxlength="400" rows="2" placeholder="What would you repeat or change?"></textarea></label><button>Save review · earn 50 XP</button></form>':''}`).join('')}</div>`;
     if(typeof state.note==='string'){const review=document.createElement('details');review.className='qjournal';review.innerHTML='<summary>Your saved reflection</summary><p></p>';review.querySelector('p').textContent=state.note;root.querySelector('.milestone-list').children[2].after(review);}
   }
   const notice=document.createElement('div');
@@ -208,11 +216,12 @@
   let sequence=0;
   async function load(){
     const seq=++sequence, token=getSessionToken();
-    if(session!==token){state=null;root.replaceChildren();trying=null;openPanel='';wardrobeOpen=false;lastAnswer=null;}
+    if(session!==token){state=null;root.replaceChildren();trying=null;openPanel='';wardrobeOpen=false;}
     session=token;
     if(!token){notice.textContent='';return;}
     try{
-      const res=await authFetch('/challenges/companion');
+      let zone='';try{zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch{zone='';}
+      const res=await authFetch('/challenges/companion'+(zone?'?tz='+encodeURIComponent(zone):''));
       if(!res.ok)throw Error();
       const data=await res.json();
       if(seq!==sequence||getSessionToken()!==token)return;
@@ -269,10 +278,12 @@
     }
     const option=e.target.closest('[data-quiz]');
     if(option){
-      const kind=option.dataset.quiz, [id,,,correct]=quiz(kind),pick=Number(option.dataset.option);
-      lastAnswer={id};openPanel=kind;
-      if(await act(kind,String(pick),{question:id,period:option.dataset.period}) && pick===correct){
-        const win=root.querySelector('.quiz-win');win?.classList.add('celebrate');win?.focus();greet('+'+state[kind+'Reward']+' XP');
+      const kind=option.dataset.quiz, [id]=quiz(kind),pick=Number(option.dataset.option);
+      openPanel=kind;
+      if(await act(kind,String(pick),{question:id,period:option.dataset.period})){
+        const result=state.quizzes[kind].result||{};
+        if(result.correct){const win=root.querySelector('.quiz-win');win?.classList.add('celebrate');win?.focus();if(result.xp)greet('+'+result.xp+' XP');}
+        else root.querySelector('.quiz-miss')?.focus();
       }
       return;
     }

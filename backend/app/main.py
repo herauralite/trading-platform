@@ -1,3 +1,4 @@
+import math
 import os
 import logging
 import httpx
@@ -90,6 +91,9 @@ from app.services.account_setup import config as setup_config, routes as setup_r
 from app.services.account_setup.store import SetupStore
 from app.core.ingest_auth import Principal
 from app.core import execution_gate
+from app.core import http_security
+from app.core import config_check
+from app.core import auth_rate_limit
 from app.core.auth_session import (
     DEFAULT_SESSION_TTL_SECONDS,
     create_session_token,
@@ -1106,11 +1110,29 @@ async def db_get_green_streak(account_id: str = None) -> int:
     return streak
 
 
+def limit_usage_percent(used, limit) -> int | None:
+    """Whole-number share of a loss limit that has been used, or None when the limit is not known.
+    No default limit is ever assumed: a percentage of an invented limit would look like a confirmed
+    rule reading (this is how a figure such as -1259% could appear)."""
+    try:
+        used_f, limit_f = float(used if used is not None else 0), float(limit)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(used_f) or not math.isfinite(limit_f) or limit_f <= 0:
+        return None
+    return round(used_f / limit_f * 100)
+
+
+def limit_usage_text(label: str, used, limit) -> str:
+    pct = limit_usage_percent(used, limit)
+    return f"{label}: {pct}%" if pct is not None else f"{label}: limit not confirmed"
+
+
 def row_to_trade(row: dict) -> dict:
     def iso(v): return v.isoformat() if v and hasattr(v, "isoformat") else v
     pnl         = row.get("pnl") or 0
     daily_used  = row.get("daily_loss_used")  or 0
-    daily_limit = row.get("daily_loss_limit") or 500
+    daily_limit = row.get("daily_loss_limit")
     return {
         "accountId":        row.get("account_id"),
         "accountType":      row.get("account_type"),
@@ -1127,7 +1149,7 @@ def row_to_trade(row: dict) -> dict:
         "dailyLossLimit":   daily_limit,
         "overallLossUsed":  row.get("overall_loss_used"),
         "overallLossLimit": row.get("overall_loss_limit"),
-        "dailyPct":         round(daily_used / daily_limit * 100) if daily_limit else 0,
+        "dailyPct":         limit_usage_percent(daily_used, daily_limit),
         "closedAt":         iso(row.get("closed_at")),
         "loggedAt":         iso(row.get("logged_at")),
         "source":           row.get("source") or "scraper",
@@ -1327,6 +1349,7 @@ async def _run_schema_steps(step):
     await step("backfill_legacy_prop_accounts", backfill_legacy_prop_accounts_to_trading_accounts)
     await step("ensure_waitlist_table", ensure_waitlist_table)
     await step("ensure_demo_scores_table", ensure_demo_scores_table)
+    await step("auth_rate_limit_schema", auth_rate_limit.ensure_schema)
     await step("community_bot_setup", community_bot.setup)
 
 
@@ -1335,6 +1358,7 @@ async def lifespan(app: FastAPI):
     logger.info("Starting TaliTrade...")
     health.startup_state.reset()
     step = health.run_startup_step
+    await step("validate_configuration", config_check.validate)
     async with schema_lock.startup_schema_lock():
         await _run_schema_steps(step)
     from app.services import community_bot
@@ -1375,11 +1399,14 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=FRONTEND_ALLOWED_ORIGINS,
-    allow_origin_regex=r"chrome-extension://.*",
+    # No wildcard extension grant: only explicitly configured extension ids (see app/core/http_security.py).
+    allow_origin_regex=http_security.extension_origin_regex(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "Cache-Control", "Pragma", "X-Requested-With"],
+    expose_headers=["Retry-After", "X-Tali-Auth-Mode", "X-Tali-Config-Version"],
 )
+app.add_middleware(http_security.SecurityHeadersMiddleware)
 
 # Ingestion payloads are small JSON documents; refuse anything far beyond that up front.
 MAX_INGEST_BODY_BYTES = 512 * 1024
@@ -1466,7 +1493,7 @@ async def health_db():
 class WaitlistJoin(BaseModel):
     telegram_username: str
 
-@app.post("/waitlist")
+@app.post("/waitlist", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.WAITLIST))])
 async def join_waitlist(data: WaitlistJoin):
     username = data.telegram_username.strip().lstrip("@")
     if not username or len(username) < 5:
@@ -1508,14 +1535,16 @@ async def waitlist_count():
 
 # ─── Demo Leaderboard ─────────────────────────────────────────────────────────
 class DemoScore(BaseModel):
-    telegram_user_id: str
-    telegram_username: str
-    photo_url: str | None = None
-    pnl: float
+    # Identity comes from the session. A client-sent telegram_user_id is accepted for compatibility and ignored.
+    telegram_user_id: str | None = None
+    telegram_username: str = Field(min_length=1, max_length=64)
+    photo_url: str | None = Field(default=None, max_length=512)
+    pnl: float = Field(ge=-1_000_000_000, le=1_000_000_000, allow_inf_nan=False)
 
 @app.post("/demo/score")
-async def save_demo_score(data: DemoScore):
+async def save_demo_score(data: DemoScore, session_user_id: str = Depends(get_required_telegram_user_id)):
     from app.core.database import engine
+    photo = data.photo_url if data.photo_url and data.photo_url.startswith("https://") else None
     async with engine.begin() as conn:
         await conn.execute(text("""
             INSERT INTO demo_scores (telegram_user_id, telegram_username, photo_url, best_pnl, updated_at)
@@ -1529,9 +1558,9 @@ async def save_demo_score(data: DemoScore):
                     ELSE demo_scores.updated_at
                 END
         """), {
-            "uid":      data.telegram_user_id,
-            "username": data.telegram_username,
-            "photo":    data.photo_url,
+            "uid":      str(session_user_id).strip(),
+            "username": data.telegram_username.strip().lstrip("@"),
+            "photo":    photo,
             "pnl":      data.pnl,
         })
     logger.info(f"Demo score saved: @{data.telegram_username} pnl={data.pnl}")
@@ -1542,7 +1571,7 @@ async def demo_leaderboard(limit: int = 10):
     from app.core.database import engine
     async with engine.connect() as conn:
         result = await conn.execute(text("""
-            SELECT telegram_user_id, telegram_username, photo_url, best_pnl
+            SELECT telegram_username, photo_url, best_pnl
             FROM demo_scores
             ORDER BY best_pnl DESC
             LIMIT :lim
@@ -1603,7 +1632,7 @@ class TelegramOidcAuthData(BaseModel):
     redirect_uri: str | None = None
 
 
-@app.post("/auth/telegram")
+@app.post("/auth/telegram", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.AUTH_LOGIN))])
 async def telegram_login(data: TelegramAuthData):
     payload = data.dict(exclude_none=True)
     is_valid, reason = verify_telegram_auth(payload)
@@ -1617,7 +1646,7 @@ async def telegram_login(data: TelegramAuthData):
     return build_auth_success_payload(str(data.id), data.username, data.first_name, data.last_name, data.photo_url, accounts)
 
 
-@app.post("/auth/telegram/oidc")
+@app.post("/auth/telegram/oidc", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.AUTH_LOGIN))])
 async def telegram_login_oidc(data: TelegramOidcAuthData):
     if not telegram_oidc_enabled():
         return JSONResponse(status_code=400, content={"detail": "Telegram OIDC not enabled", "reason": "oidc_not_enabled"})
@@ -1634,11 +1663,12 @@ async def telegram_login_oidc(data: TelegramOidcAuthData):
 
 
 @app.get("/challenges/companion")
-async def get_companion(response: Response, uid: str = Depends(get_required_telegram_user_id)):
+async def get_companion(response: Response, tz: str | None = None, uid: str = Depends(get_required_telegram_user_id)):
+    """``tz``: the browser's IANA time zone; sets the trader's learning day (see challenge_companion)."""
     from app.core.database import engine
     response.headers["Cache-Control"] = "private, no-store"
     async with engine.begin() as conn:
-        return await challenge_companion.profile(conn, uid)
+        return await challenge_companion.profile(conn, uid, tz=tz)
 
 
 @app.post("/challenges/companion")
@@ -1666,6 +1696,7 @@ async def get_me(session_user_id: str = Depends(get_required_telegram_user_id)):
 @app.post("/auth/extension-token")
 async def create_extension_token(principal: Principal = Depends(ingest_auth.require_session_principal)):
     """Mint a revocable, ingest-only credential for the browser extension. The token is shown once."""
+    await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.EXTENSION_TOKEN)
     minted = await ingest_auth.mint_extension_token(principal.user_id)
     logger.info("Extension token issued user=%s", principal.user_id)
     return {"ok": True, "token": minted["token"], "token_type": "extension_ingest", "expires_at": minted["expires_at"]}
@@ -1695,6 +1726,7 @@ async def link_account(
     resolved_uid = str(session_user_id).strip()
     if not str(account_id or "").strip():
         return JSONResponse(status_code=400, content={"detail": "account_id is required"})
+    await auth_rate_limit.check_user(resolved_uid, auth_rate_limit.ACCOUNT_LINK)
     # An account id can be claimed only if nobody else already owns it.
     account_id = await ingest_auth.authorize_account_write(resolved_uid, account_id)
     await db_link_account(resolved_uid, account_id, account_type, account_size, label, broker)
@@ -1962,7 +1994,7 @@ async def mt5_bridge_registration_status(session_user_id: str = Depends(get_requ
     return {"ok": True, "registration": registration_state, "pairing": pairing_state}
 
 
-@app.post("/connectors/mt5_bridge/bridges/register")
+@app.post("/connectors/mt5_bridge/bridges/register", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.BRIDGE_PAIRING))])
 async def mt5_bridge_register(payload: MT5BridgeRegisterRequest, request: Request):
     try:
         registered = await register_mt5_trusted_bridge(pairing_token=payload.pairing_token, machine_label=payload.machine_label, display_name=payload.display_name, bridge_metadata=payload.bridge_metadata, remote_ip=request.client.host if request.client else None)
@@ -2051,6 +2083,7 @@ async def create_public_api_beta_provider_connection(provider_type: str, payload
 @app.post("/providers/public-api/alpaca_api/connect")
 async def connect_alpaca_public_api_provider(payload: AlpacaApiConnectRequest, session_user_id: str = Depends(get_required_telegram_user_id)):
     resolved_uid = str(session_user_id).strip()
+    await auth_rate_limit.check_user(resolved_uid, auth_rate_limit.PROVIDER_CONNECT)
     label = str(payload.label or "").strip()
     if not label:
         raise HTTPException(status_code=400, detail="label is required")
@@ -2064,6 +2097,7 @@ async def connect_alpaca_public_api_provider(payload: AlpacaApiConnectRequest, s
 @app.post("/providers/public-api/tradelocker_api/connect")
 async def connect_tradelocker_public_api_provider(payload: TradeLockerApiConnectRequest, session_user_id: str = Depends(get_required_telegram_user_id)):
     resolved_uid = str(session_user_id).strip()
+    await auth_rate_limit.check_user(resolved_uid, auth_rate_limit.PROVIDER_CONNECT)
     label = str(payload.label or "").strip()
     if not label:
         raise HTTPException(status_code=400, detail="label is required")
@@ -2083,6 +2117,7 @@ async def connect_fundingpips_prop_firm_provider(
     session_user_id: str = Depends(get_required_telegram_user_id),
 ):
     resolved_uid = str(session_user_id).strip()
+    await auth_rate_limit.check_user(resolved_uid, auth_rate_limit.PROVIDER_CONNECT)
     email = str(payload.email or "").strip()
     password = str(payload.password or "").strip()
     label = str(payload.label or "").strip() or None
@@ -2816,10 +2851,11 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
         if not telegram_configured:
             break
         pnl = ct.get("pnl") or 0; icon = "✅" if pnl > 0 else "❌"
-        daily_pct   = round((ct.get("dailyLossUsed")  or 0) / (ct.get("dailyLossLimit")  or 500)  * 100)
-        overall_pct = round((ct.get("overallLossUsed") or 0) / (ct.get("overallLossLimit") or 1000) * 100)
+        # Percentages only against limits the extension actually reported; never an assumed default.
+        usage_line = " | ".join([limit_usage_text("Daily", ct.get("dailyLossUsed"), ct.get("dailyLossLimit")),
+                                 limit_usage_text("Overall", ct.get("overallLossUsed"), ct.get("overallLossLimit"))])
         bal = ct.get("balanceAfter"); bal_line = f"Balance: ${bal:,.2f}\n" if bal else ""
-        message = f"{icon} <b>Trade Closed</b>\nAccount: {account_id}\n{ct.get('symbol','?')} {ct.get('direction','?')} | <b>{'+'if pnl>=0 else ''}{pnl:.2f}</b>\n{bal_line}Daily: {daily_pct}% | Overall: {overall_pct}%"
+        message = f"{icon} <b>Trade Closed</b>\nAccount: {account_id}\n{ct.get('symbol','?')} {ct.get('direction','?')} | <b>{'+'if pnl>=0 else ''}{pnl:.2f}</b>\n{bal_line}{usage_line}"
         try:
             await community_bot.deliver(tg_uid, "closed_trade:" + closed_trade_fingerprint(account_id, ct), message,
                                         require_subscription=False, parse_mode="HTML", settle_permanent_failures=True)

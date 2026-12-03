@@ -14,3 +14,7 @@ build/
 *.key
 *.p12
 *.pfx
+
+# Local databases and editor/tool scratch output
+*.db
+*.sqlite3
