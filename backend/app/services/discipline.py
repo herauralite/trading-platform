@@ -17,9 +17,13 @@ Day boundary
 * Days only move forward: if a zone change would put "today" before the latest recorded day, the
   latest recorded day stays today. Combined with one row per (user, date) and the weekly zone limit,
   changing time zones cannot create extra completed days.
-* Only today is writable. A form submitted for a date that is no longer today (midnight passed, or
-  another tab) is refused with 409 and the fresh state, so nothing lands on the wrong day and no
-  past day is completed after the fact.
+* Only today is writable, with ONE exception: the late-reflection grace. During today, the trader
+  may save (or correct) the reflection for the immediately preceding day, if that day exists and
+  had at least one required step done on it. It is stored on that day with its real timestamp and,
+  when it completes the step, activity source "user_late" (shown as "Reflected late"). Preparation,
+  plan and learning are never accepted late, so no pre-trade commitment can be made after the fact;
+  a late reflection can complete yesterday only if its other three steps were done on the day.
+  Anything else for a date that is not today gets 409 day_changed and the fresh state.
 
 Completion and consistency
 * Required: prepare, plan (a trading plan OR an intentional rest / no-trade / observation day),
@@ -315,6 +319,33 @@ async def _consistency(conn, user_id: str, today: date) -> dict:
     return consistency([(r["local_date"], set(r["done"]), r["day_type"]) for r in rows], today)
 
 
+async def _previous_day(conn, user_id: str, today: date, lock: bool = False):
+    """The immediately preceding discipline day, only if it exists AND the trader did at least one
+    required step on it. Never created here: a late reflection cannot invent a past day."""
+    row = (await conn.execute(text("""SELECT id, local_date, timezone, day_type FROM discipline_days
+        WHERE user_id=:u AND local_date=:d""" + (" FOR UPDATE" if lock else "")),
+        {"u": user_id, "d": today - timedelta(days=1)})).mappings().first()
+    if not row:
+        return None
+    acts = await _activities(conn, row["id"])
+    if not set(acts) & set(REQUIRED):
+        return None
+    return dict(row), acts
+
+
+async def _previous_summary(conn, user_id: str, today: date):
+    found = await _previous_day(conn, user_id, today)
+    if not found:
+        return None
+    row, acts = found
+    reflect = (await _entries(conn, row["id"])).get("reflect")
+    return {"date": row["local_date"].isoformat(), "day_type": row["day_type"], "status": day_status(set(acts)),
+            "activities": {a: acts.get(a) for a in REQUIRED}, "reflect": reflect,
+            "reflected_late": (acts.get("reflect") or {}).get("source") == "user_late",
+            # Grace: yesterday's reflection stays open for the whole of today, then the day is read-only.
+            "reflect_open_until": today.isoformat()}
+
+
 async def _state(conn, user_id: str, day: dict, companion: dict, zone: str) -> dict:
     activities = await _activities(conn, day["id"])
     done = set(activities)
@@ -332,6 +363,7 @@ async def _state(conn, user_id: str, day: dict, companion: dict, zone: str) -> d
         "reflect": entries.get("reflect"),
         "learning": {"daily_answered": "learn" in done, "period": day["local_date"].isoformat()},
         "consistency": await _consistency(conn, user_id, day["local_date"]),
+        "previous_day": await _previous_summary(conn, user_id, day["local_date"]),
         "companion": {"turtle": companion.get("turtle"), "skin": companion.get("skin") or "moss",
                       "hidden": bool(companion.get("hide"))},
         "self_reported": True,
@@ -357,10 +389,24 @@ async def _open_today(conn, user_id: str, requested: str, now: datetime):
     return day, zone, companion
 
 
+async def _open_for_write(conn, user_id: str, kind: str, requested: str, now: datetime):
+    """Today, or (reflection only) the immediately preceding day: the late-reflection grace.
+    Returns (day to write, today's day, zone, companion, late)."""
+    today, zone, companion = await _resolve_today(conn, user_id, None, now)
+    if kind == "reflect" and requested == (today - timedelta(days=1)).isoformat():
+        found = await _previous_day(conn, user_id, today, lock=True)
+        if found:
+            current = await _day_row(conn, user_id, today, zone, lock=False)
+            await _sync_learning(conn, current, companion)
+            return found[0], current, zone, companion, True
+    day, zone, companion = await _open_today(conn, user_id, requested, now)
+    return day, day, zone, companion, False
+
+
 async def save_entry(conn, user_id: str, kind: str, body: _Write, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     data, account_ref = entry_data(kind, body)
-    day, zone, companion = await _open_today(conn, user_id, body.date, now)
+    day, current, zone, companion, late = await _open_for_write(conn, user_id, kind, body.date, now)
     replay = (await conn.execute(text("SELECT 1 FROM discipline_entries WHERE day_id=:d AND kind=:k AND request_id=:r"),
                                  {"d": day["id"], "k": kind, "r": body.request_id})).scalar()
     if not replay:
@@ -384,18 +430,19 @@ async def save_entry(conn, user_id: str, kind: str, body: _Write, now: datetime 
         else:
             await conn.execute(text("UPDATE discipline_days SET updated_at=:now WHERE id=:d"), {"now": now, "d": day["id"]})
         first = (await conn.execute(text("""INSERT INTO discipline_activities(day_id, activity, completed_at, source)
-            VALUES (:d, :k, :now, 'user') ON CONFLICT DO NOTHING RETURNING 1"""),
-            {"d": day["id"], "k": kind, "now": now})).scalar()
+            VALUES (:d, :k, :now, :src) ON CONFLICT DO NOTHING RETURNING 1"""),
+            {"d": day["id"], "k": kind, "now": now, "src": "user_late" if late else "user"})).scalar()
         event({"prepare": "preparation_saved", "plan": "plan_saved", "reflect": "reflection_saved"}[kind], user_id,
-              first=bool(first), revision=latest + 1)
+              first=bool(first), revision=latest + 1, late=late)
         if kind == "plan" and data["day_type"] in REST_TYPES:
             event("rest_intention_selected", user_id, day_type=data["day_type"])
         completed_now = bool(first)
     else:
         completed_now = False
-    state = await _state(conn, user_id, day, companion, zone)
-    if completed_now and state["status"] == "complete":
-        event("routine_completed", user_id, day_type=state["day_type"])
+    state = await _state(conn, user_id, current, companion, zone)
+    done_day = state["previous_day"] if late else state
+    if completed_now and done_day and done_day["status"] == "complete":
+        event("routine_completed", user_id, day_type=done_day["day_type"], late=late)
     return state
 
 

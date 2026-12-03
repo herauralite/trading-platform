@@ -354,11 +354,14 @@ def test_day_boundaries_and_timezone_changes(monkeypatch):
             s = await complete(t1, "2026-12-01", "d1")
             assert s["status"] == "complete" and s["consistency"]["current"] == 1
 
-            # 23:59 vs 00:01 local: a request carrying the old date after midnight is refused.
+            # 23:59 vs 00:01 local: a check-in carrying the old date after midnight is refused...
             late = datetime(2026, 12, 2, 5, 1, tzinfo=timezone.utc)                  # 00:01 New York, Dec 2
             with pytest.raises(HTTPException) as e:
-                await save("reflect", late, "2026-12-01", "r-late-xxx", lesson="late")
+                await save("prepare", late, "2026-12-01", "prep-late-xxx", emotion="tired")
             assert e.value.status_code == 409
+            # ...while a reflection for that day lands on that day (grace), never on the new one.
+            s = await save("reflect", late, "2026-12-01", "refl-late-xxx", lesson="late")
+            assert s["date"] == "2026-12-02" and s["reflect"] is None and s["previous_day"]["reflect"]["revision"] == 2
             s = await state(late)
             assert s["date"] == "2026-12-02" and s["status"] == "not_started"
             assert s["consistency"]["current"] == 1                                 # today still open
@@ -417,6 +420,89 @@ def test_concurrent_first_visit_creates_one_day(monkeypatch):
             assert {r["date"] for r in results} == {"2026-12-03"}
             async with db.begin() as c:
                 assert (await c.execute(text("SELECT COUNT(*) FROM discipline_days WHERE user_id='202'"))).scalar() == 1
+        finally:
+            await _drop(admin, db, schema)
+
+    asyncio.run(scenario())
+
+
+def test_late_reflection_grace_for_the_previous_day_only(monkeypatch):
+    url = _pg_url()
+
+    async def scenario():
+        admin, db, schema = await _schema(url)
+        uid = "101"
+        try:
+            async def state(now, tz=None):
+                async with db.begin() as c:
+                    return await discipline.today_state(c, uid, tz, now)
+
+            async def save(kind, now, d, rid, **body):
+                model = {"prepare": discipline.PrepareIn, "plan": discipline.PlanIn, "reflect": discipline.ReflectIn}[kind]
+                async with db.begin() as c:
+                    return await discipline.save_entry(c, uid, kind, model(date=d, request_id=rid, **body), now)
+
+            day1 = datetime(2026, 12, 1, 15, 0, tzinfo=timezone.utc)               # 10:00 New York, Dec 1
+            await state(day1, "America/New_York")
+            await save("prepare", day1, "2026-12-01", "prep-late-01")
+            await save("plan", day1, "2026-12-01", "plan-late-01", day_type="trading", max_trades=2)
+            async with db.begin() as c:
+                await c.execute(text("""UPDATE challenge_companions SET profile = profile || CAST(:p AS jsonb) WHERE owner_id=:u"""),
+                                {"u": uid, "p": json.dumps({"dailyAttempt": {"period": "2026-12-01", "question": "q", "choice": 0, "correct": False, "xp": 0}})})
+            s = await state(day1)
+            assert s["status"] == "partial" and s["activities"]["learn"]
+
+            # 00:30 the next morning: yesterday's reflection is still open, clearly as yesterday's.
+            next_morning = datetime(2026, 12, 2, 5, 30, tzinfo=timezone.utc)
+            s = await state(next_morning)
+            assert s["date"] == "2026-12-02" and s["status"] == "not_started"
+            prev = s["previous_day"]
+            assert prev["date"] == "2026-12-01" and prev["reflect"] is None and prev["status"] == "partial"
+            assert prev["reflect_open_until"] == "2026-12-02"
+
+            # Nothing but the reflection is accepted for yesterday (no late plan or check-in).
+            for kind, body in (("prepare", {}), ("plan", {"day_type": "rest"})):
+                with pytest.raises(HTTPException) as e:
+                    await save(kind, next_morning, "2026-12-01", f"{kind}-late-02", **body)
+                assert e.value.status_code == 409 and e.value.detail["code"] == "day_changed"
+
+            s = await save("reflect", next_morning, "2026-12-01", "refl-late-01", followed_plan="yes", lesson="Stopped after two trades")
+            assert s["date"] == "2026-12-02"                                         # still today's view
+            assert s["status"] == "not_started"                                     # nothing moved into the new day
+            prev = s["previous_day"]
+            assert prev["reflected_late"] is True and prev["status"] == "complete"
+            assert prev["reflect"]["saved_at"].startswith("2026-12-02T05:30")       # the real submission time
+            assert s["consistency"]["current"] == 1 and s["consistency"]["history"][-2]["status"] == "complete"
+            # Retried request: applied once.
+            s = await save("reflect", next_morning, "2026-12-01", "refl-late-01", followed_plan="yes")
+            assert s["previous_day"]["reflect"]["revision"] == 1
+
+            async with db.begin() as c:
+                src = (await c.execute(text("""SELECT a.source FROM discipline_activities a JOIN discipline_days d ON d.id=a.day_id
+                    WHERE d.local_date='2026-12-01' AND a.activity='reflect'"""))).scalar()
+                plan_revs = (await c.execute(text("""SELECT COUNT(*) FROM discipline_entries e JOIN discipline_days d ON d.id=e.day_id
+                    WHERE d.local_date='2026-12-01' AND e.kind='plan'"""))).scalar()
+                dec2 = (await c.execute(text("""SELECT COUNT(*) FROM discipline_entries e JOIN discipline_days d ON d.id=e.day_id
+                    WHERE d.local_date='2026-12-02'"""))).scalar()
+            assert src == "user_late" and plan_revs == 1 and dec2 == 0
+
+            # The grace ends with the following day: two days later yesterday-but-one is read-only.
+            later = datetime(2026, 12, 3, 15, 0, tzinfo=timezone.utc)
+            with pytest.raises(HTTPException) as e:
+                await save("reflect", later, "2026-12-01", "refl-late-03", lesson="too late")
+            assert e.value.status_code == 409
+            # Dec 2 was only opened (no step done), so it offers no late reflection and cannot be created by one.
+            s = await state(later)
+            assert s["previous_day"] is None
+            with pytest.raises(HTTPException):
+                await save("reflect", later, "2026-12-02", "refl-late-04", lesson="x")
+            # A day the trader never opened is never created by a late reflection.
+            async with db.begin() as c:
+                await c.execute(text("DELETE FROM discipline_days WHERE local_date='2026-12-02'"))
+            with pytest.raises(HTTPException):
+                await save("reflect", later, "2026-12-02", "refl-late-05", lesson="x")
+            async with db.begin() as c:
+                assert (await c.execute(text("SELECT COUNT(*) FROM discipline_days WHERE local_date='2026-12-02'"))).scalar() == 0
         finally:
             await _drop(admin, db, schema)
 
