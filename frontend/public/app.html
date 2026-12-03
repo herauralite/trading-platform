@@ -517,10 +517,11 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .meter{background:var(--s2);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;min-width:0}
 .meter-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
 @media(min-width:760px){
-  .meters>.meter{display:grid;grid-template-rows:subgrid;grid-row:span 6;row-gap:6px;align-content:start}
+  .meters>.meter{display:grid;grid-template-rows:subgrid;grid-row:span 8;row-gap:6px;align-content:start}
   .meters>.meter>.meter-top{grid-row:1}.meters>.meter>.meter-value{grid-row:2}
   .meters>.meter>.meter-note{grid-row:3}.meters>.meter>.meter-bar{grid-row:4}
-  .meters>.meter>.meter-foot{grid-row:5}.meters>.meter>.meter-act{grid-row:6;justify-self:start}
+  .meters>.meter>.meter-foot{grid-row:5}.meters>.meter>.meter-explain{grid-row:6}
+  .meters>.meter>.meter-act{grid-row:7;justify-self:start}.meters>.meter>.meter-help{grid-row:8}
 }
 .meter-q{font-size:13px;font-weight:600;color:var(--t2);margin:0;letter-spacing:.2px}
 .meter-sub{font-size:12px;color:var(--t2);margin-top:2px}
@@ -538,6 +539,8 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .is-unconfirmed .meter-value{color:var(--t2)}
 .meter-why{font-size:12.5px;color:var(--text);line-height:1.45;margin:2px 0 0}
 .meter-next{font-size:12px;color:var(--t2);line-height:1.45;margin:0}
+.meter-explain{display:flex;flex-direction:column;gap:2px}
+.meter-help summary{font-size:12px;color:var(--t3);cursor:pointer;list-style:none;display:inline-block;padding:3px 0;min-height:24px}.meter-help summary::-webkit-details-marker{display:none}.meter-help summary::after{content:" ›"}.meter-help[open] summary::after{content:" ‹"}.meter-help summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}.meter-help p{font-size:12px;color:var(--t2);line-height:1.5;margin:4px 0 0}
 .meter-act{align-self:flex-start;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--border2);background:var(--blue-dim);color:var(--blue);font:inherit;font-size:13px;font-weight:600;cursor:pointer;margin-top:4px}
 .meter-act:hover{border-color:var(--blue)}
 .challenge-state{padding:6px 2px;font-size:13px;color:var(--t2);display:flex;flex-direction:column;gap:8px;align-items:flex-start}
@@ -3106,9 +3109,16 @@ function meterHtml(m,i){
   if(!showsFigures && m.id==='daily' && m.state!=='missing'){
     h+='<div class="meter-bar meter-awaiting" role="img" aria-label="Daily loss usage unavailable"></div>';
   }
+  // A figure that is not a confirmed reading says why, and what (if anything) resolves it, in view.
+  const confirmed=st==='ok'&&m.statusLabel!=='Estimated';
+  const shown=confirmed?[]:[m.reason,m.next].filter(Boolean);
+  if(shown.length) h+=`<div class="meter-explain">${m.reason&&!confirmed?`<p class="meter-why">${escapeHtml(m.reason)}</p>`:''}${m.next&&!confirmed?`<p class="meter-next">${escapeHtml(m.next)}</p>`:''}</div>`;
   const action=m.action&&window.TaliAccountSetup&&TaliAccountSetup.isEnabled()
     ?`<button type="button" class="meter-act" data-meter-act="${i}">${escapeHtml(m.action.label)}</button>`:'';
   h+=action;
+  // The calculation, reference and sources stay one tap away (collapsed by default).
+  const details=[...(confirmed?[m.reason,m.next]:[]),...(m.help||[])].filter(Boolean);
+  if(details.length) h+=`<details class="meter-help" data-meter-help="${escapeHtml(m.id)}"><summary>How it’s measured</summary>${details.map(t=>`<p>${escapeHtml(t)}</p>`).join('')}</details>`;
   return h+'</div>';
 }
 var dashChallenge=null;

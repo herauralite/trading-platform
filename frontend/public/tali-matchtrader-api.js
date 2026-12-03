@@ -527,6 +527,13 @@
     Object.assign(m, { state: unconfirmed ? 'unconfirmed' : 'ok', statusLabel: estimated ? 'Estimated' : unconfirmed ? 'Unconfirmed' : row.stale ? row.status_label + ' · balance delayed' : row.status_label,
       tone: tone, fraction: uncertain ? 0 : Math.max(0, Math.min(1, Number(row.fraction) || 0)), action: row.action || null });
     if (unconfirmed && !estimated) { m.reason = row.unconfirmed_reason || 'Part of the history behind this figure is missing.'; m.next = row.action ? null : unconfirmedNext(m.reason); }
+    if (estimated) {
+      // An estimate always says why it is one; it is never presented as a confirmed reading.
+      m.reason = row.estimate_reason === 'reset_uncertain'
+        ? 'Your firm’s reset time can’t be confirmed today (its clock-change date is not published), so this is an estimate.'
+        : 'TaliTrade could not verify your opening equity at today’s reset, so this is an estimate.';
+      m.next = row.action ? null : 'Not used for alerts. It is measured again from the next reset.';
+    }
     if (kind === 'target') {
       var current = toNumber(row.current);
       m.headline = formatMoney(row.current, cur, { signed: true });

@@ -27,7 +27,9 @@ test('verified reference: room left, a limit status, and the reference behind Ho
 test('estimated reference: room shown as an estimate, no percentage, not for alerts', () => {
   const d = dailyMeter(cases.estimated)
   assert.equal(d.state, 'unconfirmed'); assert.equal(d.statusLabel, 'Estimated'); assert.equal(d.headline, '$1,255.40 left')
-  assert.equal(d.fraction, 0); assert.equal(d.barLabel, 'Estimate · not used for alerts'); assert.equal(d.reason, undefined)
+  assert.equal(d.fraction, 0); assert.equal(d.barLabel, 'Estimate · not used for alerts')
+  // An estimate always explains itself in view (never just a badge) and says what happens next.
+  assert.match(d.reason, /could not verify your opening equity/); assert.match(d.next, /Not used for alerts/)
   assert.doesNotMatch(d.headline + d.barLabel + d.headlineNote, /%|past the limit/)
   assert.ok(d.help.some((s) => /Estimated from a balance reading taken after the reset\. Reference time .*, 2 min from the reset\./.test(s)), d.help)
   assert.ok(d.help.some((s) => /never used for alerts/.test(s)))
