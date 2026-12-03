@@ -25,10 +25,13 @@ async def _allowed(principal: Principal = Depends(ingest_auth.require_session_pr
 
 
 @router.get("/today")
-async def get_today(response: Response, tz: str | None = None, uid: str = Depends(_allowed)):
+async def get_today(response: Response, tz: str | None = None, view: str | None = None, uid: str = Depends(_allowed)):
     """``tz``: the browser's IANA zone. It sets the shared learning/discipline zone under the
-    Challenges rule (first time, then at most once a week)."""
+    Challenges rule (first time, then at most once a week). ``view=page``: the trader opened the
+    Discipline page (a product event), as opposed to the background availability check."""
     response.headers["Cache-Control"] = "private, no-store"
+    if view == "page":
+        discipline.event("page_opened", uid)
     async with _engine().begin() as conn:
         return await discipline.today_state(conn, uid, tz)
 
