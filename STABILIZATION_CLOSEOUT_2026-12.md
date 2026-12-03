@@ -5,6 +5,97 @@ Railway production 12:27Z and Vercel production). Branch `closeout/stabilization
 `b8c8f03`. Work done 2026-12-03. Nothing here was rotated, force-pushed, migrated destructively, merged
 or deployed. Read-only production checks are dated below.
 
+## 0. Final release gate (second pass, 2026-12-03) — read this first
+
+### 0.1 Release status
+
+| | State |
+|---|---|
+| Production commit | `b8c8f03` (PR #180), Railway deploy success 12:27Z; `/health/ready` 200 |
+| PR #181 | Draft, mergeable, no review comments. **Not merged: needs your explicit authorization** (merging deploys to production) |
+| CI on PR head | see the PR; every commit up to `1107812` was green on all six checks; later commits are checked before the merge request |
+| Railway / production health after #181 | Pending merge |
+
+### 0.2 What the second pass changed in PR #181
+
+| Change | Why |
+|---|---|
+| `/health/client-address` trimmed to the caller's own address, source and `via_cloudflare`; test proves it never touches limiter state; `Cache-Control: no-store` | Header counts and the configured mode described infrastructure, not the caller. Kept public: it is the only way to verify proxy handling after each deploy without Railway access, and returns nothing a "what is my IP" service would not |
+| **HTTPS on the API:** a request that really came from a Cloudflare edge with `CF-Visitor: {"scheme":"http"}` is answered 308 to the same path on `https://api.talitrade.com` | `http://api.talitrade.com` answered 200. Cloudflare already reaches Railway over HTTPS (Railway's domain 301s plain HTTP), so only the visitor→Cloudflare leg was plain. Fixed target host (no open redirect); HTTPS requests, SSE, Telegram webhook and extension unaffected |
+| **Extension fixed:** every API call goes through the service worker (`op` = `data` / `trade` / `link`) | The content script's calls carried the FundingPips page origin and were refused by CORS. The relay accepts only this extension's content script on `https://mtr-platform.fundingpips.com`, builds fixed requests (no general proxying, 512 KB cap, no redirects, 20 s timeout) and never returns tokens; the content script no longer reads credentials. No CORS change |
+| **Reset evidence scoped:** `reset_conflict_reason` = `differs_from_dashboard` / `program_not_observed` / `season_not_observed` | The 20:00 UTC reading covers 2-phase evaluations on Match-Trader in winter only. Every other FundingPips case is an estimate with its own explanation, never alert-eligible. See `docs/FUNDINGPIPS_RESET_EVIDENCE.md` |
+| API-account alert card: "Limit alerts not available — daily loss and drawdown are shown on the account card, but TaliTrade does not send limit alerts for API accounts yet" | The old text said risk limits were "not monitored", contradicting the meters on the same page |
+| **Test safety:** `tests/conftest.py` refuses a non-local or non-"test" database and holds an advisory lock for the whole run | Two concurrent runs against one database caused 41 false failures; a second run now exits immediately (verified). Production can never be targeted by the test suite |
+| **CI:** frontend workflow now runs the build + jsdom browser flows and the extension relay tests | Browser-flow regressions were previously invisible to CI |
+
+### 0.3 Security status
+
+| Item | Status | Evidence |
+|---|---|---|
+| Rate-limit identity | Fix ready (PR #181); production still shares buckets until deploy | §2; tests for forged `X-Real-IP`/`CF-Connecting-IP`/`X-Forwarded-For`, Cloudflare vs direct, IPv6 /64 |
+| Trusted proxy | One assumption verifiable only after deploy: Railway overwrites a client-sent `X-Real-IP` | Runbook §9 step 5 (three curls). If it fails: `TALITRADE_CLIENT_IP_SOURCE=forwarded-for` |
+| Neon credential | **Unconfirmed** — no Neon access here; production does not use Neon (Railway Postgres) | Owner action A2 |
+| GitHub history | 7 commits still public via 136 closed-PR refs; 0 tags; no current branch contains `backend/.env` (re-checked) | `docs/security/GITHUB_SUPPORT_REQUEST.md`, accurate as of this pass |
+| API HTTPS | App-level redirect in #181; Cloudflare "Always Use HTTPS" still recommended | Owner action A4 |
+| Extension | Relay fixed in code; real-browser check and store update need the owner | Owner action A5 |
+
+### 0.4 Verification status (this pass)
+
+| Suite | Result |
+|---|---|
+| Backend, no database | 519 passed, 142 skipped |
+| Backend, PostgreSQL | 652 passed / 0 failed (first pass, run alone); guard tests: remote host refused, non-test name refused, concurrent run refused, first run unaffected (29/29) |
+| Frontend unit | 146/146 |
+| Browser flows | 110/110, 98/98, 106/106 |
+| Extension | content queue 7/7, service-worker relay 6/6 |
+| `market_live` intermittent | 1 failure in 30 runs (first batch, output not captured), 0 in the following 20; not reproducible since — kept as a known intermittent, no further blind reruns |
+| Telegram / Mini App / SSE / live accounts | Not executed: after the authorized deploy (§9 step 6 and A6) |
+
+### 0.5 Consolidated owner checklist
+
+| # | Task | Blocks launch? | Blocks Discipline work? |
+|---|---|---|---|
+| A1 | Authorize the merge of PR #181 (I watch the deploy and run §9 steps 4–5) | **Yes** (live P0) | Yes |
+| A2 | Neon: delete the leaked role or reset its password (below) | **Yes** | No |
+| A3 | Send the GitHub Support request after A2 | No (history cleanup) | No |
+| A4 | Cloudflare: SSL/TLS → Edge Certificates → **Always Use HTTPS = On**; SSL/TLS → Overview → mode **Full (strict)** | No | No |
+| A5 | Extension: load the unpacked `extension/` folder (v1.2) in your browser, open a FundingPips Match-Trader account, confirm the dashboard shows it live; if the extension is distributed through a store, publish v1.2 | No | No |
+| A6 | Live smoke test after deploy (below) | No | No |
+| A7 | FundingPips: send the support message in `docs/FUNDINGPIPS_RESET_EVIDENCE.md`; optionally set your 2-phase accounts' reset to 20:00 UTC in Trading Rules | No | Only for FundingPips "verified" daily achievements |
+| A8 | Terms: answer `docs/legal/TERMS_OWNER_QUESTIONNAIRE.md` (questions 1–3, 11 block publishing) | Before charging anyone | No |
+| A9 | Retire the old clone (§11) | No | No |
+
+**A2 — Neon (exact steps).** 1) console.neon.tech → the project whose host matches the old `DATABASE_URL`
+(compare host names only; do not paste the old URL anywhere). 2) Check *Monitoring → Active connections* for the
+last 7 days: production runs on Railway Postgres, so expect none; anything you see is something still using
+Neon — tell me what it is before step 3. 3) *Roles* → the role named in the old URL → **Delete** (or **Reset
+password** if step 2 found a user). 4) If the project holds nothing you need, *Settings → Delete project*.
+Done when: the role no longer exists (or has a new password). Evidence: dated screenshot of the Roles page.
+Do not test the old credential yourself; deletion is the proof. Then fill the "Credential status" line of the
+GitHub request (A3).
+
+**A6 — live smoke test (signed in, no trades).** Dashboard: accounts load, each card says Live or Stale with an
+age, the daily-loss card's "How it's measured" explains its status. Telegram: send `/status`, `/accounts`,
+`/alerts` to the bot — replies arrive once each, `/status` shows "limit not confirmed" for unknown limits rather
+than a number. Mini App: open from the bot menu, it signs in and shows the same accounts. Challenges: open, today's
+question shows; answering twice is refused. Report pass/fail per line.
+
+### 0.6 Deferred, isolated limitations (future features must not assume otherwise)
+
+- **FundingPips reset:** only 2-phase evaluations on Match-Trader in winter are observed. Discipline must not award
+  verified daily-loss achievements unless the reference is `verified` with `reset_uncertain` and `reset_conflict`
+  false.
+- **Match-Trader limit alerts:** none are sent; `alert_eligible` is computed per meter. A future Guardian project:
+  alert worker over `alert_eligible` rows, dedup per firm day and threshold, preference handling, degraded /
+  recovered notices. Discipline must read capability per account (risk figures available? confirmed? alerts
+  supported?) and never assume every connected account is protected.
+- **Legacy extension accounts:** risk figures come from the extension; alerts are relayed from it.
+
+### 0.7 Recommendation
+
+**CONDITIONAL GO** — engineering is ready; the gates left are A1 (merge + post-deploy client-address check) and
+A2 (Neon). When both are done and §9 step 5 passes, stabilization is concluded and TaliTrade Discipline can start.
+
 ## 1. What changed since the sprint report
 
 | # | Finding | Pri | How it was found | Status |
@@ -95,7 +186,7 @@ No production defect was found behind either test: the worker's schedule and the
 
 Not executed (needs owner access or production changes): real Telegram delivery and the Mini App, live broker accounts after deploy, SSE with real accounts, Railway behaviour of `X-Real-IP` (runbook step 5), Telegram/X link preview validators.
 
-## 7. Owner actions (prioritised)
+## 7. Owner actions (first pass — superseded by §0.5)
 
 Each item: why · blocks release? · steps · done when · evidence to send back.
 
@@ -199,3 +290,27 @@ and verified first.
 - Credential exposure: O1, O2; rotation tooling for `SECRET_KEY` is in `SECURITY_HISTORY_REMEDIATION.md`.
 - Sign-in lockout: `TALITRADE_RATE_LIMIT_DISABLED=1` + redeploy is the only switch; it removes all limits.
 - Wrong daily figures for a FundingPips account: check the saved reset (O4) before anything else.
+
+## 11. Retiring the old clone (`Desktop\trading-platform`)
+
+Read-only inventory (2026-12-03): local `main` = `4658918` (pre-rewrite history, contains the old `.env`);
+11 modified tracked files are older drafts of work already on `main` (e.g. ingest tokens, `5291930`); 1 April
+stash (already in `Desktop\pre-rewrite-work-backup-20261126`); five worktrees attached to it
+(`tt-phase0`, `tt-verify`, `tt-stab` — content identical to the new remote; `.claude/worktrees/us30-live` — clean,
+on remote; `tt-dashboard-redesign` — its commits are on `main`). Files that existed **only** there were copied
+(not moved) to `Desktop\old-clone-local-files-20261203`: `backend/app/core/local_dev_auth.py`,
+`backend/tests/test_local_dev_auth.py`, the logo SVG, `LOCAL_SETUP.md`, `setup/start/stop-local.ps1`,
+`frontend/vite.local.config.js`, `frontend/local-dev/`. Not copied (may hold secrets, move them yourself):
+`backend/.env`, `frontend/.env.development.local`.
+
+Procedure (nothing below has been done):
+1. Use `Desktop\tt-clean` as the authoritative repository (fresh clone of the rewritten remote; 0 commits touch
+   `backend/.env`). Check: `git -C tt-clean log --all --oneline -- backend/.env` prints nothing.
+2. Copy your two local env files into `tt-clean` (both are git-ignored there), and the folder above if you still use
+   the local-dev login.
+3. For the four worktrees attached to the old clone, recreate any you still need from `tt-clean`:
+   `git -C tt-clean worktree add ..\<name> origin/<branch>` (after removing the old folder).
+4. When you are satisfied, delete `Desktop\trading-platform` and the worktree folders attached to it
+   (`tt-phase0`, `tt-verify`, `tt-stab`, `tt-dashboard-redesign`). Keep `pre-rewrite-work-backup-20261126` and
+   `old-clone-local-files-20261203` until you no longer need them; do not push from or import bundles of the old
+   history into the new repository.
