@@ -477,6 +477,8 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 /* mode switches: legacy-only widgets stay with legacy accounts */
 #page-dash[data-mode="api"] .legacy-only,#page-dash[data-mode="none"] .legacy-only{display:none!important}
 #page-dash[data-mode="none"] .dash-layout{display:none}
+.capability-note{margin:12px 0 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px;font-size:12px;line-height:1.5;color:var(--t2);background:rgba(255,255,255,0.02)}
+.capability-note strong{color:var(--text);font-weight:600}
 /* banners */
 .dash-banners{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
 .dash-banners:empty{display:none}
@@ -1640,6 +1642,9 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     <section id="challengeBlock" class="challenge card" aria-labelledby="challengeTitle" hidden>
       <div class="challenge-head"><h2 class="challenge-title" id="challengeTitle">Challenge progress</h2><span class="challenge-meta" id="challengeMeta"></span></div>
       <div class="challenge-body" id="challengeBody"></div>
+      <!-- Shown with the API meters (the legacy alert bar sits in #legacyRisk, which API accounts never see).
+           Monitoring and notification are different things: these figures are watched, but no limit alert is sent. -->
+      <p class="capability-note" id="apiAlertCapability" role="note"><strong>Limit alerts: not available for this account.</strong> TaliTrade shows these figures but does not send a warning when you approach your daily loss or drawdown limit. Keep an eye on them yourself.</p>
     </section>
     <!-- 2. Account metrics: a 3-4 column grid on desktop, two columns on phones. -->
     <section class="dash-metrics" aria-labelledby="metricsTitle">
