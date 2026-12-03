@@ -5,9 +5,12 @@ Authentication is bearer-only (Authorization header; the API sets no cookies), s
 cannot ride a signed-in user's session. CORS is still kept to known origins so no other page or
 extension can read API responses on a user's behalf with a token it obtained elsewhere.
 
-The TaliTrade browser extension does not need a CORS grant: its manifest declares
-``host_permissions`` for api.talitrade.com, which exempts its background requests from CORS.
-Extension origins are therefore refused unless a specific extension id is configured.
+Extension origins are refused unless a specific extension id is configured. The legacy TaliTrade
+extension's manifest grants ``host_permissions`` for api.talitrade.com, which exempts requests made by
+its background service worker. Its content script (extension/content.js), however, calls the API from
+the FundingPips page, and Chrome sends those with the page's origin (https://mtr-platform.fundingpips.com),
+which is not allowed here and never matched the old ``chrome-extension://`` wildcard either. Restoring
+that path means moving those fetches into the background worker, not allowing the third-party origin.
 """
 from __future__ import annotations
 
