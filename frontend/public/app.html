@@ -59,6 +59,7 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-h
 .tb-profile-inner{width:100%;height:100%;background:linear-gradient(135deg,var(--blue),var(--blue-dark));display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#fff;}
 .bnav{position:fixed;bottom:0;left:0;right:0;z-index:200;background:var(--s1);border-top:1px solid var(--border);display:flex;align-items:center;padding:8px 0 max(8px,env(safe-area-inset-bottom));backdrop-filter:blur(16px);}
 .bnav-item{display:flex;flex-direction:column;align-items:center;gap:3px;padding:4px 8px;border-radius:10px;transition:transform .2s var(--spring);flex:1;}
+.bnav-item[hidden]{display:none!important;}
 .bnav-item:hover{transform:translateY(-2px);}
 .bnav-icon{line-height:1;position:relative;transition:transform .25s var(--spring);display:flex;align-items:center;justify-content:center;color:var(--t3);}
 .bnav-icon svg{width:22px;height:22px;stroke:currentColor;fill:none;transition:stroke .2s;}
@@ -926,6 +927,7 @@ async function restoreSessionOrShowSignIn() {
     localStorage.setItem(TALI_USER_KEY, JSON.stringify(result.user));
     sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
     taliSessionAccepted = true;
+    document.dispatchEvent(new Event('tali:session'));   // modules that wait for an accepted session (Discipline)
     applyUserToTopbar(result.user);
     unlockGate();
     loadAccountsForSession(result.user.telegramUserId);
@@ -1921,6 +1923,10 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <div class="footer-card" style="margin-top:12px"><span>TaliTrade</span><span></span><span>Challenges</span></div>
 </div>
 
+<!-- DISCIPLINE (Phase 1): the daily routine. Rendered by /tali-discipline.js; reachable only when the
+     server reports Discipline is on for this user (TALITRADE_DISCIPLINE). -->
+<div id="page-discipline" class="page"><h1 class="sr-only">Discipline</h1></div>
+
 <!-- CHARTS -->
 <nav class="bnav" aria-label="Main">
   <div class="bnav-item active rip" data-page="dash" role="button" tabindex="0" aria-current="page">
@@ -1930,6 +1936,10 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <div class="bnav-item rip" data-page="analytics" role="button" tabindex="0">
     <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/><line x1="2" y1="20" x2="22" y2="20"/></svg></div>
     <div class="bnav-label">Analytics</div>
+  </div>
+  <div class="bnav-item rip" data-page="discipline" role="button" tabindex="0" hidden>
+    <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="m9 15.5 2 2 4-4"/></svg></div>
+    <div class="bnav-label">Discipline</div>
   </div>
   <div class="bnav-item rip" data-page="challenges" role="button" tabindex="0">
     <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14v8"/><path d="M14 14v8"/><path d="M6 4h12v10a6 6 0 0 1-12 0Z"/></svg></div>
@@ -5279,5 +5289,6 @@ function pushNewsToDrawer(events){
 </script>
 
 <script defer src="/tali-challenges.js"></script>
+<script defer src="/tali-discipline.js"></script>
 </body>
 </html>
