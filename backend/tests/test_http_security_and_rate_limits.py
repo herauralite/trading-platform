@@ -236,3 +236,66 @@ def test_postgres_store_enforces_one_budget_across_instances():
                 await c.execute(text(f"DROP SCHEMA {schema} CASCADE"))
             await admin.dispose()
     run(go())
+
+
+# ── authorization: demo scores are written only for the signed-in user ─────
+
+class _FakeConn:
+    def __init__(self, log):
+        self.log = log
+
+    async def execute(self, stmt, params=None):
+        self.log.append((str(stmt), dict(params or {})))
+
+        class R:
+            def mappings(self):
+                class M:
+                    def all(self):
+                        return [{"telegram_username": "alice", "photo_url": None, "best_pnl": 12.0}]
+                return M()
+        return R()
+
+
+class _FakeEngine:
+    def __init__(self):
+        self.log = []
+
+    def begin(self):
+        return self._ctx()
+
+    connect = begin
+
+    def _ctx(self):
+        engine = self
+
+        class Ctx:
+            async def __aenter__(self):
+                return _FakeConn(engine.log)
+
+            async def __aexit__(self, *exc):
+                return False
+        return Ctx()
+
+
+def test_demo_score_requires_session_and_ignores_client_user_id(monkeypatch):
+    from app.core import database
+    from app.core.auth_session import create_session_token
+    fake = _FakeEngine()
+    monkeypatch.setattr(database, "engine", fake)
+    body = {"telegram_user_id": "999", "telegram_username": "@mallory", "photo_url": "javascript:alert(1)", "pnl": 50}
+
+    async def go():
+        async with client() as http:
+            assert (await http.post("/demo/score", json=body)).status_code == 401
+            assert not fake.log
+            res = await http.post("/demo/score", json=body, headers={"Authorization": "Bearer " + create_session_token("123")})
+            assert res.status_code == 200, res.text
+            _, params = fake.log[-1]
+            assert params["uid"] == "123" and params["username"] == "mallory" and params["photo"] is None
+            bad = await http.post("/demo/score", json={**body, "pnl": 1e30},
+                                  headers={"Authorization": "Bearer " + create_session_token("123")})
+            assert bad.status_code == 422
+            board = (await http.get("/demo/leaderboard")).json()["leaderboard"]
+            assert board and all("telegram_user_id" not in row for row in board)
+            assert "telegram_user_id" not in fake.log[-1][0].split("FROM")[0]
+    run(go())

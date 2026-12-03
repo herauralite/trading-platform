@@ -1514,14 +1514,16 @@ async def waitlist_count():
 
 # ─── Demo Leaderboard ─────────────────────────────────────────────────────────
 class DemoScore(BaseModel):
-    telegram_user_id: str
-    telegram_username: str
-    photo_url: str | None = None
-    pnl: float
+    # Identity comes from the session. A client-sent telegram_user_id is accepted for compatibility and ignored.
+    telegram_user_id: str | None = None
+    telegram_username: str = Field(min_length=1, max_length=64)
+    photo_url: str | None = Field(default=None, max_length=512)
+    pnl: float = Field(ge=-1_000_000_000, le=1_000_000_000, allow_inf_nan=False)
 
 @app.post("/demo/score")
-async def save_demo_score(data: DemoScore):
+async def save_demo_score(data: DemoScore, session_user_id: str = Depends(get_required_telegram_user_id)):
     from app.core.database import engine
+    photo = data.photo_url if data.photo_url and data.photo_url.startswith("https://") else None
     async with engine.begin() as conn:
         await conn.execute(text("""
             INSERT INTO demo_scores (telegram_user_id, telegram_username, photo_url, best_pnl, updated_at)
@@ -1535,9 +1537,9 @@ async def save_demo_score(data: DemoScore):
                     ELSE demo_scores.updated_at
                 END
         """), {
-            "uid":      data.telegram_user_id,
-            "username": data.telegram_username,
-            "photo":    data.photo_url,
+            "uid":      str(session_user_id).strip(),
+            "username": data.telegram_username.strip().lstrip("@"),
+            "photo":    photo,
             "pnl":      data.pnl,
         })
     logger.info(f"Demo score saved: @{data.telegram_username} pnl={data.pnl}")
@@ -1548,7 +1550,7 @@ async def demo_leaderboard(limit: int = 10):
     from app.core.database import engine
     async with engine.connect() as conn:
         result = await conn.execute(text("""
-            SELECT telegram_user_id, telegram_username, photo_url, best_pnl
+            SELECT telegram_username, photo_url, best_pnl
             FROM demo_scores
             ORDER BY best_pnl DESC
             LIMIT :lim
@@ -1970,7 +1972,7 @@ async def mt5_bridge_registration_status(session_user_id: str = Depends(get_requ
     return {"ok": True, "registration": registration_state, "pairing": pairing_state}
 
 
-@app.post("/connectors/mt5_bridge/bridges/register")
+@app.post("/connectors/mt5_bridge/bridges/register", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.BRIDGE_PAIRING))])
 async def mt5_bridge_register(payload: MT5BridgeRegisterRequest, request: Request):
     try:
         registered = await register_mt5_trusted_bridge(pairing_token=payload.pairing_token, machine_label=payload.machine_label, display_name=payload.display_name, bridge_metadata=payload.bridge_metadata, remote_ip=request.client.host if request.client else None)

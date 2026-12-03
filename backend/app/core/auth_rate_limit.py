@@ -62,6 +62,8 @@ EXTENSION_TOKEN = Policy("extension_token", limit=10, window_seconds=3600)
 ACCOUNT_LINK = Policy("account_link", limit=30, window_seconds=600)
 # Broker credential connects (each one triggers an outbound login at the provider), per user.
 PROVIDER_CONNECT = Policy("provider_connect", limit=10, window_seconds=600)
+# MT5 bridge pairing-token redemption, per client address.
+BRIDGE_PAIRING = Policy("bridge_pairing", limit=20, window_seconds=600)
 # Public waitlist sign-ups, per client address.
 WAITLIST = Policy("waitlist", limit=10, window_seconds=3600)
 
