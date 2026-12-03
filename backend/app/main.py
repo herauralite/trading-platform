@@ -1503,7 +1503,9 @@ async def health_client_address(request: Request):
                  # Header NAMES only (no values): shows what the proxies pass on, e.g. whether CF-Visitor arrives.
                  "forwarding_headers": sorted(h for h in request.headers.keys()
                                               if h in ("cf-connecting-ip", "cf-visitor", "cf-ray", "true-client-ip",
-                                                       "x-forwarded-for", "x-forwarded-proto", "x-real-ip", "forwarded"))},
+                                                       "x-forwarded-for", "x-forwarded-proto", "x-real-ip", "forwarded",
+                                                       "x-forwarded-host")),
+                 "forwarded_for_shape": auth_rate_limit.chain_shape(request)},
     )
 
 

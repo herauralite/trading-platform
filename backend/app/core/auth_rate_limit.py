@@ -15,8 +15,8 @@ Measured on production 2026-12-03: keying on the right-most ``X-Forwarded-For`` 
 from any network and over either path, into the same few buckets (a Railway-internal hop), so the
 default source is now the Railway-set ``X-Real-IP`` ("the client's remote IP" per Railway's docs).
 When that address is a published Cloudflare edge address, the visitor is Cloudflare's
-``CF-Connecting-IP`` if it arrived (Railway drops it in production) or else the right-most public,
-non-Cloudflare entry of ``X-Forwarded-For`` (the one Cloudflare appended). Both are ignored from any other
+``CF-Connecting-IP`` if it arrived (Railway drops it in production) or else the ``X-Forwarded-For`` entry
+immediately left of the Cloudflare edge address (see _cloudflare_appended_visitor). Both are ignored from any other
 peer, so a caller hitting the Railway domain directly cannot choose its own identity; verified in production
 2026-12-03 that Railway overwrites a client-sent ``X-Real-IP``. IPv6 callers are bucketed per /64, the
 smallest block a single subscriber normally controls.
@@ -270,20 +270,45 @@ def resolve_client(request: Request) -> ClientAddress:
 
 
 def _cloudflare_appended_visitor(request: Request):
-    """Behind Cloudflare, Railway does not pass CF-Connecting-IP on (measured 2026-12-03), but Cloudflare
-    appends the visitor's address to X-Forwarded-For. Only called when the peer Railway saw is a Cloudflare
-    edge. Walking from the right, proxy entries (Cloudflare ranges, private/internal addresses) are skipped;
-    the first public address is the one Cloudflare appended. Anything a client wrote into the header sits to
-    the left of it and is never reached."""
-    entries = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
-    for raw in reversed(entries[-8:]):
+    """Behind Cloudflare, Railway does not pass CF-Connecting-IP on (measured 2026-12-03). The chain that
+    arrives is ``[client-written…], <visitor, appended by Cloudflare>, <Cloudflare edge>, <Railway edge>``:
+    Railway appends the Cloudflare edge it accepted the connection from (the same address it puts in
+    X-Real-IP) and then its own edge address (public, e.g. DataPacket 89.222.103.x for edge atl1). So the
+    visitor is the entry immediately left of the right-most occurrence of the X-Real-IP address. Nothing a
+    client writes can land between those two. Only called when X-Real-IP is a Cloudflare edge; anything
+    unexpected returns None (the caller keeps the coarser edge address, never a guess)."""
+    edge_seen = _parse_ip(request.headers.get("x-real-ip"))
+    entries = [_parse_ip(p) for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()][-8:]
+    if edge_seen is None or not entries or any(e is None for e in entries):
+        return None
+    for i in range(len(entries) - 1, 0, -1):
+        if entries[i] == edge_seen:
+            visitor = entries[i - 1]
+            if visitor.is_global and not _is_cloudflare(visitor):
+                return visitor
+            return None
+    return None
+
+
+def chain_shape(request: Request) -> list[str]:
+    """X-Forwarded-For of the caller's own request without addresses: each entry as "cloudflare",
+    "private", "x-real-ip" (equal to the Railway-set peer) or the first 8 hex chars of its sha256, so the
+    caller can recognise their own address by hashing it locally. Diagnostic only."""
+    edge_seen = _parse_ip(request.headers.get("x-real-ip"))
+    shape = []
+    for raw in [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()][-8:]:
         address = _parse_ip(raw)
         if address is None:
-            return None                      # malformed chain: do not guess
-        if _is_cloudflare(address) or not address.is_global:
-            continue
-        return address
-    return None
+            shape.append("malformed")
+        elif edge_seen is not None and address == edge_seen:
+            shape.append("x-real-ip")
+        elif _is_cloudflare(address):
+            shape.append("cloudflare")
+        elif not address.is_global:
+            shape.append("private")
+        else:
+            shape.append(hashlib.sha256(str(address).encode()).hexdigest()[:8])
+    return shape
 
 
 def client_address(request: Request) -> str:
