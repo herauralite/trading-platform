@@ -389,3 +389,17 @@ test('late reflection label shows the local day it was written, not the UTC date
   assert.match(text, /Reflected late, on Thursday, December 3 at/)
   assert.doesNotMatch(text, /Friday/)
 })
+
+test('after a late reflection is saved, yesterday collapses to a one-line confirmation', async () => {
+  const late = { ...YESTERDAY, reflected_late: true, status: 'complete', activities: { ...YESTERDAY.activities, reflect: { at: '2026-12-04T05:02:00+00:00', source: 'user_late' } },
+    reflect: { revision: 1, data: { lesson: 'Third trade was outside my plan' }, saved_at: '2026-12-04T05:02:00+00:00', first_saved_at: '2026-12-04T05:02:00+00:00', edited: false } }
+  const { $, settle } = await mount(fakeServer({ state: baseState({ timezone: 'America/Los_Angeles', previous_day: late }) }))
+  const cardEl = $('.dsc-reflect-prev')
+  const details = cardEl.querySelector('details.dsc-prev-saved')
+  assert.ok(details && !details.open)                                        // answers collapsed by default
+  assert.match(cardEl.querySelector('p.fine').textContent, /^Reflected late, on Thursday, December 3 at/)
+  assert.ok(details.querySelector('dl').textContent.includes('Third trade was outside my plan'))
+  details.open = true
+  details.querySelector('[data-edit="reflect-prev"]').click(); await settle()
+  assert.ok($('form[data-form="reflect-prev"]'))                             // still editable during the grace day
+})

@@ -386,6 +386,12 @@
         .filter(function (x) { return d[x[0]]; }).map(function (x) { return '<dt>' + x[1] + '</dt><dd>' + esc(ANS(x[0])) + '</dd>'; }).join('') +
         [['went_well', 'Went well'], ['improve', 'Improve tomorrow'], ['lesson', 'Lesson']].filter(function (x) { return d[x[0]]; })
           .map(function (x) { return '<dt>' + x[1] + '</dt><dd>' + esc(d[x[0]]) + '</dd>'; }).join('');
+      if (late) {
+        // Saved late: a one-line confirmation at the top, the answers one tap away (not a full card all day).
+        return card(key, title, true, '<p class="fine">Reflected late, on ' + esc(formatMomentDay(entry.first_saved_at, state.timezone)) + ' at ' + esc(formatTime(entry.first_saved_at, state.timezone)) + '.</p>' +
+          '<details class="dsc-prev-saved"><summary>Show reflection</summary><div class="dsc-more"><dl class="dsc-summary">' + rows + '</dl><p class="fine">Private to you. Self-reported, not a record of your trading.</p>' +
+          '<div class="dsc-actions"><button type="button" class="dsc-btn quiet" data-edit="' + key + '">Edit</button></div></div></details>');
+      }
       return card(key, title, true, '<dl class="dsc-summary">' + rows + '</dl><p class="fine">Private to you. Self-reported, not a record of your trading.</p>' +
         (late ? '<p class="fine">Reflected late, on ' + esc(formatMomentDay(entry.first_saved_at, state.timezone)) + ' at ' + esc(formatTime(entry.first_saved_at, state.timezone)) + '.</p>' : savedLine(entry, 'Saved')) +
         '<div class="dsc-actions"><button type="button" class="dsc-btn quiet" data-edit="' + key + '">Edit</button></div>');
