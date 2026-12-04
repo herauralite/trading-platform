@@ -41,6 +41,7 @@ function loadExtension(respond) {
   vm.createContext(sandbox)
   vm.runInContext(SOURCE, sandbox, { filename: 'content.js' })
   // Replace only the FundingPips page readers with a fixed account and empty page state.
+  const realExtract = vm.runInContext('extractData', sandbox)
   vm.runInContext(`
     detectAccountConfig = () => ({ accountId: 'FP-1000001', accountType: '2_step_phase1', accountSize: 100000,
       accountLabel: 'FP 100K', isMaster: false, trailingOverall: false, limits: { dailyLoss: 5000, overallLoss: 10000 } });
@@ -51,6 +52,12 @@ function loadExtension(respond) {
     ensureAccountLinked = () => {};
   `, sandbox)
   return {
+    payloads: dataRequests,
+    usePage: (text) => {
+      sandbox.document.body.innerText = text
+      sandbox.realExtract = realExtract
+      vm.runInContext('extractData = realExtract', sandbox)
+    },
     sent: () => dataRequests.map((b) => b.closedTrades.map((c) => c.symbol)),
     queue: () => JSON.parse(vm.runInContext('JSON.stringify(state.pendingNotifications.map((n) => n.symbol))', sandbox)),
     enqueue: (n) => vm.runInContext(`state.pendingNotifications.push(${JSON.stringify(n)})`, sandbox),
@@ -137,4 +144,18 @@ test('without a sign-in the queue is kept and nothing is treated as delivered', 
   assert.deepEqual(ext.queue(), ['US30'])
   await ext.poll()   // signed in now: delivered and cleared
   assert.deepEqual(ext.queue(), [])
+})
+
+
+test('missing position count is omitted but an explicitly reported zero is sent', async () => {
+  const extension = loadExtension(async () => ok())
+  extension.usePage('Balance 0.00\nEquity 0.00\nProfit 0.00\n')
+  await extension.poll()
+  assert.equal(extension.payloads[0].balance, 0)
+  assert.equal('hasPositions' in extension.payloads[0], false)
+  assert.equal('openPositionCount' in extension.payloads[0], false)
+  extension.usePage('Balance 0.00\nEquity 0.00\nProfit 0.00\nOpen Positions\n0')
+  await extension.poll()
+  assert.equal(extension.payloads[1].hasPositions, false)
+  assert.equal(extension.payloads[1].openPositionCount, 0)
 })

@@ -270,7 +270,7 @@ function extractData(config) {
   let balance = null;
   const balMatch = text.match(/Balance\s+([\d\s]+\.?\d*)\s*\n/i);
   if (balMatch) balance = parseFloat(balMatch[1].replace(/\s/g, ''));
-  if (!balance) {
+  if (balance == null) {
     const fb = text.match(/Balance[^\n]*\n\s*([\d\s,]+\.?\d{2})/i);
     if (fb) balance = parseFloat(fb[1].replace(/[\s,]/g, ''));
   }
@@ -281,7 +281,7 @@ function extractData(config) {
   if (eqMatch) equity = parseFloat(eqMatch[1].replace(/\s/g, ''));
 
   // Open positions list
-  let openPositionCount = 0;
+  let openPositionCount;
   const posCountMatch = text.match(/Open Positions\s*\n?\s*(\d+)/i);
   if (posCountMatch) openPositionCount = parseInt(posCountMatch[1]);
 
@@ -306,7 +306,7 @@ function extractData(config) {
   if (balance == null) balance = derived ?? state.lastBalance;
   if (equity == null && balance != null && profit != null) equity = balance + profit;
 
-  return { profit, balance, equity, hasPositions: openPositionCount > 0, openPositionCount, positions };
+  return { profit, balance, equity, hasPositions: openPositionCount === undefined ? undefined : openPositionCount > 0, openPositionCount, positions };
 }
 
 
@@ -329,6 +329,9 @@ function detectTradeEvents(data, config) {
       console.log(`TaliTrade: OPENED ${pos.direction} ${pos.symbol} @ ${pos.openPrice}`);
     }
   });
+
+  // An incomplete scrape cannot establish that a position closed.
+  if (data.openPositionCount !== positions.length) return;
 
   // Detect closed positions
   state.lastPositions.forEach(prev => {
