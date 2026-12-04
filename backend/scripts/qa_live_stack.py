@@ -14,8 +14,8 @@ What it does
 * Starts uvicorn on 127.0.0.1 only with a fresh in-memory SECRET_KEY, no Telegram token, the Match-Trader
   worker and connect OFF, CORS limited to the loopback QA frontend, and an API-process HTTP egress sink:
   proxy-aware HTTP of the API (all of the app's httpx clients) is refused locally and each host is reported.
-  This is a scoped control, not network isolation: the app's background jobs still run, and direct sockets,
-  subprocesses, the browser and the extension are outside it.
+  On a backend supporting the local QA switch, startup outbound jobs are disabled. Direct sockets,
+  subprocesses, the browser and the extension are outside the API proxy.
 * Seeds synthetic identities through the real routes only after proving the listener is THIS run's API (it
   must accept a session signed with this run's key); every seed response must succeed. Tokens go to an
   owner-only `qa/.local/run-*/sessions.json`, written atomically, never printed, and deleted (with the QA extension
@@ -366,6 +366,7 @@ def build_env(base: dict, database: str, db_root_cert: str, frontend_origin: str
         "DATABASE_URL": database,
         "SECRET_KEY": secrets.token_urlsafe(48),           # per run, in memory only: earlier QA sessions stop working
         "TALITRADE_ENV": "qa-local",
+        "TALITRADE_QA_DISABLE_BACKGROUND_JOBS": "1",
         "FRONTEND_ALLOWED_ORIGINS": frontend_origin,
         # Same TLS posture as production: verify-full against a pinned CA (a throwaway local QA CA).
         "TALITRADE_DB_SSL_MODE": "verify-full",

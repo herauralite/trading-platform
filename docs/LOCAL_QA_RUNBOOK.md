@@ -80,6 +80,12 @@ The QA extension's content script targets the synthetic FundingPips document in 
 extension-page and worker connect policy permits only the loopback API. Optional access to an actual
 broker page is a separate acceptance activity outside this isolated run.
 
+On a backend with the local QA task switch, the launcher disables Telegram startup registration and
+polling, news and summary schedulers, connector sync, and the Match-Trader worker. Configuration
+validation and database schema startup still run. On-demand requests such as the news endpoint remain
+subject to the proxy. Older backends selected with `--app-dir` must rely on the scoped proxy for
+their startup tasks.
+
 The HTTP proxy covers proxy-aware API requests. Browser CSP and CDP cover the pages and targets where
 they are applied. Direct sockets, other browser targets, and subprocesses remain outside an OS network
 sandbox. Do not use production credentials or a daily browser profile.
