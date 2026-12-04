@@ -16,7 +16,6 @@
 // Uses Node's built-in WebSocket for the DevTools protocol: no extra packages.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 
 if (!process.env.QA_SESSIONS) throw new Error('Set QA_SESSIONS to the active launcher session file')
@@ -42,9 +41,8 @@ Buy
 -30.00</pre><p>Synthetic page served by extension_runtime_check.mjs. No real account.</p></main></body></html>`
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tali-qa-ext-'))
-const port = 9300 + Math.floor(Math.random() * 500)
-const proc = spawn(chrome, [`--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, `--disable-extensions-except=${ext}`, `--load-extension=${ext}`,
+const profile = fs.mkdtempSync(path.join(path.dirname(fs.realpathSync(process.env.QA_SESSIONS)), 'tali-qa-ext-'))
+const proc = spawn(chrome, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, `--disable-extensions-except=${ext}`, `--load-extension=${ext}`,
   '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync',
   '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>;' + sessions.api,
   '--disable-default-apps', '--metrics-recording-only', 'about:blank'], { stdio: ['ignore', 'ignore', process.env.QA_DEBUG ? 'inherit' : 'ignore'] })
@@ -67,10 +65,21 @@ async function api (pathname) {
 
 const blocked = [], served = []
 try {
-  let version
-  for (let i = 0; i < 160 && !version; i++) { try { version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json() } catch { await sleep(250) } }
-  if (!version) throw new Error('Chromium did not start')
-  const b = await cdp(version.webSocketDebuggerUrl)
+  let port, endpoint
+  const active = path.join(profile, 'DevToolsActivePort')
+  for (let i = 0; i < 160 && !endpoint; i++) {
+    if (proc.exitCode !== null) throw new Error('Chromium exited before opening DevTools')
+    if (fs.existsSync(active)) {
+      const [number, route] = fs.readFileSync(active, 'utf8').trim().split(/\r?\n/)
+      if (/^\d+$/.test(number) && /^\/devtools\/browser\/[a-f\d-]+$/i.test(route)) {
+        port = Number(number)
+        if (port > 0 && port <= 65535) endpoint = 'ws://127.0.0.1:' + port + route
+      }
+    }
+    if (!endpoint) await sleep(250)
+  }
+  if (!endpoint) throw new Error('Chromium did not open DevTools for the private profile')
+  const b = await cdp(endpoint)
   // The extension's service worker must be running (MV3).
   let sw
   for (let i = 0; i < 40 && !sw; i++) { sw = (await b.send('Target.getTargets')).result.targetInfos.find((t) => t.type === 'service_worker' && /LOCAL QA|chrome-extension/.test(t.url)); if (!sw) await sleep(250) }
@@ -120,9 +129,12 @@ try {
 } catch (e) {
   check('runtime check completed', false, e.message)
 } finally {
-  proc.kill()
-  await sleep(1000)
-  try { fs.rmSync(profile, { recursive: true, force: true }) } catch { /* Windows may hold files briefly */ }
+  if (proc.exitCode === null && proc.signalCode === null) {
+    const exited = new Promise((resolve) => proc.once('exit', resolve))
+    proc.kill()
+    await exited
+  }
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }
 console.log(`\n${pass}/${pass + fail} extension runtime checks passed`)
 process.exit(fail ? 1 : 0)

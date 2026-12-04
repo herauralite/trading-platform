@@ -8,14 +8,12 @@
 // to the loopback API. Takes about 3 minutes (the server's live-data TTL is 120 s).
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const origin = process.argv[2] || 'http://127.0.0.1:5320'
 if (!/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin)) throw new Error('loopback page only')
-const sessions = JSON.parse(fs.readFileSync(process.env.QA_SESSIONS || path.join(repo, 'qa/.local/sessions.json'), 'utf8'))
+if (!process.env.QA_SESSIONS) throw new Error('Set QA_SESSIONS to the active private launcher run')
+const sessions = JSON.parse(fs.readFileSync(process.env.QA_SESSIONS, 'utf8'))
 const api = new URL(sessions.api)
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(sessions.api)) throw new Error('QA API must be numeric loopback HTTP on an explicit port')
 const destinations = new Set([new URL(origin).origin, api.origin])
@@ -26,9 +24,8 @@ if (!chrome) throw new Error('No Chromium found: pass the path to chrome.exe')
 
 const ACCT = 'QA-TRANSITION-' + String(Date.now()).slice(-6)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tali-qa-payout-'))
-const port = 9300 + Math.floor(Math.random() * 500)
-const proc = spawn(chrome, [`--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, '--headless=new', '--no-first-run',
+const profile = fs.mkdtempSync(path.join(path.dirname(fs.realpathSync(process.env.QA_SESSIONS)), 'tali-qa-payout-'))
+const proc = spawn(chrome, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, '--headless=new', '--no-first-run',
   '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=' + [...destinations].join(';'),
   '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--window-size=390,844', 'about:blank'], { stdio: 'ignore' })
 let pass = 0, fail = 0
@@ -55,12 +52,21 @@ let feeder = null
 try {
   await heartbeat(9850)
   feeder = setInterval(() => heartbeat(9850).catch(() => {}), 15000)
-  let version
-  for (let i = 0; i < 160 && !version; i++) { try { version = await (await fetch(`http://127.0.0.1:${port}/json/version`, { redirect: 'error' })).json() } catch { await sleep(250) } }
-  if (!version) throw new Error('Chromium did not start')
-  const debuggerUrl = new URL(version.webSocketDebuggerUrl)
-  if (debuggerUrl.origin !== 'ws://127.0.0.1:' + port) throw new Error('Unexpected Chromium debugger destination')
-  const b = await cdp(debuggerUrl.href)
+  let port, endpoint
+  const active = path.join(profile, 'DevToolsActivePort')
+  for (let i = 0; i < 160 && !endpoint; i++) {
+    if (proc.exitCode !== null) throw new Error('Chromium exited before opening DevTools')
+    if (fs.existsSync(active)) {
+      const [number, route] = fs.readFileSync(active, 'utf8').trim().split(/\r?\n/)
+      if (/^\d+$/.test(number) && /^\/devtools\/browser\/[a-f\d-]+$/i.test(route)) {
+        port = Number(number)
+        if (port > 0 && port <= 65535) endpoint = 'ws://127.0.0.1:' + port + route
+      }
+    }
+    if (!endpoint) await sleep(250)
+  }
+  if (!endpoint) throw new Error('Chromium did not open DevTools for the private profile')
+  const b = await cdp(endpoint)
   const { result: { targetId } } = await b.send('Target.createTarget', { url: 'about:blank' })
   const { result: { sessionId } } = await b.send('Target.attachToTarget', { targetId, flatten: true })
   let navigations = 0
@@ -111,8 +117,12 @@ try {
   check('run', false, e && e.stack)
 } finally {
   if (feeder) clearInterval(feeder)
-  proc.kill()
-  try { fs.rmSync(profile, { recursive: true, force: true }) } catch { /* Chromium may still hold files */ }
+  if (proc.exitCode === null && proc.signalCode === null) {
+    const exited = new Promise((resolve) => proc.once('exit', resolve))
+    proc.kill()
+    await exited
+  }
+  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }
 console.log(`\n${pass}/${pass + fail} payout transition checks passed`)
 process.exit(fail ? 1 : 0)

@@ -13,7 +13,7 @@ async function start (t, sessions, publicDir) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-live-test-'))
   const file = path.join(dir, 'sessions.json')
   if (sessions) fs.writeFileSync(file, JSON.stringify(sessions))
-  const child = spawn(process.execPath, [fileURLToPath(new URL('./qa-live.mjs', import.meta.url))], { env: { ...process.env, QA_PORT: '0', QA_SESSIONS: file, ...(publicDir ? { QA_PUBLIC: publicDir } : {}) }, stdio: ['ignore', 'pipe', 'inherit'] })
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./qa-live.mjs', import.meta.url))], { env: { ...process.env, QA_PORT: '0', QA_SESSIONS: file, ...(publicDir ? { QA_PUBLIC: typeof publicDir === 'function' ? publicDir(dir) : publicDir } : {}) }, stdio: ['ignore', 'pipe', 'inherit'] })
   t.after(() => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }) })
   const lines = createInterface({ input: child.stdout }); t.after(() => lines.close())
   return new Promise((resolve, reject) => {
@@ -74,6 +74,17 @@ test('rejects static paths escaping the public root through a filesystem link', 
   fs.symlinkSync(outside, path.join(pub, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
   const origin = await start(t, SESSIONS, pub)
   assert.equal((await fetch(origin + '/linked/private.txt')).status, 404)
+})
+
+test('a broad public root cannot serve the active session artifact', { timeout: 15000 }, async (t) => {
+  let run
+  const origin = await start(t, SESSIONS, (sessionDir) => {
+    run = path.basename(sessionDir)
+    return path.dirname(sessionDir)
+  })
+  const index = await (await fetch(origin + '/')).text()
+  assert.match(index, /synthetic QA identities/)
+  assert.equal((await fetch(origin + '/' + run + '/sessions.json')).status, 404)
 })
 
 test('nothing the production frontend serves contains QA tooling', () => {

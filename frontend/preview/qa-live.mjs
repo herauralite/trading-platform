@@ -15,13 +15,17 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '../..')
 const pub = fs.realpathSync(process.env.QA_PUBLIC || path.join(here, '../public'))
-const sessionsFile = path.resolve(process.env.QA_SESSIONS || path.join(repo, 'qa/.local/sessions.json'))
+if (!process.env.QA_SESSIONS) throw new Error('Set QA_SESSIONS to the active private launcher run')
+const sessionsFile = path.resolve(process.env.QA_SESSIONS)
+const runtimeRoot = path.join(repo, 'qa/.local')
+const within = (file, root) => file === root || file.startsWith(root + path.sep)
+const resolvedSessions = () => fs.realpathSync(sessionsFile)
 const port = Number(process.env.QA_PORT || 5320)
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' }
 const ROLES = ['owner', 'ordinary', 'new', 'returning']
 
 function sessions () {
-  const s = JSON.parse(fs.readFileSync(sessionsFile, 'utf8'))
+  const s = JSON.parse(fs.readFileSync(resolvedSessions(), 'utf8'))
   const api = new URL(s.api)
   if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(s.api) || !api.port) throw new Error('QA API must be loopback')
   return s
@@ -64,10 +68,12 @@ const hostAllowed = (host) => /^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(Stri
 
 function publicFile (requested) {
   const candidate = path.resolve(pub, requested)
-  if (!candidate.startsWith(pub + path.sep)) return null
+  if (!within(candidate, pub)) return null
   try {
     const canonical = fs.realpathSync(candidate)
-    return canonical.startsWith(pub + path.sep) && fs.statSync(canonical).isFile() ? canonical : null
+    if (within(canonical, runtimeRoot) || within(canonical, path.dirname(sessionsFile))) return null
+    if (fs.existsSync(sessionsFile) && within(canonical, path.dirname(resolvedSessions()))) return null
+    return within(canonical, pub) && fs.statSync(canonical).isFile() ? canonical : null
   } catch {
     return null
   }
