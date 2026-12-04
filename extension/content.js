@@ -312,12 +312,21 @@ function extractData(config) {
 // NOT a DB writer — the scraper owns the trades table.
 function detectTradeEvents(data, config) {
   if (state.positionAccountId !== config.accountId) {
+    state.lossHistoryByAccount ??= new Map();
+    if (state.positionAccountId) state.lossHistoryByAccount.set(state.positionAccountId, state.recentLosses);
+    const cutoff = Date.now() - 600_000;
+    for (const [accountId, losses] of state.lossHistoryByAccount) {
+      const recent = losses.filter(loss => loss.closedAt > cutoff);
+      if (recent.length) state.lossHistoryByAccount.set(accountId, recent);
+      else state.lossHistoryByAccount.delete(accountId);
+    }
+    state.recentLosses = state.lossHistoryByAccount.get(config.accountId) || [];
+    state.lossHistoryByAccount.delete(config.accountId);
     state.positionAccountId = config.accountId;
     state.lastPositions = [];
     state.openTrades = {};
     state.lastBalance = null;
     state.lastProfit = null;
-    state.recentLosses = [];
   }
   const { positions, balance, profit } = data;
   const now = new Date().toISOString();
@@ -535,7 +544,7 @@ async function poll() {
       combined:    risk.combined, floatingLoss: risk.floatingLoss,
       recentClosed: risk.recentClosed, remaining: risk.remaining,
       limit:       risk.limit, pct: Math.round(risk.pct * 100), applicable: true,
-    } : { applicable: false },
+    } : (config.accountType && !config.isMaster ? { applicable: false } : null),
     dailyLoss: {
       used:      dailyUsed,
       remaining: dailyUsed != null && config.limits.dailyLoss > 0 ? config.limits.dailyLoss - dailyUsed : null,

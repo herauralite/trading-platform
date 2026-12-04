@@ -211,3 +211,16 @@ test('a complete flat snapshot of a different account cannot close the previous 
   extension.track('B',{positions:[],openPositionCount:0,balance:100})
   assert.deepEqual(extension.queue(),[])
 })
+
+test('the ten-minute loss window survives switching away and back without leaking', () => {
+  const extension = loadExtension(async () => ok())
+  const open = { positions: [{ symbol: 'EURUSD', direction: 'Buy', volume: 1, openPrice: 1, profit: 0 }], openPositionCount: 1, balance: 100 }
+  const flat = { positions: [], openPositionCount: 0, balance: 89 }
+  extension.track('A', open)
+  extension.track('A', flat)
+  assert.equal(extension.checkRisk(flat).recentClosed, 11)
+  extension.track('B', flat)
+  assert.equal(extension.checkRisk(flat).recentClosed, 0)
+  extension.track('A', flat)
+  assert.equal(extension.checkRisk(flat).recentClosed, 11)
+})
