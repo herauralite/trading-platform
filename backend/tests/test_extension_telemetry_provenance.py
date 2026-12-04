@@ -37,3 +37,14 @@ def test_pnl_validation_uses_a_known_bound_and_rejects_invalid_values(pnl, size,
     assert (rejection is None) is valid
     if valid:
         assert value == pnl
+
+
+@pytest.mark.parametrize(("schema", "payload"), [
+    (ExtensionData, {"accountSize": True}), (TradeData, {"accountSize": False}),
+    (TradeData, {"pnl": True}), (TradeData, {"pnl": False}),
+])
+def test_wire_model_rejects_boolean_numbers(schema, payload):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        schema(**payload)

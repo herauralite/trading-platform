@@ -21,7 +21,7 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 from fastapi import Response, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import text
 from app.services import challenge_companion
 from app.core.config import settings, normalize_origin
@@ -2814,6 +2814,13 @@ class ExtensionAccountTelemetry(BaseModel):
     accountTypeSource: TelemetrySource | None = None
     accountSizeSource: TelemetrySource | None = None
 
+    @field_validator("accountSize", mode="before")
+    @classmethod
+    def reject_boolean_size(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("account size must be numeric")
+        return value
+
     @model_validator(mode="after")
     def normalize_account_telemetry(self):
         # Extension credentials can report observations. Provider verification is server-owned.
@@ -2877,6 +2884,13 @@ class TradeData(ExtensionAccountTelemetry):
     closedAt: str | None = None
     source: str | None = "realtime"
 
+    @field_validator("pnl", mode="before")
+    @classmethod
+    def reject_boolean_pnl(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("trade P&L must be numeric")
+        return value
+
 
 ALLOWED_EXTENSION_TRADE_SOURCES = {"scraper", "realtime"}
 
@@ -2905,7 +2919,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
     account_data_store[account_id] = {**data.dict(), "telegramUserId": tg_uid, "_owner": tg_uid, "last_updated": datetime.utcnow().isoformat()}
 
     if account_id != "unknown":
-        connector_account_payload = {"user_id": tg_uid, "connector_type": "fundingpips_extension", "broker_name": "fundingpips", "external_account_id": account_id, "display_label": data.accountLabel, "account_type": data.accountType, "account_size": data.accountSize, "account_size_source": data.accountSizeSource, "metadata": {"source": "legacy_extension", "account_size_source": data.accountSizeSource, "account_type_source": data.accountTypeSource}}
+        connector_account_payload = {"user_id": tg_uid, "connector_type": "fundingpips_extension", "broker_name": "fundingpips", "external_account_id": account_id, "display_label": data.accountLabel, "account_type": data.accountType, "account_size": data.accountSize, "account_size_source": data.accountSizeSource, "metadata": {"source": "legacy_extension", "latest_account_size_source": data.accountSizeSource, "latest_account_type_source": data.accountTypeSource}}
         normalized_account = await upsert_trading_account(connector_account_payload)
         await ingest_account_snapshot({**connector_account_payload, "timestamp": data.timestamp or datetime.now(timezone.utc).isoformat(), "balance": data.balance, "equity": data.equity, "drawdown": (data.overallLoss or {}).get("used"), "risk_used": (data.dailyLoss or {}).get("used"), "source_metadata": {"legacy_route": "/extension/data", "has_positions": data.hasPositions, "open_position_count": data.openPositionCount}})
         seen_position_keys: list[str] = []
