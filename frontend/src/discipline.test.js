@@ -403,3 +403,22 @@ test('after a late reflection is saved, yesterday collapses to a one-line confir
   details.querySelector('[data-edit="reflect-prev"]').click(); await settle()
   assert.ok($('form[data-form="reflect-prev"]'))                             // still editable during the grace day
 })
+
+test('an open late reflection leads the page; once saved it moves to the end, also while edited', async () => {
+  const order = ($) => [...$('.dsc').children].map((el) => el.classList.contains('dsc-prev') ? 'prev'
+    : el.querySelector('#dsc-h-progress') || el.id === '' && el.classList.contains('dsc-progress') ? 'progress'
+      : el.querySelector('form[data-form="reflect"]') || el.querySelector('#dsc-h-reflect') ? 'reflect'
+        : el.classList.contains('dsc-history') ? 'history' : null).filter(Boolean)
+  const open = await mount(fakeServer({ state: baseState({ timezone: 'America/Los_Angeles', previous_day: YESTERDAY }) }))
+  assert.deepEqual(order(open.$), ['progress', 'prev', 'reflect', 'history'])
+
+  const late = { ...YESTERDAY, reflected_late: true, status: 'complete', activities: { ...YESTERDAY.activities, reflect: { at: '2026-12-04T05:02:00+00:00', source: 'user_late' } },
+    reflect: { revision: 1, data: { lesson: 'x' }, saved_at: '2026-12-04T05:02:00+00:00', first_saved_at: '2026-12-04T05:02:00+00:00', edited: false } }
+  const done = await mount(fakeServer({ state: baseState({ timezone: 'America/Los_Angeles', previous_day: late }) }))
+  assert.deepEqual(order(done.$), ['progress', 'reflect', 'history', 'prev'])
+  assert.ok(done.$('.dsc').classList.contains('is-late-done'))              // the grid places it last too
+  assert.ok(!open.$('.dsc').classList.contains('is-late-done'))
+  done.$('.dsc-reflect-prev [data-edit="reflect-prev"]').click(); await done.settle()
+  assert.ok(done.$('form[data-form="reflect-prev"]'))
+  assert.deepEqual(order(done.$), ['progress', 'reflect', 'history', 'prev'])                   // edited in place
+})

@@ -163,7 +163,9 @@
     '#page-discipline{--dsc-ok:#5fd0a5;--dsc-rest:#8fb3ff}' +
     '@media(min-width:1024px){#page-discipline{max-width:1080px;padding-inline:clamp(14px,2vw,28px)}}' +
     '.dsc{display:grid;gap:12px;grid-template-areas:"hero" "prev" "progress" "prepare" "plan" "guardian" "learn" "reflect" "history"}' +
-    '@media(min-width:1024px){.dsc{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);grid-template-areas:"hero hero" "prev prev" "progress progress" "prepare guardian" "plan learn" "reflect history";align-items:start}}' +
+    '.dsc.is-late-done{grid-template-areas:"hero" "progress" "prepare" "plan" "guardian" "learn" "reflect" "history" "prev"}' +
+    '@media(min-width:1024px){.dsc{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);grid-template-areas:"hero hero" "prev prev" "progress progress" "prepare guardian" "plan learn" "reflect history";align-items:start}' +
+    '.dsc.is-late-done{grid-template-areas:"hero hero" "progress progress" "prepare guardian" "plan learn" "reflect history" "prev prev"}}' +
     '.dsc>*{min-width:0}.dsc-hero{grid-area:hero}.dsc-progress{grid-area:progress}.dsc-prepare{grid-area:prepare}.dsc-plan{grid-area:plan}' +
     '.dsc-guardian{grid-area:guardian}.dsc-learn{grid-area:learn}.dsc-reflect{grid-area:reflect}.dsc-history{grid-area:history}.dsc-prev{grid-area:prev}.dsc-prev:empty{display:none}' +
     '.dsc h1{font-size:clamp(20px,4.5vw,26px);font-weight:700;letter-spacing:-.02em;margin:0}' +
@@ -464,14 +466,18 @@
     if (!comp.hidden && global.TaliPace && comp.turtle) { try { pace = '<div class="quest dsc-pace" aria-hidden="true">' + global.TaliPace.mini(comp.turtle, comp.skin) + '</div>'; } catch { pace = ''; } }
     var hour = new Date().getHours();
     var drafts = captureDrafts();
-    root.innerHTML = '<div class="dsc">' +
+    var prevHtml = previousView();
+    var lateDone = !!(state.previous_day && state.previous_day.reflect && state.previous_day.reflected_late);
+    root.innerHTML = '<div class="dsc' + (lateDone ? ' is-late-done' : '') + '">' +
       '<section class="dsc-hero" aria-labelledby="dsc-h1">' + pace + '<div class="dsc-say"><h1 id="dsc-h1">' + esc(greeting(hour, userName())) + '</h1>' +
       '<p class="fine" title="Your discipline day follows ' + esc(state.timezone) + '">' + esc(formatDay(state.date)) + ' · ' + esc(zoneLabel(state.timezone)) + '</p>' +
       '<p class="dsc-bubble" role="status">' + esc(mascotMessage(state)) + '</p></div></section>' +
       '<section class="dsc-card dsc-progress" aria-labelledby="dsc-h-progress"><div class="dsc-card-head"><h2 id="dsc-h-progress">Today’s routine</h2><span class="dsc-state' + (p.complete ? ' is-done' : '') + '">' + esc(p.text) + '</span></div>' +
       '<div class="dsc-bar" role="progressbar" aria-label="Routine progress" aria-valuemin="0" aria-valuemax="' + p.total + '" aria-valuenow="' + p.done + '" aria-valuetext="' + esc(p.text) + '"><span style="width:' + pct + '%"></span></div>' +
       '<ol class="dsc-steps">' + stepsHtml + '</ol>' + nextHtml + '<div class="dsc-notice" role="status" aria-live="polite">' + esc(notice) + '</div></section>' +
-      previousView() + prepareView() + planView() + guardianView() + learnView() + reflectView() + historyView() + '</div>';
+      // Yesterday's late reflection leads the page only while it can still be done. Once saved it moves below
+      // today's reflection (still one tap to view or edit), so today's first step is not pushed down all day.
+      (lateDone ? '' : prevHtml) + prepareView() + planView() + guardianView() + learnView() + reflectView() + historyView() + (lateDone ? prevHtml : '') + '</div>';
     dirty = restoreDrafts(drafts);
     scheduleGuardian();
   }
@@ -599,7 +605,8 @@
         : kind === 'prepare' ? 'Preparation saved.' : kind === 'plan' ? 'Plan committed.' : kind === 'reflect' ? 'Reflection saved.' : '';
       if (!filedLate && progress(state).complete && kind !== 'activity') notice = 'Routine complete for today. See you tomorrow.';
       render();
-      var head = root.querySelector('#dsc-h-' + (kind === 'activity' ? 'guardian' : filedLate && !root.querySelector('#dsc-h-' + kind) ? 'progress' : kind));
+      // Filed late: focus "Today's routine", where the confirmation is announced (the saved card moves down).
+      var head = root.querySelector('#dsc-h-' + (kind === 'activity' ? 'guardian' : filedLate ? 'progress' : kind));
       if (head) { head.setAttribute('tabindex', '-1'); try { head.focus({ preventScroll: true }); } catch { /* ignore */ } }
     } catch {
       setFormNotice(form, 'Could not save. Your answers are still here. Check your connection and try again.');
