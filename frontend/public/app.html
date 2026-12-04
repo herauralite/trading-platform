@@ -3775,7 +3775,7 @@ async function fetchStatus(){
     if(lbProfitEl)lbProfitEl.textContent=(balance!=null&&sz!=null)?pnl(balance-sz):'$—';
 
     // ── Rules sheet ────────────────────────────────────────────────────────────
-    updateRulesSheet(accountType||'2_step', sz, fullLabel);
+    updateRulesSheet(accountType, sz, fullLabel);
     // Every meter is redrawn for THIS account on every update. A reading this account did not send shows
     // "not confirmed"; it used to keep the previous account's bar (e.g. 30 % Safe after switching).
     const chipsFor=(m)=>Number(m?.limit)>0?[{cls:'warn',label:'⚠ '+usd(m.limit*.5)},{cls:'soft',label:'● '+usd(m.limit*.8)},{cls:'hard',label:'⛔ '+usd(m.limit)}]:[];
@@ -4001,17 +4001,18 @@ function renderPayout(ev){
   // Without the account size or a balance, progress, eligibility and payout amounts would be computed from a
   // placeholder: say so instead of showing them (checks with an unknown input arrive as passed: null).
   const known=ev.inputs_known||{};
-  if(known.account_size===false||known.balance===false){
+  if(known.account_type===false||known.account_size===false||known.balance===false){
+    const missing=known.account_type===false?'Account type not confirmed':known.account_size===false?'Account size not confirmed':'Balance not reported';
     hero.className='payout-hero rip';
     labelEl.textContent=isMaster?'Payout Status':'Phase Progress';
     amtEl.textContent='—'; amtEl.className='ph-hero-amount txt-dim';
-    splitEl.textContent=known.account_size===false?'Account size not confirmed':'Balance not reported';
-    badge.textContent='Not confirmed'; badge.className='ph-badge not-yet';
+    splitEl.textContent=missing;
+    badge.textContent=breached?'Breached':'Not confirmed'; badge.className='ph-badge '+(breached?'breached':'not-yet');
     if(splitsSec) splitsSec.style.display='none';
     if(phaseSec) phaseSec.style.display='none';
     if(reqBtn) reqBtn.style.display='none';
     checksEl.innerHTML=buildChecks(checks);
-    overviewState.payout={progressVal:'—',progressSub:(known.account_size===false?'Account size not confirmed':'Balance not reported')+' · progress not shown',progressTone:'txt-dim'};
+    overviewState.payout={progressVal:breached?'Breached':'—',progressSub:missing+' · progress not shown',progressTone:breached?'txt-red':'txt-dim'};
     renderOverviewCards();
     dashboardState.payout={...overviewState.payout};
     renderDashboardCards();
@@ -4024,7 +4025,7 @@ function renderPayout(ev){
     const payAmt=p.payout_amount||0;
     const split=p.payout_split||80;
     const splits=p.reward_splits||{};
-    const accountSize=ev.account_size||10000;
+    const accountSize=ev.account_size;
     const modelType=(ev.account_type||ev.model||'2_step').toLowerCase(); // fp_zero|1_step|2_step|2_step_pro
     const rewardCycle=(p.reward_cycle||ev.reward_cycle||'bi_weekly').toLowerCase(); // on_demand|daily|weekly|bi_weekly|monthly
     const nextPayoutDate=p.next_payout_date||null;
@@ -4064,8 +4065,8 @@ function renderPayout(ev){
     const isFpZero=modelType.includes('zero')||modelType.includes('fp_zero');
 
     hero.className='payout-hero rip'+(eligible?' eligible':breached?' breached':'');
-    labelEl.textContent='Available Payout';
-    amtEl.textContent='$'+payAmt.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+    labelEl.textContent=eligible?'Available Payout':'Payout Status';
+    amtEl.textContent=eligible?'$'+payAmt.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
     amtEl.className='ph-hero-amount '+(eligible?'txt-green':breached?'txt-red':payAmt>0?'txt-blue':'txt-dim');
 
     // Build split label showing active cycle
@@ -4075,10 +4076,10 @@ function renderPayout(ev){
 
     if(eligible){badge.textContent='Eligible';badge.className='ph-badge eligible';}
     else if(breached){badge.textContent='Breached';badge.className='ph-badge breached';}
-    else{badge.textContent='Not Yet';badge.className='ph-badge not-yet';}
+    else{badge.textContent=ev.breach_known===false?'Not confirmed':'Not Yet';badge.className='ph-badge not-yet';}
     overviewState.payout={
       progressVal:eligible?'Eligible':breached?'Breached':'In Progress',
-      progressSub:eligible?'Ready to request payout':(p.payout_amount!=null?('Available '+usd(p.payout_amount)):'Tracking master checks'),
+      progressSub:eligible?'Ready to request payout':(breached?'Rule breach detected':ev.breach_known===false?'Eligibility not confirmed':'Tracking master checks'),
       progressTone:eligible?'txt-green':breached?'txt-red':'txt-blue'
     };
     renderOverviewCards();
@@ -4522,6 +4523,12 @@ const RULES={
 };
 
 function buildRulesSheet(modelType, accountSize, accountLabel){
+  modelType=String(modelType||'').toLowerCase().replace(/[ -]/g,'_');
+  if(!/^(?:fp_zero|zero(?:_master)?|1_?step(?:_phase1)?|2_?step(?:_phase[12]|_eval|_master|_pro(?:_phase[12]|_master)?)?|2steppro_(?:eval|master))$/.test(modelType)){
+    document.getElementById('rulesModelTag').textContent='Account type not confirmed';
+    document.getElementById('rulesBody').textContent='Trading rules need a confirmed account type.';
+    return;
+  }
   const modelKey=modelType.includes('zero')||modelType.includes('fp_zero')?'fp_zero'
     :modelType.includes('pro')?'2_step_pro'
     :(modelType.includes('1_step')||modelType.includes('1step'))?'1_step'
@@ -5090,7 +5097,7 @@ async function fetchChallenges(){
     if(!res.ok) throw new Error('payout failed');
     const ev=await res.json();
     const checks=Object.values(ev.checks||{});
-    host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.inputs_known||{}).account_size===false?'Size not confirmed':(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${ev.label||'Challenge'}</div></div><div><div class="cc-price">${ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${ev.account_type||'fundingpips'}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed===null?'txt-dim':c.passed?'txt-green':'txt-red'}">${c.passed===null?'Not confirmed':c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><div class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip">${ev.breached?'Breached — review rules':'Track payout in Dashboard'}</div></div></div>`;
+    host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.inputs_known||{}).account_size===false?'Size not confirmed':(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${ev.label||'Challenge'}</div></div><div><div class="cc-price">${ev.inputs_known?.account_type===false?'Type not confirmed':ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${ev.account_type||'fundingpips'}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed===null?'txt-dim':c.passed?'txt-green':'txt-red'}">${c.passed===null?'Not confirmed':c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><div class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip">${ev.breached?'Breached — review rules':'Track payout in Dashboard'}</div></div></div>`;
   }catch(_){
     host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--red);font-size:12px">Could not load challenge state.</div>';
   }

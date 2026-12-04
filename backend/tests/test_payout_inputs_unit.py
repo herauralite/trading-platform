@@ -30,7 +30,7 @@ def evaluate(acct):
 
 def test_unknown_account_size_never_passes_the_profit_target():
     ev = evaluate({"accountType": "2_step_phase1", "balance": 24000.0, **FULL_LOSS})
-    assert ev["inputs_known"] == {"account_size": False, "balance": True, "loss_limits": True}
+    assert ev["inputs_known"] == {"account_type": True, "account_size": False, "balance": True, "loss_limits": True}
     assert ev["checks"]["profit_target"]["passed"] is None
     assert ev["all_passed"] is False
 
@@ -60,7 +60,7 @@ def test_funded_account_with_unknown_size_has_no_payout_amount_and_is_not_eligib
 
 def test_complete_inputs_still_evaluate_normally():
     ev = evaluate({"accountType": "2_step_phase1", "accountSize": 10000, "balance": 10900.0, **FULL_LOSS})
-    assert ev["inputs_known"] == {"account_size": True, "balance": True, "loss_limits": True}
+    assert ev["inputs_known"] == {"account_type": True, "account_size": True, "balance": True, "loss_limits": True}
     assert ev["checks"]["profit_target"]["passed"] is True
     assert ev["checks"]["no_breach"]["passed"] is True
     assert ev["all_passed"] is True
@@ -108,3 +108,29 @@ def test_daily_summary_payout_claims_use_fresh_inputs_only(monkeypatch):
     asyncio.run(main.send_daily_summary("2026-12-04"))
     assert seen == [{}]                     # the expired cache entry is not used for payout claims
     assert sent and "Criteria met" not in sent[0]
+
+
+@pytest.mark.parametrize("reported", ["dailyLoss", "overallLoss"])
+@pytest.mark.parametrize("account_type", ["2_step_phase1", "2_step_master", None])
+def test_a_single_reported_breach_stays_confirmed(reported, account_type):
+    ev = evaluate({"accountType": account_type, "accountSize": 10000, "balance": 12000,
+                   reported: {"pct": 110}})
+    assert ev["breached"] and ev["breach_known"]
+    assert ev["checks"]["no_breach"]["passed"] is False
+    assert ev["all_passed"] is False
+    assert "BREACHED" in main.format_payout_status(ev, short=True)
+
+
+def test_unconfirmed_master_eligibility_has_no_available_amount():
+    ev = evaluate({"accountType": "2_step_master", "accountSize": 10000, "balance": 12000})
+    assert ev["payout"]["eligible"] is False
+    assert ev["payout"]["payout_amount"] == 0
+    assert "$0.00" not in main.format_payout_status(ev, short=True)
+
+
+def test_unrecognized_type_does_not_select_a_rule_book():
+    ev = evaluate({"accountType": "unverified_master", "accountSize": 10000, "balance": 0, **FULL_LOSS})
+    assert ev["inputs_known"]["account_type"] is False
+    assert ev["profit_pct"] == -100
+    assert ev["is_master"] is None and ev["payout"] is None
+    assert set(ev["checks"]) == {"no_breach"}
