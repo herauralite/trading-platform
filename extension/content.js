@@ -219,39 +219,40 @@ function detectAccountConfig() {
     if (m) { accountLabel = m[0]; break; }
   }
 
-  // Account size from label or page header
-  const sizeMap = [
-    { re: /200k/i, size: 200000 }, { re: /100k/i, size: 100000 },
-    { re: /50k/i,  size: 50000  }, { re: /25k/i,  size: 25000  },
-    { re: /10k/i,  size: 10000  }, { re: /5k/i,   size: 5000   },
-  ];
-  let accountSize = 10000;
-  const searchText = accountLabel + ' ' + text.slice(0, 500);
-  for (const { re, size } of sizeMap) {
-    if (re.test(searchText)) { accountSize = size; break; }
+  // Only the account header can establish a size. A number elsewhere on the page may be a balance or P&L.
+  const header = (document.querySelector('header')?.innerText || text.split(/\r?\n/, 1)[0] || '').slice(0, 500);
+  const sizeMatch = header.match(/\b(\d{1,4})\s*K\b/i);
+  const accountSize = sizeMatch && Number(sizeMatch[1]) > 0 ? Number(sizeMatch[1]) * 1000 : null;
+  const lbl = header.toLowerCase();
+  const step = lbl.match(/\b([12])[- ]?step\b/);
+  const master = /\bmaster\b/.test(lbl);
+  const phase = /\bphase[- ]?([12])\b/.exec(lbl)?.[1];
+  let accountType = null;
+  if (/\bzero\b/.test(lbl)) accountType = 'zero_master';
+  else if (step?.[1] === '1' && master) accountType = '1step_master';
+  else if (step?.[1] === '1' && phase === '1') accountType = '1_step_phase1';
+  else if (step?.[1] === '2') {
+    const pro = /\bpro\b/.test(lbl);
+    if (master) accountType = pro ? '2_step_pro_master' : '2_step_master';
+    else if (phase) accountType = (pro ? '2_step_pro_phase' : '2_step_phase') + phase;
   }
-
-  // Account type from label keywords
-  const lbl = accountLabel.toLowerCase();
-  let accountType = '2step_master';
-  if      (lbl.includes('zero'))                                    accountType = 'zero_master';
-  else if (lbl.includes('pro') && lbl.includes('master'))           accountType = '2steppro_master';
-  else if (lbl.includes('pro'))                                     accountType = '2steppro_eval';
-  else if (lbl.includes('1step') || lbl.includes('1-step'))        accountType = '1step_master';
-  else if (lbl.includes('master'))                                  accountType = '2step_master';
-  else if (lbl.includes('phase') || lbl.includes('student') || lbl.includes('evaluation'))
-                                                                    accountType = '2step_eval';
-
-  const isMaster = accountType.includes('master');
-  const rules    = ACCOUNT_RULES[accountType] || ACCOUNT_RULES['eval'];
+  const isMaster = Boolean(accountType?.includes('master'));
+  const ruleKey = {
+    '2_step_master': '2step_master', '2_step_pro_master': '2steppro_master',
+    '2_step_phase1': '2step_eval', '2_step_phase2': '2step_eval',
+    '2_step_pro_phase1': '2steppro_eval', '2_step_pro_phase2': '2steppro_eval',
+  }[accountType] || accountType;
+  const rules = ACCOUNT_RULES[ruleKey];
 
   return {
     accountId, accountSize, accountType, accountLabel, isMaster,
-    trailingOverall: rules.trailingOverall,
+    accountSizeSource: accountSize === null ? 'unknown' : 'reported',
+    accountTypeSource: accountType === null ? 'unknown' : 'reported',
+    trailingOverall: Boolean(rules?.trailingOverall),
     limits: {
-      dailyLoss:  accountSize * rules.dailyLossPct,
-      overallLoss: accountSize * rules.overallLossPct,
-      tradeIdea:  getTradeIdeaLimit(accountSize, isMaster),
+      dailyLoss:  accountSize != null && rules ? accountSize * rules.dailyLossPct : null,
+      overallLoss: accountSize != null && rules ? accountSize * rules.overallLossPct : null,
+      tradeIdea:  accountSize != null && rules ? getTradeIdeaLimit(accountSize, isMaster) : null,
     },
   };
 }
@@ -270,7 +271,7 @@ function extractData(config) {
   let balance = null;
   const balMatch = text.match(/Balance\s+([\d\s]+\.?\d*)\s*\n/i);
   if (balMatch) balance = parseFloat(balMatch[1].replace(/\s/g, ''));
-  if (!balance) {
+  if (balance == null) {
     const fb = text.match(/Balance[^\n]*\n\s*([\d\s,]+\.?\d{2})/i);
     if (fb) balance = parseFloat(fb[1].replace(/[\s,]/g, ''));
   }
@@ -281,7 +282,7 @@ function extractData(config) {
   if (eqMatch) equity = parseFloat(eqMatch[1].replace(/\s/g, ''));
 
   // Open positions list
-  let openPositionCount = 0;
+  let openPositionCount;
   const posCountMatch = text.match(/Open Positions\s*\n?\s*(\d+)/i);
   if (posCountMatch) openPositionCount = parseInt(posCountMatch[1]);
 
@@ -301,12 +302,8 @@ function extractData(config) {
     /* next poll will catch the revealed values */
   }
 
-  // Fallbacks
-  const derived = (config?.accountId && state.derivedBalances[config.accountId]) || config?.accountSize || null;
-  if (balance == null) balance = derived ?? state.lastBalance;
-  if (equity == null && balance != null && profit != null) equity = balance + profit;
 
-  return { profit, balance, equity, hasPositions: openPositionCount > 0, openPositionCount, positions };
+  return { profit, balance, equity, hasPositions: openPositionCount === undefined ? undefined : openPositionCount > 0, openPositionCount, positions };
 }
 
 
@@ -314,6 +311,23 @@ function extractData(config) {
 // Purpose: track open/close state for risk calc + queue Telegram close alerts.
 // NOT a DB writer — the scraper owns the trades table.
 function detectTradeEvents(data, config) {
+  if (state.positionAccountId !== config.accountId) {
+    state.lossHistoryByAccount ??= new Map();
+    if (state.positionAccountId) state.lossHistoryByAccount.set(state.positionAccountId, state.recentLosses);
+    const cutoff = Date.now() - 600_000;
+    for (const [accountId, losses] of state.lossHistoryByAccount) {
+      const recent = losses.filter(loss => loss.closedAt > cutoff);
+      if (recent.length) state.lossHistoryByAccount.set(accountId, recent);
+      else state.lossHistoryByAccount.delete(accountId);
+    }
+    state.recentLosses = state.lossHistoryByAccount.get(config.accountId) || [];
+    state.lossHistoryByAccount.delete(config.accountId);
+    state.positionAccountId = config.accountId;
+    state.lastPositions = [];
+    state.openTrades = {};
+    state.lastBalance = null;
+    state.lastProfit = null;
+  }
   const { positions, balance, profit } = data;
   const now = new Date().toISOString();
 
@@ -329,6 +343,9 @@ function detectTradeEvents(data, config) {
       console.log(`TaliTrade: OPENED ${pos.direction} ${pos.symbol} @ ${pos.openPrice}`);
     }
   });
+
+  // An incomplete scrape cannot establish that a position closed.
+  if (data.openPositionCount !== positions.length) return;
 
   // Detect closed positions
   state.lastPositions.forEach(prev => {
@@ -363,7 +380,7 @@ function detectTradeEvents(data, config) {
       dailyLossUsed: state.openingBalance != null && balance != null
                        ? Math.max(0, state.openingBalance - balance) : null,
       dailyLossLimit:  config.limits.dailyLoss,
-      overallLossUsed: balance != null ? Math.max(0, config.accountSize - balance) : null,
+      overallLossUsed: balance != null && config.accountSize != null ? Math.max(0, config.accountSize - balance) : null,
       overallLossLimit: config.limits.overallLoss,
     });
 
@@ -384,14 +401,14 @@ function getLevel(pct) {
   return null;
 }
 
-function calcTradeRisk(positions, profit, config) {
-  if (!config.limits.tradeIdea) return null;
+function calcTradeRisk(data, config) {
+  const {positions, openPositionCount} = data;
+  if (!config.limits.tradeIdea || openPositionCount !== positions.length ||
+      positions.some(position => !Number.isFinite(position.profit))) return null;
 
   let floatingLoss = 0;
   if (positions.length > 0) {
     positions.forEach(p => { if (p.profit < 0) floatingLoss += Math.abs(p.profit); });
-  } else if (profit !== null && profit < 0) {
-    floatingLoss = Math.abs(profit);
   }
 
   const now = Date.now();
@@ -419,7 +436,7 @@ function checkRules(data, config) {
 
   // Trade idea risk (master accounts only)
   if (isMaster) {
-    const risk = calcTradeRisk(positions, profit, config);
+    const risk = calcTradeRisk(data, config);
     if (risk) {
       const level = getLevel(risk.pct);
       if (level && level !== last.riskPerTrade) {
@@ -438,7 +455,7 @@ function checkRules(data, config) {
   // Daily loss — based on opening balance (correct), not floating equity
   const dailyUsed = state.openingBalance != null && balance != null
     ? Math.max(0, state.openingBalance - balance) : null;
-  if (dailyUsed !== null) {
+  if (dailyUsed !== null && limits.dailyLoss > 0) {
     const pct   = dailyUsed / limits.dailyLoss;
     const rem   = (limits.dailyLoss - dailyUsed).toFixed(2);
     const level = getLevel(pct);
@@ -455,7 +472,7 @@ function checkRules(data, config) {
   }
 
   // Overall loss
-  if (balance !== null) {
+  if (limits.overallLoss > 0 && balance !== null) {
     const used  = Math.max(0, config.accountSize - balance);
     const pct   = used / limits.overallLoss;
     const rem   = (limits.overallLoss - used).toFixed(2);
@@ -497,14 +514,14 @@ async function poll() {
   }
 
   const alerts  = checkRules(data, config);
-  const risk    = calcTradeRisk(data.positions, data.profit, config);
+  const risk    = calcTradeRisk(data, config);
   const dailyUsed   = state.openingBalance != null && data.balance != null
     ? Math.max(0, state.openingBalance - data.balance) : null;
-  const overallUsed = data.balance != null
+  const overallUsed = data.balance != null && config.accountSize != null
     ? Math.max(0, config.accountSize - data.balance) : null;
 
   // Snapshot pending notifications — cleared only after successful send
-  const closedTrades = [...state.pendingNotifications];
+  const closedTrades = state.pendingNotifications.filter(trade => trade.accountId === config.accountId);
 
   const telegramUserId = await getTelegramUserId();
 
@@ -515,6 +532,8 @@ async function poll() {
     accountId:        config.accountId,
     accountType:      config.accountType,
     accountSize:      config.accountSize,
+    accountSizeSource: config.accountSizeSource,
+    accountTypeSource: config.accountTypeSource,
     accountLabel:     config.accountLabel,
     isMaster:         config.isMaster,
     hasPositions:     data.hasPositions,
@@ -525,18 +544,18 @@ async function poll() {
       combined:    risk.combined, floatingLoss: risk.floatingLoss,
       recentClosed: risk.recentClosed, remaining: risk.remaining,
       limit:       risk.limit, pct: Math.round(risk.pct * 100), applicable: true,
-    } : { applicable: false },
+    } : (config.accountType && !config.isMaster ? { applicable: false } : null),
     dailyLoss: {
       used:      dailyUsed,
-      remaining: dailyUsed != null ? config.limits.dailyLoss - dailyUsed : null,
+      remaining: dailyUsed != null && config.limits.dailyLoss > 0 ? config.limits.dailyLoss - dailyUsed : null,
       limit:     config.limits.dailyLoss,
-      pct:       dailyUsed != null ? Math.round(dailyUsed / config.limits.dailyLoss * 100) : null,
+      pct:       dailyUsed != null && config.limits.dailyLoss > 0 ? Math.round(dailyUsed / config.limits.dailyLoss * 100) : null,
     },
     overallLoss: {
       used:      overallUsed,
-      remaining: overallUsed != null ? config.limits.overallLoss - overallUsed : null,
+      remaining: overallUsed != null && config.limits.overallLoss > 0 ? config.limits.overallLoss - overallUsed : null,
       limit:     config.limits.overallLoss,
-      pct:       overallUsed != null ? Math.round(overallUsed / config.limits.overallLoss * 100) : null,
+      pct:       overallUsed != null && config.limits.overallLoss > 0 ? Math.round(overallUsed / config.limits.overallLoss * 100) : null,
       trailing:  config.trailingOverall,
     },
     alerts,
@@ -548,7 +567,7 @@ async function poll() {
   // Auto-link account to Telegram user (no-op if already done this session or not logged in)
   ensureAccountLinked(config.accountId, config.accountType, config.accountSize, config.accountLabel);
 
-  console.log(`TaliTrade [${config.accountId}] ${config.accountType} ${config.accountSize/1000}K:`, {
+  console.log(`TaliTrade [${config.accountId}] ${config.accountType} ${config.accountSize==null?'size unknown':config.accountSize/1000+'K'}:`, {
     balance: data.balance, equity: data.equity, profit: data.profit,
     daily:   dailyUsed   != null ? `$${dailyUsed.toFixed(2)}/$${config.limits.dailyLoss}` : 'N/A',
     overall: overallUsed != null ? `$${overallUsed.toFixed(2)}/$${config.limits.overallLoss}` : 'N/A',
@@ -648,7 +667,8 @@ function scrapeClosedPositionRows() {
   const container = getClosedPositionsRoot();
   if (!container) return [];
 
-  const acctSz = state.scrapeConfig?.accountSize || 10000;
+  const acctSz = state.scrapeConfig?.accountSize ?? null;
+  const withinSize = (value) => Number.isFinite(value) && (acctSz === null || Math.abs(value) <= acctSz);
   const rows   = [];
 
   const rowSelectors = [
@@ -722,7 +742,7 @@ function scrapeClosedPositionRows() {
     );
     if (colorEl) {
       const v = parseMoneyLoose(colorEl.innerText?.trim());
-      if (v !== null && Math.abs(v) <= acctSz) profit = v;
+      if (withinSize(v)) profit = v;
     }
 
     // 2. Explicitly signed value (reliable for losses — always show the minus sign)
@@ -730,21 +750,21 @@ function scrapeClosedPositionRows() {
       const signed = text.match(/[+\-]\s*\d[\d,.]*(?:\.\d+)?/g) || [];
       if (signed.length) {
         const v = parseMoneyLoose(signed[signed.length - 1]);
-        if (v !== null && Math.abs(v) <= acctSz) profit = v;
+        if (withinSize(v) && (acctSz !== null || /[.,]\d{2}$/.test(signed.at(-1)))) profit = v;
       }
     }
 
     // 3. Scan suffixVals from the end — take the last value that fits within accountSize
     //    Works regardless of whether FundingPips renders 4 or 5 columns (with/without swap)
-    if (profit === null) {
+    if (profit === null && acctSz !== null) {
       for (let i = suffixVals.length - 1; i >= 0; i--) {
         const v = parseMoneyLoose(suffixVals[i]);
-        if (v !== null && Math.abs(v) <= acctSz) { profit = v; break; }
+        if (withinSize(v)) { profit = v; break; }
       }
     }
 
     // Hard reject — if value is still price-sized, skip the row entirely
-    if (profit !== null && Math.abs(profit) > acctSz) {
+    if (profit !== null && !withinSize(profit)) {
       console.warn(`TaliTrade: Rejected suspicious pnl=${profit} for ${symbol}`);
       profit = null;
     }
@@ -928,11 +948,6 @@ async function scrapeAndSyncHistory(config) {
 
   console.log(`TaliTrade: Scraped ${rows.length} closed positions`);
 
-  // Update derived balance from scraped history
-  const derivedBal = config.accountSize + rows.reduce((sum, r) => sum + (Number.isFinite(r.profit) ? r.profit : 0), 0);
-  state.derivedBalances[config.accountId] = parseFloat(derivedBal.toFixed(2));
-  if (state.lastBalance == null) state.lastBalance = state.derivedBalances[config.accountId];
-
   // POST each unseen trade to the backend
   let sent = 0;
   for (const row of rows) {
@@ -951,6 +966,8 @@ async function scrapeAndSyncHistory(config) {
       accountId:        config.accountId,
       accountType:      config.accountType,
       accountSize:      config.accountSize,
+    accountSizeSource: config.accountSizeSource,
+    accountTypeSource: config.accountTypeSource,
       symbol:           row.symbol,
       direction:        row.direction,
       volume:           row.volume,

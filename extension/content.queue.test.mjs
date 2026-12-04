@@ -41,6 +41,10 @@ function loadExtension(respond) {
   vm.createContext(sandbox)
   vm.runInContext(SOURCE, sandbox, { filename: 'content.js' })
   // Replace only the FundingPips page readers with a fixed account and empty page state.
+  const realRisk = vm.runInContext('calcTradeRisk', sandbox)
+  const realEvents = vm.runInContext('detectTradeEvents', sandbox)
+  const realDetect = vm.runInContext('detectAccountConfig', sandbox)
+  const realExtract = vm.runInContext('extractData', sandbox)
   vm.runInContext(`
     detectAccountConfig = () => ({ accountId: 'FP-1000001', accountType: '2_step_phase1', accountSize: 100000,
       accountLabel: 'FP 100K', isMaster: false, trailingOverall: false, limits: { dailyLoss: 5000, overallLoss: 10000 } });
@@ -51,6 +55,20 @@ function loadExtension(respond) {
     ensureAccountLinked = () => {};
   `, sandbox)
   return {
+    payloads: dataRequests,
+    checkRisk: (data) => realRisk(data, {limits:{tradeIdea:100}}),
+    track: (accountId, data) => realEvents(data, {accountId, limits:{}}),
+    useAccountPage: (text) => {
+      sandbox.document.body.innerText = text
+      sandbox.realDetect = realDetect
+      sandbox.realExtract = realExtract
+      vm.runInContext('detectAccountConfig = realDetect; extractData = realExtract', sandbox)
+    },
+    usePage: (text) => {
+      sandbox.document.body.innerText = text
+      sandbox.realExtract = realExtract
+      vm.runInContext('extractData = realExtract', sandbox)
+    },
     sent: () => dataRequests.map((b) => b.closedTrades.map((c) => c.symbol)),
     queue: () => JSON.parse(vm.runInContext('JSON.stringify(state.pendingNotifications.map((n) => n.symbol))', sandbox)),
     enqueue: (n) => vm.runInContext(`state.pendingNotifications.push(${JSON.stringify(n)})`, sandbox),
@@ -137,4 +155,72 @@ test('without a sign-in the queue is kept and nothing is treated as delivered', 
   assert.deepEqual(ext.queue(), ['US30'])
   await ext.poll()   // signed in now: delivered and cleared
   assert.deepEqual(ext.queue(), [])
+})
+
+
+test('missing position count is omitted but an explicitly reported zero is sent', async () => {
+  const extension = loadExtension(async () => ok())
+  extension.usePage('Balance 0.00\nEquity 0.00\nProfit 0.00\n')
+  await extension.poll()
+  assert.equal(extension.payloads[0].balance, 0)
+  assert.equal('hasPositions' in extension.payloads[0], false)
+  assert.equal('openPositionCount' in extension.payloads[0], false)
+  extension.usePage('Balance 0.00\nEquity 0.00\nProfit 0.00\nOpen Positions\n0')
+  await extension.poll()
+  assert.equal(extension.payloads[1].hasPositions, false)
+  assert.equal(extension.payloads[1].openPositionCount, 0)
+})
+
+
+test('unobserved account size and ambiguous Master labels do not create trading rules', async () => {
+  const extension = loadExtension(async () => ok())
+  extension.useAccountPage('Master\nAccount 7654321\nBalance 25000.00\nEquity 25000.00\n')
+  await extension.poll()
+  const data = extension.payloads[0]
+  assert.equal(data.accountSize, null)
+  assert.equal(data.accountType, null)
+  assert.equal(data.accountSizeSource, 'unknown')
+  assert.equal(data.accountTypeSource, 'unknown')
+  assert.equal(data.dailyLoss.limit, null)
+  assert.equal(data.overallLoss.pct, null)
+})
+
+test('explicit header model and size remain reported', async () => {
+  const extension = loadExtension(async () => ok())
+  extension.useAccountPage('2-Step Master 100K\nAccount 7654321\nBalance 100000.00\nEquity 100000.00\n')
+  await extension.poll()
+  const data = extension.payloads[0]
+  assert.equal(data.accountSize, 100000)
+  assert.equal(data.accountType, '2_step_master')
+  assert.equal(data.accountSizeSource, 'reported')
+  assert.equal(data.accountTypeSource, 'reported')
+})
+
+
+test('incomplete position readings cannot emit zero trade risk', () => {
+  const extension=loadExtension(async ()=>ok())
+  assert.equal(extension.checkRisk({positions:[]}), null)
+  assert.equal(extension.checkRisk({positions:[],openPositionCount:1}), null)
+  assert.equal(extension.checkRisk({positions:[],openPositionCount:0}).pct, 0)
+})
+
+test('a complete flat snapshot of a different account cannot close the previous positions', () => {
+  const extension=loadExtension(async ()=>ok())
+  const open={positions:[{symbol:'EURUSD',direction:'Buy',volume:1,openPrice:1,profit:0}],openPositionCount:1,balance:100}
+  extension.track('A',open)
+  extension.track('B',{positions:[],openPositionCount:0,balance:100})
+  assert.deepEqual(extension.queue(),[])
+})
+
+test('the ten-minute loss window survives switching away and back without leaking', () => {
+  const extension = loadExtension(async () => ok())
+  const open = { positions: [{ symbol: 'EURUSD', direction: 'Buy', volume: 1, openPrice: 1, profit: 0 }], openPositionCount: 1, balance: 100 }
+  const flat = { positions: [], openPositionCount: 0, balance: 89 }
+  extension.track('A', open)
+  extension.track('A', flat)
+  assert.equal(extension.checkRisk(flat).recentClosed, 11)
+  extension.track('B', flat)
+  assert.equal(extension.checkRisk(flat).recentClosed, 0)
+  extension.track('A', flat)
+  assert.equal(extension.checkRisk(flat).recentClosed, 11)
 })
