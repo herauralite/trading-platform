@@ -38,7 +38,9 @@ for (const f of fs.readdirSync(src)) {
 const manifest = JSON.parse(fs.readFileSync(path.join(src, 'manifest.json'), 'utf8'))
 manifest.name = 'TaliTrade Monitor (LOCAL QA)'
 manifest.description = 'LOCAL QA build. Sends only to ' + api.origin + '. Never install in a daily browser profile.'
-manifest.host_permissions = manifest.host_permissions.filter((h) => !h.startsWith(PROD)).concat(api.origin + '/*')
+// Loopback API only. The content script still runs on the FundingPips page (content_scripts.matches), which
+// needs no host permission; the extension itself can make requests to nothing else.
+manifest.host_permissions = [api.origin + '/*']
 manifest.externally_connectable = { matches: [qaPage + '/*'] }
 fs.writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest, null, 2))
 
@@ -62,4 +64,9 @@ fs.writeFileSync(bg, "importScripts('qa-bootstrap.js');\n" + fs.readFileSync(bg,
 // Verify the copy: no production host anywhere, loopback only.
 const leftover = fs.readdirSync(out).filter((f) => fs.readFileSync(path.join(out, f), 'utf8').includes('api.talitrade.com'))
 if (leftover.length) throw new Error('production host still referenced in ' + leftover.join(', '))
+const built = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'))
+const loop = (u) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\/\*$/.test(u)
+if (!built.host_permissions.every(loop)) throw new Error('non-loopback host permission: ' + built.host_permissions.join(', '))
+if (!built.externally_connectable.matches.every(loop)) throw new Error('non-loopback page origin: ' + built.externally_connectable.matches.join(', '))
+if (!/LOCAL QA/.test(built.name)) throw new Error('QA build must be named LOCAL QA')
 console.log('LOCAL QA extension built at ' + out + ' (posts only to ' + api.origin + '; page origin ' + qaPage + ')')

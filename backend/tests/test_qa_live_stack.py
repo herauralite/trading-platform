@@ -37,3 +37,69 @@ def test_refuses_inside_a_railway_environment(monkeypatch):
 def test_identities_are_synthetic_and_discipline_is_limited():
     ids = [v["id"] for v in stack.QA.values()]
     assert len(set(ids)) == 4 and all(i.startswith("9000000") for i in ids)
+
+
+def _clean(monkeypatch):
+    import os
+    for k in [k for k in os.environ if k.startswith(("RAILWAY_", "VERCEL"))]:
+        monkeypatch.delenv(k)
+    monkeypatch.delenv("TALITRADE_ENV", raising=False)
+
+
+@pytest.mark.parametrize("var,value", [("VERCEL", "1"), ("VERCEL_ENV", "production"), ("TALITRADE_ENV", "production"), ("RAILWAY_ENVIRONMENT_NAME", "production")])
+def test_refuses_hosted_or_production_environments(var, value, monkeypatch):
+    _clean(monkeypatch)
+    monkeypatch.setenv(var, value)
+    with pytest.raises(SystemExit):
+        stack.check_target("postgresql+asyncpg://postgres@127.0.0.1:55433/talitrade_qa_local")
+
+
+def test_child_environment_blanks_outbound_secrets_and_keeps_tls_verified(tmp_path):
+    base = {"TELEGRAM_BOT_TOKEN": "123:real", "TELEGRAM_CHAT_ID": "-100", "RAILWAY_ENVIRONMENT": "x", "VERCEL_URL": "y",
+            "DATABASE_URL": "postgresql://prod", "SECRET_KEY": "prod-key", "TALITRADE_DB_TLS_UNVERIFIED_EXCEPTION": "railway-private-network",
+            "PATH": "/bin"}
+    ca = tmp_path / "ca.crt"; ca.write_text("x")
+    env = stack.build_env(base, "postgresql+asyncpg://postgres@127.0.0.1:55433/talitrade_qa_local", str(ca), "http://127.0.0.1:5320")
+    # Present but empty: load_dotenv() never overrides a present variable, so a stray .env cannot re-insert a token.
+    for k in stack.OUTBOUND_BLANKED:
+        assert k in env and env[k] == ""
+    assert env["DATABASE_URL"].endswith("@127.0.0.1:55433/talitrade_qa_local")
+    assert env["SECRET_KEY"] != "prod-key" and len(env["SECRET_KEY"]) >= 32
+    assert not any(k.startswith(("RAILWAY_", "VERCEL")) for k in env)
+    assert env["TALITRADE_DB_SSL_MODE"] == "verify-full" and env["TALITRADE_DB_SSL_X509_STRICT"] == "on"
+    assert env["TALITRADE_MT_API_WORKER_ENABLED"] == "false" and env["TALITRADE_MT_API_CONNECT_ENABLED"] == "false"
+    assert env["TALITRADE_DISCIPLINE"] == "900000001,900000004"
+    assert env["FRONTEND_ALLOWED_ORIGINS"] == "http://127.0.0.1:5320" and env["TALITRADE_ENV"] == "qa-local"
+    assert env["PATH"] == "/bin"
+    # Fresh key every run.
+    assert stack.build_env(base, env["DATABASE_URL"], str(ca), "http://127.0.0.1:5320")["SECRET_KEY"] != env["SECRET_KEY"]
+
+
+def test_api_binds_loopback_only():
+    cmd = stack.api_command(8011)
+    assert cmd[cmd.index("--host") + 1] == "127.0.0.1"
+
+
+def test_refuses_an_app_dir_with_a_dotenv(tmp_path):
+    app = tmp_path / "repo" / "backend"; app.mkdir(parents=True)
+    stack.preflight(app)                                   # nothing to load: fine
+    (tmp_path / "repo" / ".env").write_text("TELEGRAM_BOT_TOKEN=x")
+    with pytest.raises(SystemExit):
+        stack.preflight(app)
+
+
+def test_the_app_exposes_no_qa_or_preview_route_and_never_imports_the_stack():
+    import os
+    os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://t:t@localhost/test_db")
+    from app.main import app
+    paths = [getattr(r, "path", "") for r in app.routes]
+    # (/admin/dedup-trades/preview is an existing admin dry run, not QA tooling.)
+    qa_like = [p for p in paths if "qa" in p.lower().split("/") or any(m in p.lower() for m in ("__qa", "__preview", "qa-live", "qa_live"))]
+    assert paths and not qa_like, qa_like
+    src = "".join(p.read_text(encoding="utf-8") for p in (Path(__file__).resolve().parents[1] / "app").rglob("*.py"))
+    assert "qa_live_stack" not in src and "scripts.qa" not in src
+
+
+def test_qa_outputs_are_gitignored():
+    gitignore = (Path(__file__).resolve().parents[2] / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "qa/.local/" in [line.strip() for line in gitignore]

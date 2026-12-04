@@ -21,7 +21,7 @@ if (!chrome) throw new Error('No Chromium found: pass the path to chrome.exe')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tali-qa-poll-'))
 const port = 9300 + Math.floor(Math.random() * 500)
-const proc = spawn(chrome, [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--headless=new', '--no-first-run', '--disable-extensions',
+const proc = spawn(chrome, [`--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, '--headless=new', '--no-first-run', '--disable-extensions',
   '--disable-background-networking', '--disable-component-update', '--disable-sync', '--window-size=390,844', 'about:blank'], { stdio: 'ignore' })
 let pass = 0, fail = 0
 const check = (name, ok, detail = '') => { if (ok) pass++; else fail++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : '  [' + String(detail).slice(0, 400) + ']')) }

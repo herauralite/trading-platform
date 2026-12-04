@@ -42,3 +42,17 @@ test('refuses a non-loopback API', { timeout: 15000 }, async (t) => {
   assert.match(await res.text(), /must be loopback/)
   assert.match(await (await fetch(origin + '/')).text(), /must be loopback/)
 })
+
+test('nothing the production frontend serves contains QA tooling', () => {
+  // Vercel serves frontend/public plus the Vite build of src/ (see vercel.json); preview/ and qa/ are never served.
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const served = []
+  const walk = (dir) => { for (const f of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, f.name); if (f.isDirectory()) walk(p); else if (/\.(html|js|mjs|json|css|webmanifest)$/.test(f.name)) served.push(p) } }
+  walk(path.join(root, 'public'))
+  served.push(path.join(root, 'src', 'index.html'), path.join(root, 'vercel.json'))
+  const markers = /__qa\/|qa-live|qa_live_stack|tali_qa_role|LOCAL QA|__preview\/|preview\/server|extension-qa|qa-bootstrap/
+  const hits = served.filter((p) => markers.test(fs.readFileSync(p, 'utf8'))).map((p) => path.relative(root, p))
+  assert.deepEqual(hits, [])
+  const vercel = JSON.parse(fs.readFileSync(path.join(root, 'vercel.json'), 'utf8'))
+  assert.ok(!JSON.stringify(vercel).match(/preview|__qa|qa\//), 'no rewrite reaches QA or preview code')
+})

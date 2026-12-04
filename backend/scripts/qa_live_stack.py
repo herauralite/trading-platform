@@ -57,8 +57,10 @@ def check_target(url: str) -> None:
     name = parts.path.lstrip("/")
     if "qa" not in name.lower():
         refuse(f"database name must contain 'qa' (got {name!r}); use a dedicated local QA database")
-    if any(k.startswith("RAILWAY_") for k in os.environ):
-        refuse("RAILWAY_* variables are present in this environment")
+    if any(k.startswith(("RAILWAY_", "VERCEL")) for k in os.environ):
+        refuse("RAILWAY_*/VERCEL* variables are present: this looks like a hosted deployment")
+    if (os.getenv("TALITRADE_ENV") or "").strip().lower() in ("production", "prod"):
+        refuse("TALITRADE_ENV says production")
 
 
 def wait_ready(api: str, proc: subprocess.Popen, timeout: float = 90) -> None:
@@ -152,8 +154,50 @@ async def seed(api: str, app_dir: Path, out: Path, tz: str) -> None:
     await engine.dispose()
 
 
+# Variables that could reach a real third party (Telegram, brokers) or a real database. They are never
+# inherited from the caller's environment: each is set explicitly below, empty or local. Setting them,
+# rather than deleting them, matters: the app calls load_dotenv(), which fills only variables that are
+# absent, so a stray backend/.env could otherwise re-insert a real token.
+OUTBOUND_BLANKED = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_OIDC_CLIENT_SECRET", "TALITRADE_CORS_EXTENSION_IDS",
+                    "TALITRADE_EDGE_HEADER_SECRET", "SECRET_KEY_PREVIOUS", "TALITRADE_DB_SSL_ROOT_CERT_PEM",
+                    "TALITRADE_DB_TLS_UNVERIFIED_EXCEPTION", "TALITRADE_FIRM_RESET_PILOT")
+
+
+def preflight(app_dir: Path) -> None:
+    """Refuse an app directory that has a .env anywhere the app's load_dotenv() could find it."""
+    for d in [app_dir, *app_dir.parents][:4]:
+        if (d / ".env").exists():
+            refuse(f"{d / '.env'} exists; the app would load it. Move it away for local QA")
+
+
+def build_env(base: dict, database: str, db_root_cert: str, frontend_origin: str) -> dict:
+    env = {k: v for k, v in base.items() if k not in ("DATABASE_URL", "SECRET_KEY") and not k.startswith(("RAILWAY_", "VERCEL"))}
+    env.update({k: "" for k in OUTBOUND_BLANKED})
+    env.update({
+        "DATABASE_URL": database,
+        "SECRET_KEY": secrets.token_urlsafe(48),           # per run, in memory only: earlier QA sessions stop working
+        "TALITRADE_ENV": "qa-local",
+        "FRONTEND_ALLOWED_ORIGINS": frontend_origin,
+        # Same TLS posture as production: verify-full against a pinned CA (a throwaway local QA CA).
+        "TALITRADE_DB_SSL_MODE": "verify-full",
+        "TALITRADE_DB_SSL_ROOT_CERT": str(Path(db_root_cert).resolve()),
+        "TALITRADE_DB_SSL_X509_STRICT": "on",
+        "TALITRADE_MT_API_ENABLED": "true",                 # schema + read routes only
+        "TALITRADE_MT_API_WORKER_ENABLED": "false",         # never polls a broker
+        "TALITRADE_MT_API_CONNECT_ENABLED": "false",        # a real broker token cannot be submitted locally
+        "TALITRADE_DISCIPLINE": ",".join([QA["owner"]["id"], QA["returning"]["id"]]),
+        "TALITRADE_RATE_LIMIT_DISABLED": "false",
+        "PYTHONIOENCODING": "utf-8",
+    })
+    return env
+
+
+def api_command(port: int) -> list[str]:
+    return [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)]
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(description=__doc__.split(chr(10) * 2)[0])
     ap.add_argument("--database", required=True, help="postgresql+asyncpg URL of a LOCAL database whose name contains 'qa'")
     ap.add_argument("--app-dir", default=str(REPO / "backend"), help="backend directory to run (default: this checkout)")
     ap.add_argument("--port", type=int, default=8011)
@@ -168,31 +212,21 @@ def main() -> None:
         refuse(f"no local QA database CA at {args.db_root_cert}: run scripts/qa/make_local_pg_tls.sh first")
     if urlsplit(args.frontend_origin).hostname not in LOOPBACK:
         refuse("the QA frontend origin must be loopback")
+    sessions = Path(args.sessions).resolve()
+    if REPO / "qa" / ".local" not in sessions.parents:
+        refuse("sessions must be written under qa/.local (gitignored)")
+    app_dir = Path(args.app_dir).resolve()
+    preflight(app_dir)
 
     api = f"http://127.0.0.1:{args.port}"
-    env = {k: v for k, v in os.environ.items() if k not in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "DATABASE_URL", "SECRET_KEY")}
-    env.update({
-        "DATABASE_URL": args.database,
-        "SECRET_KEY": secrets.token_urlsafe(48),           # per run: earlier QA sessions stop working on restart
-        "FRONTEND_ALLOWED_ORIGINS": args.frontend_origin,
-        # Same TLS posture as production: verify-full against a pinned CA (a throwaway local QA CA).
-        "TALITRADE_DB_SSL_MODE": "verify-full",
-        "TALITRADE_DB_SSL_ROOT_CERT": str(Path(args.db_root_cert).resolve()),
-        "TALITRADE_MT_API_ENABLED": "true",                 # schema + routes only
-        "TALITRADE_MT_API_WORKER_ENABLED": "false",         # never polls a broker
-        "TALITRADE_DISCIPLINE": ",".join([QA["owner"]["id"], QA["returning"]["id"]]),
-        "TALITRADE_RATE_LIMIT_DISABLED": "false",
-        "PYTHONIOENCODING": "utf-8",
-    })
-    app_dir = Path(args.app_dir).resolve()
-    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(args.port)],
-                            cwd=app_dir, env=env)
+    env = build_env(os.environ, args.database, args.db_root_cert, args.frontend_origin)
+    proc = subprocess.Popen(api_command(args.port), cwd=app_dir, env=env)
     try:
         wait_ready(api, proc)
-        os.environ.update({k: env[k] for k in ("DATABASE_URL", "SECRET_KEY", "TALITRADE_DB_SSL_MODE", "TALITRADE_DB_SSL_ROOT_CERT")})
-        asyncio.run(seed(api, app_dir, Path(args.sessions), args.tz))
-        print(f"qa_live_stack: API ready on {api} (loopback). Sessions written to {args.sessions} (not printed).", flush=True)
-        print("qa_live_stack: identities: owner, ordinary, new, returning. Discipline enabled for owner and returning only.", flush=True)
+        os.environ.update({k: env[k] for k in ("DATABASE_URL", "SECRET_KEY", "TALITRADE_DB_SSL_MODE", "TALITRADE_DB_SSL_ROOT_CERT", "TALITRADE_ENV")})
+        asyncio.run(seed(api, app_dir, sessions, args.tz))
+        print(f"qa_live_stack: API ready on {api} (loopback). Sessions written to {sessions} (not printed).", flush=True)
+        print("qa_live_stack: identities: owner, ordinary, new, returning. Discipline enabled for owner and returning only. Ctrl+C stops.", flush=True)
         proc.wait()
     except KeyboardInterrupt:
         pass

@@ -44,7 +44,7 @@ Buy
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tali-qa-ext-'))
 const port = 9300 + Math.floor(Math.random() * 500)
-const proc = spawn(chrome, [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, `--disable-extensions-except=${ext}`, `--load-extension=${ext}`,
+const proc = spawn(chrome, [`--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, `--disable-extensions-except=${ext}`, `--load-extension=${ext}`,
   '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync',
   '--disable-default-apps', '--metrics-recording-only', 'about:blank'], { stdio: ['ignore', 'ignore', process.env.QA_DEBUG ? 'inherit' : 'ignore'] })
 
