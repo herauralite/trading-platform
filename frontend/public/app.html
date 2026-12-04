@@ -3706,7 +3706,8 @@ async function fetchStatus(){
     const{balance,equity,profit,accountType,accountSize,accountId:liveAcctId,accountLabel:liveAcctLabel,riskPerTradeIdea:ri,dailyLoss:dl,overallLoss:ol,alerts}=acct;
     // Account size: as reported, else as linked; otherwise UNKNOWN (never an assumed $10K).
     const linkedSize=Number(ACCOUNTS[activeAcct]?.accountSize);
-    const sz=Number(accountSize)>0?Number(accountSize):linkedSize>0?linkedSize:null;
+    const sz=['unknown','estimated','stale'].includes(acct.accountSizeSource)?null:
+      Number(accountSize)>0?Number(accountSize):linkedSize>0?linkedSize:null;
     const cachedTrades=tradesCache[activeAcct]||[];
     const inferredBalance=inferBalanceFromTrades(cachedTrades, sz);
     const fallbackBalance=balance ?? acctBalances[activeAcct] ?? inferredBalance;
@@ -3721,7 +3722,7 @@ async function fetchStatus(){
       '2step_master':'2-Step Master','2step_eval':'2-Step Eval',
       '2steppro_master':'2-Step Pro','2steppro_eval':'2-Step Pro Eval',
       '1step_master':'1-Step Master','zero_master':'FP Zero',
-      'eval':'Evaluation','2_step':'2-Step Master','1_step':'1-Step Master',
+      'eval':'Evaluation','2_step':'2-Step','1_step':'1-Step',
     };
     const typeStr=TYPE_LABELS[accountType]||(accountType||'').replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
     const sizeLabel=sz==null?'Size not confirmed':'$'+(sz>=1000?(sz/1000)+'K':sz);
