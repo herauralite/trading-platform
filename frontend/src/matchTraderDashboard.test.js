@@ -601,3 +601,25 @@ test('progress: first-load failure has no figures; a failed refresh keeps the la
   assert.equal(t.bridge.progressErrorFor('mtapi:7'), 'Timed out.')
   assert.equal(t.bridge.progressFor('mtapi:8'), null)                          // never borrows another account's figures
 })
+
+test('during an outage the status stays an error between polls and recovers on the next good read', async () => {
+  const t = load()
+  let offline = false
+  t.on('GET', '/connections', (c, r) => r(200, { service: READY, connections: [{ id: 7, card: card(7) }] }))
+  t.on('GET', '/connections/7/snapshot', (c, r) => { if (offline) throw new TypeError('Failed to fetch'); return r(200, snapshot(7)) })
+  await t.bridge.loadConnections()
+  t.env.active = 'mtapi:7'
+  await t.bridge.refreshSnapshot('mtapi:7', { force: true })
+  assert.match(t.env.top, /^synced/)
+  offline = true
+  await t.bridge.refreshSnapshot('mtapi:7', { force: true })                 // the poll that hits the outage
+  assert.equal(t.env.top, 'connection error')
+  for (let i = 0; i < 3; i++) await t.bridge.refreshSnapshot('mtapi:7')     // throttled polls in between: no request
+  assert.equal(t.env.top, 'connection error')                                // not "synced Xs ago" while the network is down
+  assert.equal(t.applied[t.applied.length - 1].overviewStatus.syncVal, 'Error')
+  offline = false
+  await t.bridge.refreshSnapshot('mtapi:7', { force: true })                 // the next real read succeeds
+  assert.match(t.env.top, /^synced/)
+  await t.bridge.refreshSnapshot('mtapi:7')                                  // and ageing re-renders resume
+  assert.match(t.env.top, /^synced/)
+})

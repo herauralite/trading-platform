@@ -1397,6 +1397,9 @@ function hydrateAccountsMap(linkedAccounts, keepActive=true) {
     showOnboardingCard(false);
     renderAcctSheet();
     refreshAccountSettingsSurface();
+    // Set the dashboard mode for the account just made active. API accounts also get this when their
+    // snapshot arrives, but a legacy-only user had no later call and kept mode "none": an empty dashboard.
+    renderDashboardLayout();
   } else {
     activeAcct = '';
     renderNoAccountState();
