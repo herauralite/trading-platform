@@ -84,3 +84,36 @@ in production. Shutdown releases port 8011; drop/recreate/start verified.
 
 The earlier "4 unnamed bottom-nav buttons" came from the browser-pane tool's own tree. Chromium exposes
 them as "Dashboard", "Analytics", "Discipline" and "Challenges" buttons.
+
+# Addendum, 2026-12-04 afternoon (final security review; synced with main `2a813dc`)
+Synthetic identities only, loopback only. Stack: API on 127.0.0.1:8012 (an orphaned earlier API held 8011), PostgreSQL 17 on 127.0.0.1:55433 with `ssl=on`, verify-full against the throwaway QA CA (also verified from `psql` with `sslmode=verify-full`).
+
+## QA-stack security findings (fixed in this PR)
+| # | Finding | Severity (QA boundary) | Fix and regression test |
+|---|---|---|---|
+| Q1 | The database guard read the URL authority, but SQLAlchemy's asyncpg dialect lets `?host=`, `?port=` and `?database=` **override** it. `...@127.0.0.1:55433/talitrade_qa_local?host=db.railway.internal` passed the guard and would have connected to that host (demonstrated with the dialect's `create_connect_args`) | High: defeats "never a production database" | Parse with SQLAlchemy as the app does; driver must be `postgresql+asyncpg`; **no query parameters**. 7 new refused-URL cases |
+| Q2 | With the Telegram token blanked, the app's background jobs still called **api.telegram.org** (`/bot/getMe`, unauthenticated), **nfs.faireconomy.media**, **www150.statcan.gc.ca** and **api.nbp.pl** | Medium: contradicted "no external traffic"; nothing could be delivered without a token | Closed egress: the API process's `HTTP(S)_PROXY`/`ALL_PROXY` point at a loopback sink in the launcher that answers 403 and prints each host; caller proxy variables dropped; `NO_PROXY` loopback only. Tests: env routing, a real httpx request through the sink, and a scan that fails if the app adopts a client that ignores proxy variables |
+| Q3 | `/__qa/boot.js` (carries a synthetic session token) could be included by any other website (`<script src>`) or read via DNS rebinding | Low: synthetic token for a loopback API | `Host` must be loopback:port (421), `Sec-Fetch-Site` must be `same-origin` when present (403). Test with 6 cases |
+| Q4 | Static files: containment used `startsWith(public)`, so a sibling such as `public-x` matched | Low | `startsWith(public + sep)` |
+| Q5 | The QA extension build checked only for `api.talitrade.com`; host permissions do not stop a worker `fetch()` by themselves | Hardening | Build fails on any URL in the code that is not loopback or the FundingPips page origin |
+
+Verified live: the launcher refuses the `?host=` URL and a `RAILWAY_ENVIRONMENT` shell before starting anything; at startup it reports the four blocked hosts and the API still becomes ready.
+
+## Results on `193d7f9` (QA stack) with the #186 branch and the #196 fix branch
+| Check | Result |
+|---|---|
+| `backend/tests/test_qa_live_stack.py` | 26 passed |
+| `frontend/preview/qa-live.test.mjs` | 4/4 |
+| `scripts/qa/live_acceptance.py` against #186 `69b8d26` | 19/19 |
+| `scripts/qa/extension_runtime_check.mjs` (QA build, stricter URL check) | 7/7 |
+| `scripts/qa/a11y_check.mjs` on #186 | 8/8 (+ self-test) |
+| `scripts/qa/polling_recovery_check.mjs` on #186 fixture preview | 7/7 |
+| Hosted CI on `193d7f9`: pytest, pytest-postgres, node-test, gitleaks x2, Vercel | all success |
+
+## New product defects found with this stack (outside this PR)
+| # | Area | Defect | Status |
+|---|---|---|---|
+| 9 | Guardian (main) | Once live inputs expire (120 s without a heartbeat) `/extension/payout` evaluates `balance = account size`: a stale account shows **0 %, not breached** while its balance card shows the last real value | PR #196 |
+| 10 | Guardian (main) | Account switcher rows not keyboard-reachable; the open sheet was rebuilt every ~5 s, dropping focus to `<body>` | PR #196 |
+| 11 | Guardian (main) | Account labels/ids rendered unescaped (self-scoped: only the account's own ingest credential sets them) | PR #196 |
+| 12 | Discipline (#186) | The saved late reflection still sat above "Today's routine" all day (the grid placed it by area, so the one-line collapse in `dceca29` did not move it) | `e84ef5b`: moves to the end in DOM and grid |
