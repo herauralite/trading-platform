@@ -16,9 +16,11 @@ account is used.
 | Legacy (extension) accounts, duplicate heartbeats, multi-account switching | Real `/extension/data` route with an ingest-only QA token | None |
 | **Extension v1.2 runtime** | `extension_runtime_check.mjs`: real Chromium, QA build of the extension, synthetic FundingPips page served inside the browser | None |
 | Match-Trader polling recovery after a network drop | `polling_recovery_check.mjs`: real Chromium, failure injected at the network layer | None |
-| SSE reconnect | **Not applicable**: no SSE path exists in the app (Match-Trader uses polling) | Decide whether the gate is retired or refers to future work |
+| SSE reconnect | **Not applicable** (no SSE transport); replaced by "live synchronization recovery", see `docs/RELEASE_VERIFICATION.md` | Production observation on a designated account |
+| Accessibility (names, groups, keyboard, focus) | `a11y_check.mjs`: Chromium's own accessibility tree, with a self-test | 10 minutes with Narrator for speech (below) |
+| API acceptance (access denial, late reflection, retries, concurrency, XP, duplicates, isolation) | `live_acceptance.py` | None |
 | Mobile, tablet, desktop layout | Browser pane viewports (375, 768, 1366) | None |
-| Screen reader | Windows Narrator is installed; NVDA is not | 10 minutes with Narrator (steps below) |
+| Screen reader speech | Windows Narrator is installed; NVDA is not | 10 minutes with Narrator (procedure below) |
 | Telegram Mini App | Needs Telegram Desktop or a phone, and a dedicated QA bot | One-time setup (below) |
 | Real FundingPips demo page with the extension | Optional; QA build only, separate browser profile | Optional, about 10 minutes (below) |
 | Broker demo (Match-Trader API) | Needs a designated demo login; worker stays off locally | Provide a demo token only if you want this |
@@ -54,8 +56,10 @@ account is used.
    (Discipline not enabled), `returning` (enabled, last routine 6 days ago). A green "LOCAL QA" badge
    marks every page.
 
-## Automated real-browser checks
+## Automated checks (run after steps 1-2)
 ```
+python scripts/qa/live_acceptance.py               # 19 API checks; use a freshly created QA database for the XP part
+node scripts/qa/a11y_check.mjs                    # accessibility tree, keyboard, focus (owner); add "ordinary" to check another identity
 node scripts/qa/build_qa_extension.mjs           # LOCAL QA copy of extension v1.2 -> qa/.local/extension-qa
 node scripts/qa/extension_runtime_check.mjs      # 7 checks; needs the API from step 1
 npm --prefix frontend run preview:dashboard       # fixture preview (another terminal)
@@ -71,11 +75,30 @@ Opera DevTools → Network → Offline for 30 s on an API account (fixture previ
 Expect "connection error" for the whole outage (PR #191 fixes a flip back to "synced"), figures kept,
 and recovery within about 10 s of going back online, without a reload.
 
-## Screen reader (Narrator, about 10 minutes)
-`Ctrl+Win+Enter` toggles Narrator. On `/app?as=owner` → Discipline: Tab through the step buttons ("Prepare,
-to do"), the feeling radios (arrow keys move between them), labelled fields, "Reflect on <day>" (Enter
-opens), and save buttons. Note anything announced without a name. The bottom navigation items are a
-known item to confirm: an automated accessibility tree did not name them.
+## Windows Narrator acceptance (about 10 minutes, manual)
+Automated checks confirm names, groups, keyboard reachability and focus rings. Only a person can confirm what
+is *spoken* and whether it makes sense. Use the stack above, identity `owner`, browser window about 400 px wide.
+
+1. Start: `Ctrl+Win+Enter` (Narrator on). `Caps Lock+Esc` or `Ctrl+Win+Enter` again turns it off.
+2. Open `http://127.0.0.1:5320/app?as=owner`. Press `Tab` until the bottom navigation. **Expect** "Dashboard,
+   button", "Analytics, button", "Discipline, new, button" (first visit) and "Challenges, button". The current page
+   is announced as current. `Enter` opens each one.
+3. On Discipline, press `Tab` to the steps. **Expect** "Prepare, to do, button" (or "done"). `Enter` moves focus
+   to that card's heading, which is read.
+4. Feelings: `Tab` into the group. **Expect** "How are you feeling? (optional), grouping". Arrow keys move
+   between feelings, each read with its state. After choosing "Stressed", the guidance below is reachable with
+   `Caps Lock+Right`.
+5. Fields: `Tab` to "Today's intention (optional), edit". Type, then `Tab` to "Finish preparation, button",
+   `Enter`. **Expect** "Preparation saved." to be announced without moving focus by hand (status region), and
+   focus on the "Morning preparation" heading.
+6. Plan: day types are read as radio buttons with their description. The boundary statement ("These are your
+   personal boundaries…") is reachable as text.
+7. Late reflection (seeded identity `owner`, fresh database): "Reflect on <day>" is read as a disclosure
+   button, and `Enter` expands it. After saving, "Reflected late, on …" is read and "Show reflection" expands
+   the answers.
+8. Calendar: `Caps Lock+Right` through the cells. **Expect** each day as a date with its state ("Wednesday,
+   December 2: Rest-day routine complete"), not just a number.
+9. Record Pass/Fail per step, with anything announced without a name, read twice, or out of order.
 
 ## Telegram Mini App (one-time, then about 5 minutes per run)
 The Mini App opens the same `/app` page inside Telegram. To test it without production:
@@ -100,7 +123,21 @@ Local: the four synthetic identities above (ids 900000001–900000004), seeded o
 production checks, PR #189's matrix applies: designated test identities only, with authorization per
 gate.
 
+## Security and isolation model (reviewed 2026-12-04)
+| Property | How it is enforced | Regression test |
+|---|---|---|
+| Loopback only | API `--host 127.0.0.1`; page server `listen(…, '127.0.0.1')`; Chromium DevTools `--remote-debugging-address=127.0.0.1`; local Postgres `listen_addresses = localhost` | `test_api_binds_loopback_only`; `qa-live.test.mjs` |
+| No production database | Database host must be loopback and its name must contain `qa`; refuses `RAILWAY_*`, `VERCEL*` and `TALITRADE_ENV=production` environments | `test_refuses_*` (8 cases) |
+| No test authentication in production | No QA route exists in the app: sessions are minted by the script with a per-run in-memory `SECRET_KEY`. Nothing QA is served by Vercel (`frontend/public`, build entry, rewrites) | `test_the_app_exposes_no_qa_or_preview_route_and_never_imports_the_stack`; `nothing the production frontend serves contains QA tooling` |
+| Sessions and keys stay local | `SECRET_KEY` never written; tokens, throwaway CA and the QA extension only under gitignored `qa/.local`; sessions path must be inside it | `test_qa_outputs_are_gitignored` |
+| Database TLS verified | `verify-full`, pinned local CA, `x509_strict=on`; start refused without the CA | `test_child_environment_blanks_outbound_secrets_and_keeps_tls_verified` |
+| No Telegram, broker or other outbound secret | `TELEGRAM_*` and other outbound/legacy-secret variables set to empty (so `load_dotenv()` cannot re-insert them); start refused if a `.env` is found; Match-Trader worker and connect off | same test; `test_refuses_an_app_dir_with_a_dotenv` |
+| QA extension cannot reach production or a broker | Host permissions = loopback API only; page messages only from the loopback page; build fails on any production host | build-time checks; `extension_runtime_check.mjs` (no other outbound page request) |
+| Synthetic data only | Identities `900000001`–`900000004`, synthetic accounts and pages; evidence screenshots from this stack or fixtures | review of `docs/qa-evidence` |
+
 ## Clean-up
-Stop both processes. The QA database can be dropped at any time:
+Stop both processes (`Ctrl+C`; the API child exits and port 8011 is released). To start from scratch:
+`dropdb -h 127.0.0.1 -p 55433 -U postgres --force talitrade_qa_local && createdb -h 127.0.0.1 -p 55433 -U postgres talitrade_qa_local`,
+then step 1 again (verified repeatable 2026-12-04). The QA database can be dropped at any time:
 `dropdb -h 127.0.0.1 -p 55433 -U postgres talitrade_qa_local`. `qa/.local` holds only local QA material
 (tokens for synthetic users, the throwaway CA, the built extension) and can be deleted.

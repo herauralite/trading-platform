@@ -50,3 +50,37 @@ noted.
   day as a confirmation. It could collapse to one line.
 * One account-setup flow check failed once under heavy local load and passed on two immediate re-runs
   (timing). Same file 98/98 in CI.
+
+---
+
+# Addendum, 2026-12-04 (after #190 and #191 merged)
+
+Stack restarted with the hardened script on a **freshly recreated** QA database, backend = Discipline branch
+after merging `main` `b0c2264`.
+
+## New defects found
+| # | Area | Defect | Status |
+|---|---|---|---|
+| 5 | Ingestion (main) | Repeated `/extension/data` heartbeats **without a timestamp** answered 200, 500, 500 (`TypeError: can't compare offset-naive and offset-aware datetimes` in snapshot de-duplication). The v1.2 extension sends a timestamp and is not affected. | Fixed on `fix/ingest-naive-timestamp` (PR, unmerged) |
+| 6 | Guardian (main) | Legacy "Challenge / Payout" showed **-19%** below the starting balance; the same value set an invalid bar width, so the bar **kept the previous account's 50%** | Fixed in PR #193 (unmerged) |
+| 7 | Discipline (#186) | After a late reflection, the full card stayed at the top all day | `dceca29`: collapses to one line (d06) |
+| 8 | Test reliability | An account-setup flow check failed once with an empty body: the sheet-open wait (12 s) silently timed out on an overloaded machine, while the open normally takes ~4.3 s of the product's own first-sync polling | Explicit, timed precondition failure; no timeout increase (#192) |
+
+## QA stack hardening (#192)
+Telegram and other outbound secrets set to empty (dotenv cannot re-insert them), start refused if a `.env`
+is found or the environment is Railway/Vercel/production, Match-Trader connect off, QA extension host
+permissions loopback-only, Chromium DevTools bound to 127.0.0.1, tests proving no QA route or asset is served
+in production. Shutdown releases port 8011; drop/recreate/start verified.
+
+## Results on the synced code
+| Check | Result |
+|---|---|
+| `live_acceptance.py` (fresh database) | 18/19. The failure is defect 5, which `main` and #186 still contain until that fix merges |
+| `a11y_check.mjs` (owner) | 8/8 incl. self-test: bottom-nav items are named buttons, Tab reaches all 4 with a visible focus ring, Enter activates and sets `aria-current`, 42 Discipline controls named, 21 radios grouped |
+| `extension_runtime_check.mjs` (loopback-only host permissions) | 7/7 |
+| `polling_recovery_check.mjs` on Discipline code | 7/7 |
+| Full PostgreSQL suite, Discipline `b79136d` | 687 passed, 0 failed, 5 skipped |
+| Frontend unit / flows, Discipline `dceca29` | 173 passed; 116, 98, 106, 43 |
+
+The earlier "4 unnamed bottom-nav buttons" came from the browser-pane tool's own tree. Chromium exposes
+them as "Dashboard", "Analytics", "Discipline" and "Challenges" buttons.
