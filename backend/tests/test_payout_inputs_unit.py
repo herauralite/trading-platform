@@ -1,0 +1,76 @@
+"""Regression: payout/challenge checks never report a missing input as passed or failed.
+
+The evaluation filled a missing account size with 10,000 and a missing balance with the size. A heartbeat with a
+$24,000 balance and no size therefore read as +140 %: "profit target passed", progress 100 %, and, for a funded
+account, a payout amount. Missing loss data read as "No rule breach". Each such check is now None ("not
+confirmed"), never counts toward all_passed or eligibility, and the Telegram text says "not confirmed"."""
+import asyncio
+import os
+
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test_db")
+os.environ.setdefault("SECRET_KEY", "test-secret-key-for-unit-tests")
+
+import pytest  # noqa: E402
+
+from app import main  # noqa: E402
+
+FULL_LOSS = {"dailyLoss": {"pct": 10.0, "used": 50, "limit": 500}, "overallLoss": {"pct": 5.0, "used": 50, "limit": 1000}}
+
+
+@pytest.fixture(autouse=True)
+def no_db(monkeypatch):
+    async def days(_acct=None):
+        return 4
+    monkeypatch.setattr(main, "db_count_trading_days", days)
+
+
+def evaluate(acct):
+    return asyncio.run(main.evaluate_payout_eligibility("QA-1", acct))
+
+
+def test_unknown_account_size_never_passes_the_profit_target():
+    ev = evaluate({"accountType": "2_step_phase1", "balance": 24000.0, **FULL_LOSS})
+    assert ev["inputs_known"] == {"account_size": False, "balance": True, "loss_limits": True}
+    assert ev["checks"]["profit_target"]["passed"] is None
+    assert ev["all_passed"] is False
+
+
+def test_missing_balance_never_passes_the_profit_target():
+    ev = evaluate({"accountType": "2_step_phase1", "accountSize": 10000, **FULL_LOSS})
+    assert ev["inputs_known"]["balance"] is False
+    assert ev["checks"]["profit_target"]["passed"] is None
+    assert ev["all_passed"] is False
+
+
+def test_missing_loss_data_is_not_reported_as_no_breach():
+    ev = evaluate({"accountType": "2_step_phase1", "accountSize": 10000, "balance": 10900.0})
+    assert ev["breach_known"] is False
+    assert ev["checks"]["no_breach"]["passed"] is None
+    assert ev["checks"]["no_breach"]["current"] == "Loss limits not reported"
+    assert ev["checks"]["profit_target"]["passed"] is True     # what IS known is still evaluated
+    assert ev["all_passed"] is False
+
+
+def test_funded_account_with_unknown_size_has_no_payout_amount_and_is_not_eligible():
+    ev = evaluate({"accountType": "2_step_master", "balance": 24000.0, **FULL_LOSS})
+    assert ev["is_master"] is True
+    assert ev["payout"]["eligible"] is False
+    assert ev["payout"]["payout_amount"] == 0
+
+
+def test_complete_inputs_still_evaluate_normally():
+    ev = evaluate({"accountType": "2_step_phase1", "accountSize": 10000, "balance": 10900.0, **FULL_LOSS})
+    assert ev["inputs_known"] == {"account_size": True, "balance": True, "loss_limits": True}
+    assert ev["checks"]["profit_target"]["passed"] is True
+    assert ev["checks"]["no_breach"]["passed"] is True
+    assert ev["all_passed"] is True
+
+
+@pytest.mark.parametrize("acct_type", ["2_step_phase1", "2_step_master"])
+@pytest.mark.parametrize("short", [True, False])
+def test_telegram_text_says_not_confirmed_instead_of_inventing_figures(acct_type, short):
+    ev = evaluate({"accountType": acct_type, "balance": 24000.0})          # no size, no loss data
+    text = main.format_payout_status(ev, short=short)
+    assert "not confirmed" in text or "not reported" in text
+    assert "140" not in text                                               # the placeholder-based profit
+    assert "ELIGIBLE ✅" not in text and "Criteria met" not in text and "✅ Clean" not in text
