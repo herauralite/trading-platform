@@ -23,6 +23,8 @@ const chrome = process.argv[3] || (fs.existsSync(pw) && fs.readdirSync(pw).filte
 if (!chrome) throw new Error('No Chromium found: pass the path to chrome.exe')
 
 const ACCT = 'QA-TRANSITION-' + String(Date.now()).slice(-6)
+const OTHER = ACCT + '-B'
+const runMatrix = process.env.QA_GUARDIAN_MATRIX === '1'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const profile = fs.mkdtempSync(path.join(path.dirname(fs.realpathSync(process.env.QA_SESSIONS)), 'tali-qa-payout-'))
 const proc = spawn(chrome, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, '--headless=new', '--no-first-run',
@@ -31,12 +33,12 @@ const proc = spawn(chrome, ['--remote-debugging-port=0', '--remote-debugging-add
 let pass = 0, fail = 0
 const check = (name, ok, detail = '') => { if (ok) pass++; else fail++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : '  [' + String(detail).slice(0, 400) + ']')) }
 
-async function heartbeat (balance) {
+async function heartbeat (balance, overrides = {}) {
   const res = await fetch(api.origin + '/extension/data', { method: 'POST', redirect: 'error',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessions.owner_ingest_token },
-    body: JSON.stringify({ accountId: ACCT, accountType: 'evaluation', accountSize: 10000, accountLabel: 'QA transition 10K', balance, equity: balance,
+    body: JSON.stringify({ accountId: ACCT, accountType: '2_step_phase1', accountSize: 10000, accountLabel: 'QA transition 10K', balance, equity: balance,
       profit: 0, hasPositions: false, openPositionCount: 0, positions: [], timestamp: new Date().toISOString(),
-      dailyLoss: { used: 0, remaining: 500, pct: 0, limit: 500 }, overallLoss: { used: 10000 - balance, remaining: 1000 - (10000 - balance), pct: (10000 - balance) / 10, limit: 1000 } }) })
+      dailyLoss: { used: 0, remaining: 500, pct: 0, limit: 500 }, overallLoss: { used: 10000 - balance, remaining: 1000 - (10000 - balance), pct: (10000 - balance) / 10, limit: 1000 }, ...overrides }) })
   if (res.status !== 200) throw new Error('heartbeat refused: ' + res.status)
 }
 
@@ -51,6 +53,7 @@ async function cdp (wsUrl) {
 let feeder = null
 try {
   await heartbeat(9850)
+  if (runMatrix) await heartbeat(10300, { accountId: OTHER })
   feeder = setInterval(() => heartbeat(9850).catch(() => {}), 15000)
   let port, endpoint
   const active = path.join(profile, 'DevToolsActivePort')
@@ -69,13 +72,21 @@ try {
   const b = await cdp(endpoint)
   const { result: { targetId } } = await b.send('Target.createTarget', { url: 'about:blank' })
   const { result: { sessionId } } = await b.send('Target.attachToTarget', { targetId, flatten: true })
-  let navigations = 0
+  let navigations = 0, blockedStatus = 0
+  let outage = false, delayPayout = false, heldPayout
   b.on((m) => { if (m.sessionId === sessionId && m.method === 'Page.frameNavigated' && !m.params.frame.parentId) navigations++ })
   // CDP restricts requests in this tab. The browser proxy is an additional HTTP control.
   b.on((m) => {
     if (m.sessionId !== sessionId || m.method !== 'Fetch.requestPaused') return
     const { requestId, request } = m.params
-    if (destinations.has(new URL(request.url).origin)) {
+    const u = new URL(request.url)
+    if (outage && u.origin === api.origin) {
+      if (u.pathname === '/extension/status') blockedStatus++
+      void b.send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }, sessionId)
+    } else if (delayPayout && u.origin === api.origin && u.pathname === '/extension/payout' &&
+        u.searchParams.get('account_id') === ACCT && !heldPayout) {
+      heldPayout = requestId
+    } else if (destinations.has(u.origin)) {
       void b.send('Fetch.continueRequest', { requestId }, sessionId)
     } else {
       void b.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }, sessionId)
@@ -87,6 +98,8 @@ try {
   const evaluate = async (expr) => (await b.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sessionId)).result?.result?.value
   await b.send('Page.navigate', { url: origin + '/app?as=owner' }, sessionId)
   const state = () => evaluate(`(()=>{try{return {acct:activeAcct,card:overviewState.payout?overviewState.payout.progressVal+' | '+overviewState.payout.progressSub:'',
+    profitPct:window._lastPayoutEvent?.profit_pct, balance:overviewState.status?.balance, label:accountContextSnapshot.accountLabel, positions:overviewState.status?.positionsVal, positionsNote:overviewState.status?.positionsSub,
+    badge:document.getElementById('payoutBadge')?.textContent, amount:document.getElementById('payoutHeroAmt')?.textContent,
     split:(document.getElementById('payoutHeroSplit')||{}).textContent||'', sync:overviewState.status?overviewState.status.syncVal:'',
     hidden:['rewardSplitsSection','phaseProgressSection','payoutRequestBtn'].every(id=>{const e=document.getElementById(id);return !e||e.style.display==='none'})}}catch(e){return {err:String(e)}}})()`)
   const waitFor = async (pred, ms) => { const t = Date.now(); let s; while (Date.now() - t < ms) { s = await state(); if (s && pred(s)) return { s, secs: Math.round((Date.now() - t) / 1000) }; await sleep(2000) } return { s, secs: null } }
@@ -99,6 +112,7 @@ try {
   const navAtStart = navigations
 
   clearInterval(feeder); feeder = null                                  // the extension stops sending
+  outage = process.env.QA_STATUS_OUTAGE === '1'
   const stopped = Date.now()
   r = await waitFor((s) => /Waiting for a fresh account update/.test(s.card), 200000)
   check('stale: the card says "waiting for a fresh account update" (no stale figure)', r.secs !== null, JSON.stringify(r.s))
@@ -106,12 +120,53 @@ try {
   check('stale: progress, reward splits and the request button are cleared', !!(r.s && r.s.hidden && /Waiting/.test(r.s.split)), JSON.stringify(r.s))
   check('stale: the sync card is not "Live"', !!(r.s && r.s.sync !== 'Live'), JSON.stringify(r.s))
 
+  if (outage) check('browser API outage included failed status requests', blockedStatus > 0, blockedStatus)
+  outage = false
   await heartbeat(9775)                                                 // a fresh heartbeat with a different value
   feeder = setInterval(() => heartbeat(9775).catch(() => {}), 15000)
   r = await waitFor((s) => /-2\.25%/.test(s.card), 30000)
   check('recovered: the NEW figure (-2.25%) is shown without a reload', r.secs !== null && navigations === navAtStart, JSON.stringify(r.s) + ' navigations=' + (navigations - navAtStart))
   if (r.secs !== null) console.log('     (' + r.secs + ' s after the fresh heartbeat)')
   check('the same account is shown throughout', !!(r.s && r.s.acct === ACCT), JSON.stringify(r.s))
+  if (runMatrix) {
+    clearInterval(feeder); feeder = null
+    const refresh = async (balance, fields, expect) => {
+      await heartbeat(balance, fields)
+      await evaluate('fetchStatus().then(()=>fetchPayout())')
+      return waitFor(expect, 10000)
+    }
+    let result = await refresh(0, {}, s => s.balance === 0 && s.positions === '0')
+    check('reported zero balance and zero positions are retained', result.secs !== null, JSON.stringify(result.s))
+    result = await refresh(9600, { hasPositions: null, openPositionCount: null, accountSize: null,
+      accountSizeSource: 'unknown' }, s => /Account size not confirmed/.test(s.card) && /Size not confirmed/.test(s.label) && /unavailable/.test(s.positionsNote))
+    check('unknown position and account sizes remain unavailable', result.secs !== null, JSON.stringify(result.s))
+    result = await refresh(9600, { accountType: null, accountTypeSource: 'unknown' },
+      s => /Account type not confirmed/.test(s.card))
+    check('unknown type does not choose a payout ruleset', result.secs !== null, JSON.stringify(result.s))
+    const breach = { used: 550, remaining: -50, pct: 110, limit: 500 }
+    for (const [name, limits] of [['daily', { dailyLoss: breach, overallLoss: null }],
+      ['overall', { dailyLoss: null, overallLoss: breach }]]) {
+      result = await refresh(12000, { accountType: '2_step_master', ...limits }, s => s.badge === 'Breached' && s.amount === '—')
+      check('confirmed ' + name + ' breach survives the other missing limit', result.secs !== null, JSON.stringify(result.s))
+    }
+    result = await refresh(12000, { accountType: '2_step_master', dailyLoss: null, overallLoss: null },
+      s => s.badge === 'Not confirmed' && s.amount === '—')
+    check('unconfirmed funded eligibility has no available payout', result.secs !== null, JSON.stringify(result.s))
+
+    // Hold the old account's payout at the browser network layer, then switch rapidly and release it.
+    await heartbeat(10300, { accountId: OTHER })
+    await evaluate('syncLinkedAccountsFromBackend(' + JSON.stringify(sessions.owner.user.telegramUserId) + ')')
+    const B = JSON.stringify(OTHER)
+    delayPayout = true
+    await evaluate('void fetchPayout(); true')
+    for (let i = 0; i < 40 && !heldPayout; i++) await sleep(50)
+    await evaluate(`switchAccount(${B}); switchAccount(${A}); switchAccount(${B}); true`)
+    delayPayout = false
+    if (heldPayout) await b.send('Fetch.continueRequest', { requestId: heldPayout }, sessionId)
+    result = await waitFor(s => s.acct === OTHER && s.balance === 10300 && s.profitPct === 3, 15000)
+    check('rapid switching drops the delayed payout from the previous account',
+      Boolean(heldPayout && result.secs !== null && navigations === navAtStart), JSON.stringify(result.s))
+  }
   b.close()
 } catch (e) {
   check('run', false, e && e.stack)

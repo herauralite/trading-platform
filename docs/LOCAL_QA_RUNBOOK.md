@@ -41,7 +41,15 @@ account is used.
   `%LOCALAPPDATA%\ms-playwright\chromium-*` is used directly over the DevTools protocol, so no extra package.
 
 ## Every session (about 1 minute)
-1. Start the API. It refuses non-loopback hosts, database names without `qa`, and any `RAILWAY_*`
+1. Prefer adding `--provision` to the launcher command below. In that mode the database component of
+   the URL is only a validated QA placeholder. The launcher verifies TLS and the selected scratch
+   cluster's address, port and data directory on the maintenance connection, creates a randomly named
+   database from `template0`, and records its PostgreSQL OID. On completed shutdown it verifies the
+   cluster again and drops only that name with the recorded OID. Use a dedicated scratch cluster and
+   a local role with creation rights. An abrupt OS termination can leave an orphan for operator review.
+   Manual mode requires independently verified fresh provisioning as described above.
+
+   The API refuses non-loopback hosts, database names without `qa`, and any `RAILWAY_*`
    variable:
    ```
    python backend/scripts/qa_live_stack.py --pg-data <scratch-cluster-directory> --database postgresql+asyncpg://postgres@127.0.0.1:55433/<new_qa_database> --tz America/Los_Angeles

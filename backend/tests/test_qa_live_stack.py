@@ -147,3 +147,14 @@ def test_the_app_exposes_no_qa_or_preview_route_and_never_imports_the_stack():
 def test_qa_outputs_are_gitignored():
     gitignore = (Path(__file__).resolve().parents[2] / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "qa/.local/" in [line.strip() for line in gitignore]
+
+
+def test_provisioner_refuses_to_drop_a_database_whose_identity_changed():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    conn = AsyncMock()
+    conn.fetchval.return_value = 99
+    with pytest.raises(SystemExit, match="identity changed"):
+        asyncio.run(stack.drop_owned_database(conn, "talitrade_qa_" + "a" * 24, 42))
+    conn.execute.assert_not_awaited()
