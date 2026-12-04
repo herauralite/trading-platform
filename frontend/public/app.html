@@ -1227,6 +1227,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
   let user = normalizeTaliUserShape(data.user) || normalizeTaliUserShape(normalizeWidgetUserShape(widgetUser));
   const token = String(data.access_token || '');
   if (!token) throw new Error('missing_session_token');
+  const current = () => localStorage.getItem(TALI_SESSION_TOKEN_KEY) === token;
   hydrateAccountsMap(data.accounts || []);
   localStorage.setItem(TALI_SESSION_TOKEN_KEY, token);
   sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
@@ -1248,6 +1249,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
     pushGateDiagnostic(`/auth/me_failure=${meErr?.message || meErr}`);
   }
 
+  if (!current()) return;
   if (!user) throw new Error('missing_or_invalid_user');
   localStorage.setItem(TALI_USER_KEY, JSON.stringify(user));
 
@@ -1260,6 +1262,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
         const tokenRes = await fetch(getBaseApiUrl() + '/auth/extension-token', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
         if (tokenRes.ok) ingestToken = String((await tokenRes.json()).token || '');
       } catch (_) {}
+      if (!current()) return;
       chrome.runtime.sendMessage(
         TALI_EXTENSION_ID,
         { type: 'TALI_SET_SESSION', telegramUserId: user.telegramUserId, sessionToken: token, ingestToken },
@@ -1274,6 +1277,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
       const statusData = await statusRes.json();
       const liveAccounts = statusData.accounts || {};
       for (const [acctId, acct] of Object.entries(liveAccounts)) {
+        if (!current()) return;
         const params = new URLSearchParams({
           account_id: acctId,
           account_type: acct.accountType || '',
@@ -1289,6 +1293,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
     }
   } catch (_) {}
 
+  if (!current()) return;
   applyUserToTopbar(user);
   // API connections load on sign-in as well as on page boot: the watcher below skips users who already
   // have a linked account, which used to hide their API accounts until a reload.

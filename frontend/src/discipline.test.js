@@ -538,3 +538,27 @@ test('session expiry clears Discipline data and hides the tab on HTTP 401', asyn
   assert.doesNotMatch(text(),/OWNER-PRIVATE-INTENTION/)
   assert.equal($('.bnav-item[data-page="discipline"]').hidden,true)
 })
+
+
+test('a superseded Telegram login cannot restore the previous user or notify the extension', async () => {
+  const html=fs.readFileSync(new URL('../public/app.html',import.meta.url),'utf8')
+  const code=html.slice(html.indexOf('async function finishTelegramLogin('),html.indexOf('function normalizeTaliUserShape('))
+  const slots=new Map(), sent=[], applied=[]
+  let release
+  const delayed=new Promise(resolve=>{release=resolve})
+  const storage={setItem:(k,v)=>slots.set(k,v),getItem:k=>slots.get(k),removeItem:k=>slots.delete(k)}
+  const names=['localStorage','sessionStorage','document','normalizeTaliUserShape','hydrateAccountsMap','getBaseApiUrl','pushGateDiagnostic','fetch','chrome','window','applyUserToTopbar','startAccountLinkWatcher','unlockGate']
+  const run=new Function(...names,`const TALI_SESSION_TOKEN_KEY='token',TALI_TG_DONE_KEY='done',TALI_USER_KEY='user',TALI_SESSION_NOTICE_KEY='notice'; let taliSessionAccepted=false; ${code}; return finishTelegramLogin`)(
+    storage,storage,{dispatchEvent(){}},u=>u,()=>{},()=>'',()=>{},async (url,opts)=>{
+      const a=opts.headers.Authorization==='Bearer token-a'
+      if(url==='/auth/me'&&a) await delayed
+      return {ok:true,json:async()=>url==='/auth/me'?{user:{telegramUserId:a?'A':'B'}}:{}}
+    },{runtime:{sendMessage:(_id,body)=>sent.push(body.telegramUserId)}},{},u=>applied.push(u.telegramUserId),()=>{},()=>{}
+  )
+  const old=run({access_token:'token-a',user:{telegramUserId:'A'}})
+  await run({access_token:'token-b',user:{telegramUserId:'B'}})
+  release(); await old
+  assert.equal(JSON.parse(storage.getItem('user')).telegramUserId,'B')
+  assert.deepEqual(sent,['B'])
+  assert.deepEqual(applied,['B'])
+})
