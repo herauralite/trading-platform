@@ -1,0 +1,134 @@
+# TaliTrade — Product roadmap and release objectives
+
+**Canonical shared plan for the owner, Claude Code, ChatGPT Work, Codex, and other engineering sessions.**
+Last baseline review: 2026-12-04 (UTC). This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
+
+**Release decision: NO-GO for production Discipline and public launch. GO for scoped stabilization and isolated local QA.**
+**Public launch target: January 1, 2027.** It is a target, not permission to bypass a release gate.
+
+## 1. Mission and product direction
+
+TaliTrade is a daily companion for prop-firm traders: account aggregation and monitoring, risk awareness, analytics, education and behavioral discipline. The goal is to help traders stay funded, build consistent habits and improve through reflection and evidence. We aim to become a trusted industry-standard trading companion, not to promise profits or replace a trader's judgment.
+
+The product is software, not a bank, brokerage, custodian or execution service. Current scope is read-only monitoring and educational/productivity tools. Keep trading execution disabled. Explain provider limitations and estimates honestly; never imply a notification or protection capability that does not exist.
+
+| Pillar | Purpose | Current direction |
+| --- | --- | --- |
+| Guardian | Protect capital | Reliable account monitoring, truthful risk and sync indicators, supported alerts, clear limitations. Stabilize before expansion. |
+| Discipline | Master habits | Phase 1 Daily Discipline Loop: preparation, plan or rest/observation day, learning, reflection, private routine calendar. Owner-only beta only after release gates. |
+| Intelligence | Learn and improve | Future evidence-based feedback from analytics, journal and learning. Discovery only after Phase 1 acceptance; no implementation authorized yet. |
+
+Success means users can understand account status and limitations, complete a useful daily routine without needing to trade, and trust that data and permissions are correct. Measure completion, reliability, retention, support issues and accessibility in beta; establish targets from evidence rather than inventing adoption numbers.
+
+## 2. Current technical baseline
+
+- Repository: `herauralite/trading-platform`. Main is the production source; check actual aliases and deployed SHAs.
+- Frontend: Vercel, https://www.talitrade.com/app; public landing at https://www.talitrade.com.
+- Backend: FastAPI on Railway, https://api.talitrade.com; production database is **Railway PostgreSQL**, not Neon.
+- Cloudflare DNS/edge for the API; Telegram authentication, bot and Mini App; FundingPips legacy extension v1.2 and Match-Trader API connector. Connector-first ingestion and authenticated user ownership remain invariants.
+- Match-Trader dashboard uses polling. No SSE implementation was found in the inspected app. Replace the obsolete SSE-only gate with live transport recovery; apply SSE-specific tests only if an actual event stream is introduced.
+- Earlier `TALITRADE_CONTEXT.md` and original blueprint documents include historical architecture, routes and assumptions. They are not current release authorization. Inspect source and current provider configuration; do not reuse obsolete auth paths, credentials, or insecure compatibility behavior.
+
+### Verified GitHub snapshot, 2026-12-04
+
+| Item | Observed state at baseline |
+| --- | --- |
+| main | `2a813dc58745d7a7cb96f5b5564ad63c02b497d4`; four hosted push workflows passed |
+| [#187](https://github.com/herauralite/trading-platform/pull/187) | Merged: visible API-account alert capability disclosure |
+| [#188](https://github.com/herauralite/trading-platform/pull/188) | Merged: Gitleaks application-key coverage and deterministic fixture correction |
+| [#189](https://github.com/herauralite/trading-platform/pull/189) | Merged: loopback QA smoke test and release verification runbook |
+| [#190](https://github.com/herauralite/trading-platform/pull/190) | Merged: legacy-only dashboard initialization |
+| [#191](https://github.com/herauralite/trading-platform/pull/191) | Merged: keep connection error visible through polling outage |
+| [#193](https://github.com/herauralite/trading-platform/pull/193) | Merged: floor legacy target progress at zero, reset stale bar width, show actual loss separately |
+| [#186](https://github.com/herauralite/trading-platform/pull/186) | Unmerged draft; head `dceca29b853c649ea930dd9929f8d3fdbd57710d`, base `b0c2264becec1d289495b80e5c2301d861d684ab`; four hosted workflows and Vercel green on that head; refresh against latest main before release |
+| [#192](https://github.com/herauralite/trading-platform/pull/192) | Unmerged draft; head `ebc86895783162a04569193d3cab3b244c342d12`, base `b0c2264becec1d289495b80e5c2301d861d684ab`; four hosted workflows and Vercel green; independent security review and approval still required |
+
+Vercel production READY on the main SHA above at baseline; Railway API and PostgreSQL reported online, no recent failures or service issues. Exact Railway commit identity, live readiness and runtime logs must be independently rechecked after changes. Railway variable names confirmed `TALITRADE_DISCIPLINE` absent. Never expose variable values. Production acceptance of all recently merged hotfixes is not established by this snapshot.
+
+## 3. Roadmap and exit criteria
+
+### Milestone A — Guardian stabilization (active priority)
+- Verify current main CI, deployment SHAs, API/database readiness, and runtime errors.
+- Confirm the live API-only disclosure is visible beside risk meters on desktop/mobile and is absent on legacy accounts. Estimated/unconfirmed risk figures must not trigger unsupported alerts.
+- Validate legacy-only dashboard rendering, legacy/API account switching and correct payout progress. Preserve account isolation.
+- Validate live Match-Trader polling interruption/recovery without reload: retain honest stale/error state until a successful fresh request; no duplicate data or cross-account state.
+- Validate supported Telegram alerts, commands, Mini App authentication and parity, and real extension v1.2 on an authorized demo/legacy broker session.
+- Close security/operations blockers in section 4.
+- Exit: mandatory live acceptance passes, no open critical/high release-blocking defects, rollback readiness and owner signoff recorded.
+
+### Milestone B — Reusable QA and release engineering (parallel, active)
+- Use local isolated QA and existing CI at zero added paid infrastructure cost.
+- Review #192 independently before merging: loopback-only services, isolated TLS-verified QA database, fail-closed environment/host checks, staging-only or ephemeral keys, test tokens and artifacts gitignored, no production auth paths, no external broker or Telegram traffic from synthetic QA. Inspect actual deployment packaging and outbound controls, not only documented intent.
+- Preserve repeatable real FastAPI/PostgreSQL acceptance, browser/keyboard tests, extension runtime on a local-only QA build, concurrency/replay tests and outage checks. Investigate the account-setup timing flake rather than masking it.
+- Use [release verification](docs/RELEASE_VERIFICATION.md) as the test matrix and promotion process. The local live QA runbook/evidence from #192 becomes canonical only after review and merge.
+- Hosted staging is deferred pending actual budget/allowance verification and explicit approval. If approved, use separate API/database/frontend and restricted ingress, separate secrets and test bot, no production data or authentication bypasses. A protected frontend preview alone is not an isolated staging system.
+- Exit: reviewed, reproducible isolated QA and evidence; no path for synthetic users or secrets into production; tests distinguish fixture, real local backend, staging, and live production.
+
+### Milestone C — Discipline Phase 1 owner-only private beta (blocked)
+- Preserve Phase 1 scope: morning preparation, personal plan or observation/no-trade/rest day, existing Challenges learning, evening reflection, private self-reported calendar and Pace/turtle routine cue. No account or actual trade is required; no new XP currency or reward for an incorrect answer; learning participation counts independently of score.
+- Keep draft #186 unmerged and production `TALITRADE_DISCIPLINE` unset until mandatory gates pass and owner explicitly authorizes the gated production release. Do not start Phase 2.
+- Preserve session-only authorization, per-user/account ownership, 404 for disabled/non-allowlisted access, extension-token refusal, no personal details in logs, concurrency/idempotency, date-bound drafts, day-zone formatting and yesterday-only late reflection for a started day with actual timestamp. Do not backfill preparation/plans/learning.
+- Three additive Discipline tables initialize safely even while off. Verify schema, persistence, rollback compatibility, access denial and no regressions in Guardian/Challenges. Keep stored data during flag rollback.
+- Local evidence from Claude includes real FastAPI and PostgreSQL with verified TLS, synthetic owner/control identities, persistence after reload, late reflection, network retry with exactly one revision, ten concurrent correct quiz submissions with one 20-XP award, and 7/7 local-only Chromium extension runtime checks. These are not production passes. Refresh evidence after synchronization.
+- After separate approval and mandatory stabilization: synchronize with main, review, exact-head CI, merge with flag off, verify production readiness/schema and ordinary-user denial, then allowlist only the verified owner Telegram ID. Test full daily loop and control account; roll back by unsetting flag if needed. Never guess an ID or set the flag to all.
+- Exit: owner completes real routine, no user-access leakage, no duplicate XP, honest status, persisted state, and documented feedback/rollback results.
+
+### Milestone D — Closed beta and TaliTrade 1.0
+- Owner explicitly approves named beta cohort; test ordinary users, actual devices, supported connectors and notifications, onboarding/support and one complete reporting cycle with healthy runtime/monitoring.
+- Publish accurate capability disclosures, privacy policy, terms, support/contact information and required owner/legal review. Resolve extension distribution/store requirements if extension is part of public onboarding; verify plan/entitlement behavior if monetization is included. Do not invent commercial terms or claim regulatory status.
+- Obtain all mandatory security/operational evidence including historical Neon revocation, resolve critical/high release blockers, prove rollback, confirm support/incident ownership and owner approval.
+- Public launch target January 1, 2027; move date if evidence is insufficient. Do not confuse deployment with public release.
+
+### Milestone E — Intelligence and post-1.0 growth (future)
+- Only after Phase 1 acceptance and separate product approval, explore journal/analytics-based learning, personalized feedback, richer connector coverage and sustainable growth.
+- No autonomous trading, unapproved financial integrations, unsupported risk predictions, or promises of profitability. Proposals are not authorization to implement.
+
+## 4. Release blocker register
+
+All items remain open unless new, attributable evidence closes them. Use exact candidate SHA, environment, date, actor, result and redacted evidence. A local pass or green CI alone never closes an explicitly live gate.
+
+| Priority | Gate | Baseline and next action | Lead / dependency |
+| --- | --- | --- | --- |
+| P0 | Historical Neon credentials | **INCONCLUSIVE**: two historical exposed values; production migrated to Railway. No historical authentication was attempted and revocation not proven. Obtain dated provider reset/deletion evidence covering both values; no secret disclosure, no unauthorized testing, no silent waiver. | Owner + Work / Neon |
+| P0 | QA isolation (#192) | Draft, green CI; independent security and deployment-boundary review required before merge. | Claude + independent Work review |
+| P1 | API TLS hardening | Last public report: apex A+, www A+/A, API B for TLS 1.0/1.1 support; chains passed. Verify current settings and overrides, propose minimum TLS 1.2 with TLS 1.3 retained, obtain approval for changes and retest protocols/readiness. Do not weaken TLS. | Work + owner Cloudflare access |
+| P1 | Safari certificate warning / reputation | Cause unconfirmed; do not infer categorization is the cause. Capture affected hostname, issuer, dates, error and network without bypassing warning. Check authoritative reputation/category and request accurate SaaS/IT categorization only if warranted and authorized. | Owner device + Work / provider |
+| P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. | Work + designated test session |
+| P1 | Live transport recovery | Local real-browser polling fix passed; production outage/recovery and truthfulness still open. SSE-specific gate not applicable unless implemented. | Work + disposable authorized tab |
+| P1 | Telegram / Mini App | Real sign-in, /status, /accounts, /alerts, Mini App parity and supported notification delivery; designated test bot/chat and identities. | Work + owner |
+| P1 | Extension v1.2 | 7/7 local Chromium QA-copy checks reported; production build against actual authorized demo broker session remains open. | Claude + owner |
+| P1 | XP replay | Real local PostgreSQL concurrency passed; designated production test identity and explicit write authorization required. | Work + owner |
+| P1 | Edge identity | Two genuinely independent egress networks, no shared bucket, approved defensive header rejection tests; redact identifiers and secrets. | Work + owner cellular/second network |
+| P1 | Railway billing/runtime | Previously reported $5.49 invoice status unresolved; detailed runtime logs inaccessible from connected log query. Obtain redacted billing/runtime evidence or authorized access. No payments without explicit approval. | Work + owner |
+| P1 | Discipline release | #186 draft; flag absent; sync with current main and verify all gates before gated release. | Claude + Work + owner approval |
+| P2 | UX completeness | Live analytics filters/history pagination/journal/settings, error/empty states, browser request trace, keyboard/accessibility (including bottom-nav labels / Narrator), mobile/tablet. | Claude + Work / test accounts |
+| P2 | Hosted staging | Optional until explicitly required and approved; no paid provisioning. Estimate from provider allowances and usage, not assumptions. | Work + owner budget |
+
+Keep the older historical risk assessment distinct from the current release gate: the old Neon credential issue is not resolved or waived. Escalate promptly if an exposed credential is confirmed active; obtain explicit authorization before rotation/deletion and check service dependencies.
+
+## 5. Ownership and shared workflow
+
+| Role | Primary work |
+| --- | --- |
+| Owner | Product direction, budget, provider sign-in, test identities, legal/launch decisions, production changes and release approvals. |
+| Claude Code | Local engineering, actual PostgreSQL acceptance, product UX, accessibility, extension runtime, scoped bugfixes, QA hardening and regression coverage. |
+| ChatGPT Work | Independent review, GitHub/release coordination, deployment and readiness verification, authorized production acceptance, infrastructure/security investigations, redacted evidence and blocker tracking. |
+| ChatGPT project / other assistants | Product strategy, roadmap maintenance, independent checks and handoffs. Do not imply access to other sessions or claim autonomous background work. |
+
+One integration lead per shared PR/branch. Before touching a branch, fetch remote refs, inspect worktree status and open PRs, and coordinate with the current lead. Prefer scoped PRs from current main. Do not force-push, reset another agent's work, duplicate fixes, or merge a PR already assigned to another agent. Synchronize via normal merge or fast-forward where appropriate. Verify exact-head CI after meaningful changes. If blocked by access, complete independent tasks and report precise dependency; avoid loops of repeated audits.
+
+No agent may treat this roadmap as authorization to merge #186/#192, enable Discipline, change production infrastructure, create paid services, initiate payment, perform trades, send real customer notifications, alter real customer data, or rotate/delete credentials. Existing specific owner approvals apply only to their stated scope. Reconfirm before new gated actions.
+
+### Session handoff template
+
+At the start of each session read this roadmap, AGENTS.md, current main and relevant runbook/PR. At the end of meaningful work update the relevant PR/evidence, then propose a scoped roadmap update if priorities or gate status changed:
+
+- Date/time, agent and task owner.
+- Starting and ending branch/commit; PR links; observed main/deployment SHAs.
+- Completed work and evidence (local / hosted CI / isolated staging / authenticated production).
+- Status for each affected gate: PASS, FAIL, BLOCKED, INCONCLUSIVE, or N/A with reason.
+- Changes made, approvals used, risks, rollback, and any flaky/skipped tests.
+- Remaining dependency, next executable action and who owns it.
+- Explicit release decision and flag state; never claim PASS without evidence.
+
+Keep this document concise and current; detailed test evidence lives in the corresponding PR/runbook, not private chat-only state. Do not publish credentials, user identifiers, sensitive account data or screenshots containing personal information.
