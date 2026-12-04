@@ -4072,7 +4072,11 @@ function renderPayout(ev){
     const profitUsd=ev.profit_usd||0;
     const targetPct=Number(ev.target_pct)>0?Number(ev.target_pct):null;   // no assumed 8 %: unknown stays unknown
     const targetUsd=Number(ev.target_usd)>0?Number(ev.target_usd):null;
-    const progress=Math.min(100,ev.profit_progress||0);
+    // Progress toward the profit target runs from 0 to 100. Below the starting balance it is 0 (as the firm's
+    // own dashboard shows), and the loss is stated as such: a negative "progress" read like progress, and as a
+    // CSS width it was invalid, so the bar kept the previous account's width.
+    const progress=Math.max(0,Math.min(100,Number(ev.profit_progress)||0));
+    const belowStart=profitPct<0;
     const tradingDays=ev.trading_days||0;
     const minDays=Number(ev.min_trading_days)>0?Number(ev.min_trading_days):null;   // no assumed minimum
     const nextPhase=(ev.next_phase||'master').replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
@@ -4088,8 +4092,8 @@ function renderPayout(ev){
     else{badge.textContent='In Progress';badge.className='ph-badge phase';}
     overviewState.payout={
       progressVal:(Math.round(progress)||0)+'%',
-      progressSub:(targetPct!==null?'Target '+targetPct+'%':'Target not confirmed')+' · '+tradingDays+(minDays!==null?'/'+minDays:'')+' trading days',
-      progressTone:allPassed?'txt-green':breached?'txt-red':'txt-blue'
+      progressSub:(belowStart?'Below starting balance ('+profitPct.toFixed(2)+'%) · ':'')+(targetPct!==null?'Target '+targetPct+'%':'Target not confirmed')+' · '+tradingDays+(minDays!==null?'/'+minDays:'')+' trading days',
+      progressTone:allPassed?'txt-green':breached?'txt-red':belowStart?'txt-dim':'txt-blue'
     };
     renderOverviewCards();
 
