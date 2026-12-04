@@ -709,3 +709,19 @@ def test_mixed_batch_retries_only_the_transient_alert(ctx, telegram_http):
         again = await ctx.http.post("/extension/data", headers=bearer(tok), json=payload)
         assert again.status_code == 200 and sent == [ALICE, ALICE] and script == []
     run(ctx, scenario)
+
+
+def test_repeat_heartbeats_without_or_with_naive_timestamps_do_not_fail(ctx):
+    # A client that sends no timestamp (the route fills one in) or one without an offset must not hit a
+    # naive/aware comparison on the next heartbeat: that answered 500 to every repeat (found in local live QA).
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        no_ts = heartbeat(); no_ts.pop("timestamp")
+        codes = [(await ctx.http.post("/extension/data", headers=bearer(tok), json=no_ts)).status_code for _ in range(3)]
+        naive = heartbeat(timestamp=datetime.now(timezone.utc).replace(tzinfo=None).isoformat())
+        codes.append((await ctx.http.post("/extension/data", headers=bearer(tok), json=naive)).status_code)
+        codes.append((await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat())).status_code)
+        assert codes == [200] * 5, codes
+        rows = await ctx.q("SELECT snapshot_time FROM account_snapshots")
+        assert rows and all(r["snapshot_time"].tzinfo is not None for r in rows)
+    run(ctx, scenario)
