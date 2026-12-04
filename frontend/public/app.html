@@ -4022,7 +4022,7 @@ function renderPayout(ev){
   if(isMaster){
     const p=ev.payout||{};
     const eligible=p.eligible;
-    const payAmt=p.payout_amount||0;
+    const payAmt=eligible?p.payout_amount:null;
     const split=p.payout_split||80;
     const splits=p.reward_splits||{};
     const accountSize=ev.account_size;
@@ -4188,24 +4188,24 @@ function buildMasterChecks(apiChecks, meta){
   const rows=[];
 
   // ── 1. Minimum withdrawal amount ─────────────────────────────────────────
-  const minOk=payAmt>=minPayout;
+  const minOk=payAmt==null?null:payAmt>=minPayout;
   const minPct=minPayout>0?Math.min(100,(payAmt/minPayout)*100):100;
   const minPctLabel=(accountSize*0.01===minPayout)?'1% min':'2% min';
   rows.push(mkCheck(
     minOk, 'Minimum Withdrawal ('+minPctLabel+')',
-    usd(payAmt)+' / '+usd(minPayout),
-    minOk?null:minPct
+    payAmt==null?'Not confirmed':usd(payAmt)+' / '+usd(minPayout),
+    minOk===false?minPct:null
   ));
 
   // ── 2. FP Zero: Safety cushion (first 3% not withdrawable) ───────────────
   if(isFpZero){
     const cushion=accountSize*0.03;
-    const cushionOk=payAmt>cushion;
+    const cushionOk=payAmt==null?null:payAmt>cushion;
     const cushionPct=Math.min(100,(payAmt/cushion)*100);
     rows.push(mkCheck(
       cushionOk,'3% Safety Cushion',
-      cushionOk?'Cushion cleared':usd(payAmt)+' / '+usd(cushion)+' threshold',
-      cushionOk?null:cushionPct
+      cushionOk==null?'Not confirmed':cushionOk?'Cushion cleared':usd(payAmt)+' / '+usd(cushion)+' threshold',
+      cushionOk===false?cushionPct:null
     ));
   }
 
@@ -5097,7 +5097,7 @@ async function fetchChallenges(){
     if(!res.ok) throw new Error('payout failed');
     const ev=await res.json();
     const checks=Object.values(ev.checks||{});
-    host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.inputs_known||{}).account_size===false?'Size not confirmed':(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${ev.label||'Challenge'}</div></div><div><div class="cc-price">${ev.inputs_known?.account_type===false?'Type not confirmed':ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${ev.account_type||'fundingpips'}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed===null?'txt-dim':c.passed?'txt-green':'txt-red'}">${c.passed===null?'Not confirmed':c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><div class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip">${ev.breached?'Breached — review rules':'Track payout in Dashboard'}</div></div></div>`;
+    host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.inputs_known||{}).account_size===false?'Size not confirmed':(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${escapeHtml(ev.label||'Challenge')}</div></div><div><div class="cc-price">${ev.inputs_known?.account_type===false?'Type not confirmed':ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${escapeHtml(ev.accountType||'FundingPips')}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed===null?'txt-dim':c.passed?'txt-green':'txt-red'}">${c.passed===null?'Not confirmed':c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><div class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip">${ev.breached?'Breached — review rules':'Track payout in Dashboard'}</div></div></div>`;
   }catch(_){
     host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--red);font-size:12px">Could not load challenge state.</div>';
   }

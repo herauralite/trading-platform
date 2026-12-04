@@ -134,3 +134,10 @@ def test_unrecognized_type_does_not_select_a_rule_book():
     assert ev["profit_pct"] == -100
     assert ev["is_master"] is None and ev["payout"] is None
     assert set(ev["checks"]) == {"no_breach"}
+
+
+def test_nonfinite_telemetry_is_not_evaluated():
+    ev = evaluate({"accountType": "2_step_phase1", "accountSize": 10000, "balance": float("inf"),
+                   "dailyLoss": {"pct": float("nan")}, "overallLoss": {"pct": 0}})
+    assert ev["balance"] is None and ev["profit_pct"] is None
+    assert ev["breach_known"] is False and ev["checks"]["no_breach"]["passed"] is None
