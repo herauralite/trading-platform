@@ -1,0 +1,82 @@
+// Account switcher: keyboard-operable rows, no rebuild under the user's focus, and account labels/ids never
+// interpreted as markup or script. Runs the served page's renderAcctSheet() in a jsdom window.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { JSDOM } from 'jsdom'
+
+const app = fs.readFileSync(new URL('../public/app.html', import.meta.url), 'utf8')
+
+function slice(startMarker, endMarker) {
+  const start = app.indexOf(startMarker)
+  const end = app.indexOf(endMarker, start)
+  assert.ok(start > 0 && end > start, startMarker + ' present in the served page')
+  return app.slice(start, end)
+}
+
+function sheet(accounts, active) {
+  const dom = new JSDOM('<!doctype html><body><div id="acctSheetBody"></div><button id="outside">x</button></body>', { runScripts: 'dangerously' })   // inline onclick handlers must run
+  const w = dom.window
+  w.eval(slice('function escapeHtml(v){', 'function renderDashboardFocusCard('))
+  w.eval(slice('function renderAcctSheet(){', 'const ADD_ACCOUNT_PATHS='))
+  Object.assign(w, {
+    ACCOUNTS: accounts, activeAcct: active, acctBalances: {}, liveAccountsCache: {},
+    usd: (v) => '$' + v, switched: [], switchAccount: (id) => w.switched.push(id),
+    setPrimaryAccount: () => {}, deactivateAccount: () => {}, openAddAccountFlow: () => {},
+  })
+  w.eval('var ACCOUNTS=window.ACCOUNTS, activeAcct=window.activeAcct, acctBalances=window.acctBalances, liveAccountsCache=window.liveAccountsCache;')
+  w.renderAcctSheet()
+  return w
+}
+
+const LEGACY = { idx: 1, label: 'FP 10K', isPrimary: true }
+
+test('every account and "Add Account" is a real, focusable button; the active one is marked current', () => {
+  const w = sheet({ 'FP-1': { ...LEGACY }, 'FP-2': { idx: 2, label: 'FP 50K' } }, 'FP-1')
+  const body = w.document.getElementById('acctSheetBody')
+  const switches = [...body.querySelectorAll('button.as-acct-switch')]
+  assert.equal(switches.length, 2)
+  assert.equal(body.querySelector('[data-acct="__add"]').tagName, 'BUTTON')
+  assert.equal(switches[0].getAttribute('aria-current'), 'true')
+  assert.equal(switches[1].getAttribute('aria-current'), null)
+  switches[1].click()                                   // Enter/Space on a button fires click, which reaches the row
+  assert.deepEqual([...w.switched], ['FP-2'])
+})
+
+test('re-rendering identical content keeps the same elements and the keyboard focus', () => {
+  const w = sheet({ 'FP-1': { ...LEGACY }, 'FP-2': { idx: 2, label: 'FP 50K' } }, 'FP-1')
+  const body = w.document.getElementById('acctSheetBody')
+  const target = body.querySelectorAll('button.as-acct-switch')[1]
+  target.focus()
+  w.renderAcctSheet()
+  assert.equal(body.querySelectorAll('button.as-acct-switch')[1], target, 'identical markup is not rebuilt')
+  assert.equal(w.document.activeElement, target)
+})
+
+test('when the content changes, focus returns to the same control of the same account', () => {
+  const w = sheet({ 'FP-1': { ...LEGACY }, 'FP-2': { idx: 2, label: 'FP 50K' } }, 'FP-1')
+  const body = w.document.getElementById('acctSheetBody')
+  body.querySelectorAll('[data-acct="FP-2"] button')[2].focus()                // FP-2's "Remove account"
+  w.acctBalances['FP-2'] = 50100
+  w.renderAcctSheet()
+  const focused = w.document.activeElement
+  assert.equal(focused.textContent.trim(), 'Remove account')
+  assert.equal(focused.closest('[data-acct]').dataset.acct, 'FP-2')
+})
+
+test('an account label or id is shown as text and never runs as markup or script', () => {
+  const evil = 'x\');window.pwned=1;(\''
+  const w = sheet({ [evil]: { idx: 1, label: '<img src=x onerror="window.pwned=2">' } }, 'other')
+  const body = w.document.getElementById('acctSheetBody')
+  assert.equal(body.querySelector('img'), null)
+  assert.match(body.querySelector('.as-acct-label').textContent, /<img src=x/)
+  body.querySelector('.as-acct').click()               // the onclick argument is a string literal, not code
+  assert.equal(w.pwned, undefined)
+  assert.deepEqual([...w.switched], [evil])
+})
+
+test('the payout card says it is waiting for an update instead of showing placeholder figures', () => {
+  assert.match(app, /payload\.inputs_available===false\)\{ renderPayoutAwaitingUpdate\(\); return; \}/)
+  assert.match(app, /ev\.inputs_available===false/)                        // the Challenges card too
+  assert.match(app, /if\(liveAcct&&payoutAwaitingUpdate===activeAcct\)\{ payoutAwaitingUpdate=null; fetchPayout\(\); \}/)
+})

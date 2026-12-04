@@ -274,6 +274,9 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-h
 .as-check{display:none;color:var(--blue);margin-left:6px;flex-shrink:0;}
 .as-acct.active-acct .as-check{display:flex;}
 .as-add{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:12px;border:1px dashed var(--border);color:var(--t3);transition:border-color .2s,color .2s;margin-bottom:4px;}
+button.as-add{width:100%;background:none;font:inherit;text-align:left;cursor:pointer;}
+button.as-acct-switch{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;min-width:0;}
+button.as-acct-switch:focus-visible{outline:2px solid var(--blue);outline-offset:-2px;border-radius:6px;}
 .as-add:hover{border-color:var(--border2);color:var(--blue);}
 .as-add-ico{width:38px;height:38px;border-radius:50%;border:1.5px dashed currentColor;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
 
@@ -2263,7 +2266,7 @@ function refreshAccountSettingsSurface(reason='state'){
         const isInactive=info?.isActive===false||info?.deactivated===true||String(info?.status||'').toLowerCase().includes('inactive');
         const sync=deriveSyncState(id);
         const pills=[isActive?'<span class="chip chip-blue" style="padding:2px 8px;font-size:9px">Active</span>':'',isPrimary?'<span class="chip chip-warn" style="padding:2px 8px;font-size:9px">Primary</span>':'',isInactive?'<span class="chip chip-red" style="padding:2px 8px;font-size:9px">Inactive</span>':''].join('');
-        return `<div class="account-row ${isInactive?'inactive':''}"><div style="min-width:0;flex:1"><div class="title">${id}</div><div class="meta">${info.label||'No label'} ${pills}</div><div class="meta">${sync.sub}</div></div><div class="actions"><button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" ${isActive?'disabled':''} onclick="switchAccount('${id}')">Switch</button><button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" ${isPrimary?'disabled':''} onclick="setPrimaryAccount('${id}')">Set primary</button><button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" ${isInactive?'disabled':''} onclick="deactivateAccount('${id}')">Remove account</button></div></div>`;
+        return `<div class="account-row ${isInactive?'inactive':''}"><div style="min-width:0;flex:1"><div class="title">${escapeHtml(id)}</div><div class="meta">${escapeHtml(info.label||'No label')} ${pills}</div><div class="meta">${sync.sub}</div></div><div class="actions"><button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" ${isActive?'disabled':''} onclick="switchAccount(${jsq(id)})">Switch</button><button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" ${isPrimary?'disabled':''} onclick="setPrimaryAccount(${jsq(id)})">Set primary</button><button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" ${isInactive?'disabled':''} onclick="deactivateAccount(${jsq(id)})">Remove account</button></div></div>`;
       }).join('');
     }
   }
@@ -2298,7 +2301,7 @@ function refreshAccountSettingsSurface(reason='state'){
         const disableSync=syncUiState.status==='syncing'||!isActive||!capability.supported;
         const helper=!capability.supported?capability.reason:(isActive?'':'Switch to this account to sync.');
         const helperHtml=helper?`<div class="meta">${helper}</div>`:'';
-        return `<div class="account-row"><div style="min-width:0;flex:1"><div class="title">${id}</div><div class="meta">${statusText}</div>${helperHtml}</div><div class="actions"><span class="sync-pill ${chip.cls}">${chip.label}</span><button class="btn btn-ghost rip" style="padding:4px 8px;font-size:10px" ${disableSync?'disabled':''} onclick="triggerManualSync('${id}')">${buttonText}</button></div></div>`;
+        return `<div class="account-row"><div style="min-width:0;flex:1"><div class="title">${escapeHtml(id)}</div><div class="meta">${statusText}</div>${helperHtml}</div><div class="actions"><span class="sync-pill ${chip.cls}">${chip.label}</span><button class="btn btn-ghost rip" style="padding:4px 8px;font-size:10px" ${disableSync?'disabled':''} onclick="triggerManualSync(${jsq(id)})">${buttonText}</button></div></div>`;
       }).join('');
     }
   }
@@ -2360,29 +2363,46 @@ function renderAcctSheet(){
       subTxt='<span style="color:var(--t3)">Tap to switch</span>';
     }
     const check=isActive?'<div class="as-check"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>':'';
-    return`<div class="as-acct rip ${isActive?'active-acct':''}" onclick="switchAccount('${id}')">
+    // The switch target is a real button (keyboard and screen readers); a click anywhere else on the row still
+    // bubbles to the row's handler, as before.
+    return`<div class="as-acct rip ${isActive?'active-acct':''}" data-acct="${escapeHtml(id)}" onclick="switchAccount(${jsq(id)})">
       <div class="as-acct-avatar" style="background:${gradients[i]||gradients[0]}">${info.idx}</div>
-      <div class="as-acct-info">
+      <button type="button" class="as-acct-info as-acct-switch"${isActive?' aria-current="true"':''}>
         <div class="as-acct-id">${escapeHtml(info.displayId||id)}</div>
-        <div class="as-acct-label">${isApi?escapeHtml(info.label):info.label} ${primaryPill}</div>
+        <div class="as-acct-label">${escapeHtml(info.label)} ${primaryPill}</div>
         ${isApi&&window.TaliAccountSetup&&TaliAccountSetup.switcherLine(id)?'<div class="as-acct-label" style="color:'+(TaliAccountSetup.hasPendingInvite(id)?'var(--blue)':'var(--t2)')+'">'+escapeHtml(TaliAccountSetup.switcherLine(id))+'</div>':''}
-      </div>
+      </button>
       <div class="as-acct-right">
         <div class="as-acct-bal" style="color:${balColor}">${balStr}</div>
         <div class="as-acct-sub">${subTxt}</div>
         <div style="margin-top:6px;display:flex;gap:6px;justify-content:flex-end">
-          ${isApi?matchTraderSheetButtons(id):`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" onclick="event.stopPropagation();setPrimaryAccount('${id}')">Primary</button>
-          <button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" onclick="event.stopPropagation();deactivateAccount('${id}')">Remove account</button>`}
+          ${isApi?matchTraderSheetButtons(id):`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" onclick="event.stopPropagation();setPrimaryAccount(${jsq(id)})">Primary</button>
+          <button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" onclick="event.stopPropagation();deactivateAccount(${jsq(id)})">Remove account</button>`}
         </div>
       </div>
       ${check}
     </div>`;
   }).join('');
-  html+=`<div class="as-add rip" onclick="openAddAccountFlow()">
+  html+=`<button type="button" class="as-add rip" data-acct="__add" onclick="openAddAccountFlow()">
     <div class="as-add-ico"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></div>
     <div><div style="font-size:13px;font-weight:500">Add Account</div><div style="font-size:12px;color:var(--t2);margin-top:2px">Connect another supported account</div></div>
-  </div>`;
-  document.getElementById('acctSheetBody').innerHTML=html;
+  </button>`;
+  const body=document.getElementById('acctSheetBody');
+  // Polling re-renders the open sheet every few seconds. Rebuilding identical markup used to replace the
+  // element under the user's finger or keyboard focus (focus fell to <body>); skip it, and when the content
+  // did change, put focus back on the same control of the same account.
+  if(body.dataset.rendered===html) return;
+  const focused=body.contains(document.activeElement)?document.activeElement:null;
+  const row=focused&&focused.closest('[data-acct]');
+  const key=row?row.dataset.acct:null;
+  const slot=row?[row,...row.querySelectorAll('button')].indexOf(focused):-1;
+  body.innerHTML=html;
+  body.dataset.rendered=html;
+  if(key!=null){
+    const again=[...body.querySelectorAll('[data-acct]')].find(el=>el.dataset.acct===key);
+    const target=again&&[again,...again.querySelectorAll('button')][slot];
+    if(target) target.focus({preventScroll:true});
+  }
 }
 
 const ADD_ACCOUNT_PATHS={
@@ -2962,6 +2982,8 @@ function eventMinutesUntil(event){
 function escapeHtml(v){
   return String(v??'').replace(/[&<>"']/g,s=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[s]));
 }
+// A value as a JavaScript string literal inside a double-quoted HTML attribute (onclick="f(${jsq(id)})").
+function jsq(v){ return escapeHtml(JSON.stringify(String(v??''))); }
 function renderDashboardFocusCard(){
   const hasActive=!!(activeAcct&&hasLinkedAccounts());
   const meta=document.getElementById('dashHealthMeta');
@@ -3649,6 +3671,9 @@ async function fetchStatus(){
     const staleAcct=!liveAcct&&data.stale_accounts?data.stale_accounts[activeAcct]:null;
     const acct=liveAcct||staleAcct;
     const isStale=!!staleAcct;
+    // The payout card was waiting for a fresh update and one has arrived: refresh it once (it is otherwise
+    // fetched only on load, on account switch, and on the payout page).
+    if(liveAcct&&payoutAwaitingUpdate===activeAcct){ payoutAwaitingUpdate=null; fetchPayout(); }
     const feedAge=taliFeedAgeLabel(acct&&acct.freshness);
     // Track all accounts received (live ones) for sheet display
     if(data.accounts) Object.assign(liveAccountsCache, data.accounts);
@@ -3916,6 +3941,8 @@ async function fetchPayout(){
     if(!res.ok)throw new Error('status '+res.status);
     const payload=await res.json();
     if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct) return;
+    if(payload&&payload.inputs_available===false){ renderPayoutAwaitingUpdate(); return; }
+    payoutAwaitingUpdate=null;
     renderPayout(payload);
   }catch(e){
     if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct) return;
@@ -3946,6 +3973,32 @@ async function fetchPayout(){
       fetchPayout();
     };
   }
+}
+
+// No recent account update: the server has no live balance, so progress, breach and payout figures would be
+// computed from a placeholder. Show that plainly instead of numbers (the balance card keeps the last known
+// value, marked stale).
+var payoutAwaitingUpdate=null;   // account id whose payout card shows "waiting for a fresh update"
+function renderPayoutAwaitingUpdate(){
+  payoutAwaitingUpdate=activeAcct;
+  overviewState.payout={progressVal:'—',progressSub:'Waiting for a fresh account update',progressTone:'txt-dim'};
+  renderOverviewCards();
+  dashboardState.payout={...overviewState.payout};
+  renderDashboardCards();
+  const sp=document.getElementById('skelPayout'),rp=document.getElementById('payoutHero');
+  if(sp){sp.classList.remove('sk-in');sp.classList.add('sk-out');}
+  if(rp){rp.classList.remove('sk-out');rp.classList.add('sk-in');rp.className=rp.className.replace(/\bbreached\b/,'');}
+  document.getElementById('payoutHeroLabel').textContent='Payout Status';
+  document.getElementById('payoutHeroAmt').textContent='—';
+  document.getElementById('payoutHeroAmt').className='ph-hero-amount txt-dim';
+  document.getElementById('payoutHeroSplit').textContent='Waiting for a fresh account update';
+  document.getElementById('payoutBadge').textContent='Not current';
+  document.getElementById('payoutBadge').className='ph-badge not-yet';
+  document.getElementById('payoutChecks').onclick=null;
+  document.getElementById('payoutChecks').innerHTML=`
+      <div style="padding:12px 14px;background:var(--s2);border:1px solid var(--border);border-radius:var(--rs);font-size:12px;color:var(--t3)">
+        Progress and payout checks need a recent update from this account. Open your trading platform with the TaliTrade extension active; they refresh automatically.
+      </div>`;
 }
 
 function renderPayout(ev){
@@ -5037,6 +5090,10 @@ async function fetchChallenges(){
     const res=await fetch(API+'/extension/payout?account_id='+encodeURIComponent(activeAcct),{headers:taliAuthHeaders()});
     if(!res.ok) throw new Error('payout failed');
     const ev=await res.json();
+    if(ev&&ev.inputs_available===false){
+      host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Challenge checks need a recent update from this account. They refresh when your trading platform is open with the TaliTrade extension active.</div>';
+      return;
+    }
     const checks=Object.values(ev.checks||{});
     host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${ev.label||'Challenge'}</div></div><div><div class="cc-price">${ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${ev.account_type||'fundingpips'}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed?'txt-green':'txt-red'}">${c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><div class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip">${ev.breached?'Breached — review rules':'Track payout in Dashboard'}</div></div></div>`;
   }catch(_){
