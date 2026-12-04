@@ -74,3 +74,37 @@ def test_telegram_text_says_not_confirmed_instead_of_inventing_figures(acct_type
     assert "not confirmed" in text or "not reported" in text
     assert "140" not in text                                               # the placeholder-based profit
     assert "ELIGIBLE ✅" not in text and "Criteria met" not in text and "✅ Clean" not in text
+
+
+def test_a_reported_zero_balance_is_a_real_balance_not_the_starting_size():
+    ev = evaluate({"accountType": "2_step_phase1", "accountSize": 10000, "balance": 0.0, **FULL_LOSS})
+    assert ev["inputs_known"]["balance"] is True
+    assert ev["balance"] == 0.0 and ev["profit_pct"] == -100.0
+    assert ev["checks"]["profit_target"]["passed"] is False
+
+
+def test_daily_summary_payout_claims_use_fresh_inputs_only(monkeypatch):
+    from datetime import datetime, timedelta
+    old = (datetime.utcnow() - timedelta(seconds=main.ACCOUNT_DATA_TTL_SECONDS + 600)).isoformat()
+    monkeypatch.setattr(main, "account_data_store", {"QA-1": {"accountType": "2_step_phase1", "accountSize": 10000,
+                                                           "balance": 10900.0, "last_updated": old, **FULL_LOSS}})
+    monkeypatch.setattr(main, "PRIMARY_ACCOUNT", "QA-1", raising=False)
+    seen, sent = [], []
+
+    async def capture(acct_id, acct):
+        seen.append(dict(acct))
+        return await evaluate_original(acct_id, acct)
+
+    async def no_trades(*_a, **_k):
+        return []
+
+    async def send(text, **_k):
+        sent.append(text)
+
+    evaluate_original = main.evaluate_payout_eligibility
+    monkeypatch.setattr(main, "evaluate_payout_eligibility", capture)
+    monkeypatch.setattr(main, "db_get_trades_for_date", no_trades)
+    monkeypatch.setattr(main, "send_telegram", send)
+    asyncio.run(main.send_daily_summary("2026-12-04"))
+    assert seen == [{}]                     # the expired cache entry is not used for payout claims
+    assert sent and "Criteria met" not in sent[0]

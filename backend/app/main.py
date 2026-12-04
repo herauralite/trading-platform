@@ -1178,7 +1178,8 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
         "loss_limits":  _is_number(daily.get("pct")) and _is_number(overall.get("pct")),
     }
     account_size = acct.get("accountSize") or 10000
-    balance      = acct.get("balance")     or account_size
+    # A reported balance of 0 is a real balance (a blown account), not a missing one.
+    balance      = acct.get("balance") if acct.get("balance") is not None else account_size
     rules        = get_phase_rules(account_type)
     figures_known = inputs["account_size"] and inputs["balance"]
 
@@ -2342,7 +2343,9 @@ async def send_daily_summary(summary_date: str, chat_id: str = None, tg_uid: str
     overall  = acct.get("overallLoss") or {}
     acct_sz  = acct.get("accountSize") or 10000
     acct_typ = (acct.get("accountType") or "").replace("_", " ").title()
-    ev       = await evaluate_payout_eligibility(acct_id, acct)
+    # Payout claims only from FRESH inputs (TTL-aware): an expired cache entry evaluates as "not confirmed".
+    # The day's trade report above/below is history and stays as it is.
+    ev       = await evaluate_payout_eligibility(acct_id, get_live_account(acct_id))
 
     if trades:
         pnls      = [t.get("pnl") or 0 for t in trades]
@@ -2837,7 +2840,7 @@ async def send_weekly_summary(chat_id: str = None, tg_uid: str = None):
     best_sym  = max(sym_pnl, key=sym_pnl.get); worst_sym = min(sym_pnl, key=sym_pnl.get)
     trading_days = len({(t.get("closedAt") or t.get("loggedAt") or "")[:10] for t in trades if (t.get("closedAt") or t.get("loggedAt"))})
     acct     = account_data_store.get(acct_id, {}); acct_sz  = acct.get("accountSize") or 10000; acct_typ = (acct.get("accountType") or "").replace("_", " ").title()
-    ev       = await evaluate_payout_eligibility(acct_id, acct); icon = "🟢" if total_pnl > 0 else ("🔴" if total_pnl < 0 else "⚪")
+    ev       = await evaluate_payout_eligibility(acct_id, get_live_account(acct_id)); icon = "🟢" if total_pnl > 0 else ("🔴" if total_pnl < 0 else "⚪")
     await send_telegram(f"{icon} <b>Weekly Report</b>\n<i>{acct_typ} · ${acct_sz//1000}K · {acct_id}</i>\n<i>{week_start} → {date.today().isoformat()}</i>\n{'─'*28}\n\n📊 <b>Performance</b>\n  Net P&L: <b>{'+'if total_pnl>=0 else ''}{total_pnl:.2f}</b>\n  Trades: {len(trades)}  (W:{len(wins)} L:{len(losses)})\n  Win Rate: {win_rate}%  |  PF: {pf}\n  Trading Days: {trading_days}\n\n🏆 Best Symbol:  {best_sym}  ({'+' if sym_pnl[best_sym]>=0 else ''}{sym_pnl[best_sym]:.2f})\n📉 Worst Symbol: {worst_sym}  ({'+' if sym_pnl[worst_sym]>=0 else ''}{sym_pnl[worst_sym]:.2f})\n\n{'─'*28}\n{format_payout_status(ev, short=True)}", chat_id=chat_id)
     logger.info(f"Weekly summary sent: {acct_id} | P&L: {total_pnl:.2f}")
 
