@@ -1,0 +1,85 @@
+// Local LIVE QA frontend: serves the real /app page (public/app.html, as edited) on loopback and points it
+// at the local QA API started by backend/scripts/qa_live_stack.py (real FastAPI + local PostgreSQL).
+//
+//   node frontend/preview/qa-live.mjs                      -> http://127.0.0.1:5320/
+//   QA_SESSIONS=path/to/sessions.json QA_PUBLIC=path/to/frontend/public node frontend/preview/qa-live.mjs
+//
+// Unlike preview/server.mjs (in-memory fixtures), every request here reaches the real backend and database.
+// Identity is chosen per tab with ?as=owner|ordinary|new|returning (synthetic QA users only). Listens on
+// 127.0.0.1 only and refuses an API that is not loopback. Never put this behind a tunnel or proxy.
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const repo = path.resolve(here, '../..')
+const pub = path.resolve(process.env.QA_PUBLIC || path.join(here, '../public'))
+const sessionsFile = path.resolve(process.env.QA_SESSIONS || path.join(repo, 'qa/.local/sessions.json'))
+const port = Number(process.env.QA_PORT || 5320)
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' }
+const ROLES = ['owner', 'ordinary', 'new', 'returning']
+
+function sessions () {
+  const s = JSON.parse(fs.readFileSync(sessionsFile, 'utf8'))
+  const api = new URL(s.api)
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(api.hostname)) throw new Error('QA API must be loopback')
+  return s
+}
+
+function boot (role) {
+  const s = sessions(), who = s[role]
+  // Inline, per request: the token of a synthetic QA user against the local API only.
+  return `(function(){
+  window.__TALI_CONFIG__ = { apiBase: ${JSON.stringify(s.api)} };
+  var role = ${JSON.stringify(role)};
+  if (localStorage.getItem('tali_qa_role') !== role) {
+    Object.keys(localStorage).forEach(function (k) { if (/^tali_/.test(k)) localStorage.removeItem(k); });
+    localStorage.setItem('tali_qa_role', role);
+  }
+  localStorage.setItem('tali_session_token_v1', ${JSON.stringify(who.token)});
+  localStorage.setItem('tali_user_v1', ${JSON.stringify(JSON.stringify(who.user))});
+  sessionStorage.setItem('tali_tg_done', '1'); sessionStorage.setItem('tali_pw_ok', '1');
+  document.addEventListener('DOMContentLoaded', function () {
+    var b = document.createElement('div'); b.id = 'taliQaBadge';
+    b.textContent = 'LOCAL QA · ' + role + ' · real API';
+    b.setAttribute('style', 'position:fixed;left:8px;bottom:84px;z-index:1200;background:#0b1520;border:1px dashed #4dcd8a;color:#4dcd8a;font:11px Inter,sans-serif;padding:4px 8px;border-radius:8px;pointer-events:none');
+    document.body.appendChild(b);
+  });
+})();`
+}
+
+function index () {
+  let ok = true, note = ''
+  try { sessions() } catch (e) { ok = false; note = e.message }
+  const rows = ROLES.map((r) => `<li><a href="/app?as=${r}"><b>${r}</b></a></li>`).join('')
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TaliTrade local live QA</title>
+<style>body{font:15px/1.5 Inter,system-ui,sans-serif;background:#17212b;color:#e8f4fd;padding:32px 20px}main{max-width:640px;margin:0 auto}a{color:#2aabee}p{color:#a3c0d4}</style></head>
+<body><main><h1>TaliTrade · local live QA</h1>${ok ? `<p>Real API and database on this computer, synthetic QA identities. Discipline is enabled for <b>owner</b> and <b>returning</b> only.</p><ul>${rows}</ul>` : `<p>No QA sessions yet: start <code>backend/scripts/qa_live_stack.py</code> first. (${note.replace(/</g, '&lt;')})</p>`}</main></body></html>`
+}
+
+const server = http.createServer((req, res) => {
+  try {
+    const u = new URL(req.url, 'http://127.0.0.1')
+    if (u.pathname === '/' || u.pathname === '/index.html') { res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }); return res.end(index()) }
+    if (u.pathname === '/__qa/boot.js') {
+      const role = u.searchParams.get('as')
+      if (!ROLES.includes(role)) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Unknown QA identity') }
+      const body = boot(role)          // build first: a refusal must become a 500, never a half-sent 200
+      res.writeHead(200, { 'Content-Type': TYPES['.js'], 'Cache-Control': 'no-store' }); return res.end(body)
+    }
+    if (u.pathname === '/app' || u.pathname.startsWith('/app/') || u.pathname === '/app.html') {
+      const role = ROLES.includes(u.searchParams.get('as')) ? u.searchParams.get('as') : 'owner'
+      const html = fs.readFileSync(path.join(pub, 'app.html'), 'utf8').replace('<meta charset="UTF-8">', `<meta charset="UTF-8">\n<script src="/__qa/boot.js?as=${role}"></script>`)
+      res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }); return res.end(html)
+    }
+    const file = path.normalize(path.join(pub, decodeURIComponent(u.pathname)))
+    if (!file.startsWith(pub) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found') }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' })
+    fs.createReadStream(file).pipe(res)
+  } catch (e) {
+    if (res.headersSent) return res.destroy()
+    res.writeHead(500, { 'Content-Type': 'text/plain' }); res.end('QA server error: ' + (e && e.message))
+  }
+})
+server.listen(port, '127.0.0.1', () => console.log(`TaliTrade local live QA ready: http://127.0.0.1:${server.address().port}/  (serving ${pub})`))
