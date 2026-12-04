@@ -484,6 +484,15 @@ async def ensure_users_tables():
     logger.info("users + prop_accounts tables ready")
 
 
+async def ensure_discipline_tables():
+    """Discipline Phase 1 tables (additive, IF NOT EXISTS). Created whether or not TALITRADE_DISCIPLINE
+    is on, so turning the feature on or off never needs a schema step and never deletes saved data."""
+    from app.core.database import engine
+    from app.services import discipline
+    async with engine.begin() as conn:
+        await discipline.ensure_schema(conn)
+
+
 async def ensure_waitlist_table():
     from app.core.database import engine
     async with engine.begin() as conn:
@@ -1350,6 +1359,7 @@ async def _run_schema_steps(step):
     await step("ensure_waitlist_table", ensure_waitlist_table)
     await step("ensure_demo_scores_table", ensure_demo_scores_table)
     await step("auth_rate_limit_schema", auth_rate_limit.ensure_schema)
+    await step("discipline_schema", ensure_discipline_tables)
     await step("community_bot_setup", community_bot.setup)
 
 
@@ -1447,6 +1457,8 @@ from app.routers import ingest
 app.include_router(ingest.router)
 app.include_router(mt_api_routes.router)
 app.include_router(setup_routes.router)
+from app.routers import discipline as discipline_routes
+app.include_router(discipline_routes.router)
 from app.core.database import engine
 
 logger.info(

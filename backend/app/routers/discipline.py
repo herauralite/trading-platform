@@ -1,0 +1,64 @@
+"""Discipline Phase 1 routes. Session users only (extension ingest tokens are refused).
+
+The user is always the authenticated session's subject: no route accepts an owner id. Every
+response is private (no-store) and carries only the caller's own routine. See
+app/services/discipline.py for day-boundary, completion and privacy rules.
+"""
+from fastapi import APIRouter, Depends, HTTPException, Response
+
+from app.core import ingest_auth
+from app.core.ingest_auth import Principal
+from app.services import discipline
+
+router = APIRouter(prefix="/discipline", tags=["discipline"])
+
+
+def _engine():
+    from app.core.database import engine
+    return engine
+
+
+async def _allowed(principal: Principal = Depends(ingest_auth.require_session_principal)) -> str:
+    if not discipline.enabled_for(principal.user_id):
+        raise HTTPException(404, "Not found")      # rollout off for this user: indistinguishable from absent
+    return principal.user_id
+
+
+@router.get("/today")
+async def get_today(response: Response, tz: str | None = None, view: str | None = None, uid: str = Depends(_allowed)):
+    """``tz``: the browser's IANA zone. It sets the shared learning/discipline zone under the
+    Challenges rule (first time, then at most once a week). ``view=page``: the trader opened the
+    Discipline page (a product event), as opposed to the background availability check."""
+    response.headers["Cache-Control"] = "private, no-store"
+    if view == "page":
+        discipline.event("page_opened", uid)
+    async with _engine().begin() as conn:
+        return await discipline.today_state(conn, uid, tz)
+
+
+async def _save(kind: str, body, response: Response, uid: str):
+    response.headers["Cache-Control"] = "private, no-store"
+    async with _engine().begin() as conn:
+        return await discipline.save_entry(conn, uid, kind, body)
+
+
+@router.put("/today/prepare")
+async def put_prepare(body: discipline.PrepareIn, response: Response, uid: str = Depends(_allowed)):
+    return await _save("prepare", body, response, uid)
+
+
+@router.put("/today/plan")
+async def put_plan(body: discipline.PlanIn, response: Response, uid: str = Depends(_allowed)):
+    return await _save("plan", body, response, uid)
+
+
+@router.put("/today/reflect")
+async def put_reflect(body: discipline.ReflectIn, response: Response, uid: str = Depends(_allowed)):
+    return await _save("reflect", body, response, uid)
+
+
+@router.post("/today/activity")
+async def post_activity(body: discipline.ActivityIn, response: Response, uid: str = Depends(_allowed)):
+    response.headers["Cache-Control"] = "private, no-store"
+    async with _engine().begin() as conn:
+        return await discipline.record_activity(conn, uid, body)

@@ -154,6 +154,12 @@
       <i class="pace-shell pat-${turtle.pattern}"></i>${id==='cap'?'':decoration}</span></span></span></span><span class="pace-feedback" aria-live="polite"></span></${tag}>`;
 
   }
+  // Discipline shows the trader's own Pace (same drawing, no new art). Read-only: no XP or wardrobe here.
+  window.TaliPace={mini(turtle,skin){
+    const safe=turtle&&starters[turtle.body]&&starters[turtle.shell]?turtle:{body:'moss',shell:'moss',pattern:'plain'};
+    const look=looks.find(l=>l[0]===skin)||looks[0];
+    return portrait([look[0],look[1]],1,true,{...safe,pattern:patterns[safe.pattern]?safe.pattern:'plain'});
+  }};
   const goals={risk:'Review my risk limits',evaluation:'Pass an evaluation',payout:'Receive my first payout'};
   function quiz(kind){return state.quizzes[kind].item;}
   function periodKey(kind){return state.quizzes[kind].period;}
