@@ -139,14 +139,20 @@
     return String(tz).split('/').pop().replace(/_/g, ' ') + ' time';
   }
 
-  function formatTime(iso) {
-    try { return new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); } catch { return ''; }
+  // Timestamps are shown in the discipline day's zone (the one the page names), not the browser's,
+  // and never by cutting the date out of a UTC string: 21:02 in Los Angeles is 05:02 UTC the next day.
+  function formatTime(iso, tz) {
+    try { return new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone: tz || undefined }); } catch { return tz ? formatTime(iso) : ''; }
+  }
+
+  function formatMomentDay(iso, tz) {
+    try { return new Date(iso).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', timeZone: tz || undefined }); } catch { return tz ? formatMomentDay(iso) : ''; }
   }
 
   var core = { REQUIRED: REQUIRED, EMOTIONS: EMOTIONS, DAY_TYPES: DAY_TYPES, REST_TYPES: REST_TYPES, INTENTIONS: INTENTIONS,
     emotionGuidance: emotionGuidance, dayTypeLabel: dayTypeLabel, steps: steps, progress: progress, greeting: greeting,
     mascotMessage: mascotMessage, meterConfidence: meterConfidence, guardianSummary: guardianSummary,
-    historyCells: historyCells, requestId: requestId, formatDay: formatDay, zoneLabel: zoneLabel };
+    historyCells: historyCells, requestId: requestId, formatDay: formatDay, zoneLabel: zoneLabel, formatTime: formatTime, formatMomentDay: formatMomentDay };
   global.TaliDisciplineCore = core;
 
   // ── page ──────────────────────────────────────────────────────────────────
@@ -285,8 +291,8 @@
 
   function savedLine(entry, verb) {
     if (!entry) return '';
-    var t = verb + ' ' + formatTime(entry.first_saved_at);
-    if (entry.edited) t += ' · edited ' + formatTime(entry.saved_at);
+    var t = verb + ' ' + formatTime(entry.first_saved_at, state.timezone);
+    if (entry.edited) t += ' · edited ' + formatTime(entry.saved_at, state.timezone);
     return '<p class="fine">' + esc(t) + '</p>';
   }
 
@@ -381,7 +387,7 @@
         [['went_well', 'Went well'], ['improve', 'Improve tomorrow'], ['lesson', 'Lesson']].filter(function (x) { return d[x[0]]; })
           .map(function (x) { return '<dt>' + x[1] + '</dt><dd>' + esc(d[x[0]]) + '</dd>'; }).join('');
       return card(key, title, true, '<dl class="dsc-summary">' + rows + '</dl><p class="fine">Private to you. Self-reported, not a record of your trading.</p>' +
-        (late ? '<p class="fine">Reflected late, on ' + esc(formatDay(entry.first_saved_at.slice(0, 10))) + ' at ' + esc(formatTime(entry.first_saved_at)) + '.</p>' : savedLine(entry, 'Saved')) +
+        (late ? '<p class="fine">Reflected late, on ' + esc(formatMomentDay(entry.first_saved_at, state.timezone)) + ' at ' + esc(formatTime(entry.first_saved_at, state.timezone)) + '.</p>' : savedLine(entry, 'Saved')) +
         '<div class="dsc-actions"><button type="button" class="dsc-btn quiet" data-edit="' + key + '">Edit</button></div>');
     }
     var form = reflectionForm(key, entry, d, date);

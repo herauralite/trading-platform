@@ -372,3 +372,20 @@ test('not enabled: opening the page directly shows nothing and returns to the da
   assert.doesNotMatch(w.document.getElementById('page-discipline').textContent, /steps done|reflection|plan/i)
   assert.equal(w.document.querySelector('.bnav-item[data-page="discipline"]').hidden, true)
 })
+
+test('timestamps use the discipline zone: an evening save in Los Angeles is not shown as the next (UTC) day', () => {
+  // 21:02 on Thursday Dec 3 in Los Angeles is 05:02 UTC on Friday Dec 4.
+  assert.match(core.formatMomentDay('2026-12-04T05:02:00+00:00', 'America/Los_Angeles'), /Thursday.*December 3|December 3.*Thursday/)
+  assert.match(core.formatTime('2026-12-04T05:02:00+00:00', 'America/Los_Angeles'), /09:02|9:02|21:02/)
+  assert.match(core.formatMomentDay('2026-12-04T05:02:00+00:00', 'Asia/Tokyo'), /Friday.*December 4|December 4.*Friday/)
+  assert.ok(core.formatTime('2026-12-04T05:02:00+00:00', 'Not/AZone'))      // a bad zone falls back to the browser's
+})
+
+test('late reflection label shows the local day it was written, not the UTC date', async () => {
+  const late = { ...YESTERDAY, reflected_late: true, status: 'complete', activities: { ...YESTERDAY.activities, reflect: { at: '2026-12-04T05:02:00+00:00', source: 'user_late' } },
+    reflect: { revision: 1, data: { lesson: 'x' }, saved_at: '2026-12-04T05:02:00+00:00', first_saved_at: '2026-12-04T05:02:00+00:00', edited: false } }
+  const { $ } = await mount(fakeServer({ state: baseState({ timezone: 'America/Los_Angeles', previous_day: late }) }))
+  const text = $('.dsc-reflect-prev').textContent
+  assert.match(text, /Reflected late, on Thursday, December 3 at/)
+  assert.doesNotMatch(text, /Friday/)
+})
