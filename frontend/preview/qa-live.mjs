@@ -15,11 +15,25 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '../..')
 const pub = fs.realpathSync(process.env.QA_PUBLIC || path.join(here, '../public'))
+if (path.basename(pub) !== 'public' || path.basename(path.dirname(pub)) !== 'frontend') {
+  throw new Error('QA_PUBLIC must be a checkout frontend/public directory')
+}
 if (!process.env.QA_SESSIONS) throw new Error('Set QA_SESSIONS to the active private launcher run')
 const sessionsFile = path.resolve(process.env.QA_SESSIONS)
 const runtimeRoot = path.join(repo, 'qa/.local')
 const within = (file, root) => file === root || file.startsWith(root + path.sep)
-const resolvedSessions = () => fs.realpathSync(sessionsFile)
+const run = path.dirname(sessionsFile)
+if (path.dirname(run) !== runtimeRoot || !path.basename(run).startsWith('run-') ||
+    path.basename(sessionsFile) !== 'sessions.json') {
+  throw new Error('QA_SESSIONS must name a launcher run under qa/.local')
+}
+function resolvedSessions () {
+  const canonical = fs.realpathSync(sessionsFile)
+  if (canonical !== sessionsFile || !fs.statSync(canonical).isFile()) {
+    throw new Error('QA session artifact must be a canonical regular file')
+  }
+  return canonical
+}
 const port = Number(process.env.QA_PORT || 5320)
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' }
 const ROLES = ['owner', 'ordinary', 'new', 'returning']
@@ -67,6 +81,7 @@ function index () {
 const hostAllowed = (host) => /^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(String(host || '')) && Number(String(host).split(':').pop()) === server.address().port
 
 function publicFile (requested) {
+  if (requested.split(/[\\/]/).some((component) => component.length > 1 && component.startsWith('.'))) return null
   const candidate = path.resolve(pub, requested)
   if (!within(candidate, pub)) return null
   try {

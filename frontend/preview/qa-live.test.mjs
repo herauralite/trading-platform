@@ -10,10 +10,12 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 async function start (t, sessions, publicDir) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-live-test-'))
+  const runtime = fileURLToPath(new URL('../../qa/.local', import.meta.url))
+  fs.mkdirSync(runtime, { recursive: true })
+  const dir = fs.mkdtempSync(path.join(runtime, 'run-test-'))
   const file = path.join(dir, 'sessions.json')
   if (sessions) fs.writeFileSync(file, JSON.stringify(sessions))
-  const child = spawn(process.execPath, [fileURLToPath(new URL('./qa-live.mjs', import.meta.url))], { env: { ...process.env, QA_PORT: '0', QA_SESSIONS: file, ...(publicDir ? { QA_PUBLIC: typeof publicDir === 'function' ? publicDir(dir) : publicDir } : {}) }, stdio: ['ignore', 'pipe', 'inherit'] })
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./qa-live.mjs', import.meta.url))], { env: { ...process.env, QA_PORT: '0', QA_SESSIONS: file, ...(publicDir ? { QA_PUBLIC: typeof publicDir === 'function' ? publicDir(dir) : publicDir } : {}) }, stdio: ['ignore', 'pipe', 'ignore'] })
   t.after(() => { child.kill(); fs.rmSync(dir, { recursive: true, force: true }) })
   const lines = createInterface({ input: child.stdout }); t.after(() => lines.close())
   return new Promise((resolve, reject) => {
@@ -66,9 +68,9 @@ test('refuses a non-loopback API', { timeout: 15000 }, async (t) => {
 test('rejects static paths escaping the public root through a filesystem link', { timeout: 15000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-static-test-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const pub = path.join(dir, 'public')
+  const pub = path.join(dir, 'frontend', 'public')
   const outside = path.join(dir, 'outside')
-  fs.mkdirSync(pub)
+  fs.mkdirSync(pub, { recursive: true })
   fs.mkdirSync(outside)
   fs.writeFileSync(path.join(outside, 'private.txt'), 'synthetic outside file')
   fs.symlinkSync(outside, path.join(pub, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
@@ -76,15 +78,8 @@ test('rejects static paths escaping the public root through a filesystem link', 
   assert.equal((await fetch(origin + '/linked/private.txt')).status, 404)
 })
 
-test('a broad public root cannot serve the active session artifact', { timeout: 15000 }, async (t) => {
-  let run
-  const origin = await start(t, SESSIONS, (sessionDir) => {
-    run = path.basename(sessionDir)
-    return path.dirname(sessionDir)
-  })
-  const index = await (await fetch(origin + '/')).text()
-  assert.match(index, /synthetic QA identities/)
-  assert.equal((await fetch(origin + '/' + run + '/sessions.json')).status, 404)
+test('rejects a broad static root instead of serving checkout files', { timeout: 15000 }, async (t) => {
+  await assert.rejects(start(t, SESSIONS, os.tmpdir()), /exited 1/)
 })
 
 test('nothing the production frontend serves contains QA tooling', () => {
