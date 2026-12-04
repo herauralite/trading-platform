@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import json
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import jwt
@@ -21,7 +21,7 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 from fastapi import Response, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import text
 from app.services import challenge_companion
 from app.core.config import settings, normalize_origin
@@ -32,6 +32,7 @@ from app.services.connector_ingest import (
     enqueue_connector_sync_run,
     compute_position_key,
     deactivate_missing_positions,
+    validate_trade_pnl,
     ensure_connector_tables,
     get_connector_config,
     get_connector_sync_runs,
@@ -980,15 +981,11 @@ def parse_dt(val):
 
 
 async def db_insert_trade(trade_dict: dict):
-    pnl_val      = trade_dict.get("pnl") or 0
-    account_size = trade_dict.get("accountSize") or 10000
-    if abs(pnl_val) > account_size:
-        logger.warning(
-            f"db_insert_trade: rejected pnl={pnl_val} for {trade_dict.get('symbol')} "
-            f"— exceeds accountSize={account_size}, likely a close price not a P&L"
-        )
+    pnl, rejection = validate_trade_pnl(trade_dict.get("pnl"), trade_dict.get("accountSize"))
+    if rejection:
+        logger.warning("%s", rejection)
         return
-    trade_dict = {**trade_dict, "closedAt": parse_dt(trade_dict.get("closedAt"))}
+    trade_dict = {**trade_dict, "pnl": pnl, "closedAt": parse_dt(trade_dict.get("closedAt"))}
     from app.core.database import engine
     async with engine.begin() as conn:
         await conn.execute(text("""
@@ -2808,17 +2805,48 @@ async def send_weekly_summary(chat_id: str = None, tg_uid: str = None):
 
 
 # ─── Extension endpoints ──────────────────────────────────────────────────────
-class ExtensionData(BaseModel):
+TelemetrySource = Literal["reported", "verified", "estimated", "unknown", "stale"]
+
+
+class ExtensionAccountTelemetry(BaseModel):
+    accountType: str | None = None
+    accountSize: int | None = None
+    accountTypeSource: TelemetrySource | None = None
+    accountSizeSource: TelemetrySource | None = None
+
+    @field_validator("accountSize", mode="before")
+    @classmethod
+    def reject_boolean_size(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("account size must be numeric")
+        return value
+
+    @model_validator(mode="after")
+    def normalize_account_telemetry(self):
+        # Extension credentials can report observations. Provider verification is server-owned.
+        for field in ("accountType", "accountSize"):
+            value = getattr(self, field)
+            source_field = field + "Source"
+            source = getattr(self, source_field)
+            if (not value) or (field == "accountSize" and value <= 0):
+                setattr(self, field, None)
+                setattr(self, source_field, source if source in {"estimated", "stale"} else "unknown")
+            elif source in {"estimated", "unknown", "stale"}:
+                setattr(self, field, None)
+            else:
+                setattr(self, source_field, "reported")
+        return self
+
+
+class ExtensionData(ExtensionAccountTelemetry):
     profit: float | None = None
     balance: float | None = None
     equity: float | None = None
     accountId: str | None = Field(default=None, max_length=64)
-    accountType: str | None = None
-    accountSize: int | None = None
     accountLabel: str | None = None
     isMaster: bool = False
-    hasPositions: bool = False
-    openPositionCount: int = 0
+    hasPositions: bool | None = None
+    openPositionCount: int | None = Field(default=None, ge=0)
     positions: list = Field(default_factory=list, max_length=500)
     riskPerTradeIdea: dict | None = None
     dailyLoss: dict | None = None
@@ -2830,10 +2858,17 @@ class ExtensionData(BaseModel):
     telegramUserId: str | None = None
 
 
-class TradeData(BaseModel):
+def has_complete_position_snapshot(data: ExtensionData) -> bool:
+    """Only reconcile absent positions when the heartbeat establishes a complete snapshot."""
+    count = data.openPositionCount
+    listed = len(data.positions)
+    if data.hasPositions is False:
+        return listed == 0 and count in (None, 0)
+    return count is not None and count == listed and (count > 0 or data.hasPositions is None)
+
+
+class TradeData(ExtensionAccountTelemetry):
     accountId: str | None = Field(default=None, max_length=64)
-    accountType: str | None = None
-    accountSize: int | None = None
     symbol: str | None = None
     direction: str | None = None
     volume: float | None = None
@@ -2848,6 +2883,13 @@ class TradeData(BaseModel):
     overallLossLimit: float | None = None
     closedAt: str | None = None
     source: str | None = "realtime"
+
+    @field_validator("pnl", mode="before")
+    @classmethod
+    def reject_boolean_pnl(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("trade P&L must be numeric")
+        return value
 
 
 ALLOWED_EXTENSION_TRADE_SOURCES = {"scraper", "realtime"}
@@ -2877,7 +2919,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
     account_data_store[account_id] = {**data.dict(), "telegramUserId": tg_uid, "_owner": tg_uid, "last_updated": datetime.utcnow().isoformat()}
 
     if account_id != "unknown":
-        connector_account_payload = {"user_id": tg_uid, "connector_type": "fundingpips_extension", "broker_name": "fundingpips", "external_account_id": account_id, "display_label": data.accountLabel, "account_type": data.accountType, "account_size": data.accountSize, "metadata": {"source": "legacy_extension"}}
+        connector_account_payload = {"user_id": tg_uid, "connector_type": "fundingpips_extension", "broker_name": "fundingpips", "external_account_id": account_id, "display_label": data.accountLabel, "account_type": data.accountType, "account_size": data.accountSize, "account_size_source": data.accountSizeSource, "metadata": {"source": "legacy_extension", "latest_account_size_source": data.accountSizeSource, "latest_account_type_source": data.accountTypeSource}}
         normalized_account = await upsert_trading_account(connector_account_payload)
         await ingest_account_snapshot({**connector_account_payload, "timestamp": data.timestamp or datetime.now(timezone.utc).isoformat(), "balance": data.balance, "equity": data.equity, "drawdown": (data.overallLoss or {}).get("used"), "risk_used": (data.dailyLoss or {}).get("used"), "source_metadata": {"legacy_route": "/extension/data", "has_positions": data.hasPositions, "open_position_count": data.openPositionCount}})
         seen_position_keys: list[str] = []
@@ -2894,7 +2936,12 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
                 explicit_key = base_key if n == 0 else f"{base_key}#{n + 1}"
             position_key = await ingest_position({**connector_account_payload, "position_key": explicit_key, "symbol": pos.get("symbol") or pos.get("instrument") or "unknown", "side": pos.get("direction") or pos.get("side"), "size": pos.get("volume") or pos.get("size"), "average_entry": pos.get("entryPrice") or pos.get("openPrice"), "unrealized_pnl": pos.get("pnl") or pos.get("profit"), "stop_loss": pos.get("stopLoss"), "take_profit": pos.get("takeProfit"), "opened_at": pos.get("openedAt"), "source_metadata": {"legacy_route": "/extension/data"}})
             seen_position_keys.append(position_key)
-        await deactivate_missing_positions(trading_account_id=normalized_account["id"], seen_position_keys=seen_position_keys, allow_empty_snapshot=not data.hasPositions)
+        if has_complete_position_snapshot(data):
+            await deactivate_missing_positions(
+                trading_account_id=normalized_account["id"],
+                seen_position_keys=seen_position_keys,
+                allow_empty_snapshot=not seen_position_keys,
+            )
         await live_status.persist_heartbeat(trading_account_id=normalized_account["id"], user_id=tg_uid, data=data.dict(), received_at=datetime.now(timezone.utc))
 
     if tg_uid and account_id != "unknown":
@@ -2963,7 +3010,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
 async def log_trade(trade: TradeData, principal: Principal = Depends(ingest_auth.require_ingest_principal)):
     payload = trade.dict()
     payload["accountId"] = await ingest_auth.authorize_account_write(principal.user_id, payload.get("accountId"))
-    persisted = await ingest_trade({"user_id": principal.user_id, "connector_type": "fundingpips_extension", "external_account_id": payload.get("accountId"), "account_type": payload.get("accountType"), "account_size": payload.get("accountSize"), "symbol": payload.get("symbol"), "side": payload.get("direction"), "size": payload.get("volume"), "entry_price": payload.get("openPrice"), "exit_price": payload.get("closePrice"), "close_time": payload.get("closedAt"), "pnl": payload.get("pnl"), "balance_after": payload.get("balanceAfter"), "equity_after": payload.get("equityAfter"), "daily_loss_used": payload.get("dailyLossUsed"), "daily_loss_limit": payload.get("dailyLossLimit"), "overall_loss_used": payload.get("overallLossUsed"), "overall_loss_limit": payload.get("overallLossLimit"), "source": payload.get("source") if payload.get("source") in ALLOWED_EXTENSION_TRADE_SOURCES else "scraper", "source_metadata": {"legacy_route": "/extension/trade"}})
+    persisted = await ingest_trade({"user_id": principal.user_id, "connector_type": "fundingpips_extension", "external_account_id": payload.get("accountId"), "account_type": payload.get("accountType"), "account_size": payload.get("accountSize"), "account_size_source": payload.get("accountSizeSource"), "symbol": payload.get("symbol"), "side": payload.get("direction"), "size": payload.get("volume"), "entry_price": payload.get("openPrice"), "exit_price": payload.get("closePrice"), "close_time": payload.get("closedAt"), "pnl": payload.get("pnl"), "balance_after": payload.get("balanceAfter"), "equity_after": payload.get("equityAfter"), "daily_loss_used": payload.get("dailyLossUsed"), "daily_loss_limit": payload.get("dailyLossLimit"), "overall_loss_used": payload.get("overallLossUsed"), "overall_loss_limit": payload.get("overallLossLimit"), "source": payload.get("source") if payload.get("source") in ALLOWED_EXTENSION_TRADE_SOURCES else "scraper", "source_metadata": {"legacy_route": "/extension/trade"}})
     return {"status": "ok", "persisted": persisted}
 
 
