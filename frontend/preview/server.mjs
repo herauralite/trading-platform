@@ -62,6 +62,10 @@ const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://localhost')
     const api = /^\/__preview\/api\/([a-z-]+)(\/.*)$/.exec(u.pathname)
     if (api) {
+      if (!Object.hasOwn(SCENARIOS, api[1])) {
+        res.writeHead(404, { 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ detail: 'Unknown preview scenario' }))
+      }
       const chunks = []; for await (const c of req) chunks.push(c)
       const out = await backend(api[1]).handle(req.method, api[2] + u.search, Buffer.concat(chunks).toString('utf8'))
       res.writeHead(out.status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': 'null' })
@@ -81,4 +85,4 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(500, { 'Content-Type': 'text/plain' }); res.end('Preview server error: ' + (e && e.message))
   }
 })
-server.listen(port, '127.0.0.1', () => console.log(`TaliTrade dashboard preview ready: http://127.0.0.1:${port}/  (states: ${Object.keys(SCENARIOS).join(', ')})`))
+server.listen(port, '127.0.0.1', () => console.log(`TaliTrade dashboard preview ready: http://127.0.0.1:${server.address().port}/  (states: ${Object.keys(SCENARIOS).join(', ')})`))
