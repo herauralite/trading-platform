@@ -7,8 +7,10 @@ What it does
 * Refuses to run unless the database host is loopback and the database name contains "qa", and
   refuses when any RAILWAY_* variable is present (so it can never point at production).
 * Starts uvicorn on 127.0.0.1 only (default port 8011) with a fresh random SECRET_KEY, no Telegram
-  token (nothing is ever sent), Match-Trader API tables enabled but its worker OFF (no broker is
-  contacted), and CORS limited to the loopback QA frontend.
+  token, Match-Trader API tables enabled but its worker OFF, CORS limited to the loopback QA frontend,
+  and CLOSED EGRESS: all outbound HTTP of the API process goes to a local sink that refuses it and
+  reports the host (the app's background jobs would otherwise still call Telegram, a news feed and a
+  gold-price API, unauthenticated). Nothing reaches Telegram, a broker or any other third party.
 * After readiness, seeds synthetic identities (QA owner, QA ordinary user, QA new user, QA returning
   user) and data through the real code paths: users, a legacy FundingPips-style account via the real
   authenticated `/extension/data` route (an extension token minted for the QA owner), and, if the
@@ -51,10 +53,21 @@ def refuse(msg: str) -> None:
 
 
 def check_target(url: str) -> None:
-    parts = urlsplit(url)
-    if (parts.hostname or "").lower() not in LOOPBACK:
-        refuse(f"database host must be loopback, got {parts.hostname!r}")
-    name = parts.path.lstrip("/")
+    # Parse exactly as the app does (SQLAlchemy URL + asyncpg dialect). Query parameters are refused outright:
+    # the asyncpg dialect lets ?host=, ?port= and ?database= override the URL's own host and database, so a
+    # loopback-looking URL could otherwise connect somewhere else entirely.
+    from sqlalchemy.engine import make_url
+    try:
+        parsed = make_url(url)
+    except Exception:
+        refuse("the database URL cannot be parsed")
+    if parsed.drivername != "postgresql+asyncpg":
+        refuse(f"the database URL must use postgresql+asyncpg, got {parsed.drivername!r}")
+    if parsed.query:
+        refuse("the database URL must not carry query parameters (they can override its host or database)")
+    if (parsed.host or "").lower() not in LOOPBACK or (urlsplit(url).hostname or "").lower() not in LOOPBACK:
+        refuse(f"database host must be loopback, got {parsed.host!r}")
+    name = parsed.database or ""
     if "qa" not in name.lower():
         refuse(f"database name must contain 'qa' (got {name!r}); use a dedicated local QA database")
     if any(k.startswith(("RAILWAY_", "VERCEL")) for k in os.environ):
@@ -170,9 +183,64 @@ def preflight(app_dir: Path) -> None:
             refuse(f"{d / '.env'} exists; the app would load it. Move it away for local QA")
 
 
-def build_env(base: dict, database: str, db_root_cert: str, frontend_origin: str) -> dict:
-    env = {k: v for k, v in base.items() if k not in ("DATABASE_URL", "SECRET_KEY") and not k.startswith(("RAILWAY_", "VERCEL"))}
+class EgressSink:
+    """Closed egress for the QA API. The app's background jobs (community bot, news calendar, gold price) call
+    third-party hosts even with the Telegram token blanked, e.g. an unauthenticated api.telegram.org/bot/getMe.
+    Every HTTP client in the app is httpx with default trust_env, so the API process gets HTTP(S)_PROXY pointing
+    here: each request (plain or CONNECT) is answered 403 without any onward connection, and the host is
+    recorded so the run shows what the app tried to reach."""
+
+    def __init__(self) -> None:
+        import socket
+        import threading
+        self.blocked: dict[str, int] = {}
+        self._lock = threading.Lock()
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock.bind(("127.0.0.1", 0))
+        self._sock.listen(16)
+        self.url = "http://127.0.0.1:%d" % self._sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        import threading
+        while True:
+            try:
+                conn, _ = self._sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._refuse, args=(conn,), daemon=True).start()
+
+    def _refuse(self, conn) -> None:
+        try:
+            conn.settimeout(5)
+            line = conn.recv(4096).split(b"\r\n", 1)[0].decode("latin-1", "replace").split(" ")
+            target = line[1] if len(line) > 1 else "?"
+            # CONNECT host:port (https) or an absolute http://host/path URL (plain http).
+            host = (urlsplit(target).hostname if "://" in target else target.rsplit(":", 1)[0]) or "?"
+            with self._lock:
+                first = host not in self.blocked
+                self.blocked[host] = self.blocked.get(host, 0) + 1
+            if first:
+                print(f"qa_live_stack: blocked outbound request to {host} (egress is closed for local QA)", flush=True)
+            conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    def close(self) -> None:
+        self._sock.close()
+
+
+PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+
+
+def build_env(base: dict, database: str, db_root_cert: str, frontend_origin: str, egress_proxy: str = "http://127.0.0.1:9") -> dict:
+    env = {k: v for k, v in base.items() if k not in ("DATABASE_URL", "SECRET_KEY") and not k.startswith(("RAILWAY_", "VERCEL"))
+           and k.upper() not in PROXY_VARS}            # a caller's own proxy (any case) must not override the sink
     env.update({k: "" for k in OUTBOUND_BLANKED})
+    # Closed egress: every outbound HTTP request of the API process goes to the local sink (see EgressSink).
+    env.update({"HTTP_PROXY": egress_proxy, "HTTPS_PROXY": egress_proxy, "ALL_PROXY": egress_proxy, "NO_PROXY": "127.0.0.1,localhost,::1"})
     env.update({
         "DATABASE_URL": database,
         "SECRET_KEY": secrets.token_urlsafe(48),           # per run, in memory only: earlier QA sessions stop working
@@ -219,7 +287,8 @@ def main() -> None:
     preflight(app_dir)
 
     api = f"http://127.0.0.1:{args.port}"
-    env = build_env(os.environ, args.database, args.db_root_cert, args.frontend_origin)
+    sink = EgressSink()
+    env = build_env(os.environ, args.database, args.db_root_cert, args.frontend_origin, sink.url)
     proc = subprocess.Popen(api_command(args.port), cwd=app_dir, env=env)
     try:
         wait_ready(api, proc)
@@ -237,6 +306,9 @@ def main() -> None:
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        sink.close()
+        print("qa_live_stack: outbound requests blocked this run: "
+              + (", ".join(f"{h} x{n}" for h, n in sorted(sink.blocked.items())) or "none"), flush=True)
 
 
 if __name__ == "__main__":

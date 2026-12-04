@@ -64,6 +64,14 @@ fs.writeFileSync(bg, "importScripts('qa-bootstrap.js');\n" + fs.readFileSync(bg,
 // Verify the copy: no production host anywhere, loopback only.
 const leftover = fs.readdirSync(out).filter((f) => fs.readFileSync(path.join(out, f), 'utf8').includes('api.talitrade.com'))
 if (leftover.length) throw new Error('production host still referenced in ' + leftover.join(', '))
+// Host permissions do not stop a worker fetch() by themselves, so every URL in the code must be loopback or the
+// FundingPips page the content script reads (which it never fetches). A new outbound URL stops the build.
+for (const f of fs.readdirSync(out).filter((n) => /\.(js|html)$/.test(n))) {
+  for (const m of fs.readFileSync(path.join(out, f), 'utf8').matchAll(/\b(?:https?|wss?):\/\/[^\s'"`)]+/g)) {
+    const host = new URL(m[0]).hostname
+    if (!['127.0.0.1', 'localhost', 'mtr-platform.fundingpips.com'].includes(host)) throw new Error(`unexpected outbound URL in ${f}: ${m[0]}`)
+  }
+}
 const built = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'))
 const loop = (u) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\/\*$/.test(u)
 if (!built.host_permissions.every(loop)) throw new Error('non-loopback host permission: ' + built.host_permissions.join(', '))

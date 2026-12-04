@@ -58,13 +58,22 @@ function index () {
 <body><main><h1>TaliTrade · local live QA</h1>${ok ? `<p>Real API and database on this computer, synthetic QA identities. Discipline is enabled for <b>owner</b> and <b>returning</b> only.</p><ul>${rows}</ul>` : `<p>No QA sessions yet: start <code>backend/scripts/qa_live_stack.py</code> first. (${note.replace(/</g, '&lt;')})</p>`}</main></body></html>`
 }
 
+// Only the loopback names this server is opened by. Refusing any other Host header defeats DNS rebinding
+// (a web page whose own hostname resolves to 127.0.0.1 would otherwise read the session-bearing boot.js).
+const hostAllowed = (host) => /^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(String(host || '')) && Number(String(host).split(':').pop()) === server.address().port
+
 const server = http.createServer((req, res) => {
   try {
+    if (!hostAllowed(req.headers.host)) { res.writeHead(421, { 'Content-Type': 'text/plain' }); return res.end('Loopback host only') }
     const u = new URL(req.url, 'http://127.0.0.1')
     if (u.pathname === '/' || u.pathname === '/index.html') { res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }); return res.end(index()) }
     if (u.pathname === '/__qa/boot.js') {
       const role = u.searchParams.get('as')
       if (!ROLES.includes(role)) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Unknown QA identity') }
+      // The script carries a session token: only the QA page itself may load it. Another site including it
+      // as <script src> (cross-site script inclusion) would otherwise capture the token in its own storage.
+      const site = req.headers['sec-fetch-site']
+      if (site && site !== 'same-origin') { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Same-origin only') }
       const body = boot(role)          // build first: a refusal must become a 500, never a half-sent 200
       res.writeHead(200, { 'Content-Type': TYPES['.js'], 'Cache-Control': 'no-store' }); return res.end(body)
     }
@@ -74,7 +83,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }); return res.end(html)
     }
     const file = path.normalize(path.join(pub, decodeURIComponent(u.pathname)))
-    if (!file.startsWith(pub) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found') }
+    if (!file.startsWith(pub + path.sep) ||!fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found') }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' })
     fs.createReadStream(file).pipe(res)
   } catch (e) {

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
@@ -33,6 +34,22 @@ test('serves the real page with a loopback API and the chosen synthetic identity
   assert.doesNotMatch(boot, /synthetic-900000001/)               // only the chosen identity is sent
   assert.equal((await fetch(origin + '/__qa/boot.js?as=admin')).status, 404)
   assert.equal((await fetch(origin + '/..%2f..%2fbackend%2f.env')).status, 404)
+  assert.equal((await fetch(origin + '/..%2fpublic-sibling%2fx.html')).status, 404)   // a sibling dir sharing the prefix
+})
+
+test('only the QA page itself can load the session-bearing boot script', { timeout: 15000 }, async (t) => {
+  const origin = await start(t, SESSIONS)
+  const port = new URL(origin).port
+  const get = (headers) => new Promise((resolve, reject) => {
+    // node:http, because fetch() does not let a caller set the Host header.
+    http.get({ host: '127.0.0.1', port, path: '/__qa/boot.js?as=owner', headers }, (r) => { r.resume(); resolve(r.statusCode) }).on('error', reject)
+  })
+  assert.equal(await get({ 'Sec-Fetch-Site': 'cross-site' }), 403)                 // <script src> from another site
+  assert.equal(await get({ 'Sec-Fetch-Site': 'same-site' }), 403)
+  assert.equal(await get({ Host: 'rebind.example:' + port }), 421)                 // DNS rebinding
+  assert.equal(await get({ Host: '127.0.0.1:1' }), 421)
+  assert.equal(await get({ 'Sec-Fetch-Site': 'same-origin' }), 200)
+  assert.equal(await get({ Host: 'localhost:' + port }), 200)
 })
 
 test('refuses a non-loopback API', { timeout: 15000 }, async (t) => {

@@ -14,6 +14,14 @@ spec.loader.exec_module(stack)
     "postgresql+asyncpg://u:p@ep-x.neon.tech/talitrade_qa",                       # not loopback
     "postgresql+asyncpg://postgres@127.0.0.1:55433/talitrade",                    # no "qa" in the name
     "postgresql+asyncpg://postgres@127.0.0.1:55433/talitrade_test",
+    # The asyncpg dialect lets query parameters override the host and database: always refused.
+    "postgresql+asyncpg://postgres@127.0.0.1:55433/talitrade_qa_local?host=db.railway.internal:5432",
+    "postgresql+asyncpg://postgres@localhost:55433/talitrade_qa?host=10.0.0.5",
+    "postgresql+asyncpg://postgres@127.0.0.1:55433/talitrade_qa_local?database=railway",
+    "postgresql+asyncpg://postgres@127.0.0.1:55433/talitrade_qa_local?port=5432",
+    "postgresql://postgres@127.0.0.1:55433/talitrade_qa_local",                   # a different driver
+    "postgresql+asyncpg://postgres@127.0.0.1@db.railway.internal/talitrade_qa",  # userinfo trick
+    "postgresql+asyncpg://postgres@/talitrade_qa",                                # no host: driver falls back to PGHOST
 ])
 def test_refuses_anything_but_a_local_qa_database(url, monkeypatch):
     for k in [k for k in __import__("os").environ if k.startswith("RAILWAY_")]:
@@ -73,6 +81,39 @@ def test_child_environment_blanks_outbound_secrets_and_keeps_tls_verified(tmp_pa
     assert env["PATH"] == "/bin"
     # Fresh key every run.
     assert stack.build_env(base, env["DATABASE_URL"], str(ca), "http://127.0.0.1:5320")["SECRET_KEY"] != env["SECRET_KEY"]
+
+
+def test_child_environment_routes_all_outbound_http_to_the_local_sink(tmp_path):
+    ca = tmp_path / "ca.crt"; ca.write_text("x")
+    base = {"https_proxy": "http://corp-proxy:3128", "NO_PROXY": "*", "PATH": "/bin"}   # a caller's own proxy settings
+    env = stack.build_env(base, "postgresql+asyncpg://postgres@127.0.0.1:55433/talitrade_qa_local", str(ca),
+                          "http://127.0.0.1:5320", "http://127.0.0.1:40001")
+    assert env["HTTP_PROXY"] == env["HTTPS_PROXY"] == env["ALL_PROXY"] == "http://127.0.0.1:40001"
+    assert env["NO_PROXY"] == "127.0.0.1,localhost,::1"                    # never "*", which would bypass the sink
+    assert "https_proxy" not in env
+
+
+def test_the_sink_refuses_outbound_requests_and_records_the_host():
+    import httpx
+    sink = stack.EgressSink()
+    try:
+        with httpx.Client(proxy=sink.url, timeout=5) as client:
+            with pytest.raises(httpx.ProxyError):
+                client.get("https://api.telegram.org/bot/getMe")          # CONNECT: refused, no tunnel
+            assert client.get("http://nfs.example.invalid/feed.json").status_code == 403
+        assert sink.blocked == {"api.telegram.org": 1, "nfs.example.invalid": 1}
+    finally:
+        sink.close()
+
+
+def test_the_app_uses_no_http_client_that_ignores_proxy_variables():
+    # The closed egress relies on httpx honouring HTTP(S)_PROXY. A new client library, or trust_env=False,
+    # would silently reopen it: fail here instead.
+    src = {p: p.read_text(encoding="utf-8") for p in (Path(__file__).resolve().parents[1] / "app").rglob("*.py")}
+    import re
+    for path, text in src.items():
+        assert not re.search(r"^\s*(import|from)\s+(aiohttp|requests|urllib3|websockets|pycurl)\b", text, re.M), path
+        assert "trust_env=False" not in text.replace(" ", ""), path
 
 
 def test_api_binds_loopback_only():
