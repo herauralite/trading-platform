@@ -41,6 +41,7 @@ function loadExtension(respond) {
   vm.createContext(sandbox)
   vm.runInContext(SOURCE, sandbox, { filename: 'content.js' })
   // Replace only the FundingPips page readers with a fixed account and empty page state.
+  const realDetect = vm.runInContext('detectAccountConfig', sandbox)
   const realExtract = vm.runInContext('extractData', sandbox)
   vm.runInContext(`
     detectAccountConfig = () => ({ accountId: 'FP-1000001', accountType: '2_step_phase1', accountSize: 100000,
@@ -53,6 +54,12 @@ function loadExtension(respond) {
   `, sandbox)
   return {
     payloads: dataRequests,
+    useAccountPage: (text) => {
+      sandbox.document.body.innerText = text
+      sandbox.realDetect = realDetect
+      sandbox.realExtract = realExtract
+      vm.runInContext('detectAccountConfig = realDetect; extractData = realExtract', sandbox)
+    },
     usePage: (text) => {
       sandbox.document.body.innerText = text
       sandbox.realExtract = realExtract
@@ -158,4 +165,29 @@ test('missing position count is omitted but an explicitly reported zero is sent'
   await extension.poll()
   assert.equal(extension.payloads[1].hasPositions, false)
   assert.equal(extension.payloads[1].openPositionCount, 0)
+})
+
+
+test('unobserved account size and ambiguous Master labels do not create trading rules', async () => {
+  const extension = loadExtension(async () => ok())
+  extension.useAccountPage('Master\nAccount 7654321\nBalance 25000.00\nEquity 25000.00\n')
+  await extension.poll()
+  const data = extension.payloads[0]
+  assert.equal(data.accountSize, null)
+  assert.equal(data.accountType, null)
+  assert.equal(data.accountSizeSource, 'unknown')
+  assert.equal(data.accountTypeSource, 'unknown')
+  assert.equal(data.dailyLoss.limit, null)
+  assert.equal(data.overallLoss.pct, null)
+})
+
+test('explicit header model and size remain reported', async () => {
+  const extension = loadExtension(async () => ok())
+  extension.useAccountPage('2-Step Master 100K\nAccount 7654321\nBalance 100000.00\nEquity 100000.00\n')
+  await extension.poll()
+  const data = extension.payloads[0]
+  assert.equal(data.accountSize, 100000)
+  assert.equal(data.accountType, '2_step_master')
+  assert.equal(data.accountSizeSource, 'reported')
+  assert.equal(data.accountTypeSource, 'reported')
 })
