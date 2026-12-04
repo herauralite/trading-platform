@@ -281,6 +281,11 @@ def test_flat_account_closes_all_positions_but_a_missing_list_does_not(ctx):
         # A scrape that found no position rows but says positions exist must not close anything.
         await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(positions=[], hasPositions=True))
         assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
+        # A balance-only scrape with no position fields cannot close the previous position either.
+        unknown = heartbeat(positions=[])
+        del unknown["hasPositions"], unknown["openPositionCount"]
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=unknown)).status_code == 200
+        assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
         # The page says the account is flat: everything is closed.
         await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(positions=[], hasPositions=False, openPositionCount=0))
         assert await ctx.q("SELECT 1 FROM positions WHERE is_active") == []

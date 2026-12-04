@@ -2992,7 +2992,7 @@ function renderDashboardFocusCard(){
   const progressTone=p.progressTone==='txt-green'?'var(--green)':p.progressTone==='txt-red'?'var(--red)':p.progressTone==='txt-orange'?'var(--orange)':p.progressTone==='txt-blue'?'var(--blue)':'var(--text)';
   set('dashHealthProgress',progressTxt,progressTone);
   set('dashHealthRisk',s.riskSummary||'No risk telemetry','var(--text)');
-  set('dashHealthPositions',s.positionsSummary||'0 open','var(--text)');
+  set('dashHealthPositions',s.positionsSummary||'Open positions unavailable','var(--text)');
   const dailyVal=a.dailyPnl!=null?pnl(a.dailyPnl):'Unavailable';
   set('dashHealthDaily',dailyVal,a.dailyPnl>0?'var(--green)':a.dailyPnl<0?'var(--red)':'var(--text)');
   const overallVal=a.overallPnl!=null?pnl(a.overallPnl):'Unavailable';
@@ -3708,6 +3708,8 @@ async function fetchStatus(){
     accountContextSnapshot.accountLabel=fullLabel;
 
     // ── Overview cards ─────────────────────────────────────────────────────────
+    const positionCount=Number.isInteger(acct.openPositionCount)&&acct.openPositionCount>=0
+      ?acct.openPositionCount:(acct.hasPositions===false?0:null);
     overviewState.status={
       balance:fallbackBalance,
       balanceSub:'Start '+usd(sz),
@@ -3718,8 +3720,8 @@ async function fetchStatus(){
       syncVal:isStale?'Stale':'Live',
       syncSub:isStale?('Last update '+feedAge+' · sync offline'):('Updated '+taliFeedClock(acct.freshness)),
       syncTone:isStale?'txt-orange':'txt-green',
-      positionsVal:acct.hasPositions?String(acct.openPositionCount||0):'0',
-      positionsSub:isStale?('at last update ('+feedAge+')'):(acct.hasPositions?'position(s) open':'No open positions'),
+      positionsVal:positionCount===null?'—':String(positionCount),
+      positionsSub:positionCount===null?'Open positions unavailable':isStale?('at last update ('+feedAge+')'):(positionCount>0?'position(s) open':'No open positions'),
       positionsTone:acct.hasPositions?'txt-blue':'txt-dim'
     };
     const riskPcts=[ri?.pct,dl?.pct,ol?.pct].filter(v=>typeof v==='number');
@@ -3728,7 +3730,7 @@ async function fetchStatus(){
       syncSub:overviewState.status.syncSub,
       syncTone:overviewState.status.syncTone,
       lastSyncLabel:acct.last_sync?('Synced '+prettyRelativeFromIso(acct.last_sync)):overviewState.status.syncSub,
-      positionsSummary:acct.hasPositions?String(acct.openPositionCount||0)+' open':'0 open',
+      positionsSummary:positionCount===null?'Open positions unavailable':String(positionCount)+' open',
       riskSummary:maxRisk==null?'No risk telemetry':Math.round(maxRisk)+'% of rule limits used'
     };
     renderOverviewCards();

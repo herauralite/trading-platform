@@ -2817,8 +2817,8 @@ class ExtensionData(BaseModel):
     accountSize: int | None = None
     accountLabel: str | None = None
     isMaster: bool = False
-    hasPositions: bool = False
-    openPositionCount: int = 0
+    hasPositions: bool | None = None
+    openPositionCount: int | None = Field(default=None, ge=0)
     positions: list = Field(default_factory=list, max_length=500)
     riskPerTradeIdea: dict | None = None
     dailyLoss: dict | None = None
@@ -2828,6 +2828,15 @@ class ExtensionData(BaseModel):
     timestamp: str | None = None
     url: str | None = None
     telegramUserId: str | None = None
+
+
+def has_complete_position_snapshot(data: ExtensionData) -> bool:
+    """Only reconcile absent positions when the heartbeat establishes a complete snapshot."""
+    count = data.openPositionCount
+    listed = len(data.positions)
+    if data.hasPositions is False:
+        return listed == 0 and count in (None, 0)
+    return count is not None and count == listed and (count > 0 or data.hasPositions is None)
 
 
 class TradeData(BaseModel):
@@ -2894,7 +2903,12 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
                 explicit_key = base_key if n == 0 else f"{base_key}#{n + 1}"
             position_key = await ingest_position({**connector_account_payload, "position_key": explicit_key, "symbol": pos.get("symbol") or pos.get("instrument") or "unknown", "side": pos.get("direction") or pos.get("side"), "size": pos.get("volume") or pos.get("size"), "average_entry": pos.get("entryPrice") or pos.get("openPrice"), "unrealized_pnl": pos.get("pnl") or pos.get("profit"), "stop_loss": pos.get("stopLoss"), "take_profit": pos.get("takeProfit"), "opened_at": pos.get("openedAt"), "source_metadata": {"legacy_route": "/extension/data"}})
             seen_position_keys.append(position_key)
-        await deactivate_missing_positions(trading_account_id=normalized_account["id"], seen_position_keys=seen_position_keys, allow_empty_snapshot=not data.hasPositions)
+        if has_complete_position_snapshot(data):
+            await deactivate_missing_positions(
+                trading_account_id=normalized_account["id"],
+                seen_position_keys=seen_position_keys,
+                allow_empty_snapshot=not seen_position_keys,
+            )
         await live_status.persist_heartbeat(trading_account_id=normalized_account["id"], user_id=tg_uid, data=data.dict(), received_at=datetime.now(timezone.utc))
 
     if tg_uid and account_id != "unknown":
