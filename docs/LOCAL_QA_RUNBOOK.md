@@ -28,7 +28,10 @@ account is used.
 ## One-time setup (already done on this computer, 2026-12-03)
 * Portable PostgreSQL 17.6 (binaries under `%USERPROFILE%\.codex\...\bot-pg\pgsql\bin`), data directory in a
   Claude scratchpad, port 55433, trust auth on loopback.
-* QA database: `createdb -h 127.0.0.1 -p 55433 -U postgres talitrade_qa_local`
+* Verify the scratch PostgreSQL process and its local data directory before provisioning. Create a new uniquely
+  named QA database from `template0` in that scratch cluster. Record its creation, then mark only that database
+  with `COMMENT ON DATABASE <new_qa_database> IS 'talitrade-local-qa'`. Never apply a marker to a pre-existing
+  database of uncertain origin. Use the pinned CA and libpq `verify-full` for provisioning commands.
 * Real TLS for that server (the app always verifies the database, as in production):
   `scripts/qa/make_local_pg_tls.sh <pg bin dir> <pg data dir> 55433`. This creates a throwaway CA and a
   server certificate for 127.0.0.1 under `qa/.local/pg-tls` (gitignored, valid 90 days) and turns `ssl` on.
@@ -41,11 +44,14 @@ account is used.
 1. Start the API. It refuses non-loopback hosts, database names without `qa`, and any `RAILWAY_*`
    variable:
    ```
-   python backend/scripts/qa_live_stack.py --database postgresql+asyncpg://postgres@127.0.0.1:55433/talitrade_qa_local --tz America/Los_Angeles
+   python backend/scripts/qa_live_stack.py --pg-data <scratch-cluster-directory> --database postgresql+asyncpg://postgres@127.0.0.1:55433/<new_qa_database> --tz America/Los_Angeles
    ```
    Add `--app-dir <other checkout>/backend` to run another branch's backend (for example the Discipline
    branch). Each start uses a new random `SECRET_KEY`, seeds the QA identities and writes their session
-   tokens to `qa/.local/sessions.json` (gitignored, never printed).
+   tokens to a private `qa/.local/run-*/sessions.json` (gitignored). Set `QA_SESSIONS` to the file path reported
+   by the launcher before starting the page and all QA scripts. The launcher owns and removes the run directory
+   on normal termination or Ctrl+C. Close all QA browsers before stopping the launcher. A forced termination can
+   leave artifacts behind. Remove only the inactive run after verifying its processes have stopped.
 2. Start the page:
    ```
    node frontend/preview/qa-live.mjs
@@ -60,14 +66,23 @@ account is used.
 ```
 python scripts/qa/live_acceptance.py               # 19 API checks; use a freshly created QA database for the XP part
 node scripts/qa/a11y_check.mjs                    # accessibility tree, keyboard, focus (owner); add "ordinary" to check another identity
-node scripts/qa/build_qa_extension.mjs           # LOCAL QA copy of extension v1.2 -> qa/.local/extension-qa
+node scripts/qa/build_qa_extension.mjs           # LOCAL QA copy of extension v1.2 -> qa/.local/run-*/extension-qa
 node scripts/qa/extension_runtime_check.mjs      # 7 checks; needs the API from step 1
 npm --prefix frontend run preview:dashboard       # fixture preview (another terminal)
 node scripts/qa/polling_recovery_check.mjs http://127.0.0.1:5199   # 7 checks
 ```
-The extension build replaces every `api.talitrade.com` reference with the loopback API, grants only
-FundingPips and loopback hosts, accepts page messages only from the loopback QA page, and installs the
+The extension build replaces every `api.talitrade.com` reference with the loopback API, grants only the loopback API host permission, accepts page messages only from the loopback QA page, and installs the
 synthetic QA owner's **ingest-only** token. The build stops if any production host remains.
+
+The isolated preview uses a restrictive browser Content Security Policy and requires same-origin script Fetch
+Metadata before it returns session bootstrap code. Browser runners enforce their own request boundaries.
+The QA extension's content script targets the synthetic FundingPips document in the browser test. Its
+extension-page and worker connect policy permits only the loopback API. Optional access to an actual
+broker page is a separate acceptance activity outside this isolated run.
+
+The HTTP proxy covers proxy-aware API requests. Browser CSP and CDP cover the pages and targets where
+they are applied. Direct sockets, other browser targets, and subprocesses remain outside an OS network
+sandbox. Do not use production credentials or a daily browser profile.
 
 ## Network interruption by hand
 Use the polling script above for a repeatable result. To watch it yourself: in the browser pane or
@@ -113,7 +128,7 @@ The Mini App opens the same `/app` page inside Telegram. To test it without prod
 ## Real FundingPips demo page with the QA extension (optional)
 Only with a designated **demo** account, in a **separate** browser profile that does not have the store
 extension (so nothing reaches production). Opera: `opera.exe --user-data-dir=%TEMP%\tali-qa-profile`, then
-`opera://extensions` → Developer mode → Load unpacked → `qa/.local/extension-qa`. Sign in to the demo
+`opera://extensions` → Developer mode → Load unpacked → `qa/.local/run-*/extension-qa`. Sign in to the demo
 account and open the dashboard. The extension only reads the page and never places or changes orders.
 Data goes to the local QA API only (check `GET /extension/status` as the QA owner). Close and delete the
 profile afterwards.
@@ -128,13 +143,13 @@ gate.
 |---|---|---|
 | Loopback only | API `--host 127.0.0.1`; page server `listen(…, '127.0.0.1')`; Chromium DevTools `--remote-debugging-address=127.0.0.1`; local Postgres `listen_addresses = localhost` | `test_api_binds_loopback_only`; `qa-live.test.mjs` |
 | No production database | URL parsed as the app parses it (SQLAlchemy + asyncpg); driver must be `postgresql+asyncpg`; **no query parameters** (asyncpg lets `?host=`/`?port=`/`?database=` override the URL, found 2026-12-04); host must be loopback and the name must contain `qa`; refuses `RAILWAY_*`, `VERCEL*` and `TALITRADE_ENV=production` environments | `test_refuses_*` (15 URL cases + 5 environment cases) |
-| Closed egress | The app's background jobs call Telegram (`/bot/getMe` even with no token), a news feed, Statistics Canada and a gold-price API. The API process gets `HTTP(S)_PROXY`/`ALL_PROXY` = a loopback sink in the launcher that answers 403 and prints each host it refused; the caller's own proxy variables are dropped; `NO_PROXY` is loopback only. Works because every app HTTP client is `httpx` with default `trust_env` | `test_child_environment_routes_all_outbound_http_to_the_local_sink`; `test_the_sink_refuses_outbound_requests_and_records_the_host`; `test_the_app_uses_no_http_client_that_ignores_proxy_variables` |
+| Proxy-aware API HTTP | The app's background jobs call Telegram (`/bot/getMe` even with no token), a news feed, Statistics Canada and a gold-price API. The API process gets `HTTP(S)_PROXY`/`ALL_PROXY` = a loopback sink in the launcher that answers 403 and prints each host it refused; the caller's own proxy variables are dropped; `NO_PROXY` is loopback only. Works because every app HTTP client is `httpx` with default `trust_env` | `test_child_environment_routes_all_outbound_http_to_the_local_sink`; `test_the_sink_refuses_outbound_requests_and_records_the_host`; `test_the_app_uses_no_http_client_that_ignores_proxy_variables` |
 | Session script only for the QA page | Page server answers only `Host: 127.0.0.1/localhost/[::1]:<its port>` (421 otherwise: DNS rebinding); `/__qa/boot.js` refused (403) when `Sec-Fetch-Site` is not `same-origin` (cross-site script inclusion); static files strictly inside `public/` | `qa-live.test.mjs` |
 | No test authentication in production | No QA route exists in the app: sessions are minted by the script with a per-run in-memory `SECRET_KEY`. Nothing QA is served by Vercel (`frontend/public`, build entry, rewrites) | `test_the_app_exposes_no_qa_or_preview_route_and_never_imports_the_stack`; `nothing the production frontend serves contains QA tooling` |
 | Sessions and keys stay local | `SECRET_KEY` never written; tokens, throwaway CA and the QA extension only under gitignored `qa/.local`; sessions path must be inside it | `test_qa_outputs_are_gitignored` |
 | Database TLS verified | `verify-full`, pinned local CA, `x509_strict=on`; start refused without the CA | `test_child_environment_blanks_outbound_secrets_and_keeps_tls_verified` |
 | No Telegram, broker or other outbound secret | `TELEGRAM_*` and other outbound/legacy-secret variables set to empty (so `load_dotenv()` cannot re-insert them); start refused if a `.env` is found; Match-Trader worker and connect off | same test; `test_refuses_an_app_dir_with_a_dotenv` |
-| QA extension cannot reach production or a broker | Host permissions = loopback API only; page messages only from the loopback page; build fails on any production host, and on any URL in the code that is not loopback or the FundingPips page the content script reads | build-time checks; `extension_runtime_check.mjs` (no other outbound page request) |
+| QA extension destination controls | Host permissions = loopback API only; page messages only from the loopback page; build fails on any production host, and on any URL in the code that is not loopback or the FundingPips page the content script reads | build-time checks; `extension_runtime_check.mjs` (no other outbound page request) |
 | Synthetic data only | Identities `900000001`–`900000004`, synthetic accounts and pages; evidence screenshots from this stack or fixtures | review of `docs/qa-evidence` |
 
 ## Clean-up

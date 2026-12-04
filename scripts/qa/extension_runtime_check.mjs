@@ -4,25 +4,25 @@
 //   node scripts/qa/extension_runtime_check.mjs [path/to/chrome.exe]
 //
 // Prerequisites: backend/scripts/qa_live_stack.py is running, and scripts/qa/build_qa_extension.mjs has built
-// qa/.local/extension-qa. Chromium defaults to the cached Playwright build (%LOCALAPPDATA%/ms-playwright).
+// qa/.local/run-*/extension-qa. Chromium defaults to the cached Playwright build (%LOCALAPPDATA%/ms-playwright).
 //
 // How it stays isolated:
 // * A throwaway profile (deleted afterwards) with ONLY the QA extension loaded; background networking,
 //   component updates and sync are off.
 // * Every page request to https://mtr-platform.fundingpips.com is answered inside the browser (DevTools
 //   Fetch domain) with a SYNTHETIC page; FundingPips is never contacted. Any other non-loopback page request
-//   is failed. The extension's own service worker can reach only the loopback QA API (its manifest).
+//   is failed. The extension's own service worker can reach only the loopback QA API (its extension connect-src policy).
 // * Results are read back through the real local API as the synthetic QA owner.
 // Uses Node's built-in WebSocket for the DevTools protocol: no extra packages.
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const ext = path.join(repo, 'qa/.local/extension-qa')
-const sessions = JSON.parse(fs.readFileSync(path.join(repo, 'qa/.local/sessions.json'), 'utf8'))
+if (!process.env.QA_SESSIONS) throw new Error('Set QA_SESSIONS to the active launcher session file')
+const ext = path.join(path.dirname(path.resolve(process.env.QA_SESSIONS)), 'extension-qa')
+const sessions = JSON.parse(fs.readFileSync(process.env.QA_SESSIONS, 'utf8'))
+if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(sessions.api)) throw new Error('QA API must be numeric loopback HTTP')
 const pw = path.join(process.env.LOCALAPPDATA || '', 'ms-playwright')
 const chrome = process.argv[2] || (fs.existsSync(pw) && fs.readdirSync(pw).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse()
   .map((d) => path.join(pw, d, 'chrome-win64', 'chrome.exe')).find((p) => fs.existsSync(p)))
@@ -46,6 +46,7 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'tali-qa-ext-'))
 const port = 9300 + Math.floor(Math.random() * 500)
 const proc = spawn(chrome, [`--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, `--disable-extensions-except=${ext}`, `--load-extension=${ext}`,
   '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update', '--disable-sync',
+  '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>;' + sessions.api,
   '--disable-default-apps', '--metrics-recording-only', 'about:blank'], { stdio: ['ignore', 'ignore', process.env.QA_DEBUG ? 'inherit' : 'ignore'] })
 
 let pass = 0, fail = 0
@@ -60,7 +61,7 @@ async function cdp (wsUrl) {
 }
 
 async function api (pathname) {
-  const r = await fetch(sessions.api + pathname, { headers: { Authorization: 'Bearer ' + sessions.owner.token } })
+  const r = await fetch(sessions.api + pathname, { redirect: 'error', headers: { Authorization: 'Bearer ' + sessions.owner.token } })
   return { status: r.status, body: await r.json() }
 }
 
@@ -86,7 +87,7 @@ try {
       if (u.hostname === 'mtr-platform.fundingpips.com') {
         served.push(u.pathname)
         b.send('Fetch.fulfillRequest', { requestId: m.params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/html; charset=utf-8' }], body: Buffer.from(SYNTHETIC).toString('base64') }, sessionId)
-      } else if (['127.0.0.1', 'localhost'].includes(u.hostname) || u.protocol === 'chrome-extension:' || u.protocol === 'data:') {
+      } else if (u.origin === sessions.api || u.protocol === 'chrome-extension:' || u.protocol === 'data:') {
         b.send('Fetch.continueRequest', { requestId: m.params.requestId }, sessionId)
       } else {
         blocked.push(u.origin)

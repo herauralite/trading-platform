@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '../..')
-const pub = path.resolve(process.env.QA_PUBLIC || path.join(here, '../public'))
+const pub = fs.realpathSync(process.env.QA_PUBLIC || path.join(here, '../public'))
 const sessionsFile = path.resolve(process.env.QA_SESSIONS || path.join(repo, 'qa/.local/sessions.json'))
 const port = Number(process.env.QA_PORT || 5320)
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' }
@@ -23,7 +23,7 @@ const ROLES = ['owner', 'ordinary', 'new', 'returning']
 function sessions () {
   const s = JSON.parse(fs.readFileSync(sessionsFile, 'utf8'))
   const api = new URL(s.api)
-  if (!['127.0.0.1', 'localhost', '[::1]'].includes(api.hostname)) throw new Error('QA API must be loopback')
+  if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(s.api) || !api.port) throw new Error('QA API must be loopback')
   return s
 }
 
@@ -62,9 +62,30 @@ function index () {
 // (a web page whose own hostname resolves to 127.0.0.1 would otherwise read the session-bearing boot.js).
 const hostAllowed = (host) => /^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(String(host || '')) && Number(String(host).split(':').pop()) === server.address().port
 
+function publicFile (requested) {
+  const candidate = path.resolve(pub, requested)
+  if (!candidate.startsWith(pub + path.sep)) return null
+  try {
+    const canonical = fs.realpathSync(candidate)
+    return canonical.startsWith(pub + path.sep) && fs.statSync(canonical).isFile() ? canonical : null
+  } catch {
+    return null
+  }
+}
+
+function pagePolicy (api) {
+  return ["default-src 'none'", "script-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:", "font-src 'self' data:", "media-src 'self' blob:", "worker-src 'none'",
+    `connect-src 'self' ${api}`, "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'"].join('; ')
+}
+
 const server = http.createServer((req, res) => {
   try {
     if (!hostAllowed(req.headers.host)) { res.writeHead(421, { 'Content-Type': 'text/plain' }); return res.end('Loopback host only') }
+    if (req.method !== 'GET') { res.writeHead(405); return res.end() }
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+    res.setHeader('X-Frame-Options', 'DENY')
     const u = new URL(req.url, 'http://127.0.0.1')
     if (u.pathname === '/' || u.pathname === '/index.html') { res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }); return res.end(index()) }
     if (u.pathname === '/__qa/boot.js') {
@@ -73,17 +94,20 @@ const server = http.createServer((req, res) => {
       // The script carries a session token: only the QA page itself may load it. Another site including it
       // as <script src> (cross-site script inclusion) would otherwise capture the token in its own storage.
       const site = req.headers['sec-fetch-site']
-      if (site && site !== 'same-origin') { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Same-origin only') }
+      if (site !== 'same-origin' || req.headers['sec-fetch-dest'] !== 'script') { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Same-origin only') }
       const body = boot(role)          // build first: a refusal must become a 500, never a half-sent 200
       res.writeHead(200, { 'Content-Type': TYPES['.js'], 'Cache-Control': 'no-store' }); return res.end(body)
     }
     if (u.pathname === '/app' || u.pathname.startsWith('/app/') || u.pathname === '/app.html') {
       const role = ROLES.includes(u.searchParams.get('as')) ? u.searchParams.get('as') : 'owner'
-      const html = fs.readFileSync(path.join(pub, 'app.html'), 'utf8').replace('<meta charset="UTF-8">', `<meta charset="UTF-8">\n<script src="/__qa/boot.js?as=${role}"></script>`)
+      const appFile = publicFile('app.html')
+      if (!appFile) { res.writeHead(404); return res.end('Not found') }
+      res.setHeader('Content-Security-Policy', pagePolicy(sessions().api))
+      const html = fs.readFileSync(appFile, 'utf8').replace('<meta charset="UTF-8">', `<meta charset="UTF-8">\n<script src="/__qa/boot.js?as=${role}"></script>`)
       res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' }); return res.end(html)
     }
-    const file = path.normalize(path.join(pub, decodeURIComponent(u.pathname)))
-    if (!file.startsWith(pub + path.sep) ||!fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found') }
+    const file = publicFile('.' + decodeURIComponent(u.pathname))
+    if (!file) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found') }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' })
     fs.createReadStream(file).pipe(res)
   } catch (e) {

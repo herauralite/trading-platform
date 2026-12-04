@@ -116,9 +116,12 @@ def test_the_app_uses_no_http_client_that_ignores_proxy_variables():
         assert "trust_env=False" not in text.replace(" ", ""), path
 
 
-def test_api_binds_loopback_only():
-    cmd = stack.api_command(8011)
-    assert cmd[cmd.index("--host") + 1] == "127.0.0.1"
+def test_api_reserves_an_exclusive_loopback_listener():
+    with stack.reserve_listener(0) as server:
+        host, port = server.getsockname()
+        assert host == "127.0.0.1"
+        with pytest.raises(SystemExit, match="cannot reserve"):
+            stack.reserve_listener(port)
 
 
 def test_refuses_an_app_dir_with_a_dotenv(tmp_path):

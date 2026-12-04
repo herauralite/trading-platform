@@ -1,34 +1,42 @@
 """Local live QA stack: the REAL TaliTrade API on loopback against a disposable local PostgreSQL
 database, seeded with synthetic QA identities. Pair it with `frontend/preview/qa-live.mjs`.
 
-    python backend/scripts/qa_live_stack.py --database postgresql+asyncpg://postgres@127.0.0.1:55433/talitrade_qa_local
+    python backend/scripts/qa_live_stack.py --pg-data <scratch-cluster-directory> --database postgresql+asyncpg://postgres@127.0.0.1:55433/talitrade_qa_local
 
 What it does
-* Refuses to run unless the database host is loopback and the database name contains "qa", and
-  refuses when any RAILWAY_* variable is present (so it can never point at production).
-* Starts uvicorn on 127.0.0.1 only (default port 8011) with a fresh random SECRET_KEY, no Telegram
-  token, Match-Trader API tables enabled but its worker OFF, CORS limited to the loopback QA frontend,
-  and CLOSED EGRESS: all outbound HTTP of the API process goes to a local sink that refuses it and
-  reports the host (the app's background jobs would otherwise still call Telegram, a news feed and a
-  gold-price API, unauthenticated). Nothing reaches Telegram, a broker or any other third party.
-* After readiness, seeds synthetic identities (QA owner, QA ordinary user, QA new user, QA returning
-  user) and data through the real code paths: users, a legacy FundingPips-style account via the real
-  authenticated `/extension/data` route (an extension token minted for the QA owner), and, if the
-  Discipline tables exist (feature branch), a few days of routine history.
-* Writes session tokens to `qa/.local/sessions.json` (gitignored). Tokens are never printed.
+* Refuses unless the database URL is postgresql+asyncpg on a NUMERIC loopback address with an explicit port,
+  carries no query parameters, and names a database containing "qa"; refuses under RAILWAY_*/VERCEL* or
+  TALITRADE_ENV=production, and when the API port is already in use.
+* Builds ONE minimal environment (OS/Python basics + explicit settings; nothing else inherited) used by the
+  database check, the server and the seeder alike. Before the API starts, a child process in that environment
+  confirms the connection ends at a local server (PostgreSQL's own inet_server_addr is loopback) and that the
+  database carries the expected marker and matches the selected scratch data directory, port and TLS.
+* Starts uvicorn on 127.0.0.1 only with a fresh in-memory SECRET_KEY, no Telegram token, the Match-Trader
+  worker and connect OFF, CORS limited to the loopback QA frontend, and an API-process HTTP egress sink:
+  proxy-aware HTTP of the API (all of the app's httpx clients) is refused locally and each host is reported.
+  This is a scoped control, not network isolation: the app's background jobs still run, and direct sockets,
+  subprocesses, the browser and the extension are outside it.
+* Seeds synthetic identities through the real routes only after proving the listener is THIS run's API (it
+  must accept a session signed with this run's key); every seed response must succeed. Tokens go to an
+  owner-only `qa/.local/run-*/sessions.json`, written atomically, never printed, and deleted (with the QA extension
+  build) when the run ends.
 
 Discipline is enabled for the QA owner and the QA returning user ONLY (TALITRADE_DISCIPLINE is a
 comma list), so access denial can be tested with the ordinary and new users.
 
-Nothing here is deployed, nothing is exposed publicly, and no real account or broker is involved.
+Nothing here is deployed or exposed publicly, and no real account or broker is involved.
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import asyncio
 import json
 import os
 import secrets
+import signal
+import socket
+import tempfile
 import subprocess
 import sys
 import time
@@ -40,6 +48,8 @@ from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[2]
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+DB_HOSTS = {"127.0.0.1", "::1"}            # numeric loopback only: a name could be re-pointed (hosts file)
+QA_DB_MARKER = "talitrade-local-qa"        # COMMENT ON DATABASE ... IS 'talitrade-local-qa' (see the runbook)
 QA = {  # synthetic Telegram-style ids, far outside the real id range in use
     "owner": {"id": "900000001", "first_name": "QA Owner"},
     "ordinary": {"id": "900000002", "first_name": "QA Ordinary"},
@@ -65,8 +75,10 @@ def check_target(url: str) -> None:
         refuse(f"the database URL must use postgresql+asyncpg, got {parsed.drivername!r}")
     if parsed.query:
         refuse("the database URL must not carry query parameters (they can override its host or database)")
-    if (parsed.host or "").lower() not in LOOPBACK or (urlsplit(url).hostname or "").lower() not in LOOPBACK:
-        refuse(f"database host must be loopback, got {parsed.host!r}")
+    if (parsed.host or "").lower() not in DB_HOSTS or (urlsplit(url).hostname or "").lower() not in DB_HOSTS:
+        refuse(f"database host must be a numeric loopback address (127.0.0.1 or ::1), got {parsed.host!r}")
+    if not parsed.port:
+        refuse("the database URL must name its port explicitly")
     name = parsed.database or ""
     if "qa" not in name.lower():
         refuse(f"database name must contain 'qa' (got {name!r}); use a dedicated local QA database")
@@ -76,14 +88,67 @@ def check_target(url: str) -> None:
         refuse("TALITRADE_ENV says production")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+# Every request the runner makes goes straight to the loopback API: no proxy from the environment or the OS, and
+# no redirects (a redirect would carry a token elsewhere).
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+
+def reserve_listener(port: int) -> socket.socket:
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if os.name == "nt":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        listener.bind(("127.0.0.1", port))
+        listener.listen()
+    except OSError:
+        listener.close()
+        refuse(f"cannot reserve 127.0.0.1:{port}")
+    return listener
+
+
+def start_api(listener: socket.socket, app_dir: Path, env: dict) -> subprocess.Popen:
+    command = [sys.executable, "-I", str(Path(__file__).resolve()),
+               "--_serve", "--app-dir", str(app_dir)]
+    if os.name != "nt":
+        return subprocess.Popen(command + ["--fd", str(listener.fileno())],
+                                cwd=app_dir, env=env, pass_fds=(listener.fileno(),))
+    proc = subprocess.Popen(command, cwd=app_dir, env=env, stdin=subprocess.PIPE)
+    try:
+        with proc.stdin:
+            proc.stdin.write(base64.b64encode(listener.share(proc.pid)) + b"\n")
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    return proc
+
+
+def serve_api(app_dir: Path, fd: int | None) -> None:
+    import uvicorn
+
+    sys.path.insert(0, str(app_dir))
+    if os.name == "nt":
+        listener = socket.fromshare(base64.b64decode(sys.stdin.buffer.readline(), validate=False))
+    else:
+        listener = socket.socket(fileno=fd)
+    with listener:
+        server = uvicorn.Server(uvicorn.Config("app.main:app"))
+        server.run(sockets=[listener])
+
+
 def wait_ready(api: str, proc: subprocess.Popen, timeout: float = 90) -> None:
-    start = time.time()
-    while time.time() - start < timeout:
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
         if proc.poll() is not None:
             sys.exit(f"qa_live_stack: API exited during startup (code {proc.returncode})")
         try:
-            with urllib.request.urlopen(api + "/health/ready", timeout=3) as r:
-                if r.status == 200:
+            with DIRECT.open(api + "/health/ready", timeout=3) as r:
+                if r.status == 200 and proc.poll() is None:
                     return
         except (urllib.error.URLError, OSError):
             pass
@@ -91,14 +156,54 @@ def wait_ready(api: str, proc: subprocess.Popen, timeout: float = 90) -> None:
     sys.exit("qa_live_stack: API did not become ready")
 
 
-def post(api: str, path: str, token: str, body: dict) -> int:
+def post(api: str, path: str, token: str, body: dict) -> tuple[int, dict]:
     req = urllib.request.Request(api + path, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "Authorization": "Bearer " + token})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return r.status
+        with DIRECT.open(req, timeout=15) as r:
+            return r.status, json.loads(r.read())
     except urllib.error.HTTPError as e:
-        return e.code
+        return e.code, {}
+
+
+def get_json(api: str, path: str, token: str) -> tuple[int, dict]:
+    req = urllib.request.Request(api + path, headers={"Authorization": "Bearer " + token})
+    try:
+        with DIRECT.open(req, timeout=15) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+
+
+def write_private(path: Path, text: str) -> None:
+    fd, name = tempfile.mkstemp(prefix=".sessions-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+async def check_database(app_dir: Path) -> None:
+    """In the server's own environment, before the API starts: the connection really ends at a local, disposable
+    QA database (the server's address as PostgreSQL itself sees it is loopback, and the database carries the QA marker)."""
+    sys.path.insert(0, str(app_dir))
+    from sqlalchemy import text
+    from sqlalchemy.engine import make_url
+    from app.core.database import engine
+    parsed = make_url(os.environ["DATABASE_URL"])
+    async with engine.connect() as c:
+        row = (await c.execute(text("""SELECT current_database(), host(inet_server_addr()),
+            inet_server_port(), (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()),
+            shobj_description(d.oid, 'pg_database'), current_setting('data_directory')
+            FROM pg_database d WHERE d.datname = current_database()"""))).one()
+    await engine.dispose()
+    name, server_addr, port, tls, marker, data_dir = row
+    if (name, server_addr, port, tls) != (parsed.database, parsed.host, parsed.port, True):
+        refuse("effective PostgreSQL database, destination or TLS differs from the requested QA connection")
+    if marker != QA_DB_MARKER or Path(data_dir).resolve() != Path(os.environ["QA_PG_DATA"]).resolve():
+        refuse("PostgreSQL does not match the explicitly selected disposable QA cluster and database")
 
 
 async def seed(api: str, app_dir: Path, out: Path, tz: str) -> None:
@@ -123,6 +228,12 @@ async def seed(api: str, app_dir: Path, out: Path, tz: str) -> None:
 
     sessions = {role: {"token": create_session_token(who["id"], ttl_seconds=7 * 86400), "user": {
         "telegramUserId": who["id"], "telegram_user_id": who["id"], "firstName": who["first_name"]}} for role, who in QA.items()}
+    # The listener must be THIS run's API: only it accepts a session signed with this run's in-memory key. A
+    # different process on the port (a leftover QA API, anything else) fails here, before an ingest token is sent.
+    status, me = get_json(api, "/auth/me", sessions["owner"]["token"])
+    user = (me or {}).get("user") or {}
+    if status != 200 or str(user.get("telegramUserId") or user.get("telegram_user_id") or "") != QA["owner"]["id"]:
+        sys.exit(f"qa_live_stack: refusing: the API on {api} is not this run's server (/auth/me answered {status})")
 
     # A legacy (extension) account for the QA owner, through the real authenticated ingest route.
     ext = (await ingest_auth.mint_extension_token(QA["owner"]["id"]))["token"]
@@ -131,7 +242,13 @@ async def seed(api: str, app_dir: Path, out: Path, tz: str) -> None:
               "positions": [{"symbol": "EURUSD", "direction": "buy", "volume": 0.1, "entryPrice": 1.08, "pnl": -30.0}],
               "dailyLoss": {"used": 150.0, "remaining": 350.0, "pct": 30.0}, "overallLoss": {"used": 150.0, "remaining": 850.0, "pct": 15.0},
               "timestamp": datetime.now(timezone.utc).isoformat()}
-    statuses = [post(api, "/extension/data", ext, legacy) for _ in range(2)]   # sent twice: a duplicate heartbeat
+    statuses = []
+    for _ in range(2):
+        status, response = post(api, "/extension/data", ext, legacy)
+        if (status != 200 or not isinstance(response, dict)
+                or response.get("status") != "ok" or response.get("account") != legacy["accountId"]):
+            refuse(f"seed heartbeat failed validation (status {status}); no sessions published")
+        statuses.append(status)
     sessions["_legacy_ingest_status"] = statuses
     sessions["owner_ingest_token"] = ext      # ingest-only, for the LOCAL QA extension build (scripts/qa/build_qa_extension.mjs)
 
@@ -162,9 +279,8 @@ async def seed(api: str, app_dir: Path, out: Path, tz: str) -> None:
                             {"d": day_id, "k": a, "j": json.dumps(data), "r": "qa-seed-" + a,
                              "t": datetime.combine(d, datetime.min.time(), timezone.utc) + timedelta(hours=9)})
     sessions["_discipline_seeded"] = bool(discipline)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"api": api, **sessions}, indent=1), encoding="utf-8")
     await engine.dispose()
+    write_private(out, json.dumps({"api": api, **sessions}, indent=1))
 
 
 # Variables that could reach a real third party (Telegram, brokers) or a real database. They are never
@@ -221,7 +337,7 @@ class EgressSink:
                 first = host not in self.blocked
                 self.blocked[host] = self.blocked.get(host, 0) + 1
             if first:
-                print(f"qa_live_stack: blocked outbound request to {host} (egress is closed for local QA)", flush=True)
+                print(f"qa_live_stack: blocked outbound request to {host} (QA HTTP proxy)", flush=True)
             conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         except OSError:
             pass
@@ -235,9 +351,14 @@ class EgressSink:
 PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
 
 
+# The only variables inherited from the caller: what the OS and Python need to start. Everything else (database,
+# TLS, proxy, PostgreSQL client, Python path, provider and app settings) is set below or absent.
+INHERITED = ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "HOME", "USERPROFILE",
+             "LOCALAPPDATA", "APPDATA", "LANG", "LC_ALL", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")
+
+
 def build_env(base: dict, database: str, db_root_cert: str, frontend_origin: str, egress_proxy: str = "http://127.0.0.1:9") -> dict:
-    env = {k: v for k, v in base.items() if k not in ("DATABASE_URL", "SECRET_KEY") and not k.startswith(("RAILWAY_", "VERCEL"))
-           and k.upper() not in PROXY_VARS}            # a caller's own proxy (any case) must not override the sink
+    env = {k: v for k, v in base.items() if k.upper() in INHERITED}
     env.update({k: "" for k in OUTBOUND_BLANKED})
     # Closed egress: every outbound HTTP request of the API process goes to the local sink (see EgressSink).
     env.update({"HTTP_PROXY": egress_proxy, "HTTPS_PROXY": egress_proxy, "ALL_PROXY": egress_proxy, "NO_PROXY": "127.0.0.1,localhost,::1"})
@@ -260,11 +381,46 @@ def build_env(base: dict, database: str, db_root_cert: str, frontend_origin: str
     return env
 
 
-def api_command(port: int) -> list[str]:
-    return [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)]
+def create_private_run(root: Path) -> Path:
+    if root.resolve() != root:
+        refuse("QA runtime directory must be canonical and must not traverse symlinks")
+    root.mkdir(parents=True, exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix="run-", dir=root))
+    if os.name == "nt":
+        try:
+            result = subprocess.check_output(["whoami.exe", "/user", "/fo", "csv", "/nh"], text=True)
+            import csv
+            sid = next(csv.reader(result.splitlines()))[1]
+            subprocess.run(["icacls.exe", str(run), "/inheritance:r", "/grant:r", f"*{sid}:(OI)(CI)F"],
+                           check=True, stdout=subprocess.DEVNULL)
+        except BaseException:
+            run.rmdir()
+            raise
+    return run
+
+
+def child_main(argv: list[str]) -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--_check-db", action="store_true")
+    ap.add_argument("--_seed", action="store_true")
+    ap.add_argument("--_serve", action="store_true")
+    ap.add_argument("--fd", type=int)
+    ap.add_argument("--app-dir", required=True)
+    ap.add_argument("--api")
+    ap.add_argument("--sessions")
+    ap.add_argument("--tz", default="UTC")
+    a = ap.parse_args(argv)
+    if a._serve:
+        serve_api(Path(a.app_dir), a.fd)
+    elif a._check_db:
+        asyncio.run(check_database(Path(a.app_dir)))
+    else:
+        asyncio.run(seed(a.api, Path(a.app_dir), Path(a.sessions), a.tz))
 
 
 def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] in ("--_check-db", "--_seed", "--_serve"):
+        return child_main(sys.argv[1:])
     ap = argparse.ArgumentParser(description=__doc__.split(chr(10) * 2)[0])
     ap.add_argument("--database", required=True, help="postgresql+asyncpg URL of a LOCAL database whose name contains 'qa'")
     ap.add_argument("--app-dir", default=str(REPO / "backend"), help="backend directory to run (default: this checkout)")
@@ -273,42 +429,64 @@ def main() -> None:
     ap.add_argument("--db-root-cert", default=str(REPO / "qa" / ".local" / "pg-tls" / "ca.crt"),
                     help="CA of the local QA Postgres (see scripts/qa/make_local_pg_tls.sh); the app verifies the DB fully")
     ap.add_argument("--frontend-origin", default="http://127.0.0.1:5320")
-    ap.add_argument("--sessions", default=str(REPO / "qa" / ".local" / "sessions.json"))
+    ap.add_argument("--pg-data", required=True, type=Path, help="Data directory of the dedicated disposable QA cluster")
     args = ap.parse_args()
     check_target(args.database)
     if not Path(args.db_root_cert).is_file():
         refuse(f"no local QA database CA at {args.db_root_cert}: run scripts/qa/make_local_pg_tls.sh first")
     if urlsplit(args.frontend_origin).hostname not in LOOPBACK:
         refuse("the QA frontend origin must be loopback")
-    sessions = Path(args.sessions).resolve()
-    if REPO / "qa" / ".local" not in sessions.parents:
-        refuse("sessions must be written under qa/.local (gitignored)")
+    if not (args.pg_data / "PG_VERSION").is_file() or not (args.pg_data / "postmaster.pid").is_file():
+        refuse("--pg-data must identify an existing local PostgreSQL cluster")
     app_dir = Path(args.app_dir).resolve()
     preflight(app_dir)
 
-    api = f"http://127.0.0.1:{args.port}"
-    sink = EgressSink()
-    env = build_env(os.environ, args.database, args.db_root_cert, args.frontend_origin, sink.url)
-    proc = subprocess.Popen(api_command(args.port), cwd=app_dir, env=env)
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, signal.default_int_handler)
+    import shutil
+    with reserve_listener(args.port) as listener:
+        run_stack(args, app_dir, listener, shutil.rmtree)
+
+
+def run_stack(args, app_dir: Path, listener: socket.socket, remove_run) -> None:
+    api = f"http://127.0.0.1:{listener.getsockname()[1]}"
+    run = create_private_run(REPO / "qa" / ".local")
+    sessions = run / "sessions.json"
+    sink = None
+    proc = None
     try:
+        sink = EgressSink()
+        env = build_env(os.environ, args.database, args.db_root_cert, args.frontend_origin, sink.url)
+        env["QA_PG_DATA"] = str(args.pg_data.resolve())
+        env["PYTHON_DOTENV_DISABLED"] = "1"
+        me = [sys.executable, "-I", str(Path(__file__).resolve())]
+        subprocess.run(me + ["--_check-db", "--app-dir", str(app_dir)], cwd=app_dir, env=env, check=True)
+        proc = start_api(listener, app_dir, env)
         wait_ready(api, proc)
-        os.environ.update({k: env[k] for k in ("DATABASE_URL", "SECRET_KEY", "TALITRADE_DB_SSL_MODE", "TALITRADE_DB_SSL_ROOT_CERT", "TALITRADE_ENV")})
-        asyncio.run(seed(api, app_dir, sessions, args.tz))
+        seeded = subprocess.run(me + ["--_seed", "--app-dir", str(app_dir), "--api", api, "--sessions", str(sessions), "--tz", args.tz],
+                                cwd=app_dir, env=env)
+        if seeded.returncode != 0:
+            raise SystemExit(1)
         print(f"qa_live_stack: API ready on {api} (loopback). Sessions written to {sessions} (not printed).", flush=True)
         print("qa_live_stack: identities: owner, ordinary, new, returning. Discipline enabled for owner and returning only. Ctrl+C stops.", flush=True)
         proc.wait()
     except KeyboardInterrupt:
         pass
     finally:
-        if proc.poll() is None:
+        if proc is not None and proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 proc.kill()
-        sink.close()
-        print("qa_live_stack: outbound requests blocked this run: "
-              + (", ".join(f"{h} x{n}" for h, n in sorted(sink.blocked.items())) or "none"), flush=True)
+                proc.wait()
+        try:
+            remove_run(run)
+        finally:
+            if sink is not None:
+                sink.close()
+                print("qa_live_stack: proxy-blocked hosts: "
+                      + (", ".join(sorted(sink.blocked)) or "none"), flush=True)
 
 
 if __name__ == "__main__":
