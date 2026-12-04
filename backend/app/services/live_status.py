@@ -16,7 +16,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-HEARTBEAT_FIELDS = ("profit", "balance", "equity", "accountType", "accountSize", "accountLabel", "isMaster",
+HEARTBEAT_FIELDS = ("profit", "balance", "equity", "accountType", "accountSize", "accountTypeSource", "accountSizeSource", "accountLabel", "isMaster",
                     "hasPositions", "openPositionCount", "positions", "riskPerTradeIdea", "dailyLoss",
                     "overallLoss", "alerts", "timestamp")
 

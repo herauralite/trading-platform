@@ -1,4 +1,5 @@
 import asyncio
+import math
 from datetime import datetime, timezone, timedelta
 from typing import Any
 import hashlib
@@ -1662,19 +1663,32 @@ async def deactivate_missing_positions(trading_account_id: int, seen_position_ke
     return result.rowcount or 0
 
 
+def validate_trade_pnl(raw, account_size=None) -> tuple[float | None, str | None]:
+    if isinstance(raw, bool):
+        return None, "Trade rejected: pnl is invalid"
+    try:
+        pnl = float(raw) if raw not in (None, "") else None
+    except (TypeError, ValueError, OverflowError):
+        pnl = None
+    if pnl is None or not math.isfinite(pnl):
+        return None, "Trade rejected: pnl is missing or invalid"
+    try:
+        size = float(account_size) if account_size is not None else None
+    except (TypeError, ValueError, OverflowError):
+        size = None
+    if size is not None and math.isfinite(size) and size > 0 and abs(pnl) > size:
+        return None, "Trade rejected: pnl exceeds account_size"
+    return pnl, None
+
+
 async def ingest_trade(payload: dict[str, Any]) -> bool:
     account = await upsert_trading_account(payload)
     account_user_id = _normalize_user_id(account.get("user_id") or payload.get("user_id"))
     connector_type = _normalize_connector(payload.get("connector_type") or account.get("connector_type"))
-    account_size = payload.get("account_size") or account.get("account_size") or 10000
-    pnl = payload.get("pnl")
-    try:
-        pnl = float(pnl) if pnl is not None and pnl != "" else None
-    except (TypeError, ValueError):
-        pnl = None
-    # A closed trade without a P&L is unknown, not zero: storing 0 would corrupt win rate and totals.
-    rejection = "Trade rejected: pnl is missing" if pnl is None else (
-        "Trade rejected: pnl exceeds account_size" if abs(pnl) > account_size else None)
+    account_size = payload.get("account_size") or account.get("account_size")
+    if payload.get("account_size_source") in {"estimated", "unknown", "stale"}:
+        account_size = None
+    pnl, rejection = validate_trade_pnl(payload.get("pnl"), account_size)
     if rejection:
         if account_user_id:
             await upsert_connector_lifecycle(

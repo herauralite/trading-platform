@@ -730,3 +730,16 @@ def test_repeat_heartbeats_without_or_with_naive_timestamps_do_not_fail(ctx):
         rows = await ctx.q("SELECT snapshot_time FROM account_snapshots")
         assert rows and all(r["snapshot_time"].tzinfo is not None for r in rows)
     run(ctx, scenario)
+
+
+def test_unknown_size_trade_ingest_does_not_assume_a_10000_limit(ctx):
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        pending = trade(pnl=24000.0, accountSize=None, accountSizeSource="unknown")
+        first = await ctx.http.post("/extension/trade", headers=bearer(tok), json=pending)
+        assert first.json()["persisted"] is True
+        await ctx.http.post("/extension/trade", headers=bearer(tok), json=pending)
+        bounded = trade(pnl=25000.0, accountSize=10000, accountSizeSource="reported")
+        assert (await ctx.http.post("/extension/trade", headers=bearer(tok), json=bounded)).json()["persisted"] is False
+        assert [float(row["pnl"]) for row in await ctx.q("SELECT pnl FROM trades")] == [24000.0]
+    run(ctx, scenario)
