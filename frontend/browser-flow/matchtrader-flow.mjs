@@ -432,6 +432,14 @@ section('signing in with an older account already linked')
   // not an empty page: the mode used to stay "none" until an API snapshot or a manual account switch.
   check('a legacy-only user gets the legacy dashboard on load', p.$('#page-dash').getAttribute('data-mode') === 'legacy' && rendered(p.w, p.$('#legacyRisk')) && rendered(p.w, p.$('#overviewCards')), p.$('#page-dash').getAttribute('data-mode'))
   check('and no API-only disclosure or challenge block', !rendered(p.w, p.$('#challengeBlock')) && !rendered(p.w, p.$('#apiAlertCapability')))
+  // Legacy evaluation progress toward the target: 0-100, never negative, and the bar never keeps a stale width.
+  const evaluation = (pct, prog) => JSON.stringify({ is_master: false, breached: false, all_passed: false, checks: {}, label: 'Legacy 100K', profit_pct: pct, profit_usd: pct * 1000,
+    target_pct: 8, target_usd: 8000, profit_progress: prog, trading_days: 0, min_trading_days: 3 })
+  p.w.eval('renderPayout(' + evaluation(4, 50) + ')')
+  check('in profit: progress toward the target is shown', p.text('ovProgress') === '50%' && p.$('#ppBar').style.width === '50%', p.text('ovProgress') + ' ' + p.$('#ppBar').style.width)
+  p.w.eval('renderPayout(' + evaluation(-1.5, -18.8) + ')')
+  check('below the starting balance: 0% progress, the loss stated, the bar reset', p.text('ovProgress') === '0%' && /Below starting balance \(-1\.50%\)/.test(p.text('ovProgressSub')) && p.$('#ppBar').style.width === '0%' && p.text('ppPct') === '0%',
+    [p.text('ovProgress'), p.text('ovProgressSub'), p.$('#ppBar').style.width, p.text('ppPct')].join(' | '))
   backend.db.connected = true            // the API account exists on the server for this user
   const reads = backend.db.requests.length
   await p.w.eval("finishTelegramLogin({ ok: true, access_token: 'fake-session', user: { telegramUserId: '1001', firstName: 'Tali' }, accounts: [" + JSON.stringify(legacy) + "] })")
