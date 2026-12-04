@@ -142,3 +142,18 @@ test('status outage expires the last heartbeat and drops a delayed payout withou
     assert.ok(await until(w,()=>/-2\.25%/.test(card(w))))
   } finally { w.close() }
 })
+
+
+test('a reachable payout endpoint cannot establish freshness for an account with no status', async () => {
+  const api=fakeApi()
+  const w=await boot(api)
+  try {
+    assert.ok(await until(w,()=>/-1\.50%/.test(card(w))))
+    api.disconnected=true
+    w.eval("activeAcct='QA-DISCONNECTED'")
+    const before=api.payoutCalls
+    await w.fetchStatus()
+    await w.fetchPayout()
+    assert.equal(api.payoutCalls,before)
+  } finally { w.close() }
+})

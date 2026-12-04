@@ -3692,10 +3692,9 @@ async function fetchStatus(){
     const nowLive=!!liveAcct;
     armLegacyFreshness(requestedAcct, liveAcct?.freshness, started);
     if(payoutLiveness.acct!==activeAcct||payoutLiveness.live!==nowLive){
-      const sameAccount=payoutLiveness.acct===activeAcct;
       payoutLiveness={acct:activeAcct,live:nowLive};
       if(!nowLive){ payoutFetchSeq++; challengesFetchSeq++; renderPayoutAwaitingUpdate(); renderChallengesAwaitingUpdate(); }
-      else if(sameAccount){ fetchPayout(); fetchChallenges(); }
+      else{ fetchPayout(); fetchChallenges(); }
     }
     if(liveAcct&&payoutAwaitingUpdate===activeAcct){ payoutAwaitingUpdate=null; fetchPayout(); }
     const feedAge=taliFeedAgeLabel(acct&&acct.freshness);
@@ -3961,17 +3960,17 @@ async function fetchPayout(){
     renderNoAccountState('payout');
     return;
   }
-  if(expireLegacyFreshness()) return;
+  if(!hasCurrentLegacyFreshness()) return;
   try{
     const res=await fetch(API+'/extension/payout?account_id='+encodeURIComponent(requestedAcct),{headers:taliAuthHeaders()});
     if(!res.ok)throw new Error('status '+res.status);
     const payload=await res.json();
-    if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct||expireLegacyFreshness()) return;
+    if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct||!hasCurrentLegacyFreshness()) return;
     if(payload&&payload.inputs_available===false){ renderPayoutAwaitingUpdate(); return; }
     payoutAwaitingUpdate=null;
     renderPayout(payload);
   }catch(e){
-    if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct||expireLegacyFreshness()) return;
+    if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct||!hasCurrentLegacyFreshness()) return;
     overviewState.payout={progressVal:'Offline',progressSub:'Could not load payout/challenge status',progressTone:'txt-red'};
     renderOverviewCards();
     dashboardState.payout={...overviewState.payout};
@@ -4015,6 +4014,10 @@ function armLegacyFreshness(account, freshness, started){
   const until=started+Math.max(0,freshness.ttl_seconds-freshness.age_seconds)*1000;
   legacyFreshness={account,until};
   legacyFreshnessTimer=setTimeout(expireLegacyFreshness,Math.max(0,until-performance.now()));
+}
+function hasCurrentLegacyFreshness(){
+  return payoutLiveness.acct===activeAcct&&payoutLiveness.live===true&&
+    legacyFreshness?.account===activeAcct&&!expireLegacyFreshness();
 }
 function expireLegacyFreshness(){
   if(!legacyFreshness||legacyFreshness.account!==activeAcct||performance.now()<legacyFreshness.until) return false;
@@ -5148,14 +5151,14 @@ async function fetchChallenges(){
   if(!host||!meta)return;
   // A late response for another account, or one overtaken by a newer request or a liveness change, is dropped.
   const seq=++challengesFetchSeq, requestedAcct=activeAcct;
-  const current=()=>seq===challengesFetchSeq&&requestedAcct===activeAcct&&!expireLegacyFreshness();
+  const current=()=>seq===challengesFetchSeq&&requestedAcct===activeAcct&&hasCurrentLegacyFreshness();
   if((window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct))){ meta.textContent='Not available for API accounts yet'; host.innerHTML='<div style="text-align:center;padding:24px;color:var(--t3);font-size:12px">Challenge and stage rules are not set up for Match-Trader API accounts yet.</div>'; return; }
   if(!activeAcct){
     meta.textContent='No active account';
     host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Connect an account to see challenge progress.</div>';
     return;
   }
-  if(expireLegacyFreshness()) return;
+  if(!hasCurrentLegacyFreshness()) return;
   meta.textContent='Account '+activeAcct;
   host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Loading challenge and payout checks…</div>';
   try{
