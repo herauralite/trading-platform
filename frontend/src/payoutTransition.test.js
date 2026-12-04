@@ -23,7 +23,7 @@ function fakeApi() {
   const api = { live: true, balance: 9850, payoutCalls: 0, holdPayout: null }
   const heartbeat = () => ({ accountId: ACCT, accountType: 'evaluation', accountSize: 10000, balance: api.balance, equity: api.balance,
     profit: 0, hasPositions: false, openPositionCount: 0, last_updated: new Date().toISOString().slice(0, 19),
-    freshness: { age_seconds: api.live ? 5 : 600 } })
+    freshness: { age_seconds: api.age??(api.live ? 5 : 600), ttl_seconds: 120 } })
   const payout = () => api.live
     ? { inputs_available: true, is_master: false, label: '2-Step Phase 1', account_size: 10000, balance: api.balance,
         profit_pct: Math.round((api.balance - 10000) / 100 * 100) / 100, profit_usd: api.balance - 10000, target_pct: 8, target_usd: 800,
@@ -40,6 +40,7 @@ function fakeApi() {
   api.calls = []
   api.fetch = async (url) => {
     api.calls.push(String(url).replace('http://api.test', ''))
+    if (api.disconnected && String(url).includes('/extension/status')) throw new Error('offline')
     const body = route(String(url))
     if (String(url).includes('/extension/payout') && api.holdPayout) await api.holdPayout
     return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body), headers: { get: () => null } }
@@ -117,5 +118,27 @@ test('Challenges: a delayed response for the previous account never repaints the
     const shownForB = host.innerHTML
     release(); await late
     assert.equal(host.innerHTML, shownForB, "A's late response must not replace B's card")
+  } finally { w.close() }
+})
+
+test('status outage expires the last heartbeat and drops a delayed payout without navigation', {timeout:15000}, async () => {
+  const api=fakeApi()
+  const w=await boot(api)
+  try {
+    assert.ok(await until(w,()=>/-1\.50%/.test(card(w))))
+    api.age=119
+    await w.fetchStatus()
+    let release
+    api.holdPayout=new Promise(resolve=>{release=resolve})
+    const delayed=w.fetchPayout()
+    api.disconnected=true
+    await w.fetchStatus()
+    assert.match(card(w),/-1\.50%/)
+    assert.ok(await until(w,()=>/Waiting for a fresh account update/.test(card(w))))
+    release(); api.holdPayout=null; await delayed
+    assert.match(card(w),/Waiting for a fresh account update/)
+    api.disconnected=false; api.age=0; api.balance=9775
+    await w.fetchStatus()
+    assert.ok(await until(w,()=>/-2\.25%/.test(card(w))))
   } finally { w.close() }
 })

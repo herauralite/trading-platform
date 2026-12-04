@@ -3669,10 +3669,13 @@ async function fetchStatus(){
   if(!taliSessionAccepted) return;   // nothing to show before sign-in or while the stored session is being checked
   const requestSeq=++statusFetchSeq;
   const requestedAcct=activeAcct;
+  const started=performance.now();
   if(window.TaliMatchTrader && TaliMatchTrader.isApiAccount(activeAcct)) return TaliMatchTrader.refreshSnapshot(activeAcct);
   try{
     const res=await fetch(API+'/extension/status',{headers:taliAuthHeaders()});
+    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
     if(res.status===401){ handleSessionRejected(); return; }   // the session expired or was revoked while the page was open
+    if(!res.ok) throw new Error('status '+res.status);
     const data=await res.json();
     if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
     // A stale account (feed stopped) is listed separately with its last known values and age; show them,
@@ -3687,6 +3690,7 @@ async function fetchStatus(){
     // fetched only on load, on account switch and on the payout page). Live -> stale/missing: cancel in-flight
     // payout/Challenges requests and show "waiting for a fresh update". Back to live: refetch both.
     const nowLive=!!liveAcct;
+    armLegacyFreshness(requestedAcct, liveAcct?.freshness, started);
     if(payoutLiveness.acct!==activeAcct||payoutLiveness.live!==nowLive){
       const sameAccount=payoutLiveness.acct===activeAcct;
       payoutLiveness={acct:activeAcct,live:nowLive};
@@ -3855,18 +3859,19 @@ async function fetchStatus(){
     refreshAccountSettingsSurface();
   }catch(e){
     if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
+    expireLegacyFreshness();
     document.getElementById('tb-status').textContent='connection error';
     document.getElementById('tb-status').style.color='var(--red)';
     overviewState.status={
       ...(overviewState.status||{}),
       syncVal:'Error',
-      syncSub:'Could not refresh status',
+      syncSub:'Could not refresh status · last known values',
       syncTone:'txt-red'
     };
     renderOverviewCards();
     dashboardState.status={
       ...(dashboardState.status||{}),
-      syncSub:'Could not refresh status',
+      syncSub:'Could not refresh status · last known values',
       syncTone:'txt-red',
       lastSyncLabel:'Status unavailable'
     };
@@ -3956,16 +3961,17 @@ async function fetchPayout(){
     renderNoAccountState('payout');
     return;
   }
+  if(expireLegacyFreshness()) return;
   try{
     const res=await fetch(API+'/extension/payout?account_id='+encodeURIComponent(requestedAcct),{headers:taliAuthHeaders()});
     if(!res.ok)throw new Error('status '+res.status);
     const payload=await res.json();
-    if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct||expireLegacyFreshness()) return;
     if(payload&&payload.inputs_available===false){ renderPayoutAwaitingUpdate(); return; }
     payoutAwaitingUpdate=null;
     renderPayout(payload);
   }catch(e){
-    if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct||expireLegacyFreshness()) return;
     overviewState.payout={progressVal:'Offline',progressSub:'Could not load payout/challenge status',progressTone:'txt-red'};
     renderOverviewCards();
     dashboardState.payout={...overviewState.payout};
@@ -4001,6 +4007,34 @@ async function fetchPayout(){
 var payoutAwaitingUpdate=null;   // account id whose payout card shows "waiting for a fresh update"
 var payoutLiveness={acct:null,live:null};   // the active account's liveness at the last accepted status poll
 var challengesFetchSeq=0;
+var legacyFreshness=null, legacyFreshnessTimer;
+function armLegacyFreshness(account, freshness, started){
+  clearTimeout(legacyFreshnessTimer);
+  legacyFreshness=null;
+  if(!Number.isFinite(freshness?.age_seconds)||!Number.isFinite(freshness?.ttl_seconds)) return;
+  const until=started+Math.max(0,freshness.ttl_seconds-freshness.age_seconds)*1000;
+  legacyFreshness={account,until};
+  legacyFreshnessTimer=setTimeout(expireLegacyFreshness,Math.max(0,until-performance.now()));
+}
+function expireLegacyFreshness(){
+  if(!legacyFreshness||legacyFreshness.account!==activeAcct||performance.now()<legacyFreshness.until) return false;
+  if(payoutLiveness.live===false) return true;
+  payoutLiveness={acct:activeAcct,live:false};
+  payoutFetchSeq++; challengesFetchSeq++;
+  if(overviewState.status){
+    overviewState.status.syncVal='Stale';
+    overviewState.status.syncSub='Last known values · waiting for a fresh update';
+    overviewState.status.syncTone='txt-orange';
+  }
+  if(dashboardState.status){
+    dashboardState.status.syncSub='Last known values · waiting for a fresh update';
+    dashboardState.status.syncTone='txt-orange';
+    dashboardState.status.lastSyncLabel='Stale · last known values';
+  }
+  renderPayoutAwaitingUpdate(); renderChallengesAwaitingUpdate();
+  return true;
+}
+
 function renderPayoutAwaitingUpdate(){
   payoutAwaitingUpdate=activeAcct;
   // Nothing from the last evaluation may stay on screen: phase progress, reward splits, the request button and
@@ -5114,13 +5148,14 @@ async function fetchChallenges(){
   if(!host||!meta)return;
   // A late response for another account, or one overtaken by a newer request or a liveness change, is dropped.
   const seq=++challengesFetchSeq, requestedAcct=activeAcct;
-  const current=()=>seq===challengesFetchSeq&&requestedAcct===activeAcct;
+  const current=()=>seq===challengesFetchSeq&&requestedAcct===activeAcct&&!expireLegacyFreshness();
   if((window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct))){ meta.textContent='Not available for API accounts yet'; host.innerHTML='<div style="text-align:center;padding:24px;color:var(--t3);font-size:12px">Challenge and stage rules are not set up for Match-Trader API accounts yet.</div>'; return; }
   if(!activeAcct){
     meta.textContent='No active account';
     host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Connect an account to see challenge progress.</div>';
     return;
   }
+  if(expireLegacyFreshness()) return;
   meta.textContent='Account '+activeAcct;
   host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Loading challenge and payout checks…</div>';
   try{
