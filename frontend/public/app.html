@@ -4017,7 +4017,16 @@ function armLegacyFreshness(account, freshness, started){
   if(!Number.isFinite(freshness?.age_seconds)||!Number.isFinite(freshness?.ttl_seconds)) return;
   const until=started+Math.max(0,freshness.ttl_seconds-freshness.age_seconds)*1000;
   legacyFreshness={account,until};
-  legacyFreshnessTimer=setTimeout(expireLegacyFreshness,Math.max(0,until-performance.now()));
+  legacyFreshnessTimer=setTimeout(checkLegacyFreshnessTimer,Math.max(0,Math.ceil(until-performance.now())));
+}
+function checkLegacyFreshnessTimer(){
+  if(!legacyFreshness) return;
+  const remaining=legacyFreshness.until-performance.now();
+  if(remaining>0){
+    legacyFreshnessTimer=setTimeout(checkLegacyFreshnessTimer,Math.ceil(remaining));
+    return;
+  }
+  expireLegacyFreshness();
 }
 function hasCurrentLegacyFreshness(){
   return payoutLiveness.acct===activeAcct&&payoutLiveness.live===true&&
