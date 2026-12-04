@@ -150,10 +150,15 @@ test('a reachable payout endpoint cannot establish freshness for an account with
   try {
     assert.ok(await until(w,()=>/-1\.50%/.test(card(w))))
     api.disconnected=true
+    const host=w.document.getElementById('challengeStatusList')
+    host.textContent='Previous account private challenge'
     w.eval("activeAcct='QA-DISCONNECTED'")
     const before=api.payoutCalls
     await w.fetchStatus()
     await w.fetchPayout()
+    await w.fetchChallenges()
     assert.equal(api.payoutCalls,before)
+    assert.doesNotMatch(host.textContent,/Previous account/)
+    assert.match(w.document.getElementById('challengeMeta').textContent,/QA-DISCONNECTED/)
   } finally { w.close() }
 })

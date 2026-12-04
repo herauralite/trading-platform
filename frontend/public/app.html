@@ -2761,6 +2761,9 @@ function switchAccount(id){
   if(id===activeAcct){closeAcctSheet();return;}
   closeAcctSheet();
   activeAcct=id;
+  legacyFreshness=null; clearTimeout(legacyFreshnessTimer);
+  payoutLiveness={acct:id,live:null};
+  payoutFetchSeq++; challengesFetchSeq++;
   dashAttention=null;
   if(window.TaliMatchTrader) TaliMatchTrader.onContextChange();   // late responses for the previous account are dropped
   if(window.TaliAccountSetup) TaliAccountSetup.onContextChange(); // an open setup sheet is saved for later; a waiting invitation opens on its own account
@@ -2806,6 +2809,7 @@ function switchAccount(id){
   fetchStatus();
   fetchAnalytics();
   fetchPayout();
+  fetchChallenges();
   fetchNews();
   const curPage=document.querySelector('.page.active');
   if(curPage&&curPage.id==='page-analytics')fetchJournal();
@@ -5143,6 +5147,8 @@ async function fetchNews(){
 function renderChallengesAwaitingUpdate(){
   const host=document.getElementById('challengeStatusList');
   if(!host||!activeAcct||(window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct)))return;
+  const meta=document.getElementById('challengeMeta');
+  if(meta) meta.textContent='Account '+activeAcct;
   host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Challenge checks need a recent update from this account. They refresh when your trading platform is open with the TaliTrade extension active.</div>';
 }
 async function fetchChallenges(){
@@ -5158,7 +5164,7 @@ async function fetchChallenges(){
     host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Connect an account to see challenge progress.</div>';
     return;
   }
-  if(!hasCurrentLegacyFreshness()) return;
+  if(!hasCurrentLegacyFreshness()){ renderChallengesAwaitingUpdate(); return; }
   meta.textContent='Account '+activeAcct;
   host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Loading challenge and payout checks…</div>';
   try{
