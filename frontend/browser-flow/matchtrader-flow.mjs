@@ -428,6 +428,10 @@ section('signing in with an older account already linked')
   const backend = makeBackend({ connected: false, synced: true, legacyAccounts: [legacy] })
   const p = await boot(backend, { wait: 1500 })
   check('before sign-in only the older account is known', !JSON.parse(p.w.eval('JSON.stringify(Object.keys(ACCOUNTS))')).includes('mtapi:7'))
+  // A user whose only account is a legacy (extension) account must see that account's dashboard on load,
+  // not an empty page: the mode used to stay "none" until an API snapshot or a manual account switch.
+  check('a legacy-only user gets the legacy dashboard on load', p.$('#page-dash').getAttribute('data-mode') === 'legacy' && rendered(p.w, p.$('#legacyRisk')) && rendered(p.w, p.$('#overviewCards')), p.$('#page-dash').getAttribute('data-mode'))
+  check('and no API-only disclosure or challenge block', !rendered(p.w, p.$('#challengeBlock')) && !rendered(p.w, p.$('#apiAlertCapability')))
   backend.db.connected = true            // the API account exists on the server for this user
   const reads = backend.db.requests.length
   await p.w.eval("finishTelegramLogin({ ok: true, access_token: 'fake-session', user: { telegramUserId: '1001', firstName: 'Tali' }, accounts: [" + JSON.stringify(legacy) + "] })")
