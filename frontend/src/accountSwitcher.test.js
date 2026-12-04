@@ -80,3 +80,28 @@ test('the payout card says it is waiting for an update instead of showing placeh
   assert.match(app, /ev\.inputs_available===false/)                        // the Challenges card too
   assert.match(app, /if\(liveAcct&&payoutAwaitingUpdate===activeAcct\)\{ payoutAwaitingUpdate=null; fetchPayout\(\); \}/)
 })
+
+test('account ids are encoded in query strings and passed as string literals to every inline handler', () => {
+  assert.doesNotMatch(app, /account_id=\$\{(accountId|activeAcct)\}/)
+  assert.doesNotMatch(app, /account_id='\+activeAcct/)
+  assert.match(app, /account_id=\$\{encodeURIComponent\(activeAcct\)\}/)
+  assert.match(app, /account_id=\$\{encodeURIComponent\(accountId\)\}/)
+  const mt = slice('function matchTraderSheetButtons(', '\n}')
+  assert.doesNotMatch(mt, /'\$\{id\}'/)
+  assert.match(mt, /TaliMatchTrader\.openReconnect\(\$\{jsq\(id\)\}\)/)
+  assert.match(mt, /TaliMatchTrader\.disconnect\(\$\{jsq\(id\)\}\)/)
+})
+
+test('closing the sheet returns focus to its opener, or to the account button when the opener is gone', () => {
+  const dom = new JSDOM('<!doctype html><body><button id="btnAccounts">acct</button><button id="other">open</button><div id="acct-overlay"></div><div id="acct-sheet"></div><div id="acctSheetBody"></div></body>', { runScripts: 'outside-only' })
+  const w = dom.window
+  w.renderAcctSheet = () => {}
+  w.eval(slice('var acctSheetOpener=null;', "document.getElementById('acctSheetClose')"))
+  const other = w.document.getElementById('other')
+  other.focus(); w.openAcctSheet(); w.document.getElementById('acctSheetBody').focus(); w.closeAcctSheet()
+  assert.equal(w.document.activeElement, other)
+  other.focus(); w.openAcctSheet(); other.remove(); w.closeAcctSheet()           // e.g. a switch re-rendered it
+  assert.equal(w.document.activeElement.id, 'btnAccounts')
+  w.document.body.focus(); w.closeAcctSheet()                                    // already closed: focus untouched
+  assert.equal(w.document.activeElement.id, 'btnAccounts')
+})
