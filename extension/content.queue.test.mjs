@@ -41,6 +41,8 @@ function loadExtension(respond) {
   vm.createContext(sandbox)
   vm.runInContext(SOURCE, sandbox, { filename: 'content.js' })
   // Replace only the FundingPips page readers with a fixed account and empty page state.
+  const realRisk = vm.runInContext('calcTradeRisk', sandbox)
+  const realEvents = vm.runInContext('detectTradeEvents', sandbox)
   const realDetect = vm.runInContext('detectAccountConfig', sandbox)
   const realExtract = vm.runInContext('extractData', sandbox)
   vm.runInContext(`
@@ -54,6 +56,8 @@ function loadExtension(respond) {
   `, sandbox)
   return {
     payloads: dataRequests,
+    checkRisk: (data) => realRisk(data, {limits:{tradeIdea:100}}),
+    track: (accountId, data) => realEvents(data, {accountId, limits:{}}),
     useAccountPage: (text) => {
       sandbox.document.body.innerText = text
       sandbox.realDetect = realDetect
@@ -190,4 +194,20 @@ test('explicit header model and size remain reported', async () => {
   assert.equal(data.accountType, '2_step_master')
   assert.equal(data.accountSizeSource, 'reported')
   assert.equal(data.accountTypeSource, 'reported')
+})
+
+
+test('incomplete position readings cannot emit zero trade risk', () => {
+  const extension=loadExtension(async ()=>ok())
+  assert.equal(extension.checkRisk({positions:[]}), null)
+  assert.equal(extension.checkRisk({positions:[],openPositionCount:1}), null)
+  assert.equal(extension.checkRisk({positions:[],openPositionCount:0}).pct, 0)
+})
+
+test('a complete flat snapshot of a different account cannot close the previous positions', () => {
+  const extension=loadExtension(async ()=>ok())
+  const open={positions:[{symbol:'EURUSD',direction:'Buy',volume:1,openPrice:1,profit:0}],openPositionCount:1,balance:100}
+  extension.track('A',open)
+  extension.track('B',{positions:[],openPositionCount:0,balance:100})
+  assert.deepEqual(extension.queue(),[])
 })

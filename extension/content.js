@@ -223,7 +223,7 @@ function detectAccountConfig() {
   const header = (document.querySelector('header')?.innerText || text.split(/\r?\n/, 1)[0] || '').slice(0, 500);
   const sizeMatch = header.match(/\b(\d{1,4})\s*K\b/i);
   const accountSize = sizeMatch && Number(sizeMatch[1]) > 0 ? Number(sizeMatch[1]) * 1000 : null;
-  const lbl = (accountLabel + ' ' + header).toLowerCase();
+  const lbl = header.toLowerCase();
   const step = lbl.match(/\b([12])[- ]?step\b/);
   const master = /\bmaster\b/.test(lbl);
   const phase = /\bphase[- ]?([12])\b/.exec(lbl)?.[1];
@@ -311,6 +311,14 @@ function extractData(config) {
 // Purpose: track open/close state for risk calc + queue Telegram close alerts.
 // NOT a DB writer — the scraper owns the trades table.
 function detectTradeEvents(data, config) {
+  if (state.positionAccountId !== config.accountId) {
+    state.positionAccountId = config.accountId;
+    state.lastPositions = [];
+    state.openTrades = {};
+    state.lastBalance = null;
+    state.lastProfit = null;
+    state.recentLosses = [];
+  }
   const { positions, balance, profit } = data;
   const now = new Date().toISOString();
 
@@ -384,14 +392,14 @@ function getLevel(pct) {
   return null;
 }
 
-function calcTradeRisk(positions, profit, config) {
-  if (!config.limits.tradeIdea) return null;
+function calcTradeRisk(data, config) {
+  const {positions, openPositionCount} = data;
+  if (!config.limits.tradeIdea || openPositionCount !== positions.length ||
+      positions.some(position => !Number.isFinite(position.profit))) return null;
 
   let floatingLoss = 0;
   if (positions.length > 0) {
     positions.forEach(p => { if (p.profit < 0) floatingLoss += Math.abs(p.profit); });
-  } else if (profit !== null && profit < 0) {
-    floatingLoss = Math.abs(profit);
   }
 
   const now = Date.now();
@@ -419,7 +427,7 @@ function checkRules(data, config) {
 
   // Trade idea risk (master accounts only)
   if (isMaster) {
-    const risk = calcTradeRisk(positions, profit, config);
+    const risk = calcTradeRisk(data, config);
     if (risk) {
       const level = getLevel(risk.pct);
       if (level && level !== last.riskPerTrade) {
@@ -497,14 +505,14 @@ async function poll() {
   }
 
   const alerts  = checkRules(data, config);
-  const risk    = calcTradeRisk(data.positions, data.profit, config);
+  const risk    = calcTradeRisk(data, config);
   const dailyUsed   = state.openingBalance != null && data.balance != null
     ? Math.max(0, state.openingBalance - data.balance) : null;
   const overallUsed = data.balance != null && config.accountSize != null
     ? Math.max(0, config.accountSize - data.balance) : null;
 
   // Snapshot pending notifications — cleared only after successful send
-  const closedTrades = [...state.pendingNotifications];
+  const closedTrades = state.pendingNotifications.filter(trade => trade.accountId === config.accountId);
 
   const telegramUserId = await getTelegramUserId();
 
