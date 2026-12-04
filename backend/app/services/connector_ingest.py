@@ -79,12 +79,17 @@ def _normalize_user_id(value: str | None) -> str | None:
 
 
 def _parse_dt(value: Any):
-    if value is None or isinstance(value, datetime):
-        return value
-    try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except Exception:
+    """A timezone-aware datetime, or None. A value without an offset is taken as UTC: mixing naive and aware
+    datetimes made the snapshot de-duplication raise TypeError (HTTP 500 on every repeat heartbeat whose
+    client sent no timestamp, or one without an offset)."""
+    if value is None:
         return None
+    if not isinstance(value, datetime):
+        try:
+            value = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except Exception:
+            return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
 
 def compute_account_key(connector_type: str | None, user_id: str | None, external_account_id: str | None) -> str:
