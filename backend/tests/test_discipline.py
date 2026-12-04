@@ -146,10 +146,11 @@ def test_invalid_inputs_rejected():
 
 def test_events_never_log_personal_text(caplog):
     with caplog.at_level(logging.INFO, logger="talitrade.discipline"):
-        discipline.event("reflection_saved", "101", first=True, revision=2, note="I panicked", emotion="stressed")
+        discipline.event("reflection_saved", "900000777", first=True, revision=2, note="I panicked", emotion="stressed")
     line = caplog.records[-1].getMessage()
     assert "reflection_saved" in line and "first=True" in line and "revision=2" in line
     assert "panicked" not in line and "stressed" not in line
+    assert "900000777" not in line and "user=" not in line        # no personal identifier either
 
 
 # ── PostgreSQL ───────────────────────────────────────────────────────────────

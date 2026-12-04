@@ -109,7 +109,7 @@ function fakeServer ({ status = 200, state = baseState(), failNext = 0 } = {}) {
 const openWindows = []
 test.after(() => { for (const w of openWindows) w.close() })
 
-async function mount (server, { active = true } = {}) {
+async function mount (server, { active = true, token = () => 'token' } = {}) {
   const dom = new JSDOM(`<!doctype html><head></head><body>
     <div id="page-dash" class="page${active ? '' : ' active'}"></div><div id="page-challenges" class="page"></div>
     <div id="page-discipline" class="page${active ? ' active' : ''}"></div>
@@ -118,7 +118,7 @@ async function mount (server, { active = true } = {}) {
   const w = dom.window
   openWindows.push(w)
   w.authFetch = server.fetch
-  w.getSessionToken = () => 'token'
+  w.getSessionToken = token
   w.getTaliUser = () => ({ firstName: 'Sam' })
   w.document.querySelectorAll('.bnav-item').forEach((n) => n.addEventListener('click', () => {
     w.document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'))
@@ -421,4 +421,72 @@ test('an open late reflection leads the page; once saved it moves to the end, al
   done.$('.dsc-reflect-prev [data-edit="reflect-prev"]').click(); await done.settle()
   assert.ok(done.$('form[data-form="reflect-prev"]'))
   assert.deepEqual(order(done.$), ['progress', 'reflect', 'history', 'prev'])                   // edited in place
+})
+
+// ── session boundary: nothing of one session (state, drafts, late answers) reaches another ──
+function twoUserServer () {
+  const users = { 'token-owner': baseState({ prepare: { revision: 1, data: { intention: 'OWNER-PRIVATE-INTENTION' }, saved_at: '2026-12-03T09:00:00Z', first_saved_at: '2026-12-03T09:00:00Z', edited: false }, activities: ACTS(['prepare']) }),
+    'token-second': baseState({ date: '2026-12-03' }) }
+  const s = { token: 'token-owner', hold: null, requests: [], allowed: new Set(['token-owner', 'token-second']) }
+  s.fetch = async (url, opts = {}) => {
+    const tok = s.token
+    s.requests.push({ url, method: opts.method || 'GET', tok })
+    if (s.hold && opts.method) await s.hold                                   // a save that answers late
+    if (!s.allowed.has(tok)) return { ok: false, status: 404, json: async () => ({ detail: 'Not found' }) }
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(users[tok])) }
+  }
+  return s
+}
+
+async function mountAs (server) {
+  return mount(server, { token: () => server.token })
+}
+
+test('switching to a user without Discipline clears the page, the drafts and hides the tab', async () => {
+  const server = twoUserServer()
+  const { w, $, settle, text } = await mountAs(server)
+  assert.match(text(), /OWNER-PRIVATE-INTENTION/)
+  const lesson = $('form[data-form="reflect"] [name="lesson"]')
+  lesson.value = 'OWNER-UNSAVED-DRAFT'; lesson.dispatchEvent(new w.Event('input', { bubbles: true }))
+  server.allowed.delete('token-second'); server.token = 'token-second'          // ordinary user signs in here
+  w.document.dispatchEvent(new w.Event('tali:session')); await settle()
+  assert.doesNotMatch(text(), /OWNER-PRIVATE-INTENTION|OWNER-UNSAVED-DRAFT/)
+  assert.equal($('.bnav-item[data-page="discipline"]').hidden, true)
+})
+
+test('two allowed users sharing a browser: no state, draft or late save crosses over', async () => {
+  const server = twoUserServer()
+  const { w, $, settle, text } = await mountAs(server)
+  const lesson = $('form[data-form="reflect"] [name="lesson"]')
+  lesson.value = 'OWNER-UNSAVED-DRAFT'; lesson.dispatchEvent(new w.Event('input', { bubbles: true }))
+  let release; server.hold = new Promise((r) => { release = r })
+  $('form[data-form="reflect"] [name="followed_plan"][value="yes"]').click()
+  $('form[data-form="reflect"] [type=submit]').click(); await settle()          // owner's save, still in flight
+  server.token = 'token-second'
+  w.dispatchEvent(Object.assign(new w.Event('storage'), { key: 'tali_session_token_v1' })); 
+  server.hold = null; await settle()
+  release(); await settle()                                                     // the owner's late answer arrives
+  assert.doesNotMatch(text(), /OWNER-PRIVATE-INTENTION|OWNER-UNSAVED-DRAFT/)
+  assert.doesNotMatch(text(), /Reflection saved/)                               // not announced to the second user
+  assert.match(text(), /0 of 4 steps done/)                                     // the second user's own routine
+})
+
+test('signing out clears the routine from the page', async () => {
+  const server = twoUserServer()
+  const { w, settle, text } = await mountAs(server)
+  assert.match(text(), /OWNER-PRIVATE-INTENTION/)
+  server.token = ''
+  w.dispatchEvent(Object.assign(new w.Event('storage'), { key: 'tali_session_token_v1' })); await settle()
+  assert.equal(text().trim(), '')
+})
+
+test('a 404 after Discipline was shown (rollout removed) clears the page too', async () => {
+  const server = twoUserServer()
+  const { w, $, settle, text } = await mountAs(server)
+  server.allowed.delete('token-owner')
+  const n = server.requests.length
+  w.dispatchEvent(new w.Event('focus')); await settle()
+  assert.ok(server.requests.length > n, 'refresh requested: ' + JSON.stringify(server.requests.slice(-3)))
+  assert.doesNotMatch(text(), /OWNER-PRIVATE-INTENTION/)
+  assert.equal($('.bnav-item[data-page="discipline"]').hidden, true)
 })

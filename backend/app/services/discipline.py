@@ -456,7 +456,9 @@ async def record_activity(conn, user_id: str, body: ActivityIn, now: datetime | 
     return await _state(conn, user_id, day, companion, zone)
 
 
-# ── product events: names and counts only, never notes, emotions or balances ─
+# ── product events: names and counts only, never notes, emotions, balances or who ─
 def event(name: str, user_id: str | None, **fields) -> None:
+    # user_id is accepted for the call sites' readability but never logged: the roadmap allows no personal
+    # identifiers (a Telegram user id is one) in logs.
     safe = " ".join(f"{k}={v}" for k, v in fields.items() if isinstance(v, (bool, int)) or k == "day_type" or k == "status")
-    logger.info("discipline_event event=%s user=%s %s", name, user_id or "-", safe)
+    logger.info("discipline_event event=%s %s", name, safe)

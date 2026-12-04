@@ -238,6 +238,10 @@
 
   var prevOpen = false;
   var page, nav, root, state = null, busy = false, dirty = false, editing = {}, pending = {}, notice = '', loadSeq = 0, loadError = false;
+  // The session this state, these drafts and the rendered page belong to. Anything from another session (sign-out,
+  // a different user in the same browser, a rejected or disabled session) is cleared, and late responses from a
+  // previous session are ignored.
+  var epoch = 0, sessionKey = null;
 
   function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function token() { try { return typeof global.getSessionToken === 'function' ? global.getSessionToken() : ''; } catch { return ''; } }
@@ -464,7 +468,9 @@
     var pace = '';
     var comp = state.companion || {};
     if (!comp.hidden && global.TaliPace && comp.turtle) { try { pace = '<div class="quest dsc-pace" aria-hidden="true">' + global.TaliPace.mini(comp.turtle, comp.skin) + '</div>'; } catch { pace = ''; } }
+    // The greeting follows the discipline day's zone, like the date beside it (not the browser's clock).
     var hour = new Date().getHours();
+    try { hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: state.timezone }).format(new Date())) % 24; } catch { /* browser hour */ }
     var drafts = captureDrafts();
     var prevHtml = previousView();
     var lateDone = !!(state.previous_day && state.previous_day.reflect && state.previous_day.reflected_late);
@@ -545,20 +551,30 @@
     return out;
   }
 
+  function resetSession() {
+    var hadSession = sessionKey !== null;     // the first load of the page has nothing to clear
+    epoch++; loadSeq++;
+    state = null; editing = {}; pending = {}; dirty = false; busy = false; notice = ''; loadError = false; prevOpen = false;
+    if (root) root.innerHTML = '';           // no routine, typed draft or saved answer of the previous user stays in the page
+    if (hadSession) setAvailable(false);     // hidden until this session's own probe says otherwise
+    sessionKey = token() || null;
+  }
+
   async function load(opts) {
     opts = opts || {};
+    if ((token() || null) !== sessionKey) resetSession();
     if (!token()) return;
-    var seq = ++loadSeq;
+    var seq = ++loadSeq, mine = epoch;
     if (!state) { loadError = false; render(); }
     try {
       var z = zone();
       var q = [z ? 'tz=' + encodeURIComponent(z) : '', opts.view ? 'view=page' : ''].filter(Boolean).join('&');
       var res = await global.authFetch('/discipline/today' + (q ? '?' + q : ''), { headers: { 'Cache-Control': 'no-store' } });
-      if (seq !== loadSeq) return;
-      if (res.status === 404) { setAvailable(false); return; }
+      if (seq !== loadSeq || mine !== epoch) return;
+      if (res.status === 404 || res.status === 401) { resetSession(); return; }
       if (!res.ok) throw new Error('status ' + res.status);
       var data = await res.json();
-      if (seq !== loadSeq) return;
+      if (seq !== loadSeq || mine !== epoch) return;
       setAvailable(true);
       var dayChanged = state && state.date !== data.date;
       state = data; loadError = false;
@@ -572,7 +588,9 @@
   }
 
   async function save(kind, body, path, method) {
-    if (busy) return;
+    if (busy || !state) return;
+    if ((token() || null) !== sessionKey) { resetSession(); load({ quiet: true }); return; }
+    var mine = epoch;
     busy = true;
     var form = root.querySelector('[data-form="' + kind + '"]'), btn = form && form.querySelector('[type=submit]'), label = btn && btn.textContent;
     if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Saving…'; }
@@ -586,6 +604,8 @@
     if (entry && kind !== 'activity') payload.expected_revision = entry.revision;
     try {
       var res = await global.authFetch(path, { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      if (mine !== epoch) return;                  // the session changed while saving: this answer is not for this page
+      if (res.status === 404 || res.status === 401) { resetSession(); return; }
       if (res.status === 409) {
         pending[kind] = null; editing[kind] = false;
         var detail = null; try { detail = (await res.json()).detail; } catch { detail = null; }
@@ -597,7 +617,9 @@
         setFormNotice(form, msg); return;
       }
       if (!res.ok) throw new Error('status ' + res.status);
-      state = await res.json();
+      var saved = await res.json();
+      if (mine !== epoch) return;
+      state = saved;
       pending[kind] = null; editing[kind] = false;
       if (form) form.dataset.skipDraft = '1';      // saved: its draft is now the server's copy
       var filedLate = payload.date !== state.date;
@@ -609,9 +631,9 @@
       var head = root.querySelector('#dsc-h-' + (kind === 'activity' ? 'guardian' : filedLate ? 'progress' : kind));
       if (head) { head.setAttribute('tabindex', '-1'); try { head.focus({ preventScroll: true }); } catch { /* ignore */ } }
     } catch {
-      setFormNotice(form, 'Could not save. Your answers are still here. Check your connection and try again.');
+      if (mine === epoch) setFormNotice(form, 'Could not save. Your answers are still here. Check your connection and try again.');
     } finally {
-      busy = false;
+      if (mine === epoch) busy = false;
       if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = label; }
     }
   }
@@ -689,10 +711,10 @@
       wasActive = active;
     }).observe(page, { attributes: true, attributeFilter: ['class'] });
     global.addEventListener('focus', function () { if (page.classList.contains('active') && !busy) load({ quiet: true }); });
-    doc.addEventListener('tali:session', function () { load({ quiet: true }); });
+    doc.addEventListener('tali:session', function () { load({ quiet: true }); });      // load() resets on a new identity
     global.addEventListener('storage', function (e) {
       if (e.key && e.key !== 'tali_session_token_v1') return;    // another tab signed in or out
-      state = null; editing = {}; pending = {}; load({ quiet: true });
+      resetSession(); load({ quiet: true });
     });
     load({ quiet: true });      // probe: the nav item appears only when Discipline is on for this user
   }
