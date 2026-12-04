@@ -490,3 +490,51 @@ test('a 404 after Discipline was shown (rollout removed) clears the page too', a
   assert.doesNotMatch(text(), /OWNER-PRIVATE-INTENTION/)
   assert.equal($('.bnav-item[data-page="discipline"]').hidden, true)
 })
+
+test('a delayed GET after silent same-tab replacement cannot render the previous routine', async () => {
+  const server=twoUserServer(), original=server.fetch
+  const {w, text, settle}=await mountAs(server)
+  let release
+  const hold=new Promise(resolve=>{release=resolve})
+  // authFetch was assigned at mount, so wrap that exact function.
+  w.authFetch=async (...args)=>{
+    const old=await original(...args)
+    return {...old,json:async ()=>{await hold; return old.json()}}
+  }
+  w.dispatchEvent(new w.Event('focus'))
+  await settle()
+  server.token='token-second'
+  release()
+  await settle()
+  assert.doesNotMatch(text(),/OWNER-PRIVATE-INTENTION/)
+})
+
+test('a delayed 409 body cannot write its private notice after same-tab token replacement', async () => {
+  const server=twoUserServer()
+  const {w,$,text,settle}=await mountAs(server)
+  let release, reading=false
+  const hold=new Promise(resolve=>{release=resolve})
+  w.authFetch=async ()=>({ok:false,status:409,json:async ()=>{
+    reading=true; await hold; return {detail:{message:'PRIVATE-OLD-CONFLICT'}}
+  }})
+  const form=$('form[data-form="reflect"]')
+  form.querySelector('[name="lesson"]').value='OWNER-UNSAVED-DRAFT'
+  form.querySelector('[name="followed_plan"][value="yes"]').click()
+  form.querySelector('[type=submit]').click()
+  await settle()
+  assert.equal(reading,true)
+  server.token='token-second'
+  w.authFetch=server.fetch
+  release()
+  await settle()
+  assert.doesNotMatch(text(),/PRIVATE-OLD-CONFLICT|OWNER-PRIVATE-INTENTION|OWNER-UNSAVED-DRAFT/)
+})
+
+test('session expiry clears Discipline data and hides the tab on HTTP 401', async () => {
+  const {w,$,text,settle}=await mountAs(twoUserServer())
+  w.authFetch=async ()=>({ok:false,status:401})
+  w.dispatchEvent(new w.Event('focus'))
+  await settle()
+  assert.doesNotMatch(text(),/OWNER-PRIVATE-INTENTION/)
+  assert.equal($('.bnav-item[data-page="discipline"]').hidden,true)
+})

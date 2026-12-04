@@ -560,21 +560,26 @@
     sessionKey = token() || null;
   }
 
+  function requestIsCurrent(mine, key) {
+    if ((token() || null) !== sessionKey) resetSession();
+    return mine === epoch && key === sessionKey;
+  }
+
   async function load(opts) {
     opts = opts || {};
     if ((token() || null) !== sessionKey) resetSession();
     if (!token()) return;
-    var seq = ++loadSeq, mine = epoch;
+    var seq = ++loadSeq, mine = epoch, key = sessionKey;
     if (!state) { loadError = false; render(); }
     try {
       var z = zone();
       var q = [z ? 'tz=' + encodeURIComponent(z) : '', opts.view ? 'view=page' : ''].filter(Boolean).join('&');
       var res = await global.authFetch('/discipline/today' + (q ? '?' + q : ''), { headers: { 'Cache-Control': 'no-store' } });
-      if (seq !== loadSeq || mine !== epoch) return;
+      if (!requestIsCurrent(mine, key) || seq !== loadSeq) return;
       if (res.status === 404 || res.status === 401) { resetSession(); return; }
       if (!res.ok) throw new Error('status ' + res.status);
       var data = await res.json();
-      if (seq !== loadSeq || mine !== epoch) return;
+      if (!requestIsCurrent(mine, key) || seq !== loadSeq) return;
       setAvailable(true);
       var dayChanged = state && state.date !== data.date;
       state = data; loadError = false;
@@ -582,7 +587,7 @@
       if (opts.quiet && dirty) return;      // never wipe what the trader is typing
       render();
     } catch {
-      if (seq !== loadSeq) return;
+      if (!requestIsCurrent(mine, key) || seq !== loadSeq) return;
       if (!state) { loadError = true; render(); }
     }
   }
@@ -590,7 +595,7 @@
   async function save(kind, body, path, method) {
     if (busy || !state) return;
     if ((token() || null) !== sessionKey) { resetSession(); load({ quiet: true }); return; }
-    var mine = epoch;
+    var mine = epoch, key = sessionKey;
     busy = true;
     var form = root.querySelector('[data-form="' + kind + '"]'), btn = form && form.querySelector('[type=submit]'), label = btn && btn.textContent;
     if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Saving…'; }
@@ -604,21 +609,23 @@
     if (entry && kind !== 'activity') payload.expected_revision = entry.revision;
     try {
       var res = await global.authFetch(path, { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-      if (mine !== epoch) return;                  // the session changed while saving: this answer is not for this page
+      if (!requestIsCurrent(mine, key)) return;                  // the session changed while saving: this answer is not for this page
       if (res.status === 404 || res.status === 401) { resetSession(); return; }
       if (res.status === 409) {
-        pending[kind] = null; editing[kind] = false;
         var detail = null; try { detail = (await res.json()).detail; } catch { detail = null; }
+        if (!requestIsCurrent(mine, key)) return;
+        pending[kind] = null; editing[kind] = false;
         notice = (detail && detail.message) || 'Your routine changed. It has been refreshed.';
         busy = false; await load(); return;
       }
       if (res.status === 422) {
         var msg = 'Please check this form.'; try { var j = await res.json(); if (typeof j.detail === 'string') msg = j.detail; } catch { /* keep */ }
+        if (!requestIsCurrent(mine, key)) return;
         setFormNotice(form, msg); return;
       }
       if (!res.ok) throw new Error('status ' + res.status);
       var saved = await res.json();
-      if (mine !== epoch) return;
+      if (!requestIsCurrent(mine, key)) return;
       state = saved;
       pending[kind] = null; editing[kind] = false;
       if (form) form.dataset.skipDraft = '1';      // saved: its draft is now the server's copy
@@ -631,10 +638,12 @@
       var head = root.querySelector('#dsc-h-' + (kind === 'activity' ? 'guardian' : filedLate ? 'progress' : kind));
       if (head) { head.setAttribute('tabindex', '-1'); try { head.focus({ preventScroll: true }); } catch { /* ignore */ } }
     } catch {
-      if (mine === epoch) setFormNotice(form, 'Could not save. Your answers are still here. Check your connection and try again.');
+      if (requestIsCurrent(mine, key)) setFormNotice(form, 'Could not save. Your answers are still here. Check your connection and try again.');
     } finally {
-      if (mine === epoch) busy = false;
-      if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = label; }
+      if (requestIsCurrent(mine, key)) {
+        busy = false;
+        if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); btn.textContent = label; }
+      }
     }
   }
 

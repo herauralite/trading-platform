@@ -1231,6 +1231,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
   localStorage.setItem(TALI_SESSION_TOKEN_KEY, token);
   sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
   taliSessionAccepted = true;      // the backend just issued this session
+  document.dispatchEvent(new Event('tali:session'));
 
   try {
     const meRes = await fetch(getBaseApiUrl() + '/auth/me', {
