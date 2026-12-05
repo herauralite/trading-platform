@@ -41,15 +41,18 @@ Success means users can understand account status and limitations, complete a us
 | [#191](https://github.com/herauralite/trading-platform/pull/191) | Merged: keep connection error visible through polling outage |
 | [#193](https://github.com/herauralite/trading-platform/pull/193) | Merged: floor legacy target progress at zero, reset stale bar width, show actual loss separately |
 | [#194](https://github.com/herauralite/trading-platform/pull/194) | Merged (`a899abd`): ingestion treats timestamps without an offset as UTC; repeated heartbeats without a timestamp no longer return 500 |
-| [#186](https://github.com/herauralite/trading-platform/pull/186) | Draft at `aff1f3eaa31840624781a67963d684ef292e8aaf`. Prior CI passed. Independent follow-up identified same-tab identity and delayed response gaps. Keep unmerged and the feature flag unset. |
-| [#192](https://github.com/herauralite/trading-platform/pull/192) | Draft at `019a57d101527862b96bc50cf082d593ded8d47e`. Four hosted workflows passed. QA hardening, private runtime, designated preview roots and outbound-job opt-out published. Real isolated API and Chromium extension passed. Final independent re-review and approval are open. |
-| [#196](https://github.com/herauralite/trading-platform/pull/196) | Draft at `961f5265fa3b12c650de2710c6dda91c59d2355b`. Accepted stale responses invalidate the payout card. Independent review found an outage-through-expiry gap. |
+| [#186](https://github.com/herauralite/trading-platform/pull/186) | Draft at `bcceabb187e279bdf1c49fad379c90b4552621a3`. Same-tab token replacement and superseded-login findings corrected, with separate source re-review and all hosted checks green. Production rollout remains blocked. |
+| [#192](https://github.com/herauralite/trading-platform/pull/192) | Draft at `3ae711813a0e163d3dca23bf48f6d5f4a4e460f5`. Launcher-owned scratch provisioning, OID guard and cleanup tested. All hosted checks green. Independent source review complete for the documented scratch boundary. Owner approval open. |
+| [#196](https://github.com/herauralite/trading-platform/pull/196) | Draft at `cbc713e35b1472490a7594255163134839ce794b`. Outage deadline and rapid-switch isolation corrected. All hosted checks green, with separate source re-review and isolated combined Chromium evidence. |
 | [#195](https://github.com/herauralite/trading-platform/pull/195) | Canonical roadmap ancestor at `81e34a52c1f708bf1d2e54eea90a762c66acff47`. |
 | [#197](https://github.com/herauralite/trading-platform/pull/197) | Roadmap checkpoint at `6ea3870dd9e82640829cc5e40978fcba9b87bdc5`, based on #195. |
 | [#198](https://github.com/herauralite/trading-platform/pull/198) | Documentation follow-up based on #197. Its previous head `ae5acdb1947270bfb0dbe26dd855308d00f879ab` passed the exact commit-range scan on retry. Verify checks on each update to the branch. |
-| [#199](https://github.com/herauralite/trading-platform/pull/199) | Draft at `68523083e203ef3d9a1ba3f71df8f95ea980bd3e`. Independent review found unsupported payout availability and partial-breach reporting. |
-| [#200](https://github.com/herauralite/trading-platform/pull/200) | Draft at `69e429ecdbded493295e468cf5fbe88b2eabf90d`. Independent review found the third-answer bonus reads as a separate award. |
+| [#199](https://github.com/herauralite/trading-platform/pull/199) | Draft at `37977d124fad4c997445b843bee33159717149e5`. Confirmed partial breaches and unknown eligibility handled across payout consumers. All hosted checks green. Combined local acceptance and independent source re-review complete. |
+| [#200](https://github.com/herauralite/trading-platform/pull/200) | Draft at `22e6e4b188bea1dabfab4a5b20905b12c45ef92a`. The 95 XP total includes the practice bonus. Four workflows, Vercel and independent source review passed. |
 | [#201](https://github.com/herauralite/trading-platform/pull/201) | Draft at `897fc1004b7e4cbbe2b43edaf2385735df5e8db8`. All four hosted workflows passed, including synthetic fixture and actual range scanning. |
+
+| [#202](https://github.com/herauralite/trading-platform/pull/202) | Backend and dashboard contract draft `3cfaa438064a219690289eb8a58e1c0c5ce86500`. Legacy compatibility, explicit unknowns and trade validation verified. Integrate after #196/#199. |
+| [#203](https://github.com/herauralite/trading-platform/pull/203) | Extension source draft `ddf61813f91dd5855c37960f1e1bac9c8a4c194a`, based on #202. Thirteen targeted tests and independent source re-review passed. Demo acceptance and publication approval open. |
 
 
 Vercel production READY on the main SHA above at baseline; Railway API and PostgreSQL reported online, no recent failures or service issues. Exact Railway commit identity, live readiness and runtime logs must be independently rechecked after changes. Railway variable names confirmed `TALITRADE_DISCIPLINE` absent. Never expose variable values. Production acceptance of all recently merged hotfixes is not established by this snapshot.
@@ -99,18 +102,18 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 | Priority | Gate | Baseline and next action | Lead / dependency |
 | --- | --- | --- | --- |
 | P0 | Historical Neon credentials | **INCONCLUSIVE**: two historical exposed values; production migrated to Railway. No historical authentication was attempted and revocation not proven. Obtain dated provider reset/deletion evidence covering both values; no secret disclosure, no unauthorized testing, no silent waiver. | Owner + Work / Neon |
-| P0 | QA isolation (#192) | Published process-owned readiness, DB identity/port/TLS checks, artifact and browser controls, and a local-only startup job switch. Fresh disposable DB, live API, extension 7/7 and cleanup verified. The operator still attests provisioning provenance. Proxy controls are scoped. Final exact-head independent review and owner approval remain open. | Codex, separate reviewer and owner |
+| P0 | QA isolation (#192) | Launcher-owned provision, OID-bound startup and cleanup verified against a fresh scratch database. Exact-head source review found no blocker in the documented boundary. The pinned CA and dedicated scratch path are trust anchors. Abrupt termination can leave an orphan. Owner approval open. | Codex + owner |
 | P1 | API TLS hardening | Last public report: apex A+, www A+/A, API B for TLS 1.0/1.1 support; chains passed. Verify current settings and overrides, propose minimum TLS 1.2 with TLS 1.3 retained, obtain approval for changes and retest protocols/readiness. Do not weaken TLS. | Work + owner Cloudflare access |
 | P1 | Safari certificate warning / reputation | Cause unconfirmed; do not infer categorization is the cause. Capture affected hostname, issuer, dates, error and network without bypassing warning. Check authoritative reputation/category and request accurate SaaS/IT categorization only if warranted and authorized. | Owner device + Work / provider |
 | P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. Local real-API acceptance of #190/#191/#193/#194 passed 2026-12-04 and found the #196 defects below. | Work + designated test session |
-| P1 | Guardian reliability and financial integrity (#196/#199) | Combined local SHA `7975f3bb80005d74eedc51c547a9e2a61a5ed3d4` passed 168 frontend, 11 backend and six continuous Chromium heartbeat checks. Independent review identified status-outage freshness, unconfirmed payout amount, partial breach, and unsupported type/position defaults. Correct and retest before integration. | Codex, separate reviewer and owner |
+| P1 | Guardian reliability and financial integrity (#196/#199/#202) | Outage deadline, account switching, both partial breach directions and unsupported availability corrected. Integrated Chromium passed 14/14 at `4b5903181f04c305e620833c2d01f4461e3df84b`. Production acceptance and owner integration approvals remain open. | Codex + owner |
 | P1 | Live transport recovery | Local real-browser polling fix passed; production outage/recovery and truthfulness still open. SSE-specific gate not applicable unless implemented. | Work + disposable authorized tab |
 | P1 | Telegram / Mini App | Real sign-in, /status, /accounts, /alerts, Mini App parity and supported notification delivery; designated test bot/chat and identities. | Work + owner |
 | P1 | Extension v1.2 | 7/7 local Chromium QA-copy checks reported; production build against actual authorized demo broker session remains open. | Claude + owner |
 | P1 | XP replay | Real local PostgreSQL concurrency passed; designated production test identity and explicit write authorization required. | Work + owner |
 | P1 | Edge identity | Two genuinely independent egress networks, no shared bucket, approved defensive header rejection tests; redact identifiers and secrets. | Work + owner cellular/second network |
 | P1 | Railway billing/runtime | Previously reported $5.49 invoice status unresolved; detailed runtime logs inaccessible from connected log query. Obtain redacted billing/runtime evidence or authorized access. No payments without explicit approval. | Work + owner |
-| P1 | Discipline release | Keep #186 unmerged and the flag unset. Resolve same-tab session identity and delayed response handling from exact-head independent review before gated owner rollout. | Codex, separate reviewer and owner |
+| P1 | Discipline release | Same-tab and delayed-response privacy fixes passed exact-head CI and scoped independent review. #186 remains unmerged and the flag stays unset pending separate owner approval and the gated rollout. | Codex + owner |
 | P2 | UX completeness | Live analytics filters/history pagination/journal/settings, error/empty states, browser request trace, keyboard/accessibility (including bottom-nav labels / Narrator), mobile/tablet. | Claude + Work / test accounts |
 | P2 | Hosted staging | Optional until explicitly required and approved; no paid provisioning. Estimate from provider allowances and usage, not assumptions. | Work + owner budget |
 
@@ -146,6 +149,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
+
+### 2026-12-04, final remediation and integration readiness
+
+- Guardian's corrected application and backend-contract heads were combined at `4b5903181f04c305e620833c2d01f4461e3df84b`. Real Chromium and disposable PostgreSQL passed 14 checks covering an interrupted status connection, heartbeat expiry, recovery without reload, delayed-response isolation under switching, zero and unknown telemetry, partial breaches and payout eligibility. Earlier integrated tests passed 170 frontend and 47 backend cases before a timer-only update. Telegram calculations used mocked deliveries.
+- #186 and #200 exact-head source re-review closed the reviewed privacy and reward findings. #186 stays held. #202 and #203 are separate drafts. The backend must be active before the extension can be published by separate approval. The extension version remains unpublished.
+- #192 now provisions a unique database and verifies its identity before seeding and dropping. Final local isolated acceptance verified cleanup. The CA and scratch path require operator provenance. HTTP proxy and browser policy controls remain scoped.
+- Approval queue. #201 first, then #195 → #197 → #198, then #192. Preserve the documentation branch dependencies. Proposed application order is #196 → #199 → #202, then #203 with separate demo and publication gates. #200 can be reviewed separately.
+- Production Discipline and public release remain NO-GO. Neon revocation remains INCONCLUSIVE. Account-side TLS and Railway billing verification, authenticated mobile/legacy and polling flows, Telegram/Mini App, approved demo extension and second-network checks remain open.
 
 ### 2026-12-04, unified engineering continuation
 
