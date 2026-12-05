@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 from contextlib import asynccontextmanager
+from html import escape
 from typing import Any
 from urllib.parse import urlparse
 
@@ -2336,6 +2337,25 @@ async def daily_summary_scheduler():
         await asyncio.sleep(60)
 
 
+def _summary_account_header(account_id, account: dict) -> str:
+    account_type = str(account.get("accountType") or "").replace("_", " ").title()
+    size = account.get("accountSize")
+    size_label = f"${size:,.0f}" if _positive(size) else "Size not confirmed"
+    return escape(account_type or "Type not confirmed") + " · " + size_label + " · " + escape(str(account_id))
+
+
+def _summary_risk_line(label: str, reading: dict) -> str:
+    pct = reading.get("pct")
+    if not _is_number(pct):
+        return f"❔ {label}: not confirmed"
+    mark = "🚨" if pct >= 100 else "⚠️" if pct >= 50 else "✅"
+    remaining = reading.get("remaining")
+    detail = ""
+    if _is_number(remaining):
+        detail = f" (${abs(remaining):,.0f} over limit)" if remaining < 0 else f" (${remaining:,.0f} remaining)"
+    return f"{mark} {label}: {pct:.0f}%{detail}"
+
+
 async def send_daily_summary(summary_date: str, chat_id: str = None, tg_uid: str = None):
     if tg_uid:
         acct_id = await get_user_primary_account(tg_uid)
@@ -2344,15 +2364,14 @@ async def send_daily_summary(summary_date: str, chat_id: str = None, tg_uid: str
                    else (list(account_data_store.keys())[0] if account_data_store else PRIMARY_ACCOUNT)
     rows     = await db_get_trades_for_date(summary_date, account_id=acct_id)
     trades   = [row_to_trade(r) for r in rows]
-    acct     = account_data_store.get(acct_id, {})
-    balance  = acct.get("balance")
-    daily    = acct.get("dailyLoss")   or {}
-    overall  = acct.get("overallLoss") or {}
-    acct_sz  = acct.get("accountSize") or 10000
-    acct_typ = (acct.get("accountType") or "").replace("_", " ").title()
-    # Payout claims only from FRESH inputs (TTL-aware): an expired cache entry evaluates as "not confirmed".
-    # The day's trade report above/below is history and stays as it is.
-    ev       = await evaluate_payout_eligibility(acct_id, get_live_account(acct_id))
+    # The trades are historical. Account/risk and payout figures require the live heartbeat.
+    acct = get_live_account(acct_id)
+    balance = acct.get("balance")
+    daily = acct.get("dailyLoss") or {}
+    overall = acct.get("overallLoss") or {}
+    acct_size = acct.get("accountSize")
+    account_header = _summary_account_header(acct_id, acct)
+    ev = await evaluate_payout_eligibility(acct_id, acct)
 
     if trades:
         pnls      = [t.get("pnl") or 0 for t in trades]
@@ -2377,35 +2396,29 @@ async def send_daily_summary(summary_date: str, chat_id: str = None, tg_uid: str
 
     day_icon = "😴" if not trades else ("🟢" if total_pnl > 0 else ("⚪" if total_pnl == 0 else "🔴"))
 
-    def ri(pct):
-        if pct >= 90: return "🚨"
-        if pct >= 75: return "🔴"
-        if pct >= 50: return "⚠️"
-        return "✅"
-    def rb(pct):
-        f = round((pct or 0) / 10)
-        return "█" * f + "░" * (10 - f)
-
-    d_pct = daily.get("pct") or 0;   d_rem = daily.get("remaining") or 0
-    o_pct = overall.get("pct") or 0; o_rem = overall.get("remaining") or 0
-    bal_line = f"💰 Balance: <b>${balance:,.2f}</b>  ({'+'if (balance-acct_sz)>=0 else ''}{(balance-acct_sz):,.2f} overall)\n" if balance else ""
+    daily_line = _summary_risk_line("Daily", daily)
+    overall_line = _summary_risk_line("Overall", overall)
+    bal_line = ""
+    if _is_number(balance):
+        overall_change = f" ({balance - acct_size:+,.2f} overall)" if _positive(acct_size) else ""
+        bal_line = f"💰 Balance: <b>${balance:,.2f}</b>{overall_change}\n"
 
     if not trades:
         is_fri   = datetime.strptime(summary_date, "%Y-%m-%d").weekday() == 4
         wknd_note = "Rest up. Markets open Monday 6 PM ET 🌙" if is_fri \
-                    else f"{ri(d_pct)} Daily resets midnight GMT+1 🔄\n{ri(o_pct)} Overall: {o_pct}%  (${o_rem:,.0f} remaining)"
+                    else f"{daily_line}\n{overall_line}"
         await send_telegram(f"😴 <b>Market Close — {summary_date}</b>\n{'─'*28}\n\nNo trades today.\n\n{bal_line}{'─'*28}\n{wknd_note}\n\n{'─'*28}\n{format_payout_status(ev, short=True)}", chat_id=chat_id)
         return
 
     trade_lines = "\n".join([f"  {'✅' if (t.get('pnl') or 0) > 0 else '❌'} {t.get('symbol','?')} {t.get('direction','?')} {'+'if(t.get('pnl') or 0)>=0 else ''}{(t.get('pnl') or 0):.2f}" for t in trades])
     await send_telegram(
-        f"{day_icon} <b>Market Close — {summary_date}</b>\n<i>{acct_typ} · ${acct_sz//1000}K · {acct_id}</i>\n{'─'*28}\n\n"
+        f"{day_icon} <b>Market Close — {summary_date}</b>\n<i>{account_header}</i>\n{'─'*28}\n\n"
         f"{streak_line}📊 <b>Today</b>\n  Net P&L: <b>{'+'if total_pnl>=0 else ''}{total_pnl:.2f}</b>\n"
         f"  Trades: {len(trades)}  (W:{len(wins)} L:{len(losses)})\n  Win Rate: {win_rate}%  |  PF: {pf}\n"
         f"  Best: {best_t.get('symbol','?')} +{best:.2f}  |  Worst: {worst_t.get('symbol','?')} {worst:.2f}\n"
         f"  Avg W: +{avg_win:.2f}  |  Avg L: {avg_loss:.2f}\n\n<b>Trades</b>\n{trade_lines}\n\n"
-        f"{'─'*28}\n<b>Risk Tomorrow</b>\n{ri(d_pct)} Daily: {d_pct}%  {rb(d_pct)}  (${d_rem:,.0f} left)\n"
-        f"{ri(o_pct)} Overall: {o_pct}%  {rb(o_pct)}  (${o_rem:,.0f} left)\n\n"
+        f"{'─'*28}\n<b>Risk Tomorrow</b>\n{daily_line}\n"
+        f"{overall_line}\n\n"
         f"{bal_line}{'─'*28}\n{format_payout_status(ev, short=True)}\n\nSee you tomorrow 🎯", chat_id=chat_id)
     logger.info(f"Daily summary sent: {summary_date} | P&L: {total_pnl:.2f}")
 
@@ -2846,9 +2859,11 @@ async def send_weekly_summary(chat_id: str = None, tg_uid: str = None):
         s = t.get("symbol") or "?"; sym_pnl[s] = sym_pnl.get(s, 0) + (t.get("pnl") or 0)
     best_sym  = max(sym_pnl, key=sym_pnl.get); worst_sym = min(sym_pnl, key=sym_pnl.get)
     trading_days = len({(t.get("closedAt") or t.get("loggedAt") or "")[:10] for t in trades if (t.get("closedAt") or t.get("loggedAt"))})
-    acct     = account_data_store.get(acct_id, {}); acct_sz  = acct.get("accountSize") or 10000; acct_typ = (acct.get("accountType") or "").replace("_", " ").title()
-    ev       = await evaluate_payout_eligibility(acct_id, get_live_account(acct_id)); icon = "🟢" if total_pnl > 0 else ("🔴" if total_pnl < 0 else "⚪")
-    await send_telegram(f"{icon} <b>Weekly Report</b>\n<i>{acct_typ} · ${acct_sz//1000}K · {acct_id}</i>\n<i>{week_start} → {date.today().isoformat()}</i>\n{'─'*28}\n\n📊 <b>Performance</b>\n  Net P&L: <b>{'+'if total_pnl>=0 else ''}{total_pnl:.2f}</b>\n  Trades: {len(trades)}  (W:{len(wins)} L:{len(losses)})\n  Win Rate: {win_rate}%  |  PF: {pf}\n  Trading Days: {trading_days}\n\n🏆 Best Symbol:  {best_sym}  ({'+' if sym_pnl[best_sym]>=0 else ''}{sym_pnl[best_sym]:.2f})\n📉 Worst Symbol: {worst_sym}  ({'+' if sym_pnl[worst_sym]>=0 else ''}{sym_pnl[worst_sym]:.2f})\n\n{'─'*28}\n{format_payout_status(ev, short=True)}", chat_id=chat_id)
+    acct = get_live_account(acct_id)
+    account_header = _summary_account_header(acct_id, acct)
+    ev = await evaluate_payout_eligibility(acct_id, acct)
+    icon = "🟢" if total_pnl > 0 else ("🔴" if total_pnl < 0 else "⚪")
+    await send_telegram(f"{icon} <b>Weekly Report</b>\n<i>{account_header}</i>\n<i>{week_start} → {date.today().isoformat()}</i>\n{'─'*28}\n\n📊 <b>Performance</b>\n  Net P&L: <b>{'+'if total_pnl>=0 else ''}{total_pnl:.2f}</b>\n  Trades: {len(trades)}  (W:{len(wins)} L:{len(losses)})\n  Win Rate: {win_rate}%  |  PF: {pf}\n  Trading Days: {trading_days}\n\n🏆 Best Symbol:  {best_sym}  ({'+' if sym_pnl[best_sym]>=0 else ''}{sym_pnl[best_sym]:.2f})\n📉 Worst Symbol: {worst_sym}  ({'+' if sym_pnl[worst_sym]>=0 else ''}{sym_pnl[worst_sym]:.2f})\n\n{'─'*28}\n{format_payout_status(ev, short=True)}", chat_id=chat_id)
     logger.info(f"Weekly summary sent: {acct_id} | P&L: {total_pnl:.2f}")
 
 

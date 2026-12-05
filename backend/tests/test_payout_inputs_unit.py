@@ -98,16 +98,21 @@ def test_daily_summary_payout_claims_use_fresh_inputs_only(monkeypatch):
     async def no_trades(*_a, **_k):
         return []
 
+    async def no_streak(*_a, **_k):
+        return 0
+
     async def send(text, **_k):
         sent.append(text)
 
     evaluate_original = main.evaluate_payout_eligibility
     monkeypatch.setattr(main, "evaluate_payout_eligibility", capture)
     monkeypatch.setattr(main, "db_get_trades_for_date", no_trades)
+    monkeypatch.setattr(main, "db_get_green_streak", no_streak)
     monkeypatch.setattr(main, "send_telegram", send)
-    asyncio.run(main.send_daily_summary("2026-12-04"))
+    asyncio.run(main.send_daily_summary("2026-12-03"))
     assert seen == [{}]                     # the expired cache entry is not used for payout claims
     assert sent and "Criteria met" not in sent[0]
+    assert "Overall: not confirmed" in sent[0] and "$0 remaining" not in sent[0] and "Balance:" not in sent[0]
 
 
 @pytest.mark.parametrize("reported", ["dailyLoss", "overallLoss"])
@@ -141,3 +146,10 @@ def test_nonfinite_telemetry_is_not_evaluated():
                    "dailyLoss": {"pct": float("nan")}, "overallLoss": {"pct": 0}})
     assert ev["balance"] is None and ev["profit_pct"] is None
     assert ev["breach_known"] is False and ev["checks"]["no_breach"]["passed"] is None
+
+
+def test_summary_risk_and_header_do_not_invent_account_amounts():
+    assert "Size not confirmed" in main._summary_account_header("QA-1", {})
+    assert main._summary_risk_line("Daily", {}) == "❔ Daily: not confirmed"
+    assert main._summary_risk_line("Overall", {"pct": 110, "remaining": -100}) == "🚨 Overall: 110% ($100 over limit)"
+    assert main._summary_risk_line("Daily", {"pct": 0, "remaining": 500}) == "✅ Daily: 0% ($500 remaining)"
