@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 from contextlib import asynccontextmanager
+from html import escape
 from typing import Any
 from urllib.parse import urlparse
 
@@ -342,22 +343,18 @@ PHASE_RULES = {
 }
 
 
-def get_phase_rules(account_type: str) -> dict:
-    if not account_type:
-        return PHASE_RULES["2_step_phase1"]
-    key = account_type.lower().replace(" ", "_").replace("-", "_")
-    if key in PHASE_RULES:
-        return PHASE_RULES[key]
-    if "zero"  in key:                                          return PHASE_RULES["zero"]
-    if "pro"   in key and "master" in key:                     return PHASE_RULES["2_step_pro_master"]
-    if "pro"   in key and ("phase2" in key or "phase_2" in key): return PHASE_RULES["2_step_pro_phase2"]
-    if "pro"   in key:                                         return PHASE_RULES["2_step_pro_phase1"]
-    if ("1_step" in key or "one_step" in key or "1step" in key) and "master" in key:
-                                                               return PHASE_RULES["2_step_master"]
-    if "1_step" in key or "one_step" in key or "1step" in key: return PHASE_RULES["1_step_phase1"]
-    if "master" in key:                                        return PHASE_RULES["2_step_master"]
-    if "phase2" in key or "phase_2" in key:                    return PHASE_RULES["2_step_phase2"]
-    return PHASE_RULES["2_step_phase1"]
+PHASE_ALIASES = {
+    "2step_eval": "2_step_phase1",
+    "2step_master": "2_step_master",
+    "2steppro_eval": "2_step_pro_phase1",
+    "2steppro_master": "2_step_pro_master",
+    "zero_master": "zero",
+}
+
+
+def get_phase_rules(account_type: str | None) -> dict | None:
+    key = (account_type or "").strip().lower().replace(" ", "_").replace("-", "_")
+    return PHASE_RULES.get(PHASE_ALIASES.get(key, key))
 
 
 # ─── DB helpers ───────────────────────────────────────────────────────────────
@@ -1157,37 +1154,66 @@ def row_to_trade(row: dict) -> dict:
 
 
 # ─── Payout eligibility ───────────────────────────────────────────────────────
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _positive(value) -> bool:
+    return _is_number(value) and value > 0
+
+
 async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
     account_type = acct.get("accountType", "")
-    account_size = acct.get("accountSize") or 10000
-    balance      = acct.get("balance")     or account_size
     overall      = acct.get("overallLoss") or {}
     daily        = acct.get("dailyLoss")   or {}
-    rules        = get_phase_rules(account_type)
+    rules = get_phase_rules(account_type)
+    daily_pct = daily.get("pct")
+    overall_pct = overall.get("pct")
+    inputs = {
+        "account_type": rules is not None,
+        "account_size": _positive(acct.get("accountSize")),
+        "balance": _is_number(acct.get("balance")),
+        "loss_limits": _is_number(daily_pct) and _is_number(overall_pct),
+    }
+    breached = any(_is_number(pct) and pct >= 100 for pct in (daily_pct, overall_pct))
+    breach_known = breached or inputs["loss_limits"]
+    loss_summary = " | ".join(f"{name} {pct:.0f}%" for name, pct in (("Daily", daily_pct), ("Overall", overall_pct)) if _is_number(pct))
+    breach_check = {
+        "label": "No rule breach",
+        "passed": not breached if breach_known else None,
+        "current": loss_summary or "Loss limits not reported",
+    }
+    account_size = acct.get("accountSize") if inputs["account_size"] else None
+    balance = acct.get("balance") if inputs["balance"] else None
+    figures_known = inputs["account_size"] and inputs["balance"]
+    profit_usd = round(balance - account_size, 2) if figures_known else None
+    profit_pct = round((balance - account_size) / account_size * 100, 2) if figures_known else None
+    trading_days = await db_count_trading_days(acct_id)
 
-    is_master   = rules["is_master"]
-    profit_usd  = balance - account_size
-    profit_pct  = round(profit_usd / account_size * 100, 2)
-    target_pct  = rules.get("profit_target_pct")
-    target_usd  = round(account_size * target_pct / 100, 2) if target_pct else None
-    profit_prog = round(profit_pct / target_pct * 100, 1)   if target_pct else None
+    if rules is None:
+        return {
+            "accountId": acct_id, "accountType": account_type, "label": "Account type not confirmed",
+            "is_master": None, "account_size": account_size, "balance": balance,
+            "profit_usd": profit_usd, "profit_pct": profit_pct, "trading_days": trading_days,
+            "breached": breached, "breach_known": breach_known, "inputs_known": inputs,
+            "all_passed": False, "checks": {"no_breach": breach_check}, "payout": None,
+        }
 
-    min_days       = rules.get("min_trading_days", 5)
-    trading_days   = await db_count_trading_days(acct_id)
+    is_master = rules["is_master"]
+    target_pct = rules.get("profit_target_pct")
+    target_usd = round(account_size * target_pct / 100, 2) if account_size is not None and target_pct else None
+    profit_prog = round(profit_pct / target_pct * 100, 1) if profit_pct is not None and target_pct else None
+    min_days = rules.get("min_trading_days", 5)
     days_remaining = max(0, min_days - trading_days)
-
-    overall_pct = overall.get("pct") or 0
-    daily_pct   = daily.get("pct")   or 0
-    breached    = overall_pct >= 100 or daily_pct >= 100
 
     checks = {}
     if not is_master and target_pct:
         checks["profit_target"] = {
             "label":    f"Profit target ({target_pct}%)",
             "required": target_usd,
-            "current":  round(profit_usd, 2),
-            "pct":      min(100, profit_prog or 0),
-            "passed":   profit_pct >= target_pct,
+            "current":  profit_usd,
+            "pct":      min(100, profit_prog) if profit_prog is not None else None,
+            "passed":   (profit_pct >= target_pct) if figures_known else None,
         }
     checks["min_trading_days"] = {
         "label":    f"Minimum trading days ({min_days})",
@@ -1195,22 +1221,19 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
         "pct":      min(100, round(trading_days / min_days * 100)) if min_days else 100,
         "passed":   trading_days >= min_days,
     }
-    checks["no_breach"] = {
-        "label":   "No rule breach", "passed": not breached,
-        "current": f"Daily {daily_pct:.0f}% | Overall {overall_pct:.0f}%",
-    }
-    all_passed = all(c["passed"] for c in checks.values())
+    checks["no_breach"] = breach_check
+    all_passed = all(c["passed"] is True for c in checks.values())
 
     payout_info = None
     if is_master:
         min_payout_pct  = rules.get("min_payout_pct", 2.0)
         payout_split    = rules.get("payout_split", 0.80)
         reward_splits   = rules.get("reward_splits", {})
-        payout_amount   = round(profit_usd * payout_split, 2) if profit_usd > 0 else 0
-        payout_eligible = all_passed and profit_pct >= min_payout_pct and not breached
+        payout_eligible = all_passed and figures_known and profit_pct >= min_payout_pct and not breached
 
+        payout_amount = round(profit_usd * payout_split, 2) if payout_eligible else 0
         consistency_note = None
-        if rules.get("trailing_loss"):
+        if rules.get("trailing_loss") and account_size is not None:
             cs_pct   = rules.get("consistency_score_pct", 15.0)
             cushion  = rules.get("safety_cushion_pct", 3.0)
             consistency_note = {
@@ -1222,13 +1245,13 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
 
         payout_info = {
             "eligible":         payout_eligible,
-            "profit_usd":       round(profit_usd, 2),
+            "profit_usd":       profit_usd,
             "profit_pct":       profit_pct,
             "payout_amount":    payout_amount,
             "payout_split":     int(payout_split * 100),
             "reward_splits":    reward_splits,
             "min_profit_pct":   min_payout_pct,
-            "min_profit_usd":   account_size * min_payout_pct / 100,
+            "min_profit_usd":   account_size * min_payout_pct / 100 if account_size is not None else None,
             "days_remaining":   days_remaining,
             "trading_days":     trading_days,
             "min_trading_days": min_days,
@@ -1245,7 +1268,7 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
         "is_master":       is_master,
         "balance":         balance,
         "account_size":    account_size,
-        "profit_usd":      round(profit_usd, 2),
+        "profit_usd":      profit_usd,
         "profit_pct":      profit_pct,
         "target_pct":      target_pct,
         "target_usd":      target_usd,
@@ -1254,6 +1277,8 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
         "min_trading_days":min_days,
         "days_remaining":  days_remaining,
         "breached":        breached,
+        "breach_known":    breach_known,
+        "inputs_known":    inputs,
         "all_passed":      all_passed,
         "next_phase":      rules.get("next_phase"),
         "checks":          checks,
@@ -1265,7 +1290,9 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
     is_master = ev.get("is_master")
     label     = ev.get("label", "Unknown")
     checks    = ev.get("checks", {})
-    def ck(p): return "✅" if p else "❌"
+    if (ev.get("inputs_known") or {}).get("account_type") is False:
+        return "📋 <b>Account type not confirmed</b>" + ("\n  ❌ BREACHED" if ev.get("breached") else "")
+    def ck(p): return "❔" if p is None else "✅" if p else "❌"
 
     if not is_master:
         target_pct   = ev.get("target_pct")
@@ -1275,17 +1302,25 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
         min_days     = ev.get("min_trading_days", 5)
         next_phase   = (ev.get("next_phase") or "Master").replace("_", " ").title()
         breached     = ev.get("breached")
+        known = ev.get("inputs_known") or {}
+        figures_known = known.get("account_size", True) and known.get("balance", True)
         if short:
+            target_line = (f"  Target: {profit_pct:.2f}% / {target_pct}%  ({progress:.0f}%)\n" if figures_known
+                           else "  Target: not confirmed (account size or balance not reported)\n")
+            breach_text = "❌ BREACHED" if breached else "❔ Limits not reported" if ev.get("breach_known") is False else "✅ Clean"
             return (
                 f"📋 <b>{label}</b>\n"
-                f"  Target: {profit_pct:.2f}% / {target_pct}%  ({progress:.0f}%)\n"
-                f"  Days: {trading_days}/{min_days}  |  {'❌ BREACHED' if breached else '✅ Clean'}\n"
+                f"{target_line}"
+                f"  Days: {trading_days}/{min_days}  |  {breach_text}\n"
                 f"  {'🎯 Criteria met! → '+next_phase if ev.get('all_passed') else '⏳ In progress'}"
             )
         lines = [f"📋 <b>Phase: {label}</b>  →  Next: {next_phase}\n"]
         if "profit_target" in checks:
             c = checks["profit_target"]
-            lines.append(f"  {ck(c['passed'])} Profit target: ${c['current']:+.2f} / ${c['required']:.2f}  ({c['pct']:.0f}%)")
+            if c["passed"] is None:
+                lines.append(f"  {ck(None)} Profit target: not confirmed (account size or balance not reported)")
+            else:
+                lines.append(f"  {ck(c['passed'])} Profit target: ${c['current']:+.2f} / ${c['required']:.2f}  ({c['pct']:.0f}%)")
         c = checks.get("min_trading_days", {})
         lines.append(f"  {ck(c.get('passed'))} Trading days: {c.get('current',0)}/{c.get('required',5)}")
         c = checks.get("no_breach", {})
@@ -1304,16 +1339,23 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
     split        = payout.get("payout_split", 80)
     breached     = payout.get("breached")
     reward_splits= payout.get("reward_splits", {})
+    known = ev.get("inputs_known") or {}
+    figures_known = known.get("account_size", True) and known.get("balance", True)
     if short:
+        profit_text = f"{profit_pct:.2f}%" if figures_known else "not confirmed"
+        amount_text = f"  ${payout_amt:,.2f} ({split}% split)" if eligible else "  amount not confirmed"
         return (
             f"💸 <b>Payout: {'ELIGIBLE ✅' if eligible else 'Not yet ⏳'}</b>"
-            f"  ${payout_amt:,.2f} ({split}% split)\n"
-            f"  Profit: {profit_pct:.2f}% | Days: {trading_days}/{min_days}"
+            f"{amount_text}\n"
+            f"  Profit: {profit_text} | Days: {trading_days}/{min_days}" + (" | ❌ BREACHED" if breached else "")
         )
-    lines = [f"💸 <b>{label} — Payout Status</b>\n"]
-    lines.append(f"  {ck(profit_pct >= min_pct)} Profit ≥{min_pct}%:  {profit_pct:.2f}%  (${payout.get('profit_usd',0):+.2f})")
+    lines =[f"💸 <b>{label} — Payout Status</b>\n"]
+    if figures_known:
+        lines.append(f"  {ck(profit_pct >= min_pct)} Profit ≥{min_pct}%:  {profit_pct:.2f}%  (${payout.get('profit_usd',0):+.2f})")
+    else:
+        lines.append(f"  {ck(None)} Profit ≥{min_pct}%:  not confirmed (account size or balance not reported)")
     lines.append(f"  {ck(trading_days >= min_days)} Min trading days:  {trading_days}/{min_days}")
-    lines.append(f"  {ck(not breached)} No rule breach")
+    lines.append(f"  {ck(None if ev.get('breach_known') is False else not breached)} No rule breach")
     if payout.get("is_zero") and payout.get("consistency_note"):
         cn = payout["consistency_note"]
         lines.append(f"\n  ℹ️ Consistency: biggest day ≤{cn['required_pct']}% of total profit")
@@ -1326,9 +1368,11 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
         lines.append(f"  Available ({split}% split): <b>${payout_amt:,.2f}</b>")
     else:
         blockers = []
-        if profit_pct < min_pct:    blockers.append(f"Need {min_pct - profit_pct:.2f}% more profit")
+        if not figures_known:       blockers.append("Account size or balance not reported")
+        elif profit_pct < min_pct:  blockers.append(f"Need {min_pct - profit_pct:.2f}% more profit")
         if trading_days < min_days: blockers.append(f"{min_days - trading_days} more trading day(s)")
         if breached:                blockers.append("Rule breach detected")
+        elif ev.get("breach_known") is False: blockers.append("Loss limits not confirmed")
         lines.append(f"\n  ⏳ Not yet eligible: {' · '.join(blockers)}")
     return "\n".join(lines)
 
@@ -2293,6 +2337,29 @@ async def daily_summary_scheduler():
         await asyncio.sleep(60)
 
 
+def _summary_account_header(account_id, account: dict) -> str:
+    account_type = str(account.get("accountType") or "").replace("_", " ").title()
+    size = account.get("accountSize")
+    size_label = f"${size:,.0f}" if _positive(size) else "Size not confirmed"
+    return escape(account_type or "Type not confirmed") + " · " + size_label + " · " + escape(str(account_id))
+
+
+def _summary_risk_line(label: str, reading: dict) -> str:
+    pct = reading.get("pct")
+    if not _is_number(pct):
+        return f"❔ {label}: not confirmed"
+    mark = "🚨" if pct >= 90 else "🔴" if pct >= 75 else "⚠️" if pct >= 50 else "✅"
+    remaining = reading.get("remaining")
+    detail = ""
+    if _is_number(remaining):
+        if remaining < 0:
+            detail = f" (${abs(remaining):,.0f} over limit)"
+        elif pct < 100:
+            detail = f" (${remaining:,.0f} remaining)"
+    status = " · breached" if pct >= 100 else ""
+    return f"{mark} {label}: {pct:.0f}%{status}{detail}"
+
+
 async def send_daily_summary(summary_date: str, chat_id: str = None, tg_uid: str = None):
     if tg_uid:
         acct_id = await get_user_primary_account(tg_uid)
@@ -2301,13 +2368,14 @@ async def send_daily_summary(summary_date: str, chat_id: str = None, tg_uid: str
                    else (list(account_data_store.keys())[0] if account_data_store else PRIMARY_ACCOUNT)
     rows     = await db_get_trades_for_date(summary_date, account_id=acct_id)
     trades   = [row_to_trade(r) for r in rows]
-    acct     = account_data_store.get(acct_id, {})
-    balance  = acct.get("balance")
-    daily    = acct.get("dailyLoss")   or {}
-    overall  = acct.get("overallLoss") or {}
-    acct_sz  = acct.get("accountSize") or 10000
-    acct_typ = (acct.get("accountType") or "").replace("_", " ").title()
-    ev       = await evaluate_payout_eligibility(acct_id, acct)
+    # The trades are historical. Account/risk and payout figures require the live heartbeat.
+    acct = get_live_account(acct_id)
+    balance = acct.get("balance")
+    daily = acct.get("dailyLoss") or {}
+    overall = acct.get("overallLoss") or {}
+    acct_size = acct.get("accountSize")
+    account_header = _summary_account_header(acct_id, acct)
+    ev = await evaluate_payout_eligibility(acct_id, acct)
 
     if trades:
         pnls      = [t.get("pnl") or 0 for t in trades]
@@ -2332,35 +2400,29 @@ async def send_daily_summary(summary_date: str, chat_id: str = None, tg_uid: str
 
     day_icon = "😴" if not trades else ("🟢" if total_pnl > 0 else ("⚪" if total_pnl == 0 else "🔴"))
 
-    def ri(pct):
-        if pct >= 90: return "🚨"
-        if pct >= 75: return "🔴"
-        if pct >= 50: return "⚠️"
-        return "✅"
-    def rb(pct):
-        f = round((pct or 0) / 10)
-        return "█" * f + "░" * (10 - f)
-
-    d_pct = daily.get("pct") or 0;   d_rem = daily.get("remaining") or 0
-    o_pct = overall.get("pct") or 0; o_rem = overall.get("remaining") or 0
-    bal_line = f"💰 Balance: <b>${balance:,.2f}</b>  ({'+'if (balance-acct_sz)>=0 else ''}{(balance-acct_sz):,.2f} overall)\n" if balance else ""
+    daily_line = _summary_risk_line("Daily", daily)
+    overall_line = _summary_risk_line("Overall", overall)
+    bal_line = ""
+    if _is_number(balance):
+        overall_change = f" ({balance - acct_size:+,.2f} overall)" if _positive(acct_size) else ""
+        bal_line = f"💰 Balance: <b>${balance:,.2f}</b>{overall_change}\n"
 
     if not trades:
         is_fri   = datetime.strptime(summary_date, "%Y-%m-%d").weekday() == 4
         wknd_note = "Rest up. Markets open Monday 6 PM ET 🌙" if is_fri \
-                    else f"{ri(d_pct)} Daily resets midnight GMT+1 🔄\n{ri(o_pct)} Overall: {o_pct}%  (${o_rem:,.0f} remaining)"
+                    else f"{daily_line}\n{overall_line}"
         await send_telegram(f"😴 <b>Market Close — {summary_date}</b>\n{'─'*28}\n\nNo trades today.\n\n{bal_line}{'─'*28}\n{wknd_note}\n\n{'─'*28}\n{format_payout_status(ev, short=True)}", chat_id=chat_id)
         return
 
     trade_lines = "\n".join([f"  {'✅' if (t.get('pnl') or 0) > 0 else '❌'} {t.get('symbol','?')} {t.get('direction','?')} {'+'if(t.get('pnl') or 0)>=0 else ''}{(t.get('pnl') or 0):.2f}" for t in trades])
     await send_telegram(
-        f"{day_icon} <b>Market Close — {summary_date}</b>\n<i>{acct_typ} · ${acct_sz//1000}K · {acct_id}</i>\n{'─'*28}\n\n"
+        f"{day_icon} <b>Market Close — {summary_date}</b>\n<i>{account_header}</i>\n{'─'*28}\n\n"
         f"{streak_line}📊 <b>Today</b>\n  Net P&L: <b>{'+'if total_pnl>=0 else ''}{total_pnl:.2f}</b>\n"
         f"  Trades: {len(trades)}  (W:{len(wins)} L:{len(losses)})\n  Win Rate: {win_rate}%  |  PF: {pf}\n"
         f"  Best: {best_t.get('symbol','?')} +{best:.2f}  |  Worst: {worst_t.get('symbol','?')} {worst:.2f}\n"
         f"  Avg W: +{avg_win:.2f}  |  Avg L: {avg_loss:.2f}\n\n<b>Trades</b>\n{trade_lines}\n\n"
-        f"{'─'*28}\n<b>Risk Tomorrow</b>\n{ri(d_pct)} Daily: {d_pct}%  {rb(d_pct)}  (${d_rem:,.0f} left)\n"
-        f"{ri(o_pct)} Overall: {o_pct}%  {rb(o_pct)}  (${o_rem:,.0f} left)\n\n"
+        f"{'─'*28}\n<b>Risk Tomorrow</b>\n{daily_line}\n"
+        f"{overall_line}\n\n"
         f"{bal_line}{'─'*28}\n{format_payout_status(ev, short=True)}\n\nSee you tomorrow 🎯", chat_id=chat_id)
     logger.info(f"Daily summary sent: {summary_date} | P&L: {total_pnl:.2f}")
 
@@ -2801,9 +2863,11 @@ async def send_weekly_summary(chat_id: str = None, tg_uid: str = None):
         s = t.get("symbol") or "?"; sym_pnl[s] = sym_pnl.get(s, 0) + (t.get("pnl") or 0)
     best_sym  = max(sym_pnl, key=sym_pnl.get); worst_sym = min(sym_pnl, key=sym_pnl.get)
     trading_days = len({(t.get("closedAt") or t.get("loggedAt") or "")[:10] for t in trades if (t.get("closedAt") or t.get("loggedAt"))})
-    acct     = account_data_store.get(acct_id, {}); acct_sz  = acct.get("accountSize") or 10000; acct_typ = (acct.get("accountType") or "").replace("_", " ").title()
-    ev       = await evaluate_payout_eligibility(acct_id, acct); icon = "🟢" if total_pnl > 0 else ("🔴" if total_pnl < 0 else "⚪")
-    await send_telegram(f"{icon} <b>Weekly Report</b>\n<i>{acct_typ} · ${acct_sz//1000}K · {acct_id}</i>\n<i>{week_start} → {date.today().isoformat()}</i>\n{'─'*28}\n\n📊 <b>Performance</b>\n  Net P&L: <b>{'+'if total_pnl>=0 else ''}{total_pnl:.2f}</b>\n  Trades: {len(trades)}  (W:{len(wins)} L:{len(losses)})\n  Win Rate: {win_rate}%  |  PF: {pf}\n  Trading Days: {trading_days}\n\n🏆 Best Symbol:  {best_sym}  ({'+' if sym_pnl[best_sym]>=0 else ''}{sym_pnl[best_sym]:.2f})\n📉 Worst Symbol: {worst_sym}  ({'+' if sym_pnl[worst_sym]>=0 else ''}{sym_pnl[worst_sym]:.2f})\n\n{'─'*28}\n{format_payout_status(ev, short=True)}", chat_id=chat_id)
+    acct = get_live_account(acct_id)
+    account_header = _summary_account_header(acct_id, acct)
+    ev = await evaluate_payout_eligibility(acct_id, acct)
+    icon = "🟢" if total_pnl > 0 else ("🔴" if total_pnl < 0 else "⚪")
+    await send_telegram(f"{icon} <b>Weekly Report</b>\n<i>{account_header}</i>\n<i>{week_start} → {date.today().isoformat()}</i>\n{'─'*28}\n\n📊 <b>Performance</b>\n  Net P&L: <b>{'+'if total_pnl>=0 else ''}{total_pnl:.2f}</b>\n  Trades: {len(trades)}  (W:{len(wins)} L:{len(losses)})\n  Win Rate: {win_rate}%  |  PF: {pf}\n  Trading Days: {trading_days}\n\n🏆 Best Symbol:  {best_sym}  ({'+' if sym_pnl[best_sym]>=0 else ''}{sym_pnl[best_sym]:.2f})\n📉 Worst Symbol: {worst_sym}  ({'+' if sym_pnl[worst_sym]>=0 else ''}{sym_pnl[worst_sym]:.2f})\n\n{'─'*28}\n{format_payout_status(ev, short=True)}", chat_id=chat_id)
     logger.info(f"Weekly summary sent: {acct_id} | P&L: {total_pnl:.2f}")
 
 
