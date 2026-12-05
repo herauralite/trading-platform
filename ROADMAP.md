@@ -29,7 +29,7 @@ Success means users can understand account status and limitations, complete a us
 - Match-Trader dashboard uses polling. No SSE implementation was found in the inspected app. Replace the obsolete SSE-only gate with live transport recovery; apply SSE-specific tests only if an actual event stream is introduced.
 - Earlier `TALITRADE_CONTEXT.md` and original blueprint documents include historical architecture, routes and assumptions. They are not current release authorization. Inspect source and current provider configuration; do not reuse obsolete auth paths, credentials, or insecure compatibility behavior.
 
-### Verified GitHub snapshot, 2026-12-04
+### Verified GitHub snapshot, 2026-12-04 (updated 20:30 UTC by Claude Code)
 
 | Item | Observed state at baseline |
 | --- | --- |
@@ -40,8 +40,10 @@ Success means users can understand account status and limitations, complete a us
 | [#190](https://github.com/herauralite/trading-platform/pull/190) | Merged: legacy-only dashboard initialization |
 | [#191](https://github.com/herauralite/trading-platform/pull/191) | Merged: keep connection error visible through polling outage |
 | [#193](https://github.com/herauralite/trading-platform/pull/193) | Merged: floor legacy target progress at zero, reset stale bar width, show actual loss separately |
-| [#186](https://github.com/herauralite/trading-platform/pull/186) | Unmerged draft; head `dceca29b853c649ea930dd9929f8d3fdbd57710d`, base `b0c2264becec1d289495b80e5c2301d861d684ab`; four hosted workflows and Vercel green on that head; refresh against latest main before release |
-| [#192](https://github.com/herauralite/trading-platform/pull/192) | Unmerged draft; head `ebc86895783162a04569193d3cab3b244c342d12`, base `b0c2264becec1d289495b80e5c2301d861d684ab`; four hosted workflows and Vercel green; independent security review and approval still required |
+| [#194](https://github.com/herauralite/trading-platform/pull/194) | Merged (`a899abd`): ingestion treats timestamps without an offset as UTC; repeated heartbeats without a timestamp no longer return 500 |
+| [#186](https://github.com/herauralite/trading-platform/pull/186) | Unmerged draft; head `e84ef5bdaa5fa290a1cb1b3e2825b8018d31b05d` (main `2a813dc` merged in `69b8d26`, then late-reflection placement fix); pytest, pytest-postgres, node-test, gitleaks x2 and Vercel green on that head; independent review, owner approval and the gated rollout still required |
+| [#192](https://github.com/herauralite/trading-platform/pull/192) | Unmerged draft; head `c56daff491e0525a965fbc4518c6631ee147a2a5` (main `2a813dc` merged in `6822d0e`; five QA-boundary findings fixed in `193d7f9`, evidence in `c56daff`); hosted workflows and Vercel green on `193d7f9`; independent security review and approval still required |
+| [#196](https://github.com/herauralite/trading-platform/pull/196) | New draft from main: stale payout card shown as "0 %, not breached", keyboard-unreachable account switcher, unescaped account labels. Head `2e1d32a6951aec5d908379ce375ee5926e9ef0a6`; all hosted workflows and Vercel green; needs review and owner merge approval (production deploy) |
 
 Vercel production READY on the main SHA above at baseline; Railway API and PostgreSQL reported online, no recent failures or service issues. Exact Railway commit identity, live readiness and runtime logs must be independently rechecked after changes. Railway variable names confirmed `TALITRADE_DISCIPLINE` absent. Never expose variable values. Production acceptance of all recently merged hotfixes is not established by this snapshot.
 
@@ -90,17 +92,18 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 | Priority | Gate | Baseline and next action | Lead / dependency |
 | --- | --- | --- | --- |
 | P0 | Historical Neon credentials | **INCONCLUSIVE**: two historical exposed values; production migrated to Railway. No historical authentication was attempted and revocation not proven. Obtain dated provider reset/deletion evidence covering both values; no secret disclosure, no unauthorized testing, no silent waiver. | Owner + Work / Neon |
-| P0 | QA isolation (#192) | Draft, green CI; independent security and deployment-boundary review required before merge. | Claude + independent Work review |
+| P0 | QA isolation (#192) | Claude's final review (2026-12-04) found and fixed five QA-boundary issues: database-URL query parameters could redirect the connection off loopback (high); background jobs still reached Telegram and three data APIs (now closed egress with a reporting sink); token-bearing boot script was includable cross-site / via DNS rebinding; static-path prefix; extension URL check. Regression tests added; CI green. **Independent review still required before merge.** | Work (independent review) + owner approval |
 | P1 | API TLS hardening | Last public report: apex A+, www A+/A, API B for TLS 1.0/1.1 support; chains passed. Verify current settings and overrides, propose minimum TLS 1.2 with TLS 1.3 retained, obtain approval for changes and retest protocols/readiness. Do not weaken TLS. | Work + owner Cloudflare access |
 | P1 | Safari certificate warning / reputation | Cause unconfirmed; do not infer categorization is the cause. Capture affected hostname, issuer, dates, error and network without bypassing warning. Check authoritative reputation/category and request accurate SaaS/IT categorization only if warranted and authorized. | Owner device + Work / provider |
-| P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. | Work + designated test session |
+| P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. Local real-API acceptance of #190/#191/#193/#194 passed 2026-12-04 and found the #196 defects below. | Work + designated test session |
+| P1 | Guardian stale payout truthfulness (#196) | **New, open on main.** 120 s after the last heartbeat `/extension/payout` evaluates balance = account size, so a stale (even breached) account reads "0 %, not breached". Also: account switcher not keyboard-operable and rebuilt under focus; account labels unescaped (self-scoped). Fix in draft #196, CI green; needs review + merge approval, then production check on a designated account. | Claude (fix) + Work (review, prod check) + owner approval |
 | P1 | Live transport recovery | Local real-browser polling fix passed; production outage/recovery and truthfulness still open. SSE-specific gate not applicable unless implemented. | Work + disposable authorized tab |
 | P1 | Telegram / Mini App | Real sign-in, /status, /accounts, /alerts, Mini App parity and supported notification delivery; designated test bot/chat and identities. | Work + owner |
 | P1 | Extension v1.2 | 7/7 local Chromium QA-copy checks reported; production build against actual authorized demo broker session remains open. | Claude + owner |
 | P1 | XP replay | Real local PostgreSQL concurrency passed; designated production test identity and explicit write authorization required. | Work + owner |
 | P1 | Edge identity | Two genuinely independent egress networks, no shared bucket, approved defensive header rejection tests; redact identifiers and secrets. | Work + owner cellular/second network |
 | P1 | Railway billing/runtime | Previously reported $5.49 invoice status unresolved; detailed runtime logs inaccessible from connected log query. Obtain redacted billing/runtime evidence or authorized access. No payments without explicit approval. | Work + owner |
-| P1 | Discipline release | #186 draft; flag absent; sync with current main and verify all gates before gated release. | Claude + Work + owner approval |
+| P1 | Discipline release | #186 draft, synced with main `2a813dc` on 2026-12-04; local final acceptance repeated (see section 6); flag absent in production. Still requires independent review, exact-head CI, owner approval and the gated rollout in Milestone C. | Claude + Work + owner approval |
 | P2 | UX completeness | Live analytics filters/history pagination/journal/settings, error/empty states, browser request trace, keyboard/accessibility (including bottom-nav labels / Narrator), mobile/tablet. | Claude + Work / test accounts |
 | P2 | Hosted staging | Optional until explicitly required and approved; no paid provisioning. Estimate from provider allowances and usage, not assumptions. | Work + owner budget |
 
@@ -132,3 +135,16 @@ At the start of each session read this roadmap, AGENTS.md, current main and rele
 - Explicit release decision and flag state; never claim PASS without evidence.
 
 Keep this document concise and current; detailed test evidence lives in the corresponding PR/runbook, not private chat-only state. Do not publish credentials, user identifiers, sensitive account data or screenshots containing personal information.
+
+## 6. Progress log
+
+Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
+
+### 2026-12-04, Claude Code (local engineering and QA)
+- **Environment:** local live QA stack (#192) on loopback: real FastAPI, PostgreSQL 17 with verify-full TLS, synthetic identities 900000001-4, Chromium. No production contact, no paid services, no Telegram or broker traffic (now enforced by closed egress).
+- **#192:** synced with main; five security findings fixed (see register, P0 QA isolation); guard tests 26, page server 4/4, live API acceptance 19/19, extension runtime 7/7, accessibility 8/8, polling recovery 7/7; hosted CI green on `193d7f9`. Status: ready for independent review. Not merged.
+- **Guardian (main):** verified with real API/DB: legacy-only dashboard, account switching, payout progress incl. below-start display, stale indicators, polling outage/recovery, duplicate heartbeats, naive timestamps, ownership isolation. Found three defects, fixed in **#196** (stale payout figures, switcher keyboard/focus, unescaped labels): backend e2e+ingestion 83 passed, frontend 152/152, flows 118/98/106, real-browser stale-to-live recovery without reload. Not merged.
+- **#186 Discipline Phase 1:** synced with main (merge, no history rewrite). Fixed the remaining usability observation: the saved late reflection now moves to the end of the page (grid and reading order) instead of sitting above today's routine. Acceptance: first-time/returning/owner/ordinary identities, late reflection by UI, timezone (Los Angeles labels), calendar and streaks, network failure with one stored revision, draft preservation across saves, wrong lesson answer counts for learning with no XP, mobile 375 / tablet 768 / desktop 1280 layout, keyboard and accessibility 8/8, frontend 174/174, flows 118/98/106/43, full local PostgreSQL suite 689 passed, 5 skipped (environment-conditional: private bot-commands DB, PgBouncer pooler), 0 failed; hosted CI green on `e84ef5b`. Not merged; flag unset.
+- **Observations (not changed):** Challenges' "Three days of practice" counts only correct daily answers while Discipline counts participation; after a wrong answer the daily card still shows "+20 XP" beside "Answered". Low priority wording question for the owner.
+- **Release decision:** unchanged. Production Discipline NO-GO; public launch NO-GO; Neon revocation INCONCLUSIVE.
+- **Next executable tasks:** (1) Work: independent review of #192 and #196. (2) Owner: merge approval for #196 (production deploy), then Work verifies a stale legacy account in production shows "Waiting for a fresh account update". (3) Work: review #186 at its new head; Claude addresses findings. (4) Owner + Work: Neon provider evidence; TLS 1.2 minimum proposal; edge identity tests. (5) Claude: P2 UX completeness pass (analytics filters, history pagination, journal, settings) on the local stack.
