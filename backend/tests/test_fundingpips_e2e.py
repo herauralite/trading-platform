@@ -732,6 +732,21 @@ def test_repeat_heartbeats_without_or_with_naive_timestamps_do_not_fail(ctx):
     run(ctx, scenario)
 
 
+def test_payout_says_when_it_has_no_live_inputs_instead_of_assuming_a_flat_account(ctx):
+    # Below the starting balance while live; after the feed stops, the evaluation would otherwise fall back to
+    # balance = account size ("0 %, not breached"). The response must say its inputs are unavailable.
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(balance=98500.0, equity=98400.0))
+        live = (await ctx.http.get("/extension/payout", params={"account_id": ACCT_A}, headers=session(ALICE))).json()
+        assert live["inputs_available"] is True and live["profit_pct"] == -1.5
+
+        await _age_heartbeat(ctx, ACCT_A, main.ACCOUNT_DATA_TTL_SECONDS + 600)
+        stale = (await ctx.http.get("/extension/payout", params={"account_id": ACCT_A}, headers=session(ALICE))).json()
+        assert stale["inputs_available"] is False
+    run(ctx, scenario)
+
+
 def test_unknown_size_trade_ingest_does_not_assume_a_10000_limit(ctx):
     async def scenario():
         tok = await ctx.pair(ALICE)
