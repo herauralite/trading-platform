@@ -2348,12 +2348,16 @@ def _summary_risk_line(label: str, reading: dict) -> str:
     pct = reading.get("pct")
     if not _is_number(pct):
         return f"❔ {label}: not confirmed"
-    mark = "🚨" if pct >= 100 else "⚠️" if pct >= 50 else "✅"
+    mark = "🚨" if pct >= 90 else "🔴" if pct >= 75 else "⚠️" if pct >= 50 else "✅"
     remaining = reading.get("remaining")
     detail = ""
     if _is_number(remaining):
-        detail = f" (${abs(remaining):,.0f} over limit)" if remaining < 0 else f" (${remaining:,.0f} remaining)"
-    return f"{mark} {label}: {pct:.0f}%{detail}"
+        if remaining < 0:
+            detail = f" (${abs(remaining):,.0f} over limit)"
+        elif pct < 100:
+            detail = f" (${remaining:,.0f} remaining)"
+    status = " · breached" if pct >= 100 else ""
+    return f"{mark} {label}: {pct:.0f}%{status}{detail}"
 
 
 async def send_daily_summary(summary_date: str, chat_id: str = None, tg_uid: str = None):

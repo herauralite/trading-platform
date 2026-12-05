@@ -151,5 +151,7 @@ def test_nonfinite_telemetry_is_not_evaluated():
 def test_summary_risk_and_header_do_not_invent_account_amounts():
     assert "Size not confirmed" in main._summary_account_header("QA-1", {})
     assert main._summary_risk_line("Daily", {}) == "❔ Daily: not confirmed"
-    assert main._summary_risk_line("Overall", {"pct": 110, "remaining": -100}) == "🚨 Overall: 110% ($100 over limit)"
+    assert main._summary_risk_line("Overall", {"pct": 110, "remaining": -100}) == "🚨 Overall: 110% · breached ($100 over limit)"
     assert main._summary_risk_line("Daily", {"pct": 0, "remaining": 500}) == "✅ Daily: 0% ($500 remaining)"
+
+    assert main._summary_risk_line("Daily", {"pct": 110, "remaining": 200}) == "🚨 Daily: 110% · breached"
