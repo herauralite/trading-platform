@@ -2414,7 +2414,8 @@ def is_index_relevant(event: dict) -> bool:
 async def fetch_news_calendar() -> list:
     global news_cache, news_last_fetch
     now = datetime.now(timezone.utc)
-    if news_last_fetch and (now - news_last_fetch).seconds < 3600 and news_cache:
+    # total_seconds(): timedelta.seconds ignores whole days, so a day-old cache looked fresh.
+    if news_last_fetch and (now - news_last_fetch).total_seconds() < 3600 and news_cache:
         return news_cache
     try:
         async with httpx.AsyncClient(timeout=10) as client:
@@ -2427,6 +2428,16 @@ async def fetch_news_calendar() -> list:
     except Exception as e:
         logger.error(f"News fetch error: {e}")
     return news_cache
+
+NEWS_USABLE_FOR = timedelta(hours=24)
+
+
+def news_calendar_available(now: datetime | None = None) -> bool:
+    """True only after a successful fetch within NEWS_USABLE_FOR. An empty event list must never stand in for
+    "no events" when the feed has not been read: traders rely on it to avoid trading into news."""
+    now = now or datetime.now(timezone.utc)
+    return bool(news_last_fetch) and now - news_last_fetch < NEWS_USABLE_FOR
+
 
 def parse_event_time(event: dict):
     try:
@@ -3034,6 +3045,8 @@ async def extension_status(principal: Principal = Depends(ingest_auth.require_in
 async def get_news():
     events = await fetch_news_calendar()
     now    = datetime.now(timezone.utc)
+    if not news_calendar_available(now):
+        raise HTTPException(status_code=503, detail="Economic calendar unavailable")
     upcoming = []
     for event in events:
         if not is_index_relevant(event): continue
