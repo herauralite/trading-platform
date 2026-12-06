@@ -2900,13 +2900,17 @@ class ExtensionAccountTelemetry(BaseModel):
             data["accountSize"] = None
         if guessed_type:
             data.update(accountType=None, isMaster=False)
-        if guessed_size or guessed_type:
+        legacy_heartbeat = "riskPerTradeIdea" in raw or "hasPositions" in raw
+        if legacy_heartbeat:
+            # v1.2 substitutes cached balances and derives equity without a source bit.
+            data.update(balance=None, equity=None, profit=None, extensionUpgradeRequired=True)
+        if legacy_heartbeat or guessed_size or guessed_type:
             # v1.2 derives these limits and alerts from its guessed rules.
             data.update(dailyLoss=None, overallLoss=None, riskPerTradeIdea=None,
                         dailyLossLimit=None, overallLossLimit=None, alerts=[])
             if isinstance(data.get("closedTrades"), list):
                 data["closedTrades"] = [
-                    dict(t, dailyLossLimit=None, overallLossLimit=None) if isinstance(t, dict) else t
+                    dict(t, balanceAfter=None, dailyLossLimit=None, overallLossLimit=None) if isinstance(t, dict) else t
                     for t in data["closedTrades"]
                 ]
         return data
@@ -2936,6 +2940,7 @@ class ExtensionAccountTelemetry(BaseModel):
 
 
 class ExtensionData(ExtensionAccountTelemetry):
+    extensionUpgradeRequired: bool = False
     profit: float | None = None
     balance: float | None = None
     equity: float | None = None
@@ -3204,6 +3209,7 @@ async def get_payout(account_id: str = None, principal: Principal = Depends(inge
     # Without a recent heartbeat the evaluation above falls back to balance = account size, which reads as
     # "flat, not breached". Say so, so clients show "waiting for an update" instead of those numbers.
     result["inputs_available"] = acct.get("balance") is not None
+    result["extension_upgrade_required"] = bool(acct.get("extensionUpgradeRequired"))
     return result
 
 

@@ -4011,6 +4011,15 @@ async function fetchPayout(){
       document.getElementById('payoutChecks').textContent='Review account rules. Payout figures are unavailable.';
       return;
     }
+    if(payload?.extension_upgrade_required&&payload.inputs_available===false){
+      renderPayoutAwaitingUpdate();
+      const note='Extension upgrade required to confirm balance and zero positions';
+      overviewState.payout.progressSub=dashboardState.payout.progressSub=note;
+      renderOverviewCards(); renderDashboardCards();
+      document.getElementById('payoutHeroSplit').textContent=note;
+      document.getElementById('payoutChecks').textContent=note;
+      return;
+    }
     if(payload&&payload.inputs_available===false){ renderPayoutAwaitingUpdate(); return; }
     payoutAwaitingUpdate=null;
     renderPayout(payload);

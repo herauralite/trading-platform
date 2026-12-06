@@ -59,3 +59,14 @@ def test_shipped_defaults_are_ambiguous_until_reported():
     new = ExtensionData(**raw, accountSizeSource="reported", accountTypeSource="reported")
     assert new.accountSize == 10000 and new.accountType == "2step_master"
     assert new.hasPositions is False and new.openPositionCount == 0
+
+
+def test_v12_cached_balance_and_real_flat_are_unconfirmed_even_for_known_rules():
+    raw = dict(accountSize=100000, accountType="2step_eval", balance=99500, equity=99500,
+               hasPositions=False, openPositionCount=0, positions=[], riskPerTradeIdea={"applicable": False})
+    old = ExtensionData(**raw)
+    assert old.extensionUpgradeRequired
+    assert old.balance is old.equity is old.openPositionCount is None
+    new = ExtensionData(**raw, accountSizeSource="reported", accountTypeSource="reported")
+    assert not new.extensionUpgradeRequired
+    assert new.balance == 99500 and new.openPositionCount == 0
