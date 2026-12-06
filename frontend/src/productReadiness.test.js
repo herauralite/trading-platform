@@ -125,3 +125,8 @@ test('notification filter pills keep their padding and border despite .btn-reset
 test('account switcher row actions are at least 24px tall (CSS only, the markup is unchanged)', () => {
   assert.match(app, /\n#acct-sheet \.btn-ghost\{min-height:24px;\}/)
 })
+
+test('narrow phones: the account name in the switcher keeps tappable width; row actions wrap', () => {
+  assert.match(app, /\n#acct-sheet button\.as-acct-switch\{min-width:88px;\}/)
+  assert.match(app, /\n#acct-sheet \.as-acct-right>div:last-child\{flex-wrap:wrap;\}/)
+})

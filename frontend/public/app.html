@@ -257,6 +257,9 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-h
 #acct-sheet.open{transform:translateY(0);}
 /* Primary / Remove account buttons in the switcher: at least the WCAG 2.5.8 minimum target height. */
 #acct-sheet .btn-ghost{min-height:24px;}
+/* On narrow phones the account name (the switch button) keeps room to read and tap; Primary / Remove wrap instead. */
+#acct-sheet button.as-acct-switch{min-width:88px;}
+#acct-sheet .as-acct-right>div:last-child{flex-wrap:wrap;}
 .as-handle{width:36px;height:4px;border-radius:100px;background:var(--s3);margin:12px auto 0;}
 .as-header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px 10px;}
 .as-title{font-size:15px;font-weight:700;color:var(--text);}
