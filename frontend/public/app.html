@@ -3998,7 +3998,21 @@ async function fetchPayout(){
     if(!res.ok)throw new Error('status '+res.status);
     const payload=await res.json();
     if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct||!hasCurrentLegacyFreshness()) return;
-    if(payload&&payload.inputs_available===false){ renderPayoutAwaitingUpdate(); return; }
+    if(payload&&payload.inputs_available===false){
+      renderPayoutAwaitingUpdate();
+      if(payload.breached===true&&payload.breach_known===true){
+        const warning='Rule breach detected · Balance unavailable';
+        overviewState.payout={progressVal:'Breached',progressSub:warning,progressTone:'txt-red'};
+        dashboardState.payout={...overviewState.payout};
+        renderOverviewCards();
+        renderDashboardCards();
+        document.getElementById('payoutHeroSplit').textContent=warning;
+        document.getElementById('payoutBadge').textContent='Breached';
+        document.getElementById('payoutBadge').className='ph-badge breached';
+        document.getElementById('payoutChecks').textContent='Review account rules. Payout figures are unavailable.';
+      }
+      return;
+    }
     payoutAwaitingUpdate=null;
     renderPayout(payload);
   }catch(e){
@@ -5244,6 +5258,10 @@ async function fetchChallenges(){
     const ev=await res.json();
     if(!current()) return;
     if(ev&&ev.inputs_available===false){
+      if(ev.breached===true&&ev.breach_known===true){
+        host.innerHTML='<div class="card card-p txt-red">Breached — review rules. Balance unavailable.</div>';
+        return;
+      }
       host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Challenge checks need a recent update from this account. They refresh when your trading platform is open with the TaliTrade extension active.</div>';
       return;
     }

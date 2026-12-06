@@ -117,8 +117,9 @@ def test_daily_summary_payout_claims_use_fresh_inputs_only(monkeypatch):
 
 @pytest.mark.parametrize("reported", ["dailyLoss", "overallLoss"])
 @pytest.mark.parametrize("account_type", ["2_step_phase1", "2_step_master", None])
-def test_a_single_reported_breach_stays_confirmed(reported, account_type):
-    ev = evaluate({"accountType": account_type, "accountSize": 10000, "balance": 12000,
+@pytest.mark.parametrize("balance", [12000, None])
+def test_a_single_reported_breach_stays_confirmed(reported, account_type, balance):
+    ev = evaluate({"accountType": account_type, "accountSize": 10000, "balance": balance,
                    reported: {"pct": 110}})
     assert ev["breached"] and ev["breach_known"]
     assert ev["checks"]["no_breach"]["passed"] is False
