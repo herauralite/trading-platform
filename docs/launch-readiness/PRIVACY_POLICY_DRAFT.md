@@ -5,7 +5,7 @@
 > `[[DECISION: …]]` marks a gap the code cannot fill: a legal entity, a legal basis, retention periods, regions or response times. **Do not publish while any marker remains.**
 > Compared with the live page, this draft adds:
 > - Discipline, which is only relevant once enabled;
-> - Challenges and leaderboards;
+> - Challenges and rankings;
 > - third parties, including Google Fonts and the favicon service;
 > - logs and backups;
 > - deletion steps;
@@ -32,7 +32,7 @@
 
 **Daily Discipline** (shown only if it has been enabled for you). This covers your day type, your preparation and plan answers, and your **reflections**, including any notes you write. Edits are kept as revisions for that day. These notes are private to you. We do not use them for anything except showing them back to you. [[DECISION: confirm. Also decide whether reflections may ever be used, in aggregate or anonymised, to improve the product. The default in this draft is no.]]
 
-**Leaderboards.** [[DECISION, blocker B-P1: the public leaderboard is contained by #215 (no participants shown). If the private rankings in #216 are approved, use this text; otherwise state that TaliTrade has no leaderboard.]] "Private rankings are optional and off unless you join. If you join, other participants see only a random TaliTrade Trader ID, your rank and your monthly return as a percentage. They never see your name, photo, account number, balance or dollar amounts. You can leave at any time; leaving removes you immediately, and deleting your account removes your participation."
+**Rankings.** [[DECISION, blocker B-P1: the public leaderboard is contained by #215 (no participants shown). If the rankings in #216 are approved, use this text (source: `docs/RANKINGS_PRIVACY.md` §4 on that branch); otherwise state that TaliTrade has no leaderboard. If default community participation is approved after legal review, add the advance-notice and opt-out wording from the same section.]] "TaliTrade calculates your trading statistics (return as a percentage of the starting size you confirmed, win rate, longest winning streak and the share of your profit that came from your best day) from the closed trades of your connected Match-Trader accounts. You see these in My Rankings; nobody else does. Community Rankings is optional. If you join, TaliTrade gives you a random Trader ID, and other participants see that ID, your rank and the statistic being ranked, for evaluation and funded accounts separately, over the last 7, 30 or 365 days. They never see your name, photo, Telegram account, account number, balance, account size, dollar amounts or individual trades. Rankings are shown only when enough traders qualify. You can leave at any time; your Trader ID is deleted immediately and you stop appearing. Deleting your TaliTrade account also removes your participation. We do not keep a history of past rankings."
 
 **Security and operations.**
 - We count sign-in attempts to stop abuse. Network addresses used for this are stored only as one-way hashes.
