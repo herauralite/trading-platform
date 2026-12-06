@@ -23,7 +23,8 @@ another user's id.
 | Linking statistics | One Trader ID across 4 statistics and 3 periods builds a performance profile | Values rounded (0.1 % return, whole % rates); no trade counts, dates or sizes for others | Separate IDs per period; fewer statistics on the community board |
 | Differencing | Watching the board before and after a friend says they joined | No join dates; Trader IDs random; boards recomputed, not archived | Show newly joined participants only from the next day |
 | Side knowledge | Someone who knows your account size and one trade | Sizes and trades are never shown; returns are percentages | — |
-| Own rank as a bound | "Rank 2 of 5 at +1.2 %" bounds the others | Shown only to participants, only at ≥ 5 | Show percentile bands instead of exact rank |
+| Own rank as a bound | "Rank 2 of 5 at +1.2 %" bounds the others | Exact rank only to participants, only at ≥ the minimum | — |
+| Comparisons for users who have not joined | A non-participant learns where participants' figures lie | Only a band (top 10 % / top 25 % / top half / lower half), only at ≥ the minimum, no participant count, nothing shown about the non-participant to anyone | Bands only at ≥ 10 for public release |
 | Telegram community overlap | Small Telegram groups where members know each other's results | Pseudonymous IDs, opt-in | Cohort minimum 10 before public launch |
 
 Residual risk with opt-in and the minimum of 5: low, acceptable for a closed beta in the engineering view.
@@ -44,9 +45,13 @@ figures). The question is whether **Community Rankings** can be on by default.
   "sharing" for advertising, but must be disclosed in the privacy policy; opt-out must be honoured.
 * **Other markets:** unknown until the user base by country is known; legal review should confirm.
 
-**Engineering recommendation:** keep opt-in for launch. If the founder chooses default participation after legal
-review: (1) document the legitimate-interests assessment; (2) give in-app and Telegram notice at least 14 days
-before anyone is included, with the opt-out already working; (3) include only users who have seen the notice
+**Founder direction:** automatic community participation is the preferred long-term direction; opt-in stays until
+this assessment is approved.
+
+**Engineering recommendation:** keep opt-in for launch. If default participation is approved after legal review:
+(1) document the legitimate-interests assessment; (2) give in-app and Telegram notice before anyone is included,
+with the opt-out already working. **14 days is TaliTrade's internal safeguard, not a universal legal requirement**;
+legal review sets what each market actually needs; (3) include only users who have seen the notice
 (record its version); (4) raise the minimum cohort to 10; (5) never include evaluation and funded together;
 (6) keep "Leave" one tap away in both views. This is a configuration change plus a notice-tracking column, not a
 redesign.
@@ -68,7 +73,9 @@ redesign.
 > join, TaliTrade gives you a random Trader ID, and other participants see that ID, your rank and the statistic
 > being ranked, for evaluation and funded accounts separately, over the last 7, 30 or 365 days. They never see your
 > name, photo, Telegram account, account number, balance, account size, dollar amounts or individual trades.
-> Rankings are shown only when enough traders qualify. You can leave at any time; your Trader ID is deleted
+> Participants' statistics are also used, without any identifier, to show other TaliTrade users privately which
+> broad band they fall in (for example "top 25 %"). If you have not joined, you may see such a band for yourself;
+> you do not appear to anyone. Rankings and bands are shown only when enough traders qualify. You can leave at any time; your Trader ID is deleted
 > immediately and you stop appearing. Deleting your TaliTrade account also removes your participation. We do not
 > keep a history of past rankings.
 
@@ -80,4 +87,4 @@ redesign.
 
 * Legal review of §3 and the policy text (B-L1).
 * Verified payout records before any payout category (coordinate with Codex, #199).
-* Decide the cohort minimum for public release (5 now, 10 recommended).
+* Switch the cohort minimum from 5 (controlled beta) to 10 for public community rankings (`TALITRADE_RANKINGS_MIN_COHORT=10`).

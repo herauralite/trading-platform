@@ -7,7 +7,8 @@ Identity
 * My Rankings is automatic: every signed-in user (with the flag) sees their own statistics.
 * Community Rankings stays opt-in (PUT /leaderboard/participation) until the privacy review and founder approval.
   A participant gets a random Trader ID (``TT-XXXXXX``), not derived from the Telegram id. Withdrawing deletes
-  the participant row; rejoining issues a new ID. Comparisons are shown only to participants.
+  the participant row; rejoining issues a new ID. Participants see their exact rank; users who have not joined
+  get a private percentile band against participants (never an exact rank), and nobody sees them.
 * Other participants appear only as Trader ID + rank + the selected statistic. Never a name, photo, account
   number, balance, size, trade count or dollar amount. The viewer's own name and photo come from the app.
 
@@ -30,7 +31,13 @@ from sqlalchemy import text
 
 ENV_FLAG = "TALITRADE_PRIVATE_LEADERBOARD"
 CONSENT_VERSION = "2026-12-v2"
-MIN_COHORT = 5                 # qualified participants before any community row or comparative rank is shown
+# Qualified participants needed before any community row, rank or percentile band is shown. 5 for the controlled
+# beta (the default and the floor); 10 prepared for public community rankings via TALITRADE_RANKINGS_MIN_COHORT=10.
+MIN_COHORT = 5
+PUBLIC_MIN_COHORT = 10
+MIN_COHORT_ENV = "TALITRADE_RANKINGS_MIN_COHORT"
+# Private comparison for users who have not joined: a coarse band, never an exact rank (see RANKINGS_PRIVACY.md §2).
+BANDS = ((10, "top_10"), (25, "top_25"), (50, "top_50"), (101, "lower_50"))
 TOP = 10
 COHORTS = {"evaluation": "evaluation", "funded": "master"}       # API name -> setup-profile type
 PERIODS = {"7d": 7, "30d": 30, "365d": 365}
@@ -67,6 +74,23 @@ def configured() -> bool:
     """True when the flag enables anyone at all (the schema is created only then)."""
     raw = str(os.getenv(ENV_FLAG, "")).strip().lower()
     return bool(raw) and raw not in {"0", "off", "false", "no"}
+
+
+def min_cohort() -> int:
+    """The configured minimum, never below the beta floor of 5 (an invalid value falls back to 5)."""
+    try:
+        n = int(str(os.getenv(MIN_COHORT_ENV, "")).strip() or MIN_COHORT)
+    except ValueError:
+        n = MIN_COHORT
+    return max(MIN_COHORT, n)
+
+
+def percentile_band(per_user: dict[str, dict], metric: str, viewer_id: str) -> str:
+    """Where the viewer sits among per_user (viewer included), as a band: share of the group ranked ahead."""
+    ranked = rank_metric(per_user, metric)
+    rank = next(r for uid, r, _ in ranked if uid == viewer_id)
+    ahead = (rank - 1) / len(ranked) * 100
+    return next(name for limit, name in BANDS if ahead < limit)
 
 
 def new_trader_id() -> str:
@@ -347,7 +371,7 @@ class Store:
     def _base(self, cohort: str, period: str, start: datetime, end: datetime, me: dict) -> dict:
         return {"cohort": cohort, "period": {"key": period, "label": period_label(period), "start": start.isoformat(),
                                              "end": end.isoformat()},
-                "minParticipants": MIN_COHORT, "participation": me}
+                "minParticipants": min_cohort(), "participation": me}
 
     async def my_rankings(self, viewer_id: str, cohort: str, period: str, now: datetime | None = None) -> dict:
         now = now or datetime.now(timezone.utc)
@@ -357,25 +381,29 @@ class Store:
         mine = await self.accounts([viewer_id], kind, start, end)
         stats = user_stats(mine.get(viewer_id, []))
         year = await self.accounts([viewer_id], kind, *window("365d", now))
-        ranks: dict[str, tuple] = {}
-        if me["participating"]:
-            _, community = await self._community_stats(kind, start, end)
-            for metric in METRICS:
+        need = min_cohort()
+        _, community = await self._community_stats(kind, start, end)
+        others = {uid: s for uid, s in community.items() if uid != viewer_id}
+        comparisons: dict[str, dict] = {}
+        for metric in METRICS:
+            if not stats[metric].get("available"):
+                comparisons[metric] = {"status": "unavailable"}
+            elif me["participating"]:
+                # Participants see their exact rank among participants (they appear on the board themselves).
                 ranked = rank_metric(community, metric)
-                if len(ranked) >= MIN_COHORT:
-                    ranks[metric] = next(((r, len(ranked)) for uid, r, _ in ranked if uid == viewer_id), (None, len(ranked)))
+                rank = next((r for uid, r, _ in ranked if uid == viewer_id), None)
+                comparisons[metric] = ({"status": "ok", "rank": rank, "of": len(ranked)} if len(ranked) >= need and rank
+                                       else {"status": "collecting"})
+            elif sum(1 for s in others.values() if s[metric].get("available")) >= need:
+                # Not joined: a private percentile band against participants. Nothing about the viewer is shown
+                # to anyone, and the band is too coarse to single out a participant.
+                comparisons[metric] = {"status": "band", "band": percentile_band({**others, viewer_id: stats}, metric, viewer_id)}
+            else:
+                comparisons[metric] = {"status": "collecting"}
         metrics = []
         for key, meta in METRICS.items():
             s = {k: v for k, v in stats[key].items() if k != "score"}
-            if not me["participating"]:
-                comparison = {"status": "join"}
-            elif not s.get("available"):
-                comparison = {"status": "unavailable"}
-            elif key not in ranks:
-                comparison = {"status": "collecting"}
-            else:
-                rank, of = ranks[key]
-                comparison = {"status": "ok", "rank": rank, "of": of} if rank else {"status": "unavailable"}
+            comparison = comparisons[key]
             metrics.append({"key": key, "label": meta["label"], "unit": meta["unit"],
                             "higherIsBetter": meta["higher_is_better"], **s, "comparison": comparison})
         return {**self._base(cohort, period, start, end, me), "metrics": metrics,
@@ -393,7 +421,7 @@ class Store:
             return {**base, "status": "not_participating", "rows": []}      # only participants see participants
         participants, community = await self._community_stats(COHORTS[cohort], start, end)
         ranked = rank_metric(community, metric)
-        if len(ranked) < MIN_COHORT:
+        if len(ranked) < min_cohort():
             return {**base, "status": "collecting", "rows": []}
         rows = [{"rank": r, "traderId": participants[uid], "value": v, "isYou": uid == viewer_id} for uid, r, v in ranked]
         shown = rows[:TOP]

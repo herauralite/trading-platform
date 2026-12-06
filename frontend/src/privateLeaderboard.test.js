@@ -28,7 +28,7 @@ const PERIOD = { key: '30d', label: 'Last 30 days' }
 const ME = {
   cohort: 'funded', period: PERIOD, minParticipants: 5, participation: { participating: false },
   metrics: [
-    { key: 'return', label: 'Return', available: true, value: 2.1, comparison: { status: 'join' } },
+    { key: 'return', label: 'Return', available: true, value: 2.1, comparison: { status: 'band', band: 'top_25' } },
     { key: 'win_rate', label: 'Win rate', available: true, value: 58, trades: 40, comparison: { status: 'join' } },
     { key: 'win_streak', label: 'Longest winning streak', available: true, value: 6, comparison: { status: 'join' } },
     { key: 'consistency', label: 'Best-day share', available: false, reason: 'no_net_profit', comparison: { status: 'join' } },
@@ -50,6 +50,8 @@ test('My Rankings is shown first: own name and photo, real figures, reasons inst
   const you = el.querySelector('.leaderboard-you')
   assert.match(you.textContent, /Dana/); assert.equal(you.querySelector('img').getAttribute('src'), 'https://t.me/i/dana.jpg')
   const text = el.textContent
+  assert.match(text, /Top 25% of Community Rankings traders · private to you/)
+  assert.match(text, /not a prop-firm consistency rule/)
   assert.match(text, /\+2\.1%/); assert.match(text, /58%/); assert.match(text, /of 40 trades/); assert.match(text, /6 in a row/)
   assert.match(text, /Best-day share.*Shown when the period ends with a net profit/s)
   assert.doesNotMatch(text, /Best-day share[^%]*\b0%/)                      // unavailable is never a zero

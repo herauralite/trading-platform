@@ -3921,8 +3921,9 @@ const LB_METRIC_HELP={
   return:'Closed-trade profit as a share of the starting size you confirmed. With several accounts, the average of their returns.',
   win_rate:'Share of closed positions that made a profit. Ranked with a confidence adjustment, so a few trades do not outrank a long record.',
   win_streak:'Most profitable positions closed in a row.',
-  consistency:'How much of the profit on your winning days came from your single best day. Lower is steadier. This is not your firm’s consistency rule.',
+  consistency:'How much of the profit on your winning days came from your single best day. Lower is steadier. A TaliTrade performance statistic, not a prop-firm consistency rule: it does not tell you whether you meet your firm’s rules.',
 };
+const LB_BANDS={top_10:'Top 10% of Community Rankings traders',top_25:'Top 25% of Community Rankings traders',top_50:'Top half of Community Rankings traders',lower_50:'Lower half of Community Rankings traders'};
 const LB_REASONS={
   no_confirmed_account:'No confirmed Match-Trader account of this type. Rankings use accounts whose type and starting size you confirmed in Trading Rules.',
   history_incomplete:'Your trade history for this period is still syncing, so this is not shown yet.',
@@ -3984,6 +3985,7 @@ function renderLeaderboard(b){
       const extra=m.available&&m.key==='win_rate'?` <span style="font-size:10px;color:var(--t3)">of ${Number(m.trades)} trades</span>`:'';
       let cmp='';
       if(c.status==='ok') cmp=`Rank ${c.rank} of ${c.of} traders`;
+      else if(c.status==='band') cmp=(LB_BANDS[c.band]||'')+' · private to you';
       else if(c.status==='collecting') cmp=`Comparison appears when at least ${b.minParticipants} traders qualify`;
       const note=m.available?(m.accountsLeftOut?`${m.accountsLeftOut} account(s) left out: history incomplete or unconfirmed.`:''):(LB_REASONS[m.reason]||'');
       const tone=m.available&&m.key==='return'?(m.value>0?'txt-green':m.value<0?'txt-red':''):'';

@@ -112,6 +112,22 @@ def test_history_must_cover_the_whole_window_and_be_fresh():
     assert not history_complete([], ms(NOW), start, NOW)
 
 
+@pytest.mark.parametrize("value,expected", [(None, 5), ("", 5), ("10", 10), ("3", 5), ("0", 5), ("ten", 5)])
+def test_minimum_cohort_is_5_for_beta_10_when_configured_never_lower(value, expected, monkeypatch):
+    if value is None:
+        monkeypatch.delenv(plb.MIN_COHORT_ENV, raising=False)
+    else:
+        monkeypatch.setenv(plb.MIN_COHORT_ENV, value)
+    assert plb.min_cohort() == expected and plb.PUBLIC_MIN_COHORT == 10
+
+
+def test_percentile_bands_are_coarse():
+    per = {f"p{i}": user_stats([acct(pnls=[100 * (i + 1)])]) for i in range(9)}       # returns 1 %..9 %
+    band = lambda pnl: plb.percentile_band({**per, "me": user_stats([acct(pnls=[pnl])])}, "return", "me")  # noqa: E731
+    assert band(5000) == "top_10" and band(850) == "top_25" and band(550) == "top_50" and band(150) == "lower_50"
+    assert set(name for _, name in plb.BANDS) == {"top_10", "top_25", "top_50", "lower_50"}
+
+
 def test_rolling_windows_and_labels():
     start, end = plb.window("7d", NOW)
     assert end == NOW and start == NOW - timedelta(days=7) and plb.period_label("365d") == "Last 365 days"
@@ -292,10 +308,19 @@ def test_my_rankings_and_community_against_the_synthetic_seed():
         mine = await store.my_rankings(viewer, "funded", "365d", now=NOW)        # automatic, not enrolled
         assert mine["participation"]["participating"] is False
         ret = next(m for m in mine["metrics"] if m["key"] == "return")
-        assert ret["available"] and ret["comparison"] == {"status": "join"}
+        assert ret["available"] and ret["comparison"]["status"] == "band"        # private band, not an exact rank
+        assert ret["comparison"]["band"] in {"top_10", "top_25", "top_50", "lower_50"} and set(ret["comparison"]) == {"status", "band"}
         assert mine["records"]["longestWinStreak"] >= 1
         assert {u["key"] for u in mine["unsupported"]} == {"largest_payout", "risk_adjusted"}
         assert (await store.community(viewer, "funded", "30d", "return", now=NOW))["status"] == "not_participating"
+        evaluation = await store.my_rankings(viewer, "evaluation", "365d", now=NOW)        # no account there
+        assert all(m["comparison"] == {"status": "unavailable"} for m in evaluation["metrics"])
+        os.environ[plb.MIN_COHORT_ENV] = "10"                                         # public minimum: 7 is too few
+        try:
+            assert next(m for m in (await store.my_rankings(viewer, "funded", "365d", now=NOW))["metrics"]
+                        if m["key"] == "return")["comparison"] == {"status": "collecting"}
+        finally:
+            del os.environ[plb.MIN_COHORT_ENV]
 
         await store.join(viewer)
         board = await store.community(viewer, "funded", "365d", "return", now=NOW)
