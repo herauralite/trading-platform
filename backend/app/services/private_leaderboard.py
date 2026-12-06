@@ -1,44 +1,56 @@
-"""Private, consent-based, pseudonymous leaderboard (founder-review draft; off unless TALITRADE_PRIVATE_LEADERBOARD).
+"""Personalized rankings: My Rankings + Community Rankings (founder-review draft; off unless TALITRADE_PRIVATE_LEADERBOARD).
+
+Specification: docs/RANKINGS.md. Privacy assessment and disclosure drafts: docs/RANKINGS_PRIVACY.md.
 
 Identity
 * Ownership is the signed-in Telegram user id. It never leaves the server.
-* Taking part needs explicit consent (PUT /leaderboard/participation). Nobody takes part by default.
-* A participant gets a random TaliTrade Trader ID (``TT-XXXXXX``). It is not derived from the Telegram id,
-  so it cannot be reversed. Withdrawing deletes the participant row; rejoining issues a new ID.
-* Other participants are shown only as Trader ID + return percent + rank. Never a name, photo, account
-  number, balance, size or dollar amount. The viewer's own name and photo are added by the app, from the
-  viewer's own session, never from this API.
+* My Rankings is automatic: every signed-in user (with the flag) sees their own statistics.
+* Community Rankings stays opt-in (PUT /leaderboard/participation) until the privacy review and founder approval.
+  A participant gets a random Trader ID (``TT-XXXXXX``), not derived from the Telegram id. Withdrawing deletes
+  the participant row; rejoining issues a new ID. Comparisons are shown only to participants.
+* Other participants appear only as Trader ID + rank + the selected statistic. Never a name, photo, account
+  number, balance, size, trade count or dollar amount. The viewer's own name and photo come from the app.
 
-Methodology (see docs/PRIVATE_LEADERBOARD.md)
-* Period: the current calendar month in UTC. Every participant is measured over the same window.
-* Cohorts: evaluation and funded ("master" in the setup profile) accounts are ranked separately.
-* Eligible accounts: Match-Trader API connections that are active (syncing), owned by the participant,
-  with a saved setup profile in which the trader confirmed the account type and starting size, in the
-  account's own currency. Anything unconfirmed is left out, not guessed.
-* Per account: net closed P&L in the period / confirmed starting size. Per participant: the plain mean
-  of those returns across every eligible account of that cohort that closed a trade in the period
-  (no picking the best account).
-* Activity floor: closed trades on at least MIN_TRADING_DAYS different UTC days. More trades never help.
-* Ranked by return percent, rounded to 0.1; equal values share a rank.
-* The board is shown only when at least MIN_COHORT participants are eligible in that cohort; below that,
-  a viewer sees only their own figures, so a small group cannot be identified.
+Data
+* Match-Trader API accounts only: active connection, owned by the user, with a saved setup profile in which the
+  trader confirmed account type and starting size in the account currency. Evaluation and funded are separate.
+* An account is used for a period only when its closed-trade history is complete for that window (see
+  ``history_complete``) and every closing entry in the window has a known P&L. Nothing is estimated or zero-filled.
 """
 from __future__ import annotations
 
+import math
 import os
 import secrets
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
 
 ENV_FLAG = "TALITRADE_PRIVATE_LEADERBOARD"
-CONSENT_VERSION = "2026-12-v1"
-MIN_TRADING_DAYS = 3
-MIN_COHORT = 5
+CONSENT_VERSION = "2026-12-v2"
+MIN_COHORT = 5                 # qualified participants before any community row or comparative rank is shown
 TOP = 10
 COHORTS = {"evaluation": "evaluation", "funded": "master"}       # API name -> setup-profile type
+PERIODS = {"7d": 7, "30d": 30, "365d": 365}
+HISTORY_FRESH = timedelta(hours=6)       # closed-trade sync must reach this close to "now"
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"                     # no 0/O, 1/I/L
+
+# key -> label, unit, direction. Order is the display order.
+METRICS = {
+    "return": {"label": "Return", "unit": "pct", "higher_is_better": True},
+    "win_rate": {"label": "Win rate", "unit": "pct", "higher_is_better": True},
+    "win_streak": {"label": "Longest winning streak", "unit": "trades", "higher_is_better": True},
+    "consistency": {"label": "Best-day share", "unit": "pct", "higher_is_better": False},
+}
+# Proposed categories that existing data cannot support reliably. Shown as "not available yet", never as zero.
+UNSUPPORTED = {
+    "largest_payout": {"label": "Largest confirmed payout",
+                       "reason": "TaliTrade has no verified payout records yet. Payout eligibility is not a payout."},
+    "risk_adjusted": {"label": "Risk-adjusted return",
+                      "reason": "Needs a complete equity history including open-trade drawdown, which is not kept long enough yet."},
+}
 
 
 def enabled_for(user_id: str) -> bool:
@@ -70,77 +82,173 @@ SCHEMA = (
 )
 
 
-def month_window(now: datetime) -> tuple[datetime, datetime]:
-    start = now.astimezone(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    end = start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1)
-    return start, end
+def window(period: str, now: datetime) -> tuple[datetime, datetime]:
+    """Rolling window ending now; the same window for every participant in one request."""
+    end = now.astimezone(timezone.utc)
+    return end - timedelta(days=PERIODS[period]), end
 
 
-@dataclass(frozen=True)
-class AccountPeriod:
-    """One owned, confirmed account's figures for the period (internal: user_id never leaves the server)."""
+def period_label(period: str) -> str:
+    return f"Last {PERIODS[period]} days"
+
+
+# ── pure statistics ───────────────────────────────────────────────────────────
+
+@dataclass
+class AccountWindow:
+    """One owned, confirmed account in one window (internal: user_id never leaves the server)."""
     user_id: str
-    trader_id: str
     size: float
-    pnl: float
-    days: frozenset          # UTC dates with at least one closed trade
+    complete: bool                                   # closed-trade history covers the whole window
+    unknown_pnl: bool                                # some closing entry in the window has no P&L
+    positions: list = field(default_factory=list)    # [(close_time, net_pnl)] one per position, by last close
 
 
-def rank(accounts: list[AccountPeriod], viewer_id: str) -> dict:
-    """Pure ranking: accounts already filtered to one cohort, one period, owned and confirmed."""
-    per_user: dict[str, dict] = {}
-    for a in accounts:
-        if a.size <= 0 or not a.days:
-            continue
-        u = per_user.setdefault(a.user_id, {"trader_id": a.trader_id, "returns": [], "days": set()})
-        u["returns"].append(a.pnl / a.size * 100)
-        u["days"] |= set(a.days)
-    eligible = []
-    for user_id, u in per_user.items():
-        if len(u["days"]) >= MIN_TRADING_DAYS:
-            eligible.append((user_id, u["trader_id"], round(sum(u["returns"]) / len(u["returns"]), 1)))
-    eligible.sort(key=lambda e: (-e[2], e[1]))
-    ranked, previous, position = [], None, 0
-    for i, (user_id, trader_id, pct) in enumerate(eligible):
-        if pct != previous:
-            position, previous = i + 1, pct
-        ranked.append({"rank": position, "traderId": trader_id, "returnPct": pct, "isYou": user_id == viewer_id})
-    mine = per_user.get(viewer_id)
-    you = next((r for r in ranked if r["isYou"]), None)
-    if you:
-        you_out = {"eligible": True, "rank": you["rank"], "returnPct": you["returnPct"], "tradingDays": len(mine["days"])}
-    elif mine:
-        you_out = {"eligible": False, "reason": "fewer_trading_days", "tradingDays": len(mine["days"]),
-                   "requiredTradingDays": MIN_TRADING_DAYS}
+def wilson_lower(wins: int, n: int, z: float = 1.96) -> float:
+    """Lower bound of the 95 % Wilson interval: a few lucky trades do not outrank a long record."""
+    if n == 0:
+        return 0.0
+    p = wins / n
+    return (p + z * z / (2 * n) - z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)
+
+
+def _unavailable(reason: str) -> dict:
+    return {key: {"available": False, "reason": reason} for key in METRICS}
+
+
+def _pooled(accounts: list[AccountWindow]) -> list[tuple]:
+    return sorted(((t, p, a.size) for a in accounts for t, p in a.positions), key=lambda x: x[0])
+
+
+def _longest_streak(pooled: list[tuple]) -> int:
+    best = run = 0
+    for _, p, _ in pooled:
+        run = run + 1 if p > 0 else 0
+        best = max(best, run)
+    return best
+
+
+def _daily_returns(pooled: list[tuple]) -> dict:
+    daily: dict = defaultdict(float)
+    for t, p, size in pooled:
+        daily[t.astimezone(timezone.utc).date()] += p / size * 100
+    return daily
+
+
+def user_stats(accounts: list[AccountWindow]) -> dict:
+    """Every statistic for one user, cohort and window. Unavailable figures carry a reason, never a zero."""
+    if not accounts:
+        return _unavailable("no_confirmed_account")
+    usable = [a for a in accounts if a.size > 0 and a.complete and not a.unknown_pnl]
+    if not usable:
+        return _unavailable("history_incomplete" if any(not a.complete for a in accounts) else "unconfirmed_pnl")
+    traded = [a for a in usable if a.positions]
+    if not traded:
+        return _unavailable("no_closed_trades")
+    left_out = len(accounts) - len(usable)
+    out: dict = {}
+
+    returns = [sum(p for _, p in a.positions) / a.size * 100 for a in traded]
+    ret = round(sum(returns) / len(returns), 1)
+    out["return"] = {"available": True, "value": ret, "score": ret}
+
+    pooled = _pooled(traded)
+    n = len(pooled)
+    wins = sum(1 for _, p, _ in pooled if p > 0)
+    out["win_rate"] = {"available": True, "value": round(wins / n * 100), "trades": n,
+                       "score": round(wilson_lower(wins, n) * 100, 1)}
+
+    streak = _longest_streak(pooled)
+    out["win_streak"] = {"available": True, "value": streak, "score": streak}
+
+    daily = _daily_returns(pooled)
+    total = sum(daily.values())
+    if total > 0:
+        share = round(max(daily.values()) / total * 100)
+        out["consistency"] = {"available": True, "value": share, "days": len(daily), "score": share}
     else:
-        you_out = {"eligible": False, "reason": "no_confirmed_activity"}
-    if len(ranked) < MIN_COHORT:
-        return {"status": "collecting", "minParticipants": MIN_COHORT, "rows": [], "you": you_out}
-    rows = ranked[:TOP]
-    if you and you not in rows:
-        rows = rows + [you]
-    return {"status": "ok", "minParticipants": MIN_COHORT, "rows": rows, "you": you_out}
+        out["consistency"] = {"available": False, "reason": "no_net_profit"}
+    if left_out:
+        for v in out.values():
+            v["accountsLeftOut"] = left_out
+    return out
 
 
-_PERIOD_ACCOUNTS = """
-SELECT p.user_id, p.trader_id, c.id AS connection_id,
-       CAST(sp.data->'size'->>'amount' AS NUMERIC) AS size,
-       SUM(COALESCE(cp.net_profit, cp.profit + COALESCE(cp.commission, 0) + COALESCE(cp.swap, 0))) AS pnl,
-       COUNT(*) FILTER (WHERE cp.net_profit IS NULL AND cp.profit IS NULL) AS unknown_pnl,
-       ARRAY_AGG(DISTINCT (cp.close_time AT TIME ZONE 'UTC')::date) AS days
-FROM leaderboard_participants p
-JOIN mtapi_connections c ON c.user_id = p.user_id AND c.status = 'active'
+def records(accounts: list[AccountWindow]) -> dict:
+    """Personal records over the window the caller passes (the longest period)."""
+    usable = [a for a in accounts if a.size > 0 and a.complete and not a.unknown_pnl and a.positions]
+    if not usable:
+        return {}
+    pooled = _pooled(usable)
+    daily = _daily_returns(pooled)
+    best_day = max(daily.items(), key=lambda kv: kv[1])
+    best_trade = max(pooled, key=lambda x: x[1] / x[2])
+    out: dict = {"longestWinStreak": _longest_streak(pooled)}
+    if best_day[1] > 0:
+        out["bestDay"] = {"date": best_day[0].isoformat(), "returnPct": round(best_day[1], 1)}
+    if best_trade[1] > 0:
+        out["bestTrade"] = {"date": best_trade[0].astimezone(timezone.utc).date().isoformat(),
+                            "returnPct": round(best_trade[1] / best_trade[2] * 100, 2)}
+    return out
+
+
+def rank_metric(per_user: dict[str, dict], metric: str) -> list[tuple[str, int, float]]:
+    """[(user_id, rank, display value)] for users whose statistic is available; equal scores share a rank."""
+    higher = METRICS[metric]["higher_is_better"]
+    rows = [(uid, s[metric]["score"], s[metric]["value"]) for uid, s in per_user.items() if s[metric].get("available")]
+    rows.sort(key=lambda r: (-r[1] if higher else r[1], r[0]))
+    out, prev, position = [], None, 0
+    for i, (uid, score, value) in enumerate(rows):
+        if score != prev:
+            position, prev = i + 1, score
+        out.append((uid, position, value))
+    return out
+
+
+# ── data access ───────────────────────────────────────────────────────────────
+
+_ACCOUNTS = """
+SELECT c.id, c.user_id, c.account_created_at, CAST(sp.data->'size'->>'amount' AS NUMERIC) AS size
+FROM mtapi_connections c
 JOIN account_setup_profiles sp
   ON sp.user_id = c.user_id AND sp.provider = 'matchtrader_api'
  AND sp.platform_host = c.platform_host AND sp.external_login = c.external_login
-JOIN mtapi_closed_positions cp
-  ON cp.connection_id = c.id AND cp.close_time >= :start AND cp.close_time < :end
-WHERE sp.data->>'status' = 'saved'
+WHERE c.status = 'active'
+  AND sp.data->>'status' = 'saved'
   AND sp.data->>'type' = :kind
   AND sp.data->'size'->>'amount' IS NOT NULL
   AND (c.account_currency IS NULL OR c.account_currency = sp.data->'size'->>'currency')
-GROUP BY p.user_id, p.trader_id, c.id, sp.data
+  AND c.user_id = ANY(:users)
 """
+_POSITIONS = """
+SELECT connection_id, position_id, MAX(close_time) AS t,
+       SUM(COALESCE(net_profit, profit + COALESCE(commission, 0) + COALESCE(swap, 0))) AS pnl,
+       BOOL_OR(net_profit IS NULL AND profit IS NULL) AS unknown
+FROM mtapi_closed_positions
+WHERE connection_id = ANY(:ids) AND close_time >= :start AND close_time < :end
+GROUP BY connection_id, position_id
+"""
+_COVERAGE = """
+SELECT connection_id, status, kind, range_from, range_to FROM mtapi_history_intervals
+WHERE connection_id = ANY(:ids) AND resource = 'closed_positions' AND status <> 'cancelled'
+"""
+_CURSOR = "SELECT connection_id, cursor_ms FROM mtapi_sync_state WHERE connection_id = ANY(:ids) AND resource = 'closed_positions'"
+
+
+def history_complete(intervals: list[dict], cursor_ms: int | None, need_from: datetime, now: datetime) -> bool:
+    """Closed-trade history is complete for [need_from, now): history was requested back to need_from, nothing in
+    the window is still queued for backfill or marked as a gap, and the incremental sync reached close to now."""
+    lo, hi = int(need_from.timestamp() * 1000), int(now.timestamp() * 1000)
+    if cursor_ms is None or cursor_ms < int((now - HISTORY_FRESH).timestamp() * 1000):
+        return False
+    starts = [int(i["range_from"]) for i in intervals]
+    if not starts or min(starts) > lo:
+        return False
+    for i in intervals:
+        if (i["status"] == "gap" or (i["status"] == "queued" and i["kind"] == "backfill")) \
+                and int(i["range_from"]) < hi and int(i["range_to"]) > lo:
+            return False
+    return True
 
 
 def _engine():
@@ -190,28 +298,106 @@ class Store:
             await conn.execute(text("DELETE FROM leaderboard_participants WHERE user_id = :u"), {"u": user_id})
         return {"participating": False, "consentVersion": CONSENT_VERSION}
 
-    async def period_accounts(self, kind: str, start: datetime, end: datetime) -> list[AccountPeriod]:
+    async def _participants(self) -> dict[str, str]:
         async with self.engine.connect() as conn:
-            for table in ("mtapi_connections", "mtapi_closed_positions", "account_setup_profiles"):
-                if not await conn.scalar(text("SELECT to_regclass(:t) IS NOT NULL"), {"t": table}):
-                    return []
-            rows = (await conn.execute(text(_PERIOD_ACCOUNTS), {"kind": kind, "start": start, "end": end})).mappings().all()
-        out = []
-        for r in rows:
-            if r["unknown_pnl"] or r["pnl"] is None or r["size"] is None:
-                continue          # unconfirmed figures are excluded, never treated as zero
-            out.append(AccountPeriod(str(r["user_id"]), r["trader_id"], float(r["size"]), float(r["pnl"]),
-                                     frozenset(d for d in (r["days"] or []) if d is not None)))
-        return out
+            rows = (await conn.execute(text("SELECT user_id, trader_id FROM leaderboard_participants"))).all()
+        return {str(u): t for u, t in rows}
 
-    async def board(self, viewer_id: str, cohort: str, now: datetime | None = None) -> dict:
-        start, end = month_window(now or datetime.now(timezone.utc))
+    async def accounts(self, users: list[str], kind: str, start: datetime, end: datetime) -> dict[str, list[AccountWindow]]:
+        """{user_id: [AccountWindow]} for the given users' confirmed accounts of one cohort, in one window."""
+        if not users:
+            return {}
+        async with self.engine.connect() as conn:
+            for table in ("mtapi_connections", "mtapi_closed_positions", "account_setup_profiles", "mtapi_history_intervals",
+                          "mtapi_sync_state"):
+                if not await conn.scalar(text("SELECT to_regclass(:t) IS NOT NULL"), {"t": table}):
+                    return {}
+            accts = (await conn.execute(text(_ACCOUNTS), {"kind": kind, "users": users})).mappings().all()
+            ids = [a["id"] for a in accts]
+            if not ids:
+                return {}
+            pos = (await conn.execute(text(_POSITIONS), {"ids": ids, "start": start, "end": end})).mappings().all()
+            cov = (await conn.execute(text(_COVERAGE), {"ids": ids})).mappings().all()
+            cur = dict((await conn.execute(text(_CURSOR), {"ids": ids})).all())
+        by_conn_pos: dict = defaultdict(list)
+        unknown: set = set()
+        for p in pos:
+            if p["unknown"] or p["pnl"] is None:
+                unknown.add(p["connection_id"])
+            else:
+                by_conn_pos[p["connection_id"]].append((p["t"], float(p["pnl"])))
+        by_conn_cov: dict = defaultdict(list)
+        for c in cov:
+            by_conn_cov[c["connection_id"]].append(dict(c))
+        out: dict[str, list[AccountWindow]] = defaultdict(list)
+        for a in accts:
+            created = a["account_created_at"]
+            need_from = max(start, created) if created else start
+            out[str(a["user_id"])].append(AccountWindow(
+                user_id=str(a["user_id"]), size=float(a["size"] or 0),
+                complete=history_complete(by_conn_cov[a["id"]], cur.get(a["id"]), need_from, end),
+                unknown_pnl=a["id"] in unknown, positions=by_conn_pos[a["id"]]))
+        return dict(out)
+
+    async def _community_stats(self, kind: str, start: datetime, end: datetime) -> tuple[dict[str, str], dict[str, dict]]:
+        participants = await self._participants()
+        accounts = await self.accounts(list(participants), kind, start, end)
+        return participants, {uid: user_stats(accounts.get(uid, [])) for uid in participants}
+
+    def _base(self, cohort: str, period: str, start: datetime, end: datetime, me: dict) -> dict:
+        return {"cohort": cohort, "period": {"key": period, "label": period_label(period), "start": start.isoformat(),
+                                             "end": end.isoformat()},
+                "minParticipants": MIN_COHORT, "participation": me}
+
+    async def my_rankings(self, viewer_id: str, cohort: str, period: str, now: datetime | None = None) -> dict:
+        now = now or datetime.now(timezone.utc)
+        start, end = window(period, now)
+        kind = COHORTS[cohort]
         me = await self.participation(viewer_id)
-        period = {"start": start.isoformat(), "end": end.isoformat(), "label": start.strftime("%B %Y") + " (UTC)"}
-        base = {"cohort": cohort, "period": period, "minParticipants": MIN_COHORT,
-                "requiredTradingDays": MIN_TRADING_DAYS, "participation": me}
+        mine = await self.accounts([viewer_id], kind, start, end)
+        stats = user_stats(mine.get(viewer_id, []))
+        year = await self.accounts([viewer_id], kind, *window("365d", now))
+        ranks: dict[str, tuple] = {}
+        if me["participating"]:
+            _, community = await self._community_stats(kind, start, end)
+            for metric in METRICS:
+                ranked = rank_metric(community, metric)
+                if len(ranked) >= MIN_COHORT:
+                    ranks[metric] = next(((r, len(ranked)) for uid, r, _ in ranked if uid == viewer_id), (None, len(ranked)))
+        metrics = []
+        for key, meta in METRICS.items():
+            s = {k: v for k, v in stats[key].items() if k != "score"}
+            if not me["participating"]:
+                comparison = {"status": "join"}
+            elif not s.get("available"):
+                comparison = {"status": "unavailable"}
+            elif key not in ranks:
+                comparison = {"status": "collecting"}
+            else:
+                rank, of = ranks[key]
+                comparison = {"status": "ok", "rank": rank, "of": of} if rank else {"status": "unavailable"}
+            metrics.append({"key": key, "label": meta["label"], "unit": meta["unit"],
+                            "higherIsBetter": meta["higher_is_better"], **s, "comparison": comparison})
+        return {**self._base(cohort, period, start, end, me), "metrics": metrics,
+                "records": records(year.get(viewer_id, [])),
+                "unsupported": [{"key": k, **v} for k, v in UNSUPPORTED.items()]}
+
+    async def community(self, viewer_id: str, cohort: str, period: str, metric: str, now: datetime | None = None) -> dict:
+        now = now or datetime.now(timezone.utc)
+        start, end = window(period, now)
+        me = await self.participation(viewer_id)
+        meta = METRICS[metric]
+        base = {**self._base(cohort, period, start, end, me),
+                "metric": {"key": metric, "label": meta["label"], "unit": meta["unit"], "higherIsBetter": meta["higher_is_better"]}}
         if not me["participating"]:
-            # Seeing others requires taking part: only participants see participants.
-            return {**base, "status": "not_participating", "rows": []}
-        ranked = rank(await self.period_accounts(COHORTS[cohort], start, end), viewer_id)
-        return {**base, **ranked}
+            return {**base, "status": "not_participating", "rows": []}      # only participants see participants
+        participants, community = await self._community_stats(COHORTS[cohort], start, end)
+        ranked = rank_metric(community, metric)
+        if len(ranked) < MIN_COHORT:
+            return {**base, "status": "collecting", "rows": []}
+        rows = [{"rank": r, "traderId": participants[uid], "value": v, "isYou": uid == viewer_id} for uid, r, v in ranked]
+        shown = rows[:TOP]
+        you = next((r for r in rows if r["isYou"]), None)
+        if you and you not in shown:
+            shown.append(you)
+        return {**base, "status": "ok", "rows": shown}

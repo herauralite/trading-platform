@@ -1919,9 +1919,9 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <div id="challengeStatusList">
     <div class="card card-p" style="text-align:center;padding:20px;color:var(--t3);font-size:12px">Loading challenge status...</div>
   </div>
-  <!-- Private rankings: opt-in and pseudonymous. Hidden unless the server offers them (flag) to this user. -->
+  <!-- Rankings: My Rankings (automatic, own figures) and Community Rankings (opt-in, pseudonymous). Hidden unless the server offers them (flag). -->
   <div id="leaderboardSection" hidden>
-  <div class="sec-head" style="margin-top:4px"><h2 class="sec-label" id="leaderboardHead">Private rankings</h2><div class="tag tag-gold">Opt-in</div></div>
+  <div class="sec-head" style="margin-top:4px"><h2 class="sec-label" id="leaderboardHead">Rankings</h2><div class="tag tag-gold">Private</div></div>
   <div class="card" id="leaderboardList" role="region" aria-labelledby="leaderboardHead"></div>
   </div>
   <div class="footer-card" style="margin-top:12px"><span>TaliTrade</span><span></span><span>Challenges</span></div>
@@ -3914,70 +3914,126 @@ if(activeAcct) fetchAllTrades(activeAcct).then(trades=>{
 // ── LEADERBOARD ───────────────────────────────────────────────────────────────
 // Private, opt-in rankings. Others appear only as a TaliTrade Trader ID and a return percent; the viewer's own
 // name and photo come from their own session here and are never sent to, or by, the server for others.
-const lbState={cohort:'funded',busy:false,notice:''};
+const lbState={view:'me',cohort:'funded',period:'30d',metric:'return',busy:false,notice:''};
 const LB_GENERIC_AVATAR='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>';
+const LB_PERIODS=[['7d','7 days'],['30d','30 days'],['365d','365 days']];
+const LB_METRIC_HELP={
+  return:'Closed-trade profit as a share of the starting size you confirmed. With several accounts, the average of their returns.',
+  win_rate:'Share of closed positions that made a profit. Ranked with a confidence adjustment, so a few trades do not outrank a long record.',
+  win_streak:'Most profitable positions closed in a row.',
+  consistency:'How much of your net profit came from your single best day. Lower is steadier. This is not your firm’s consistency rule.',
+};
+const LB_REASONS={
+  no_confirmed_account:'No confirmed Match-Trader account of this type. Rankings use accounts whose type and starting size you confirmed in Trading Rules.',
+  history_incomplete:'Your trade history for this period is still syncing, so this is not shown yet.',
+  unconfirmed_pnl:'Some trades in this period have no confirmed result from the platform yet.',
+  no_closed_trades:'No closed trades in this period.',
+  no_net_profit:'Shown when the period ends with a net profit.',
+};
 function lbPct(v){ const n=Number(v)||0; return (n>0?'+':n<0?'−':'')+Math.abs(n).toFixed(1)+'%'; }
-function lbReason(you,req){
-  if(!you||you.eligible) return '';
-  if(you.reason==='fewer_trading_days') return `You have closed trades on ${you.tradingDays} of the ${req} days needed this month.`;
-  return 'No confirmed Match-Trader activity this month yet. Rankings use accounts whose type and starting size you confirmed in Trading Rules.';
+function lbValue(key,v){
+  if(key==='return') return lbPct(v);
+  if(key==='win_streak') return `${Number(v)} in a row`;
+  return `${Number(v)}%`;
+}
+function lbChips(group,label,items,current){
+  return `<div role="group" aria-label="${label}" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${items.map(([k,t])=>
+    `<button type="button" class="btn btn-ghost history-chip ${current===k?'active':''}" aria-pressed="${current===k}" data-lb-${group}="${k}">${t}</button>`).join('')}</div>`;
+}
+function lbMyIdentity(){
+  const me=getTaliUser()||{};
+  const photo=typeof me.photo_url==='string'&&me.photo_url.startsWith('https://')?me.photo_url:'';
+  const name=escapeHtml((me.first_name||me.firstName||me.username||'You').toString().slice(0,40));
+  const avatar=photo?`<img src="${escapeHtml(photo)}" alt="" width="34" height="34" style="border-radius:50%;object-fit:cover" referrerpolicy="no-referrer">`:escapeHtml(name.charAt(0).toUpperCase());
+  return {name,avatar};
 }
 async function fetchLeaderboard(){
   const el=document.getElementById('leaderboardList'), sec=document.getElementById('leaderboardSection');
   if(!el||!sec) return;
+  const q='cohort='+lbState.cohort+'&period='+lbState.period;
+  const url=lbState.view==='me'?API+'/leaderboard/me?'+q:API+'/leaderboard/community?'+q+'&metric='+lbState.metric;
   try{
-    const res=await fetch(API+'/leaderboard/board?cohort='+lbState.cohort,{headers:taliAuthHeaders(),cache:'no-store'});
+    const res=await fetch(url,{headers:taliAuthHeaders(),cache:'no-store'});
     if(!res.ok) throw new Error('status '+res.status);      // 404 = not offered; 401 = signed out: stay hidden
     renderLeaderboard(await res.json());
     sec.hidden=false;
   }catch(e){ sec.hidden=true; el.innerHTML=''; }
 }
+function lbJoinCard(){
+  return `<div class="card-p" style="padding:14px 16px;border-top:1px solid var(--border)">
+      <p style="margin:0 0 8px;font-size:13px;color:var(--text);font-weight:500">Compare with other traders who joined Community Rankings.</p>
+      <p style="margin:0 0 12px;font-size:12px;line-height:1.55;color:var(--t2)">Others see only a random TaliTrade Trader ID, your rank and the statistic being ranked. Never your name, photo, account number, balance or dollar amounts. Evaluation and funded accounts are ranked separately. You can leave at any time.</p>
+      <button type="button" class="btn btn-blue" id="lbJoin" ${lbState.busy?'disabled':''}>Join Community Rankings</button></div>`;
+}
 function renderLeaderboard(b){
   const el=document.getElementById('leaderboardList');
-  const me=getTaliUser()||{};
   const part=b.participation||{};
   const notice=lbState.notice?`<p role="status" style="margin:0 0 10px;font-size:11px;color:var(--t2)">${escapeHtml(lbState.notice)}</p>`:'<p role="status" class="sr-only"></p>';
-  if(!part.participating){
-    el.innerHTML=`<div class="card-p" style="padding:16px">${notice}
-      <p style="margin:0 0 8px;font-size:13px;color:var(--text);font-weight:500">Compare your monthly return with other traders who opted in.</p>
-      <p style="margin:0 0 12px;font-size:12px;line-height:1.55;color:var(--t2)">Others see only a random TaliTrade Trader ID and your return percent. Never your name, photo, account number, balance or dollar amounts. Ranked by percent return, evaluation and funded accounts separately. You can leave at any time.</p>
-      <button type="button" class="btn btn-blue" id="lbJoin" ${lbState.busy?'disabled':''}>Join private rankings</button></div>`;
-    document.getElementById('lbJoin').onclick=()=>setLeaderboardParticipation(true);
-    return;
-  }
-  const tabs=['funded','evaluation'].map(c=>`<button type="button" class="btn btn-ghost history-chip ${lbState.cohort===c?'active':''}" aria-pressed="${lbState.cohort===c}" data-lb-cohort="${c}">${c==='funded'?'Funded':'Evaluation'}</button>`).join('');
-  const you=b.you||{};
+  const controls=`<div class="card-p" style="padding:12px 16px 4px">${notice}
+      ${lbChips('view','Rankings view',[['me','My Rankings'],['community','Community Rankings']],lbState.view)}
+      ${lbChips('cohort','Account type',[['funded','Funded'],['evaluation','Evaluation']],lbState.cohort)}
+      ${lbChips('period','Period',LB_PERIODS,lbState.period)}
+      ${lbState.view==='community'?lbChips('metric','Ranked by',[['return','Return'],['win_rate','Win rate'],['win_streak','Winning streak'],['consistency','Best-day share']],lbState.metric):''}
+      <p style="margin:0 0 6px;font-size:11px;color:var(--t3)">${escapeHtml(b.period&&b.period.label||'')} · ranking qualification is separate from your prop firm’s rules</p></div>`;
   let body='';
-  if(b.status==='collecting'){
-    body=`<p style="margin:0;padding:14px 16px;font-size:12px;line-height:1.55;color:var(--t2)">Rankings appear once at least ${b.minParticipants} traders qualify in this group this month.${you.eligible?` Your return so far: <strong>${lbPct(you.returnPct)}</strong>.`:''}</p>`;
+  if(lbState.view==='me'){
+    const id=lbMyIdentity();
+    const rows=(b.metrics||[]).map(m=>{
+      const c=m.comparison||{};
+      const value=m.available?lbValue(m.key,m.value):'Not available';
+      const extra=m.available&&m.key==='win_rate'?` <span style="font-size:10px;color:var(--t3)">of ${Number(m.trades)} trades</span>`:'';
+      let cmp='';
+      if(c.status==='ok') cmp=`Rank ${c.rank} of ${c.of} traders`;
+      else if(c.status==='collecting') cmp=`Comparison appears when at least ${b.minParticipants} traders qualify`;
+      const note=m.available?(m.accountsLeftOut?`${m.accountsLeftOut} account(s) left out: history incomplete or unconfirmed.`:''):(LB_REASONS[m.reason]||'');
+      const tone=m.available&&m.key==='return'?(m.value>0?'txt-green':m.value<0?'txt-red':''):'';
+      return `<div class="leaderboard-item" style="align-items:flex-start">
+        <div class="lb-name" style="flex:1"><div style="font-weight:500">${escapeHtml(m.label)}</div>
+          <div style="font-size:11px;line-height:1.5;color:var(--t3)">${escapeHtml(LB_METRIC_HELP[m.key]||'')}</div>
+          ${note?`<div style="font-size:11px;line-height:1.5;color:var(--t2);margin-top:2px">${escapeHtml(note)}</div>`:''}
+          ${cmp?`<div style="font-size:11px;color:var(--t2);margin-top:2px">${escapeHtml(cmp)}</div>`:''}</div>
+        <div class="lb-profit ${tone}" style="${m.available?'':'color:var(--t3);font-weight:400'}"><span class="sr-only">${escapeHtml(m.label)}: </span>${value}${extra}</div>
+      </div>`;
+    }).join('');
+    const r=b.records||{};
+    const rec=[];
+    if(r.bestDay) rec.push(['Best day',`${lbPct(r.bestDay.returnPct)} on ${escapeHtml(r.bestDay.date)}`]);
+    if(r.bestTrade) rec.push(['Best trade',`+${Number(r.bestTrade.returnPct).toFixed(2)}% of size on ${escapeHtml(r.bestTrade.date)}`]);
+    if(r.longestWinStreak!=null) rec.push(['Longest winning streak',`${Number(r.longestWinStreak)} in a row`]);
+    const records=rec.length?`<div class="card-p" style="padding:12px 16px;border-top:1px solid var(--border)"><h3 class="sec-label" style="margin:0 0 6px;font-size:11px">Personal records · last 365 days</h3>
+      ${rec.map(([k,v])=>`<div style="display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:3px 0"><span style="color:var(--t2)">${k}</span><span>${v}</span></div>`).join('')}</div>`:'';
+    const soon=(b.unsupported||[]).length?`<div class="card-p" style="padding:10px 16px;border-top:1px solid var(--border);font-size:11px;line-height:1.55;color:var(--t3)">
+      ${(b.unsupported||[]).map(u=>`<div><strong style="color:var(--t2);font-weight:500">${escapeHtml(u.label)}:</strong> not available yet. ${escapeHtml(u.reason)}</div>`).join('')}</div>`:'';
+    body=`<div class="leaderboard-item leaderboard-you" aria-current="true"><div class="lb-avatar" style="background:var(--blue);color:#0b1620">${id.avatar}</div>
+        <div class="lb-name">${id.name} <span style="font-size:10px;color:var(--t3)">(you)</span></div></div>
+      ${rows}${records}${soon}${part.participating?'':lbJoinCard()}`;
+  }else if(!part.participating){
+    body=lbJoinCard();
+  }else if(b.status==='collecting'){
+    body=`<p style="margin:0;padding:14px 16px;font-size:12px;line-height:1.55;color:var(--t2)">Community Rankings for this view appear once at least ${b.minParticipants} traders qualify. Your own figures are in My Rankings.</p>`;
   }else{
-    const photo=typeof me.photo_url==='string'&&me.photo_url.startsWith('https://')?me.photo_url:'';
-    const myName=escapeHtml((me.first_name||me.firstName||me.username||'You').toString().slice(0,40));
-    body=(b.rows||[]).map(r=>{
+    const id=lbMyIdentity();
+    const key=(b.metric&&b.metric.key)||lbState.metric;
+    const label=(b.metric&&b.metric.label)||'';
+    body=`<p style="margin:0;padding:0 16px 8px;font-size:11px;line-height:1.5;color:var(--t3)">${escapeHtml(LB_METRIC_HELP[key]||'')}</p>`+(b.rows||[]).map(r=>{
       const medal=r.rank<=3?['gold','silver','bronze'][r.rank-1]:'';
-      const avatar=r.isYou
-        ?(photo?`<img src="${escapeHtml(photo)}" alt="" width="34" height="34" style="border-radius:50%;object-fit:cover" referrerpolicy="no-referrer">`:escapeHtml(myName.charAt(0).toUpperCase()))
-        :LB_GENERIC_AVATAR;
-      const name=r.isYou?`${myName} <span style="font-size:10px;color:var(--t3)">(you)</span>`:escapeHtml(r.traderId);
+      const tone=key==='return'?(r.value>0?'txt-green':r.value<0?'txt-red':''):'';
       return `<div class="leaderboard-item${r.isYou?' leaderboard-you':''}"${r.isYou?' aria-current="true"':''}>
         <div class="lb-rank ${medal}"><span class="sr-only">Rank </span>${r.rank}</div>
-        <div class="lb-avatar" style="background:${r.isYou?'var(--blue)':'var(--s3)'};color:${r.isYou?'#0b1620':'var(--t2)'}">${avatar}</div>
-        <div class="lb-name">${name}</div>
-        <div class="lb-profit ${r.returnPct>0?'txt-green':r.returnPct<0?'txt-red':''}"><span class="sr-only">Return </span>${lbPct(r.returnPct)}</div>
+        <div class="lb-avatar" style="background:${r.isYou?'var(--blue)':'var(--s3)'};color:${r.isYou?'#0b1620':'var(--t2)'}">${r.isYou?id.avatar:LB_GENERIC_AVATAR}</div>
+        <div class="lb-name">${r.isYou?`${id.name} <span style="font-size:10px;color:var(--t3)">(you)</span>`:escapeHtml(r.traderId)}</div>
+        <div class="lb-profit ${tone}"><span class="sr-only">${escapeHtml(label)}: </span>${lbValue(key,r.value)}</div>
       </div>`;
     }).join('');
   }
-  const reason=lbReason(you,b.requiredTradingDays);
-  el.innerHTML=`<div class="card-p" style="padding:12px 16px 4px">${notice}
-      <div role="group" aria-label="Account group" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">${tabs}</div>
-      <p style="margin:0 0 6px;font-size:11px;color:var(--t3)">${escapeHtml(b.period&&b.period.label||'This month')} · return on confirmed starting size · at least ${b.requiredTradingDays} trading days</p></div>
-    ${body}
-    ${reason?`<p style="margin:0;padding:10px 16px;font-size:11px;color:var(--t3)">${escapeHtml(reason)}</p>`:''}
-    <div class="card-p" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--border);font-size:11px;color:var(--t3)">
+  const footer=part.participating?`<div class="card-p" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--border);font-size:11px;color:var(--t3)">
       <span>Your Trader ID: <strong style="color:var(--t2)">${escapeHtml(part.traderId||'')}</strong></span>
-      <button type="button" class="btn btn-ghost" id="lbLeave" ${lbState.busy?'disabled':''}>Leave rankings</button></div>`;
-  el.querySelectorAll('[data-lb-cohort]').forEach(btn=>btn.onclick=()=>{ lbState.cohort=btn.dataset.lbCohort; lbState.notice=''; fetchLeaderboard(); });
-  document.getElementById('lbLeave').onclick=()=>setLeaderboardParticipation(false);
+      <button type="button" class="btn btn-ghost" id="lbLeave" ${lbState.busy?'disabled':''}>Leave Community Rankings</button></div>`:'';
+  el.innerHTML=controls+body+footer;
+  ['view','cohort','period','metric'].forEach(g=>el.querySelectorAll(`[data-lb-${g}]`).forEach(btn=>btn.onclick=()=>{
+    lbState[g]=btn.getAttribute('data-lb-'+g); lbState.notice=''; fetchLeaderboard(); }));
+  const join=document.getElementById('lbJoin'); if(join) join.onclick=()=>setLeaderboardParticipation(true);
+  const leave=document.getElementById('lbLeave'); if(leave) leave.onclick=()=>setLeaderboardParticipation(false);
 }
 async function setLeaderboardParticipation(participate){
   if(lbState.busy) return;
@@ -3985,7 +4041,7 @@ async function setLeaderboardParticipation(participate){
   try{
     const res=await fetch(API+'/leaderboard/participation',{method:'PUT',cache:'no-store',headers:{...taliAuthHeaders(),'Content-Type':'application/json'},body:JSON.stringify({participate})});
     if(!res.ok) throw new Error('status '+res.status);
-    lbState.notice=participate?'You joined private rankings.':'You left private rankings. You no longer appear to anyone.';
+    lbState.notice=participate?'You joined Community Rankings.':'You left Community Rankings. You no longer appear to anyone. Your own statistics stay in My Rankings.';
   }catch(e){
     lbState.notice=participate?'Could not join right now. Nothing was shared.':'Could not leave right now. Try again.';
   }finally{ lbState.busy=false; }

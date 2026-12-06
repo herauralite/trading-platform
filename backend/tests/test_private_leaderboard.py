@@ -1,12 +1,11 @@
-"""Private, pseudonymous leaderboard: ranking rules, consent, privacy of the response, ownership.
+"""Personalized rankings: statistics, sufficiency rules, consent, privacy of responses, ownership, history coverage.
 
-Unit and route tests always run. The ownership/exclusion test needs a disposable PostgreSQL
+Unit and route tests always run. The PostgreSQL tests need a disposable database
 (TALITRADE_TEST_DATABASE_URL naming a "test" database). Synthetic users and accounts only."""
 import asyncio
 import json
 import os
-from datetime import date, datetime, timezone
-from types import SimpleNamespace
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -17,77 +16,138 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key")
 from app.core.auth_session import create_session_token  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services import private_leaderboard as plb  # noqa: E402
-from app.services.private_leaderboard import AccountPeriod, rank  # noqa: E402
+from app.services.private_leaderboard import AccountWindow, history_complete, rank_metric, records, user_stats  # noqa: E402
 
-D = [date(2026, 12, d) for d in range(1, 10)]
-ROW_KEYS = {"rank", "traderId", "returnPct", "isYou"}
-
-
-def acct(user, pnl, size=10000, days=3, tid=None):
-    return AccountPeriod(user, tid or f"TT-{user:0>6}"[:9], size, pnl, frozenset(D[:days]))
+NOW = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
 
 
-# ── ranking rules ──────────────────────────────────────────────────────────────
-def test_percent_not_dollars_and_only_pseudonymous_fields():
-    accounts = [acct("1", 1000, 100000), acct("2", 500, 10000), acct("3", 200), acct("4", 100), acct("5", -50)]
-    out = rank(accounts, viewer_id="1")
-    assert out["status"] == "ok"
-    assert [r["returnPct"] for r in out["rows"]] == [5.0, 2.0, 1.0, 1.0, -0.5]   # $500 on 10K beats $1,000 on 100K
-    assert all(set(r) == ROW_KEYS for r in out["rows"])
-    assert "1000" not in json.dumps(out) and "100000" not in json.dumps(out)
+def at(days_ago, hour=0):
+    return NOW - timedelta(days=days_ago, hours=hour)
+
+
+def acct(user="u", size=10000, pnls=(), complete=True, unknown=False, start_day=1):
+    """Positions closed one per day, oldest first, ending start_day days ago."""
+    n = len(pnls)
+    return AccountWindow(user, size, complete, unknown, [(at(start_day + n - 1 - i), p) for i, p in enumerate(pnls)])
+
+
+# ── statistics ────────────────────────────────────────────────────────────────
+
+def test_return_is_percent_of_confirmed_size_and_the_mean_across_accounts():
+    s = user_stats([acct(pnls=[100, 100]), acct(size=100000, pnls=[-500])])
+    assert s["return"]["value"] == round((2.0 + -0.5) / 2, 1)            # no picking the best account
+
+
+def test_win_rate_is_pooled_and_ranked_by_a_confidence_bound():
+    s = user_stats([acct(pnls=[10, -5, 10]), acct(pnls=[10])])
+    assert s["win_rate"]["value"] == 75 and s["win_rate"]["trades"] == 4
+    lucky = {"lucky": user_stats([acct(pnls=[10, 10])])}                  # 100 % of 2 trades
+    steady = {"steady": user_stats([acct(pnls=[10] * 16 + [-5] * 4)])}    # 80 % of 20 trades
+    ranked = rank_metric({**lucky, **steady}, "win_rate")
+    assert [u for u, _, _ in ranked] == ["steady", "lucky"]               # a long record beats two lucky trades
+    assert {u: v for u, _, v in ranked} == {"steady": 80, "lucky": 100}   # but the shown rate is the real one
+
+
+def test_streak_counts_consecutive_winning_positions_in_time_order_across_accounts():
+    a = AccountWindow("u", 10000, True, False, [(at(5), 10), (at(3), 10), (at(1), -1)])
+    b = AccountWindow("u", 10000, True, False, [(at(4), 10), (at(2), 10)])
+    assert user_stats([a, b])["win_streak"]["value"] == 4
+    assert user_stats([acct(pnls=[10, 0, 10])])["win_streak"]["value"] == 1     # break-even ends a streak
+
+
+def test_consistency_is_best_day_share_of_net_profit_and_needs_net_profit():
+    s = user_stats([acct(pnls=[50, 30, 20])])
+    assert s["consistency"] == {"available": True, "value": 50, "days": 3, "score": 50}
+    assert user_stats([acct(pnls=[100])])["consistency"]["value"] == 100     # one day is allowed: no activity floor
+    assert user_stats([acct(pnls=[50, -80])])["consistency"] == {"available": False, "reason": "no_net_profit"}
+    per = {"a": user_stats([acct(pnls=[50, 50])]), "b": user_stats([acct(pnls=[100])])}
+    assert rank_metric(per, "consistency")[0][0] == "a"                       # lower share ranks first
+
+
+def test_unavailable_is_a_reason_never_a_zero():
+    assert user_stats([])["return"] == {"available": False, "reason": "no_confirmed_account"}
+    assert user_stats([acct(pnls=[10], complete=False)])["win_rate"]["reason"] == "history_incomplete"
+    assert user_stats([acct(pnls=[10], unknown=True)])["return"]["reason"] == "unconfirmed_pnl"
+    assert user_stats([acct(pnls=[])])["win_streak"] == {"available": False, "reason": "no_closed_trades"}
+    for stats in (user_stats([]), user_stats([acct(pnls=[])])):
+        assert all("value" not in v for v in stats.values())
+
+
+def test_a_single_trade_qualifies_there_is_no_trading_day_requirement():
+    assert all(v["available"] for v in user_stats([acct(pnls=[25])]).values())
+
+
+def test_incomplete_or_unconfirmed_accounts_are_left_out_and_counted():
+    s = user_stats([acct(pnls=[100]), acct(pnls=[9000], complete=False)])
+    assert s["return"]["value"] == 1.0 and s["return"]["accountsLeftOut"] == 1
 
 
 def test_ties_share_a_rank():
-    out = rank([acct(str(i), p) for i, p in enumerate([300, 100, 100, 50, 10])], viewer_id="x")
-    assert [r["rank"] for r in out["rows"]] == [1, 2, 2, 4, 5]
+    per = {u: user_stats([acct(pnls=p)]) for u, p in {"a": [100], "b": [100], "c": [50]}.items()}
+    assert [(u, r) for u, r, _ in rank_metric(per, "return")] == [("a", 1), ("b", 1), ("c", 3)]
 
 
-def test_multiple_accounts_use_the_mean_return_not_the_best_one():
-    accounts = [acct("1", 1000), acct("1", -600)] + [acct(str(i), 10) for i in range(2, 6)]
-    me = next(r for r in rank(accounts, "1")["rows"] if r["isYou"])
-    assert me["returnPct"] == 2.0          # (10% + -6%) / 2
+def test_records_cover_best_day_best_trade_and_longest_streak():
+    r = records([acct(pnls=[10, 300, 20, -5])])
+    assert r == {"longestWinStreak": 3, "bestDay": {"date": at(3).date().isoformat(), "returnPct": 3.0},
+                 "bestTrade": {"date": at(3).date().isoformat(), "returnPct": 3.0}}
+    assert records([acct(pnls=[-10])]) == {"longestWinStreak": 0}
 
 
-def test_activity_floor_is_trading_days_not_trade_count():
-    accounts = [acct("1", 900, days=2)] + [acct(str(i), 10) for i in range(2, 7)]
-    out = rank(accounts, "1")
-    assert all(not r["isYou"] for r in out["rows"])
-    assert out["you"] == {"eligible": False, "reason": "fewer_trading_days", "tradingDays": 2, "requiredTradingDays": 3}
+def test_history_must_cover_the_whole_window_and_be_fresh():
+    def ms(d):
+        return int(d.timestamp() * 1000)
+    start = NOW - timedelta(days=30)
+    full = [{"status": "done", "kind": "backfill", "range_from": ms(NOW - timedelta(days=60)), "range_to": ms(NOW)}]
+    assert history_complete(full, ms(NOW), start, NOW)
+    assert not history_complete(full, ms(NOW - timedelta(days=1)), start, NOW)                      # sync not current
+    assert not history_complete([{**full[0], "range_from": ms(NOW - timedelta(days=10))}], ms(NOW), start, NOW)
+    gap = full + [{"status": "gap", "kind": "backfill", "range_from": ms(NOW - timedelta(days=20)),
+                   "range_to": ms(NOW - timedelta(days=19))}]
+    assert not history_complete(gap, ms(NOW), start, NOW)
+    queued = full + [{"status": "queued", "kind": "backfill", "range_from": ms(NOW - timedelta(days=90)),
+                      "range_to": ms(NOW - timedelta(days=25))}]
+    assert not history_complete(queued, ms(NOW), start, NOW)
+    assert not history_complete([], ms(NOW), start, NOW)
 
 
-def test_small_cohort_shows_only_your_own_figures():
-    out = rank([acct(str(i), 10 * i) for i in range(1, 5)], "2")       # 4 eligible < 5
-    assert out["status"] == "collecting" and out["rows"] == []
-    assert out["you"]["eligible"] is True and out["you"]["returnPct"] == 0.2
+def test_rolling_windows_and_labels():
+    start, end = plb.window("7d", NOW)
+    assert end == NOW and start == NOW - timedelta(days=7) and plb.period_label("365d") == "Last 365 days"
 
 
-def test_viewer_outside_top_ten_is_appended_and_highlighted():
-    out = rank([acct(str(i), 1000 - 50 * i) for i in range(1, 16)], "15")
-    assert len(out["rows"]) == 11 and out["rows"][-1]["isYou"] and out["rows"][-1]["rank"] == 15
-
-
-def test_zero_size_or_no_trading_days_are_excluded_not_zero():
-    out = rank([AccountPeriod("1", "TT-AAAAAA", 0, 100, frozenset(D[:3])), AccountPeriod("2", "TT-BBBBBB", 10000, 0, frozenset())], "1")
-    assert out["you"] == {"eligible": False, "reason": "no_confirmed_activity"}
-
-
-def test_trader_ids_are_random_and_unambiguous():
+def test_trader_ids_are_random_readable_and_not_the_telegram_id():
     ids = {plb.new_trader_id() for _ in range(200)}
-    assert len(ids) == 200 and all(len(i) == 9 and i.startswith("TT-") and not set(i[3:]) & set("01OIL") for i in ids)
+    assert len(ids) == 200
+    for t in ids:
+        assert t.startswith("TT-") and len(t) == 9 and not set(t[3:]) & set("0O1IL")
 
 
-def test_month_window_is_utc_calendar_month():
-    start, end = plb.month_window(datetime(2026, 12, 31, 23, 30, tzinfo=timezone.utc))
-    assert (start.isoformat(), end.isoformat()) == ("2026-12-01T00:00:00+00:00", "2027-01-01T00:00:00+00:00")
+def test_unsupported_categories_are_declared_with_reasons_not_values():
+    assert set(plb.UNSUPPORTED) == {"largest_payout", "risk_adjusted"}
+    assert all("reason" in v and "value" not in v for v in plb.UNSUPPORTED.values())
 
 
-# ── routes: flag, session, consent ────────────────────────────────────────────
+@pytest.mark.parametrize("value,expected", [(None, False), ("", False), ("off", False), ("0", False),
+                                            ("all", True), ("900000001", True)])
+def test_schema_is_created_only_when_the_feature_is_configured(value, expected, monkeypatch):
+    if value is None:
+        monkeypatch.delenv(plb.ENV_FLAG, raising=False)
+    else:
+        monkeypatch.setenv(plb.ENV_FLAG, value)
+    assert plb.configured() is expected
+
+
+# ── routes ────────────────────────────────────────────────────────────────────
+
 class FakeStore:
     def __init__(self):
         self.rows = {}
+        self.calls = []
 
     async def participation(self, u):
-        return {"participating": u in self.rows, **({"traderId": self.rows[u]} if u in self.rows else {}), "consentVersion": plb.CONSENT_VERSION}
+        return {"participating": u in self.rows, **({"traderId": self.rows[u]} if u in self.rows else {}),
+                "consentVersion": plb.CONSENT_VERSION}
 
     async def join(self, u):
         self.rows.setdefault(u, plb.new_trader_id())
@@ -97,8 +157,13 @@ class FakeStore:
         self.rows.pop(u, None)
         return await self.participation(u)
 
-    async def board(self, u, cohort):
-        return {"cohort": cohort, "status": "ok" if u in self.rows else "not_participating", "rows": []}
+    async def my_rankings(self, u, cohort, period):
+        self.calls.append(("me", u, cohort, period))
+        return {"cohort": cohort, "metrics": []}
+
+    async def community(self, u, cohort, period, metric):
+        self.calls.append(("community", u, cohort, period, metric))
+        return {"status": "ok" if u in self.rows else "not_participating", "rows": []}
 
 
 def call(method, path, user=None, **kw):
@@ -118,116 +183,41 @@ def store(monkeypatch):
 
 def test_flag_off_is_404_and_no_session_is_401(store, monkeypatch):
     monkeypatch.delenv(plb.ENV_FLAG, raising=False)
-    assert call("GET", "/leaderboard/board?cohort=funded", "1001").status_code == 404
+    for path in ("/leaderboard/me", "/leaderboard/community"):
+        assert call("GET", path, "1001").status_code == 404
     assert call("PUT", "/leaderboard/participation", "1001", json={"participate": True}).status_code == 404
     monkeypatch.setenv(plb.ENV_FLAG, "1001")
-    assert call("GET", "/leaderboard/board?cohort=funded").status_code == 401
-    assert call("GET", "/leaderboard/board?cohort=funded", "2002").status_code == 404     # not in the allowlist
+    assert call("GET", "/leaderboard/me").status_code == 401
+    assert call("GET", "/leaderboard/community", "2002").status_code == 404     # not in the allowlist
+    assert store.calls == []
 
 
-def test_consent_is_off_by_default_and_can_be_withdrawn(store, monkeypatch):
+def test_my_rankings_is_automatic_and_community_needs_consent(store, monkeypatch):
     monkeypatch.setenv(plb.ENV_FLAG, "all")
-    first = call("GET", "/leaderboard/participation", "1001")
-    assert first.json()["participating"] is False and "no-store" in first.headers["cache-control"]
-    assert call("GET", "/leaderboard/board?cohort=funded", "1001").json()["status"] == "not_participating"
+    me = call("GET", "/leaderboard/me?cohort=evaluation&period=7d", "1001")
+    assert me.status_code == 200 and "no-store" in me.headers["cache-control"]
+    assert store.calls[-1] == ("me", "1001", "evaluation", "7d")                 # the viewer is always the session
+    community = call("GET", "/leaderboard/community", "1001")
+    assert community.json()["status"] == "not_participating" and "no-store" in community.headers["cache-control"]
+    assert store.calls[-1] == ("community", "1001", "funded", "30d", "return")
     joined = call("PUT", "/leaderboard/participation", "1001", json={"participate": True}).json()
     again = call("PUT", "/leaderboard/participation", "1001", json={"participate": True}).json()
     assert joined["traderId"] == again["traderId"] and "1001" not in joined["traderId"]
+    assert call("GET", "/leaderboard/community", "1001").json()["status"] == "ok"
     assert call("PUT", "/leaderboard/participation", "1001", json={"participate": False}).json()["participating"] is False
     assert store.rows == {}
 
 
-def test_bad_input_is_rejected(store, monkeypatch):
+@pytest.mark.parametrize("path", ["/leaderboard/me?cohort=all", "/leaderboard/me?period=90d",
+                                  "/leaderboard/community?metric=payout", "/leaderboard/community?metric=largest_payout"])
+def test_bad_input_is_rejected(store, monkeypatch, path):
     monkeypatch.setenv(plb.ENV_FLAG, "all")
-    assert call("GET", "/leaderboard/board?cohort=all", "1001").status_code == 422
+    assert call("GET", path, "1001").status_code == 422
+
+
+def test_participation_rejects_extra_fields(store, monkeypatch):
+    monkeypatch.setenv(plb.ENV_FLAG, "all")
     assert call("PUT", "/leaderboard/participation", "1001", json={"participate": True, "user_id": "2002"}).status_code == 422
-
-
-# ── PostgreSQL: ownership, confirmation and period filters ───────────────────
-URL = os.getenv("TALITRADE_TEST_DATABASE_URL", "")
-needs_db = pytest.mark.skipif("test" not in URL.rsplit("/", 1)[-1].lower(), reason="requires disposable PostgreSQL")
-
-
-@needs_db
-def test_board_counts_only_owned_confirmed_active_accounts_in_the_period(monkeypatch):
-    from sqlalchemy import text
-    from sqlalchemy.ext.asyncio import create_async_engine
-    from sqlalchemy.pool import NullPool
-    from app.services.account_setup.store import SetupStore
-    from app.services.matchtrader_api.store import SqlStore
-
-    async def go():
-        db = create_async_engine(URL, poolclass=NullPool)
-        try:
-            async with db.begin() as c:
-                for t in ("leaderboard_participants", "account_setup_profiles", "mtapi_closed_positions", "mtapi_connections"):
-                    await c.execute(text(f"DROP TABLE IF EXISTS {t} CASCADE"))
-                await c.execute(text("CREATE TABLE IF NOT EXISTS users (telegram_user_id TEXT PRIMARY KEY, telegram_username TEXT,"
-                                     " first_name TEXT, last_name TEXT, photo_url TEXT)"))
-                await c.execute(text("DELETE FROM users WHERE telegram_user_id LIKE 'lb%'"))
-            await SqlStore(lambda: db).ensure_schema()
-            await SetupStore(lambda: db).ensure_schema()
-            store = plb.Store(db)
-            await store.ensure_schema()
-
-            async def q(sql, **p):
-                async with db.begin() as c:
-                    r = await c.execute(text(sql), p)
-                    return r.all() if r.returns_rows else []
-
-            async def account(user, login, kind="master", size="10000", status="active", profile_status="saved", owner=None, ccy="USD"):
-                (cid,), = await q("INSERT INTO mtapi_connections (user_id, platform_host, external_login, broker_name, account_currency, account_type, status)"
-                                  " VALUES (:u, 'mtr.example', :l, 'Firm', :ccy, 'REAL', :s) RETURNING id", u=user, l=login, s=status, ccy=ccy)
-                data = {"status": profile_status, "type": kind, "size": {"amount": size, "currency": "USD"}}
-                await q("INSERT INTO account_setup_profiles (user_id, provider, platform_host, external_login, data)"
-                        " VALUES (:u, 'matchtrader_api', 'mtr.example', :l, CAST(:d AS JSONB))", u=owner or user, l=login, d=json.dumps(data))
-                return cid
-
-            async def trades(cid, pnls, month=12):
-                for i, p in enumerate(pnls):
-                    await q("INSERT INTO mtapi_closed_positions (connection_id, uid, position_id, symbol, close_time, net_profit, raw)"
-                            " VALUES (:c, :u, :u, 'EURUSD', :t, :p, '{}')", c=cid, u=f"{cid}-{month}-{i}",
-                            t=datetime(2026, month, 1 + i, 12, tzinfo=timezone.utc), p=p)
-
-            users = [f"lb{i}" for i in range(1, 9)]
-            for u in users:
-                await q("INSERT INTO users (telegram_user_id, first_name) VALUES (:u, :n)", u=u, n="Name" + u)
-            for i, u in enumerate(users[:6], 1):           # six eligible funded participants
-                await trades(await account(u, f"70{i}"), [100 * i, 0, 0])
-                await store.join(u)
-            await store.join("lb7")
-            await trades(await account("lb7", "707", status="disconnected"), [9000, 0, 0])      # not syncing: excluded
-            await trades(await account("lb7", "717", profile_status="in_progress"), [9000, 0, 0])  # unconfirmed: excluded
-            await trades(await account("lb7", "727", kind="evaluation"), [9000, 0, 0])          # other cohort
-            await trades(await account("lb7", "737", ccy="EUR"), [9000, 0, 0])                  # size currency mismatch
-            await trades(await account("lb1", "701x"), [5000, 0, 0], month=11)                   # other month: excluded
-            # lb8 never consents, and owns a profile copy pointing at lb1's login: must not count anywhere
-            await trades(await account("lb8", "708"), [9000, 0, 0])
-            await q("INSERT INTO account_setup_profiles (user_id, provider, platform_host, external_login, data)"
-                    " VALUES ('lb8', 'matchtrader_api', 'mtr.example', '701', CAST(:d AS JSONB))",
-                    d=json.dumps({"status": "saved", "type": "master", "size": {"amount": "1", "currency": "USD"}}))
-
-            now = datetime(2026, 12, 20, tzinfo=timezone.utc)
-            board = await store.board("lb1", "funded", now=now)
-            assert board["status"] == "ok"
-            assert [r["returnPct"] for r in board["rows"]] == [6.0, 5.0, 4.0, 3.0, 2.0, 1.0]
-            assert [r["isYou"] for r in board["rows"]] == [False] * 5 + [True]
-            text_out = json.dumps(board)
-            for leaked in ("lb1", "lb8", "Name", "701", "mtr.example", "10000", "Firm"):
-                assert leaked not in text_out, leaked
-            assert (await store.board("lb7", "funded", now=now))["you"] == {"eligible": False, "reason": "no_confirmed_activity"}
-            assert (await store.board("lb8", "funded", now=now))["status"] == "not_participating"
-            await store.withdraw("lb6")
-            assert len((await store.board("lb1", "funded", now=now))["rows"]) == 5
-            await store.withdraw("lb5")
-            assert (await store.board("lb1", "funded", now=now))["status"] == "collecting"
-        finally:
-            async with db.begin() as c:
-                await c.execute(text("DROP TABLE IF EXISTS leaderboard_participants CASCADE"))
-                await c.execute(text("DELETE FROM users WHERE telegram_user_id LIKE 'lb%'"))
-            await db.dispose()
-
-    asyncio.run(go())
 
 
 # ── synthetic participants for local acceptance (backend/scripts/qa_live_stack.py) ───────────────
@@ -243,15 +233,22 @@ def _qa_stack():
 
 def test_synthetic_participants_are_synthetic_and_fill_one_cohort_only():
     stack = _qa_stack()
-    ids = [u for u, *_ in stack.LB_SYNTHETIC]
+    ids = [row[0] for row in stack.LB_SYNTHETIC]
     assert all(u.startswith("9000001") for u in ids) and len(set(ids)) == len(ids)
-    funded = [p for _, k, _, p in stack.LB_SYNTHETIC if k == "master" and len(p) >= plb.MIN_TRADING_DAYS]
-    evaluation = [p for _, k, _, p in stack.LB_SYNTHETIC if k == "evaluation"]
+    funded = [r for r in stack.LB_SYNTHETIC if r[1] == "master" and r[6] == "full"]
+    evaluation = [r for r in stack.LB_SYNTHETIC if r[1] == "evaluation"]
     assert len(funded) >= plb.MIN_COHORT > len(evaluation)      # funded shows; evaluation stays "collecting"
+    assert stack.synthetic_trades("900000101", 10000, 5, 30, 0.6, NOW) == stack.synthetic_trades("900000101", 10000, 5, 30, 0.6, NOW)
 
 
-@needs_db
-def test_synthetic_seed_gives_a_board_and_leaves_the_qa_users_unenrolled():
+# ── PostgreSQL: ownership, confirmation, coverage, privacy of responses ───────────────────────────
+URL = os.getenv("TALITRADE_TEST_DATABASE_URL", "")
+needs_db = pytest.mark.skipif("test" not in URL.rsplit("/", 1)[-1].lower(), reason="requires disposable PostgreSQL")
+TABLES = ("leaderboard_participants", "account_setup_profiles", "mtapi_history_intervals", "mtapi_sync_state",
+          "mtapi_closed_positions", "mtapi_connections")
+
+
+def _db_test(body):
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
@@ -262,7 +259,7 @@ def test_synthetic_seed_gives_a_board_and_leaves_the_qa_users_unenrolled():
         db = create_async_engine(URL, poolclass=NullPool)
         try:
             async with db.begin() as c:
-                for t in ("leaderboard_participants", "account_setup_profiles", "mtapi_closed_positions", "mtapi_connections"):
+                for t in TABLES:
                     await c.execute(text(f"DROP TABLE IF EXISTS {t} CASCADE"))
                 await c.execute(text("CREATE TABLE IF NOT EXISTS users (telegram_user_id TEXT PRIMARY KEY, telegram_username TEXT,"
                                      " first_name TEXT, last_name TEXT, photo_url TEXT)"))
@@ -272,25 +269,11 @@ def test_synthetic_seed_gives_a_board_and_leaves_the_qa_users_unenrolled():
             await SqlStore(lambda: db).ensure_schema()
             store = plb.Store(db)
             await store.ensure_schema()
-            assert await stack.seed_private_leaderboard(db) is True
-            assert await stack.seed_private_leaderboard(db) is True          # idempotent
-            owner, viewer = stack.QA["owner"]["id"], stack.QA["ordinary"]["id"]
-            async with db.connect() as c:      # the owner's and returning user's dashboards are left alone
-                assert not (await c.execute(text("SELECT 1 FROM mtapi_connections WHERE user_id IN (:a, :b)"),
-                                            {"a": owner, "b": stack.QA["returning"]["id"]})).first()
-            assert (await store.board(viewer, "funded"))["status"] == "not_participating"
-            await store.join(viewer)
-            board = await store.board(viewer, "funded")
-            assert board["status"] == "ok" and board["you"]["eligible"] is True
-            assert sum(r["isYou"] for r in board["rows"]) == 1 and len(board["rows"]) == 8
-            assert "Synthetic" not in json.dumps(board) and "QA-SYN" not in json.dumps(board)
-            assert (await store.board(viewer, "evaluation"))["status"] == "collecting"
-            assert (await store.board("900000108", "funded"))["you"]["reason"] == "fewer_trading_days"
-            await store.join(owner)
-            assert (await store.board(owner, "funded"))["you"] == {"eligible": False, "reason": "no_confirmed_activity"}
+            assert await stack.seed_private_leaderboard(db, now=NOW) is True
+            await body(db, store, stack, text)
         finally:
             async with db.begin() as c:
-                for t in ("leaderboard_participants", "account_setup_profiles", "mtapi_closed_positions", "mtapi_connections"):
+                for t in TABLES:
                     await c.execute(text(f"DROP TABLE IF EXISTS {t} CASCADE"))
                 await c.execute(text("DELETE FROM users WHERE telegram_user_id LIKE '9000001%'"))
             await db.dispose()
@@ -298,11 +281,59 @@ def test_synthetic_seed_gives_a_board_and_leaves_the_qa_users_unenrolled():
     asyncio.run(go())
 
 
-@pytest.mark.parametrize("value,expected", [(None, False), ("", False), ("off", False), ("0", False),
-                                            ("all", True), ("900000001", True)])
-def test_schema_is_created_only_when_the_feature_is_configured(value, expected, monkeypatch):
-    if value is None:
-        monkeypatch.delenv(plb.ENV_FLAG, raising=False)
-    else:
-        monkeypatch.setenv(plb.ENV_FLAG, value)
-    assert plb.configured() is expected
+@needs_db
+def test_my_rankings_and_community_against_the_synthetic_seed():
+    async def body(db, store, stack, text):
+        viewer, owner = stack.QA["ordinary"]["id"], stack.QA["owner"]["id"]
+        async with db.connect() as c:          # the owner's and returning user's dashboards are left alone
+            assert not (await c.execute(text("SELECT 1 FROM mtapi_connections WHERE user_id IN (:a, :b)"),
+                                        {"a": owner, "b": stack.QA["returning"]["id"]})).first()
+        mine = await store.my_rankings(viewer, "funded", "365d", now=NOW)        # automatic, not enrolled
+        assert mine["participation"]["participating"] is False
+        ret = next(m for m in mine["metrics"] if m["key"] == "return")
+        assert ret["available"] and ret["comparison"] == {"status": "join"}
+        assert mine["records"]["longestWinStreak"] >= 1
+        assert {u["key"] for u in mine["unsupported"]} == {"largest_payout", "risk_adjusted"}
+        assert (await store.community(viewer, "funded", "30d", "return", now=NOW))["status"] == "not_participating"
+
+        await store.join(viewer)
+        board = await store.community(viewer, "funded", "365d", "return", now=NOW)
+        assert board["status"] == "ok" and sum(r["isYou"] for r in board["rows"]) == 1
+        assert set().union(*(r.keys() for r in board["rows"])) == {"rank", "traderId", "value", "isYou"}
+        out = json.dumps(board)
+        for leaked in ("Synthetic", "QA-SYN", "qa-synthetic", "9000001", viewer, "10000"):
+            assert leaked not in out, leaked
+        ids = {r["traderId"] for r in board["rows"]}
+        p108 = (await store.participation("900000108"))["traderId"]
+        p109 = (await store.participation("900000109"))["traderId"]
+        assert p108 not in ids and p109 not in ids                       # incomplete history, unknown P&L: left out
+        short = await store.community(viewer, "funded", "7d", "return", now=NOW)
+        assert short["status"] in ("ok", "collecting") and all(r["traderId"] != p109 for r in short["rows"])
+        mine = await store.my_rankings(viewer, "funded", "365d", now=NOW)
+        ret = next(m for m in mine["metrics"] if m["key"] == "return")
+        assert ret["comparison"]["status"] == "ok" and ret["comparison"]["of"] >= plb.MIN_COHORT
+        assert (await store.community(viewer, "evaluation", "30d", "return", now=NOW))["status"] == "collecting"
+
+        await store.join(owner)                                         # joined, but no confirmed account
+        assert (await store.my_rankings(owner, "funded", "30d", now=NOW))["metrics"][0]["reason"] == "no_confirmed_account"
+        await store.withdraw(viewer)
+        assert (await store.community(viewer, "funded", "365d", "return", now=NOW))["status"] == "not_participating"
+        assert await stack.seed_private_leaderboard(db, now=NOW) is True   # idempotent
+    _db_test(body)
+
+
+@needs_db
+def test_another_users_profile_or_a_disconnected_account_never_counts():
+    async def body(db, store, stack, text):
+        viewer = stack.QA["ordinary"]["id"]
+        before = (await store.my_rankings(viewer, "funded", "365d", now=NOW))["metrics"][0]["value"]
+        async with db.begin() as c:
+            # The viewer saves a profile for a participant's account they do not own (tiny size, to inflate returns).
+            await c.execute(text("""INSERT INTO account_setup_profiles (user_id, provider, platform_host, external_login, data)
+                VALUES (:u, 'matchtrader_api', 'qa-synthetic.invalid', 'QA-SYN-101', CAST(:d AS JSONB))"""),
+                {"u": viewer, "d": json.dumps({"status": "saved", "type": "master", "size": {"amount": "1", "currency": "USD"}})})
+            await c.execute(text("UPDATE mtapi_connections SET status = 'disconnected' WHERE external_login = 'QA-SYN-102'"))
+        assert (await store.my_rankings(viewer, "funded", "365d", now=NOW))["metrics"][0]["value"] == before
+        _, stats = await store._community_stats("master", *plb.window("365d", NOW))
+        assert stats["900000102"]["return"] == {"available": False, "reason": "no_confirmed_account"}
+    _db_test(body)

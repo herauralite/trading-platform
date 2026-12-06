@@ -3176,10 +3176,28 @@ async def put_leaderboard_participation(body: LeaderboardParticipation, response
         raise HTTPException(status_code=404, detail="Sign in again to join")
 
 
-@app.get("/leaderboard/board")
-async def get_private_leaderboard(response: Response, cohort: str,
-                                  principal: Principal = Depends(_private_leaderboard_principal)):
-    response.headers["Cache-Control"] = "no-store, private"
+def _rankings_args(cohort: str, period: str, metric: str | None = None) -> None:
     if cohort not in private_leaderboard.COHORTS:
         raise HTTPException(status_code=422, detail="cohort must be evaluation or funded")
-    return await private_leaderboard.Store().board(principal.user_id, cohort)
+    if period not in private_leaderboard.PERIODS:
+        raise HTTPException(status_code=422, detail="period must be 7d, 30d or 365d")
+    if metric is not None and metric not in private_leaderboard.METRICS:
+        raise HTTPException(status_code=422, detail="unknown metric")
+
+
+@app.get("/leaderboard/me")
+async def get_my_rankings(response: Response, cohort: str = "funded", period: str = "30d",
+                          principal: Principal = Depends(_private_leaderboard_principal)):
+    """My Rankings: the signed-in user's own statistics (automatic), with comparisons only for participants."""
+    response.headers["Cache-Control"] = "no-store, private"
+    _rankings_args(cohort, period)
+    return await private_leaderboard.Store().my_rankings(principal.user_id, cohort, period)
+
+
+@app.get("/leaderboard/community")
+async def get_community_rankings(response: Response, cohort: str = "funded", period: str = "30d", metric: str = "return",
+                                 principal: Principal = Depends(_private_leaderboard_principal)):
+    """Community Rankings: pseudonymous participants only, shown only to participants and only above the cohort minimum."""
+    response.headers["Cache-Control"] = "no-store, private"
+    _rankings_args(cohort, period, metric)
+    return await private_leaderboard.Store().community(principal.user_id, cohort, period, metric)
