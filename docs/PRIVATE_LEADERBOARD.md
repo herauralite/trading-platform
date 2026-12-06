@@ -52,6 +52,7 @@ which stays independent and can ship on its own.
 ## Local review
 
 Start the founder preview (it sets the flag and seeds synthetic users 900000101–900000113): the funded cohort
-has 7 synthetic participants, evaluation has 3 (shows "collecting"). The QA owner has a confirmed funded account
-but is **not** enrolled, so the consent flow can be tried; the returning QA user is enrolled with too few trading
-days. Early in a month (before the 3rd UTC day) the synthetic trades fall on fewer days and the board collects.
+has 7 eligible synthetic participants (and one with too few trading days), evaluation has 3 (shows "collecting").
+Sign in as the **ordinary** QA user (`?as=ordinary`): it has a confirmed funded account but is **not** enrolled, so
+consent, your highlighted row and withdrawal can be tried. The owner has no Match-Trader account here, so joining
+as the owner shows the "no confirmed activity" explanation. Early in a month (before the 3rd UTC day) the synthetic trades fall on fewer days and the board collects.

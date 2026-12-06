@@ -212,8 +212,9 @@ async def check_database(app_dir: Path) -> None:
 
 # Synthetic private-leaderboard participants (ids 900000101+), only when the private leaderboard schema exists.
 # Funded: seven consenting participants on 3-5 trading days, so the board shows. Evaluation: three, so it stays
-# "collecting" (small cohort). The QA owner gets a confirmed funded account and trades but is NOT enrolled,
-# so the consent flow can be tried; the returning user is enrolled with too few trading days.
+# "collecting" (small cohort). 900000108 takes part with too few trading days. The QA ordinary user gets a
+# confirmed funded account but is NOT enrolled, so consent -> ranked row -> withdraw can be tried. The owner and
+# returning users get no Match-Trader account here (their dashboards stay as the preview seeds them).
 LB_SYNTHETIC = [  # (id, cohort, size, [net P&L per UTC day this month])
     ("900000101", "master", 10000, [120, -40, 210, 60]),
     ("900000102", "master", 25000, [300, 250, -100]),
@@ -222,6 +223,7 @@ LB_SYNTHETIC = [  # (id, cohort, size, [net P&L per UTC day this month])
     ("900000105", "master", 100000, [900, -1200, 700]),
     ("900000106", "master", 5000, [-60, 25, 40, -10]),
     ("900000107", "master", 10000, [10, 10, 10, 10, 10]),
+    ("900000108", "master", 10000, [60, 40]),
     ("900000111", "evaluation", 10000, [200, 100, 50]),
     ("900000112", "evaluation", 25000, [-150, 300, 80]),
     ("900000113", "evaluation", 50000, [500, 250, -200]),
@@ -242,8 +244,7 @@ async def seed_private_leaderboard(engine) -> bool:
     start, _ = plb.month_window(now)
     days_so_far = max(1, (now - start).days + 1)
     rows = [(u, k, s, p, True) for u, k, s, p in LB_SYNTHETIC]
-    rows += [(QA["owner"]["id"], "master", 10000, [80, -30, 140, 20], False),
-             (QA["returning"]["id"], "master", 10000, [60, 40], True)]
+    rows += [(QA["ordinary"]["id"], "master", 10000, [80, -30, 140, 20], False)]
 
     async with engine.begin() as c:
         for uid, kind, size, pnls, enrol in rows:

@@ -251,7 +251,7 @@ def test_synthetic_participants_are_synthetic_and_fill_one_cohort_only():
 
 
 @needs_db
-def test_synthetic_seed_gives_a_board_and_leaves_the_owner_unenrolled():
+def test_synthetic_seed_gives_a_board_and_leaves_the_qa_users_unenrolled():
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
@@ -274,15 +274,20 @@ def test_synthetic_seed_gives_a_board_and_leaves_the_owner_unenrolled():
             await store.ensure_schema()
             assert await stack.seed_private_leaderboard(db) is True
             assert await stack.seed_private_leaderboard(db) is True          # idempotent
-            owner, returning = stack.QA["owner"]["id"], stack.QA["returning"]["id"]
-            assert (await store.board(owner, "funded"))["status"] == "not_participating"
-            await store.join(owner)
-            board = await store.board(owner, "funded")
+            owner, viewer = stack.QA["owner"]["id"], stack.QA["ordinary"]["id"]
+            async with db.connect() as c:      # the owner's and returning user's dashboards are left alone
+                assert not (await c.execute(text("SELECT 1 FROM mtapi_connections WHERE user_id IN (:a, :b)"),
+                                            {"a": owner, "b": stack.QA["returning"]["id"]})).first()
+            assert (await store.board(viewer, "funded"))["status"] == "not_participating"
+            await store.join(viewer)
+            board = await store.board(viewer, "funded")
             assert board["status"] == "ok" and board["you"]["eligible"] is True
             assert sum(r["isYou"] for r in board["rows"]) == 1 and len(board["rows"]) == 8
             assert "Synthetic" not in json.dumps(board) and "QA-SYN" not in json.dumps(board)
-            assert (await store.board(owner, "evaluation"))["status"] == "collecting"
-            assert (await store.board(returning, "funded"))["you"]["reason"] == "fewer_trading_days"
+            assert (await store.board(viewer, "evaluation"))["status"] == "collecting"
+            assert (await store.board("900000108", "funded"))["you"]["reason"] == "fewer_trading_days"
+            await store.join(owner)
+            assert (await store.board(owner, "funded"))["you"] == {"eligible": False, "reason": "no_confirmed_activity"}
         finally:
             async with db.begin() as c:
                 for t in ("leaderboard_participants", "account_setup_profiles", "mtapi_closed_positions", "mtapi_connections"):
