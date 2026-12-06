@@ -31,13 +31,13 @@ No production data, trades, payments, paid infrastructure or public tunnels were
 
 | Ref | Commit | Notes |
 | --- | --- | --- |
-| `main` | `eb770fb` | includes #192 (local live QA stack) |
-| #186 `feature/discipline-phase-1` | `967cac0` | merged with main `eb770fb` (merge `c3ece0e`, no history rewrite) + 3 commits below; draft, unmerged |
-| this branch `fix/product-readiness-2026-12-06` | from `eb770fb` | fixes R-01 to R-10 and QA scripts |
-| Codex: #196 `cbc713e`, #199 `2059575`, #202 `653b0d6` (stacked), #200 `aceb77d`, #205 `92765d9` | | not modified; revalidate when they land |
+| `main` | `1ac7205` | includes #192 (local live QA stack) and, since 15:01 UTC today, Codex's #196 (Guardian stale payout card, keyboard-safe switcher). Both branches below merged it without history rewrite. |
+| #186 `feature/discipline-phase-1` | `27f0cbb` | merged with main twice (`c3ece0e`, `27f0cbb`, no history rewrite), plus the 3 commits below. Draft, unmerged. |
+| #206 `fix/product-readiness-2026-12-06` | from `eb770fb`, main merged | fixes R-01 to R-10 and R-16, and the QA scripts |
+| Codex: #199 `2059575`, #202 `653b0d6` (stacked), #200 `aceb77d`, #205 `92765d9` | | Not modified. #196 merged (above) and was revalidated. Revalidate the others when they land. |
 
 The founder preview is a **local-only** merge of #186 and this branch, never pushed. It passes:
-- `npm test` 192/192;
+- `npm test` 205/205;
 - browser flows 118, 98, 106 and 43 — all pass.
 
 ## Evidence (automated)
@@ -46,14 +46,14 @@ Each live check needs a **freshly provisioned** database. The Discipline check a
 
 | Check | Where | Result |
 | --- | --- | --- |
-| Backend suite on PostgreSQL (#186 after merging main) | `pytest` | 718 passed, 5 skipped (4 pooler tests, 1 bot DB), 0 failed |
+| Backend suite on PostgreSQL (#186 after merging main `1ac7205`) | `pytest` | 719 passed, 5 skipped (4 pooler tests, 1 bot DB), 0 failed |
 | #186 CI at `2fdb08e` | GitHub | pytest, pytest-postgres, node-test, gitleaks: success |
-| `scripts/qa/discipline_live_check.mjs` (#186) | fresh DB, real browser | **31/31** |
-| `scripts/qa/live_acceptance.py` | fresh DB, API | **19/19** |
+| `scripts/qa/discipline_live_check.mjs` (#186) | fresh DB, real browser | **31/31** (before and after main `1ac7205`) |
+| `scripts/qa/live_acceptance.py` | fresh DB, API | **19/19** (before and after main `1ac7205`) |
 | `scripts/qa/a11y_check.mjs` | owner / ordinary / new | 8/8, 6/6, 6/6 |
 | `scripts/qa/product_ui_audit.mjs` (new) | 2 identities x 6 viewports x 7 views | 0 overflow, 0 targets < 24 px, 0 unnamed controls, 0 page exceptions |
 | `scripts/qa/api_outage_check.mjs` (new) | owner | **10/10** |
-| Frontend unit tests | this branch / #186 / preview | 156/156, 184/184, 192/192 |
+| Frontend unit tests (after main `1ac7205`) | #206 / #186 / preview | 168/168, 195/195, 205/205; browser flows 118, 98, 106 and 43 — all pass |
 
 ## Discipline Phase 1 acceptance (#186)
 
@@ -101,14 +101,15 @@ Each fix is pinned by `frontend/src/productReadiness.test.js`, which fails on `m
 | R-07 | Sheets and drawers did not take focus, had no Escape, and did not return focus | Keyboard users were trapped or lost their place. | Focus moves to the close control. Escape closes the topmost sheet, and focus returns to the opener. |
 | R-08 | `.btn-reset` stripped the notification filter pills' own padding, border and size (18 px) | The pills were tiny, and the design was not rendered. | The rule is scoped, so the existing design applies (about 27 px). |
 | R-09 | The account switcher's Primary and Remove account buttons were 21 px | Below the WCAG 2.5.8 24 px minimum. | `min-height:24px` (CSS only, so #196's markup lines are untouched). |
+| R-16 | After #196 made the account name a switch button (`min-width:0`), at 320 px the row's Primary and Remove buttons took their one-line width. The name was left 6 px wide, with its label drawn under the buttons. | The account could not be read or tapped to switch on small phones. | The name keeps at least 88 px and the buttons wrap (CSS only). Verified at 320 and 375 px. |
 | R-10 | `scripts/qa/live_acceptance.py` ignored `QA_SESSIONS` | QA tooling ran against the wrong run. | Reads `QA_SESSIONS`, restricted to `qa/.local/*/sessions.json`. |
 
 ### Covered by Codex's open PRs (revalidate when they land)
 
 | ID | Defect | PR |
 | --- | --- | --- |
-| R-14 | When live extension data expires (120 s in-memory TTL), `/extension/payout` applies default Phase-1 rules: a **Funded** account shows "Target 8%" and "0%". | #199 returns "Account type not confirmed" instead. |
-| R-15 | The account switcher does not move focus in on open. Keyboard handling for rows. | #196 |
+| R-14 | When live extension data expires (120 s in-memory TTL), `/extension/payout` applies default Phase-1 rules: a **Funded** account is reported as "2-Step Phase 1, Target 8%". | **Page: fixed by #196 (merged), revalidated.** The dashboard now shows "— Waiting for a fresh account update". **API: still wrong on main.** #199 returns "Account type not confirmed". |
+| R-15 | Account switcher keyboard handling for rows, and focus return | **#196 (merged)**. Its focus return and R-07's sheet focus handling were checked together: no double handling. Focus moves in on open through R-07. |
 
 ### Open — not fixed here
 
@@ -137,7 +138,7 @@ The audit covered:
 - **Pages:** dashboard, analytics, Discipline, challenges, account, the account switcher and the notifications drawer.
 - **Identities:** owner (three synthetic accounts, about 6 weeks of trades) and new (empty states).
 
-After the fixes:
+After the fixes, including after #196 landed (R-16 was found there):
 - 0 horizontal overflow;
 - 0 targets under 24x24 CSS px;
 - 0 interactive nodes without an accessible name;
