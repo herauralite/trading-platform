@@ -3064,7 +3064,11 @@ async def get_payout(account_id: str = None, principal: Principal = Depends(inge
     acct    = get_live_account(acct_id) if acct_id in active else {}
     if acct.get("_owner") not in (None, principal.user_id):
         acct = {}
-    return await evaluate_payout_eligibility(acct_id, acct)
+    result = await evaluate_payout_eligibility(acct_id, acct)
+    # Without a recent heartbeat the evaluation above falls back to balance = account size, which reads as
+    # "flat, not breached". Say so, so clients show "waiting for an update" instead of those numbers.
+    result["inputs_available"] = acct.get("balance") is not None
+    return result
 
 
 # ─── Admin ────────────────────────────────────────────────────────────────────
