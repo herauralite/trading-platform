@@ -50,7 +50,7 @@ Requests that can't be verified (for example, the Telegram account was lost) are
 
 **Not deleted by TaliTrade.**
 
-- **Database backups and point-in-time history (Neon).** Data stays there until the retention window ends. *That window is unknown; the founder must confirm it and state it to the user.*
+- **Database backups (Railway PostgreSQL, if enabled).** Data stays there until the retention window ends. *Whether backups are enabled and their window are unknown; the founder must confirm it and state it to the user.*
 - **Hosting logs (Railway, Vercel, Cloudflare).** They may contain the Telegram username or id. *Retention is unknown; confirm it.*
 - **Messages already delivered in Telegram.** They are on the user's device and Telegram's servers. The user deletes them in Telegram.
 - **Data held by the broker or prop firm.** TaliTrade only reads it. The user also revokes the API token there.
@@ -70,7 +70,7 @@ Requests that can't be verified (for example, the Telegram account was lost) are
 |---|---|
 | Sync running during deletion | Step 1 disconnects first, and disconnect bumps `generation`. A worker holding a lease writes nothing for an old generation (existing behaviour). Re-run the script afterwards, because it is idempotent. |
 | Script stops partway | Re-run it. Earlier phases are already empty, and later ones complete. |
-| Wrong user | The dry run, the count review and the ownership check in step 2 come first. Restoring would need a Neon point-in-time restore to a branch, followed by a targeted copy back. This is costly, which is why the checks come first. |
+| Wrong user | The dry run, the count review and the ownership check in step 2 come first. Restoring would need a Railway PostgreSQL backup (if one exists) restored to a separate database, followed by a targeted copy back. This is costly, which is why the checks come first. |
 | User signs in again afterwards | A new, empty account is created. This is expected and should be said in the confirmation email. |
 
 ## 7. Decisions needed (founder and legal)

@@ -70,8 +70,8 @@
 | Data | Notes |
 |---|---|
 | Application logs | Sign-in log lines include the Telegram **username or id** (`main.py`: "Telegram OIDC login", "legacy login", "Waitlist join", "Demo score saved"). Errors log exception types, not tokens. Telegram bot tokens are redacted (PR #140). |
-| Hosting logs | API on Railway, frontend on Vercel, database on Neon, edge on Cloudflare (`DATABASE_TLS_RUNBOOK.md`, `auth_rate_limit.py`, `docs/legal`). **Retention, regions and access are unknown. Owner to confirm** with each provider's account settings. |
-| Backups | Neon point-in-time history and branches. **Retention window unknown. Owner to confirm.** Deleted rows stay in backups until that window expires. |
+| Hosting logs | API and PostgreSQL database on Railway, frontend on Vercel, edge on Cloudflare (`DATABASE_TLS_RUNBOOK.md`, `auth_rate_limit.py`, `docs/legal`). **Retention, regions and access are unknown. Owner to confirm** with each provider's account settings. |
+| Backups | Railway PostgreSQL backups, if enabled. **Configuration and retention unknown. Owner to confirm.** Neon was an earlier database host; whether any Neon project still holds copies of user data is an owner fact to confirm (and delete or disclose). Deleted rows stay in backups until that window expires. |
 
 ## 8. Third parties that receive data
 
@@ -82,7 +82,7 @@
 | FundingPips (`mtr-platform.fundingpips.com`) | Nothing from TaliTrade. The extension reads the page in the user's own browser. | Legacy extension |
 | Google Fonts (`fonts.googleapis.com`) | The visitor's IP address and user agent | Every page load (`app.html`, `landing.html`) |
 | Google favicon service (`www.google.com/s2/favicons`) | The visitor's IP address | Opening "Connect account" |
-| Railway, Vercel, Neon, Cloudflare | All hosted data and request metadata | Hosting |
+| Railway (API, PostgreSQL), Vercel, Cloudflare | All hosted data and request metadata | Hosting |
 | Public feeds: Forex Factory (`nfs.faireconomy.media`), Statistics Canada, NBP (Polish central bank) | Requests from TaliTrade servers only. **No user data.** | News and bot content |
 
 ## 9. Deletion behaviour today (as coded)

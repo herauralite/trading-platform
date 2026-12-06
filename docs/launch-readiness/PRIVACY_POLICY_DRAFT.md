@@ -49,7 +49,7 @@ Your session token, cached profile and display preferences are stored in your br
 |---|---|
 | Telegram | Sign-in and the messages you choose to receive |
 | Your broker or platform (for example Match-Trader) | We read your account with the token you provide |
-| Railway, Vercel, Neon, Cloudflare | Hosting, database and network protection [[DECISION: regions and transfer safeguards]] |
+| Railway (API and PostgreSQL database), Vercel, Cloudflare | Hosting, database and network protection [[DECISION: regions and transfer safeguards]] |
 | Google Fonts, Google favicon service | Fonts and logos in the app. Google receives your IP address when the page loads them. [[DECISION: keep this, or self-host fonts and icons before launch]] |
 
 We do not sell your data.
@@ -58,7 +58,7 @@ We do not sell your data.
 
 - **While your account exists:** what is described above.
 - **After you disconnect an account:** we delete the stored token straight away. The history we already imported is kept so your records stay complete, until you ask us to delete it.
-- **After deletion:** see below. Backups and server logs are kept for [[DECISION: Neon backup window; hosting log retention]] and then expire.
+- **After deletion:** see below. Backups and server logs are kept for [[DECISION: Railway PostgreSQL backup retention; hosting log retention]] and then expire.
 
 ## Your choices
 

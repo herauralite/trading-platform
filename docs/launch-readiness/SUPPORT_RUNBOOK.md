@@ -1,11 +1,11 @@
 # Support runbook (closed beta draft, blocker B-S1)
 
 For whoever answers `support@talitrade.com`. **Draft for founder approval**; the responder and expectations are
-decisions D1–D3 in `OWNER_DECISION_SHEET.md`.
+decisions D1–D3 in `OWNER_DECISION_SHEET.md`. Proposed: the existing mailbox, first response within two working days (internal).
 
 ## 1. Where requests come from
 
-Settings › Help & support (PR #209) opens an email with one of these subjects:
+Settings › Help & support (PR #210) opens an email with one of these subjects:
 
 | Subject | Handling |
 |---|---|
