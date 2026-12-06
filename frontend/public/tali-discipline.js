@@ -565,6 +565,7 @@
     return mine === epoch && key === sessionKey;
   }
 
+  var STALE_NOTICE = 'Could not refresh your routine. Showing what was last loaded; nothing has been lost.';
   async function load(opts) {
     opts = opts || {};
     if ((token() || null) !== sessionKey) resetSession();
@@ -583,12 +584,15 @@
       setAvailable(true);
       var dayChanged = state && state.date !== data.date;
       state = data; loadError = false;
+      if (notice === STALE_NOTICE) notice = '';
       if (dayChanged) { editing = {}; pending = {}; notice = notice || 'A new discipline day has started.'; }
       if (opts.quiet && dirty) return;      // never wipe what the trader is typing
       render();
     } catch {
       if (!requestIsCurrent(mine, key) || seq !== loadSeq) return;
-      if (!state) { loadError = true; render(); }
+      if (!state) { loadError = true; render(); return; }
+      // Keep what was last loaded, but say it could not be refreshed (cleared by the next successful load).
+      if (notice !== STALE_NOTICE && (!notice || notice === 'A new discipline day has started.')) { notice = STALE_NOTICE; if (!dirty) render(); }
     }
   }
 

@@ -572,3 +572,20 @@ test('readable calendar and toggles: today-complete day number is dark on green;
   // 13px text + 6px top and bottom padding: a summary target of about 27px (WCAG 2.5.8 minimum is 24px).
   assert.match(css, /\.dsc details>summary\{[^}]*padding:6px 0/)
 })
+
+test('a failed refresh keeps the routine on screen and says it could not be refreshed, until the next good load', async () => {
+  const server = fakeServer()
+  const { w, $, settle, text } = await mount(server)
+  assert.match(text(), /0 of 4 steps done/)
+  const ok = server.fetch
+  server.fetch = async (url, opts = {}) => { if (!opts.method) throw new TypeError('network down'); return ok(url, opts) }
+  w.authFetch = server.fetch
+  w.dispatchEvent(new w.Event('focus'))
+  await settle()
+  assert.match(text(), /0 of 4 steps done/, 'the last loaded routine stays')
+  assert.match($('.dsc-notice[role=status]').textContent, /Could not refresh your routine/)
+  w.authFetch = ok
+  w.dispatchEvent(new w.Event('focus'))
+  await settle()
+  assert.equal($('.dsc-notice[role=status]').textContent, '', 'cleared once a refresh succeeds')
+})
