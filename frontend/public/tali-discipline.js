@@ -211,7 +211,7 @@
     '.dsc-ideas button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}' +
     '.dsc-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}' +
     '.dsc-btn{min-height:44px;padding:0 18px;border-radius:10px;font:inherit;font-size:13px;font-weight:600;border:1px solid transparent;cursor:pointer}' +
-    '.dsc-btn.primary{background:var(--blue);color:#fff}.dsc-btn.quiet{background:transparent;color:var(--t2);border-color:var(--s3)}' +
+    '.dsc-btn.primary{background:var(--blue);color:#0b1620}.dsc-btn.quiet{background:transparent;color:var(--t2);border-color:var(--s3)}' +
     '.dsc-btn[disabled]{opacity:.55;cursor:default}' +
     '.dsc-guidance{font-size:13px;color:var(--text);border-left:3px solid var(--dsc-ok);padding:4px 0 4px 10px;line-height:1.5}' +
     '.dsc-boundary{font-size:12px;color:var(--t3);line-height:1.5;background:rgba(255,255,255,.02);border:1px solid var(--border);border-radius:9px;padding:9px 11px}' +

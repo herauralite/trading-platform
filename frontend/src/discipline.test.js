@@ -589,3 +589,8 @@ test('a failed refresh keeps the routine on screen and says it could not be refr
   await settle()
   assert.equal($('.dsc-notice[role=status]').textContent, '', 'cleared once a refresh succeeds')
 })
+
+test('primary Discipline buttons use dark text on the brand blue (7.1:1, WCAG 1.4.3), as in the main app', () => {
+  assert.match(script, /\.dsc-btn\.primary\{background:var\(--blue\);color:#0b1620\}/)
+  assert.doesNotMatch(script, /background:var\(--blue\);color:#fff/)
+})
