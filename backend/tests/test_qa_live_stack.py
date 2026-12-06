@@ -77,6 +77,7 @@ def test_child_environment_blanks_outbound_secrets_and_keeps_tls_verified(tmp_pa
     assert env["TALITRADE_DB_SSL_MODE"] == "verify-full" and env["TALITRADE_DB_SSL_X509_STRICT"] == "on"
     assert env["TALITRADE_MT_API_WORKER_ENABLED"] == "false" and env["TALITRADE_MT_API_CONNECT_ENABLED"] == "false"
     assert env["TALITRADE_DISCIPLINE"] == "900000001,900000004"
+    assert env["TALITRADE_PRIVATE_LEADERBOARD"] == "all"
     assert env["FRONTEND_ALLOWED_ORIGINS"] == "http://127.0.0.1:5320" and env["TALITRADE_ENV"] == "qa-local"
     assert env["PATH"] == "/bin"
     # Fresh key every run.

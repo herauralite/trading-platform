@@ -1919,10 +1919,10 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <div id="challengeStatusList">
     <div class="card card-p" style="text-align:center;padding:20px;color:var(--t3);font-size:12px">Loading challenge status...</div>
   </div>
-  <!-- Leaderboard: shown only when it has entries (no empty board, no LIVE badge on nothing). -->
+  <!-- Private rankings: opt-in and pseudonymous. Hidden unless the server offers them (flag) to this user. -->
   <div id="leaderboardSection" hidden>
-  <div class="sec-head" style="margin-top:4px"><h2 class="sec-label">Leaderboard</h2><div class="tag tag-gold">Live</div></div>
-  <div class="card" id="leaderboardList"></div>
+  <div class="sec-head" style="margin-top:4px"><h2 class="sec-label" id="leaderboardHead">Private rankings</h2><div class="tag tag-gold">Opt-in</div></div>
+  <div class="card" id="leaderboardList" role="region" aria-labelledby="leaderboardHead"></div>
   </div>
   <div class="footer-card" style="margin-top:12px"><span>TaliTrade</span><span></span><span>Challenges</span></div>
 </div>
@@ -3912,43 +3912,84 @@ if(activeAcct) fetchAllTrades(activeAcct).then(trades=>{
 }).catch(()=>{});
 
 // ── LEADERBOARD ───────────────────────────────────────────────────────────────
+// Private, opt-in rankings. Others appear only as a TaliTrade Trader ID and a return percent; the viewer's own
+// name and photo come from their own session here and are never sent to, or by, the server for others.
+const lbState={cohort:'funded',busy:false,notice:''};
+const LB_GENERIC_AVATAR='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>';
+function lbPct(v){ const n=Number(v)||0; return (n>0?'+':n<0?'−':'')+Math.abs(n).toFixed(1)+'%'; }
+function lbReason(you,req){
+  if(!you||you.eligible) return '';
+  if(you.reason==='fewer_trading_days') return `You have closed trades on ${you.tradingDays} of the ${req} days needed this month.`;
+  return 'No confirmed Match-Trader activity this month yet. Rankings use accounts whose type and starting size you confirmed in Trading Rules.';
+}
 async function fetchLeaderboard(){
+  const el=document.getElementById('leaderboardList'), sec=document.getElementById('leaderboardSection');
+  if(!el||!sec) return;
   try{
-    const res=await fetch(API+'/leaderboard?limit=10',{headers:taliAuthHeaders()});
-    if(!res.ok)throw new Error('status '+res.status);
-    const data=await res.json();
-    const rows=data.leaderboard||[];
-    const el=document.getElementById('leaderboardList');
-    if(!el)return;
-    const sec=document.getElementById('leaderboardSection');
-    if(!rows.length){ el.innerHTML=''; if(sec) sec.hidden=true; return; }
-    if(sec) sec.hidden=false;
-    const medals=['gold','silver','bronze'];
-    const gradients=[
-      'linear-gradient(135deg,#f5c842,#e8924a)',
-      'linear-gradient(135deg,#94a3b8,#64748b)',
-      'linear-gradient(135deg,#cd7f32,#a0522d)',
-    ];
-    const you=getTaliUser();
-    el.innerHTML=rows.map((r,i)=>{
-      const isYou=!!you&&r.isYou===true;
-      const rankCls=medals[i]||'';
-      const grad=gradients[i]||'linear-gradient(135deg,var(--s3),var(--s2))';
-      const initial=(r.displayName||'T').charAt(0).toUpperCase();
-      const sz=r.accountSize||10000;
-      const szLabel='$'+(sz>=1000?(sz/1000)+'K':sz);
-      const winRateLabel=r.tradeCount>0?r.winRate+'% WR':'';
-      return`<div class="leaderboard-item rip${isYou?' leaderboard-you':''}">
-        <div class="lb-rank ${rankCls}">${r.rank}</div>
-        <div class="lb-avatar" style="background:${isYou?'linear-gradient(135deg,var(--blue),#1a8bc4)':grad}">${isYou?'You':initial}</div>
-        <div class="lb-name">${isYou?'You':'Trader'}<div style="font-size:10px;color:var(--t3)">${szLabel} · ${winRateLabel||r.tradeCount+' trades'}</div></div>
-        <div class="lb-profit ${r.totalPnl>=0?'txt-green':'txt-red'}">${r.totalPnl>=0?'+':''}\$${Math.abs(r.totalPnl).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</div>
+    const res=await fetch(API+'/leaderboard/board?cohort='+lbState.cohort,{headers:taliAuthHeaders(),cache:'no-store'});
+    if(!res.ok) throw new Error('status '+res.status);      // 404 = not offered; 401 = signed out: stay hidden
+    renderLeaderboard(await res.json());
+    sec.hidden=false;
+  }catch(e){ sec.hidden=true; el.innerHTML=''; }
+}
+function renderLeaderboard(b){
+  const el=document.getElementById('leaderboardList');
+  const me=getTaliUser()||{};
+  const part=b.participation||{};
+  const notice=lbState.notice?`<p role="status" style="margin:0 0 10px;font-size:11px;color:var(--t2)">${escapeHtml(lbState.notice)}</p>`:'<p role="status" class="sr-only"></p>';
+  if(!part.participating){
+    el.innerHTML=`<div class="card-p" style="padding:16px">${notice}
+      <p style="margin:0 0 8px;font-size:13px;color:var(--text);font-weight:500">Compare your monthly return with other traders who opted in.</p>
+      <p style="margin:0 0 12px;font-size:12px;line-height:1.55;color:var(--t2)">Others see only a random TaliTrade Trader ID and your return percent. Never your name, photo, account number, balance or dollar amounts. Ranked by percent return, evaluation and funded accounts separately. You can leave at any time.</p>
+      <button type="button" class="btn btn-blue" id="lbJoin" ${lbState.busy?'disabled':''}>Join private rankings</button></div>`;
+    document.getElementById('lbJoin').onclick=()=>setLeaderboardParticipation(true);
+    return;
+  }
+  const tabs=['funded','evaluation'].map(c=>`<button type="button" class="btn btn-ghost history-chip ${lbState.cohort===c?'active':''}" aria-pressed="${lbState.cohort===c}" data-lb-cohort="${c}">${c==='funded'?'Funded':'Evaluation'}</button>`).join('');
+  const you=b.you||{};
+  let body='';
+  if(b.status==='collecting'){
+    body=`<p style="margin:0;padding:14px 16px;font-size:12px;line-height:1.55;color:var(--t2)">Rankings appear once at least ${b.minParticipants} traders qualify in this group this month.${you.eligible?` Your return so far: <strong>${lbPct(you.returnPct)}</strong>.`:''}</p>`;
+  }else{
+    const photo=typeof me.photo_url==='string'&&me.photo_url.startsWith('https://')?me.photo_url:'';
+    const myName=escapeHtml((me.first_name||me.firstName||me.username||'You').toString().slice(0,40));
+    body=(b.rows||[]).map(r=>{
+      const medal=r.rank<=3?['gold','silver','bronze'][r.rank-1]:'';
+      const avatar=r.isYou
+        ?(photo?`<img src="${escapeHtml(photo)}" alt="" width="34" height="34" style="border-radius:50%;object-fit:cover" referrerpolicy="no-referrer">`:escapeHtml(myName.charAt(0).toUpperCase()))
+        :LB_GENERIC_AVATAR;
+      const name=r.isYou?`${myName} <span style="font-size:10px;color:var(--t3)">(you)</span>`:escapeHtml(r.traderId);
+      return `<div class="leaderboard-item${r.isYou?' leaderboard-you':''}"${r.isYou?' aria-current="true"':''}>
+        <div class="lb-rank ${medal}"><span class="sr-only">Rank </span>${r.rank}</div>
+        <div class="lb-avatar" style="background:${r.isYou?'var(--blue)':'var(--s3)'};color:${r.isYou?'#0b1620':'var(--t2)'}">${avatar}</div>
+        <div class="lb-name">${name}</div>
+        <div class="lb-profit ${r.returnPct>0?'txt-green':r.returnPct<0?'txt-red':''}"><span class="sr-only">Return </span>${lbPct(r.returnPct)}</div>
       </div>`;
     }).join('');
-  }catch(e){
-    // A board that can't load is hidden rather than left "loading" forever.
-    const sec=document.getElementById('leaderboardSection'); if(sec) sec.hidden=true;
   }
+  const reason=lbReason(you,b.requiredTradingDays);
+  el.innerHTML=`<div class="card-p" style="padding:12px 16px 4px">${notice}
+      <div role="group" aria-label="Account group" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">${tabs}</div>
+      <p style="margin:0 0 6px;font-size:11px;color:var(--t3)">${escapeHtml(b.period&&b.period.label||'This month')} · return on confirmed starting size · at least ${b.requiredTradingDays} trading days</p></div>
+    ${body}
+    ${reason?`<p style="margin:0;padding:10px 16px;font-size:11px;color:var(--t3)">${escapeHtml(reason)}</p>`:''}
+    <div class="card-p" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--border);font-size:11px;color:var(--t3)">
+      <span>Your Trader ID: <strong style="color:var(--t2)">${escapeHtml(part.traderId||'')}</strong></span>
+      <button type="button" class="btn btn-ghost" id="lbLeave" ${lbState.busy?'disabled':''}>Leave rankings</button></div>`;
+  el.querySelectorAll('[data-lb-cohort]').forEach(btn=>btn.onclick=()=>{ lbState.cohort=btn.dataset.lbCohort; lbState.notice=''; fetchLeaderboard(); });
+  document.getElementById('lbLeave').onclick=()=>setLeaderboardParticipation(false);
+}
+async function setLeaderboardParticipation(participate){
+  if(lbState.busy) return;
+  lbState.busy=true;
+  try{
+    const res=await fetch(API+'/leaderboard/participation',{method:'PUT',cache:'no-store',headers:{...taliAuthHeaders(),'Content-Type':'application/json'},body:JSON.stringify({participate})});
+    if(!res.ok) throw new Error('status '+res.status);
+    lbState.notice=participate?'You joined private rankings.':'You left private rankings. You no longer appear to anyone.';
+  }catch(e){
+    lbState.notice=participate?'Could not join right now. Nothing was shared.':'Could not leave right now. Try again.';
+  }finally{ lbState.busy=false; }
+  await fetchLeaderboard();
 }
 // Load leaderboard when challenges page is shown, and on nav to it
 document.querySelectorAll('.bnav-item').forEach(item=>{

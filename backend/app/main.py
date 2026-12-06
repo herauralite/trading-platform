@@ -1349,6 +1349,9 @@ async def _run_schema_steps(step):
     await step("backfill_legacy_prop_accounts", backfill_legacy_prop_accounts_to_trading_accounts)
     await step("ensure_waitlist_table", ensure_waitlist_table)
     await step("ensure_demo_scores_table", ensure_demo_scores_table)
+    from app.services import private_leaderboard as _plb
+    if _plb.configured():            # no table unless the feature is turned on for someone
+        await step("private_leaderboard_schema", _plb.Store().ensure_schema)
     await step("auth_rate_limit_schema", auth_rate_limit.ensure_schema)
     await step("community_bot_setup", community_bot.setup)
 
@@ -3137,3 +3140,46 @@ async def get_leaderboard(response: Response, limit: int = 10, principal: Princi
     # participants until the consent-based, pseudonymous replacement is approved. The app hides an empty board.
     response.headers["Cache-Control"] = "no-store, private"
     return {"leaderboard": [], "total": 0, "status": "paused"}
+
+
+# ─── Private leaderboard (founder-review draft; 404 unless TALITRADE_PRIVATE_LEADERBOARD) ─────────────────
+from app.services import private_leaderboard
+
+
+class LeaderboardParticipation(BaseModel):
+    model_config = {"extra": "forbid"}
+    participate: bool
+
+
+async def _private_leaderboard_principal(principal: Principal = Depends(ingest_auth.require_session_principal)) -> Principal:
+    if not private_leaderboard.enabled_for(principal.user_id):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return principal
+
+
+@app.get("/leaderboard/participation")
+async def get_leaderboard_participation(response: Response, principal: Principal = Depends(_private_leaderboard_principal)):
+    response.headers["Cache-Control"] = "no-store, private"
+    return await private_leaderboard.Store().participation(principal.user_id)
+
+
+@app.put("/leaderboard/participation")
+async def put_leaderboard_participation(body: LeaderboardParticipation, response: Response,
+                                        principal: Principal = Depends(_private_leaderboard_principal)):
+    response.headers["Cache-Control"] = "no-store, private"
+    store = private_leaderboard.Store()
+    if not body.participate:
+        return await store.withdraw(principal.user_id)
+    try:
+        return await store.join(principal.user_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Sign in again to join")
+
+
+@app.get("/leaderboard/board")
+async def get_private_leaderboard(response: Response, cohort: str,
+                                  principal: Principal = Depends(_private_leaderboard_principal)):
+    response.headers["Cache-Control"] = "no-store, private"
+    if cohort not in private_leaderboard.COHORTS:
+        raise HTTPException(status_code=422, detail="cohort must be evaluation or funded")
+    return await private_leaderboard.Store().board(principal.user_id, cohort)
