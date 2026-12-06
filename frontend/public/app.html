@@ -399,6 +399,13 @@ button.as-acct-switch:focus-visible{outline:2px solid var(--blue);outline-offset
 .sg-title{font-size:13px;font-weight:500;color:var(--text);}
 .sg-sub{font-size:11px;color:var(--t3);margin-top:1px;}
 .sg-right{font-size:13px;color:var(--t3);}
+/* Help & support (Settings) */
+a.sg-item,summary.sg-item{text-decoration:none;color:inherit;cursor:pointer;}
+.help-delete>summary{list-style:none;}.help-delete>summary::-webkit-details-marker{display:none;}
+.help-delete-body{padding:0 16px 16px 62px;font-size:12px;line-height:1.55;color:var(--t2);}
+.help-delete-body p{margin:0 0 8px;}
+.help-delete-body .btn,.help-copy .btn{min-height:40px;font-size:12px;padding:8px 14px;text-decoration:none;}
+.help-copy{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--t3);margin:0 2px 16px;}
 .toggle{width:44px;height:24px;border-radius:100px;background:var(--blue);position:relative;transition:background .2s;}
 .toggle::after{content:'';position:absolute;top:3px;right:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:right .2s var(--spring);}
 .toggle.off{background:var(--s3);}
@@ -1814,6 +1821,24 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     <div class="sg-item rip" id="prefHistoryRow" role="switch" tabindex="0"><div class="sg-ico" style="background:var(--orange-dim);color:var(--orange)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="3" cy="18" r="1" fill="currentColor" stroke="none"/></svg></div><div class="sg-info"><div class="sg-title">History filters</div><div class="sg-sub" id="prefHistorySub">Remember selected filter and date range</div></div><div class="tag" id="prefHistoryTag">Saved</div></div>
     <div class="sg-item rip" id="openRulesRow" role="button" tabindex="0"><div class="sg-ico" style="background:var(--s3);color:var(--t2)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="3" cy="18" r="1" fill="currentColor" stroke="none"/></svg></div><div class="sg-info"><div class="sg-title">Trading Rules</div><div class="sg-sub" id="sgRulesSub">Not set up</div></div><div class="sg-right" style="color:var(--t3);font-size:16px">›</div></div>
   </div>
+  <!-- Help & support: links only. Nothing from the account, its trades, tokens or Discipline notes is attached. -->
+  <div class="sec-head"><h2 class="sec-label" id="helpSupportHead">Help &amp; support</h2></div>
+  <div class="settings-group help-group" role="group" aria-labelledby="helpSupportHead">
+    <a class="sg-item rip" href="mailto:support@talitrade.com?subject=TaliTrade%3A%20support%20request&amp;body=How%20can%20we%20help%3F%0A%0APlease%20do%20not%20include%20passwords%2C%20API%20tokens%20or%20private%20notes."><div class="sg-ico" style="background:var(--s3);color:var(--t2)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></div><div class="sg-info"><div class="sg-title">Contact support</div><div class="sg-sub">support@talitrade.com</div></div></a>
+    <a class="sg-item rip" href="mailto:support@talitrade.com?subject=TaliTrade%3A%20problem%20report&amp;body=What%20happened%3A%0A%0AWhat%20I%20expected%3A%0A%0AWhere%20in%20the%20app%20%28page%20or%20step%29%3A%0A%0ADevice%20and%20app%20%28for%20example%20Telegram%20on%20Android%2C%20or%20a%20browser%29%3A%0A%0APlease%20do%20not%20include%20passwords%2C%20API%20tokens%20or%20private%20notes."><div class="sg-ico" style="background:var(--s3);color:var(--t2)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3.5v.5"/></svg></div><div class="sg-info"><div class="sg-title">Report a problem</div><div class="sg-sub">Opens an email with a short template</div></div></a>
+    <a class="sg-item rip" href="mailto:support@talitrade.com?subject=TaliTrade%3A%20feedback&amp;body=My%20feedback%3A%0A%0APlease%20do%20not%20include%20passwords%2C%20API%20tokens%20or%20private%20notes."><div class="sg-ico" style="background:var(--s3);color:var(--t2)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></div><div class="sg-info"><div class="sg-title">Send feedback</div><div class="sg-sub">Ideas and anything that felt unclear</div></div></a>
+    <a class="sg-item rip" href="/privacy" target="_blank" rel="noopener"><div class="sg-ico" style="background:var(--s3);color:var(--t2)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div><div class="sg-info"><div class="sg-title">Privacy policy<span class="sr-only"> (opens in a new tab)</span></div><div class="sg-sub">What TaliTrade stores and how to remove it</div></div></a>
+    <div class="sg-item"><div class="sg-ico" style="background:var(--s3);color:var(--t2)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg></div><div class="sg-info"><div class="sg-title">Terms of Service</div><div class="sg-sub">Not yet published</div></div></div>
+    <details class="help-delete">
+      <summary class="sg-item rip"><div class="sg-ico" style="background:var(--s3);color:var(--t2)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></div><div class="sg-info"><div class="sg-title">Delete your account and data</div><div class="sg-sub">How to request it</div></div></summary>
+      <div class="help-delete-body">
+        <p>Deletion is handled by request. Email support and include your Telegram username so the request can be matched to your account.</p>
+        <p>You can remove a connected account at any time under Manage accounts.</p>
+        <a class="btn btn-ghost" href="mailto:support@talitrade.com?subject=TaliTrade%3A%20account%20and%20data%20deletion%20request&amp;body=I%20would%20like%20my%20TaliTrade%20account%20and%20data%20deleted.%0A%0ATelegram%20username%3A%0A%0APlease%20do%20not%20include%20passwords%2C%20API%20tokens%20or%20private%20notes.">Email a deletion request</a>
+      </div>
+    </details>
+  </div>
+  <p class="help-copy"><span>Email doesn’t open? Write to <strong>support@talitrade.com</strong></span><button type="button" class="btn btn-ghost" id="copySupportEmail">Copy address</button><span class="sr-only" id="copySupportStatus" role="status" aria-live="polite"></span></p>
   <button type="button" id="profileSignOut" class="btn btn-ghost profile-exit">Sign out</button>
 </div>
 
@@ -1997,6 +2022,13 @@ document.getElementById('btnProfile').addEventListener('click',()=>{
   showPage('account');
 });
 
+// Help & support: copy the support address (mailto may not open inside the Telegram Mini App).
+document.getElementById('copySupportEmail')?.addEventListener('click',async()=>{
+  const status=document.getElementById('copySupportStatus'), btn=document.getElementById('copySupportEmail');
+  try{ await navigator.clipboard.writeText('support@talitrade.com'); btn.textContent='Copied'; status.textContent='Support address copied'; }
+  catch(_){ btn.textContent='Copy failed'; status.textContent='Could not copy. The address is support@talitrade.com'; }
+  setTimeout(()=>{ btn.textContent='Copy address'; },2500);
+});
 // ── ACCOUNT SWITCHER ──────────────────────────────────────────────────────────
 let acctBalances={};
 let tradesCache={};
