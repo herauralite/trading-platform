@@ -48,3 +48,14 @@ def test_wire_model_rejects_boolean_numbers(schema, payload):
 
     with pytest.raises(ValidationError):
         schema(**payload)
+
+
+def test_shipped_defaults_are_ambiguous_until_reported():
+    raw = dict(accountSize=10000, accountType="2step_master", hasPositions=False,
+               openPositionCount=0, positions=[], riskPerTradeIdea={"applicable": False})
+    old = ExtensionData(**raw)
+    assert old.accountSize is old.accountType is old.openPositionCount is old.hasPositions is None
+    assert TradeData(accountSize=10000, accountType="2step_master").accountSize is None
+    new = ExtensionData(**raw, accountSizeSource="reported", accountTypeSource="reported")
+    assert new.accountSize == 10000 and new.accountType == "2step_master"
+    assert new.hasPositions is False and new.openPositionCount == 0

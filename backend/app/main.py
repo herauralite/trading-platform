@@ -2878,6 +2878,39 @@ class ExtensionAccountTelemetry(BaseModel):
     accountTypeSource: TelemetrySource | None = None
     accountSizeSource: TelemetrySource | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def discard_legacy_scrape_defaults(cls, raw):
+        # v1.2 always includes riskPerTradeIdea on heartbeats, even when
+        # inapplicable. Its default count is indistinguishable from a real zero.
+        if not isinstance(raw, dict) or raw.get("accountSizeSource") is not None:
+            return raw
+        legacy = "riskPerTradeIdea" in raw or raw.get("accountType") in (
+            "2step_master", "2step_eval", "2steppro_master", "2steppro_eval",
+            "1step_master", "1step_eval", "zero_master",
+        )
+        if not legacy:
+            return raw
+        data = dict(raw)
+        if data.get("hasPositions") is False and data.get("openPositionCount") == 0:
+            data.update(hasPositions=None, openPositionCount=None)
+        guessed_size = data.get("accountSize") == 10000
+        guessed_type = data.get("accountType") == "2step_master" and not data.get("accountTypeSource")
+        if guessed_size:
+            data["accountSize"] = None
+        if guessed_type:
+            data.update(accountType=None, isMaster=False)
+        if guessed_size or guessed_type:
+            # v1.2 derives these limits and alerts from its guessed rules.
+            data.update(dailyLoss=None, overallLoss=None, riskPerTradeIdea=None,
+                        dailyLossLimit=None, overallLossLimit=None, alerts=[])
+            if isinstance(data.get("closedTrades"), list):
+                data["closedTrades"] = [
+                    dict(t, dailyLossLimit=None, overallLossLimit=None) if isinstance(t, dict) else t
+                    for t in data["closedTrades"]
+                ]
+        return data
+
     @field_validator("accountSize", mode="before")
     @classmethod
     def reject_boolean_size(cls, value):

@@ -286,6 +286,11 @@ def test_flat_account_closes_all_positions_but_a_missing_list_does_not(ctx):
         del unknown["hasPositions"], unknown["openPositionCount"]
         assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=unknown)).status_code == 200
         assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
+        legacy = heartbeat(positions=[], hasPositions=False, openPositionCount=0,
+                           accountSize=10000, accountType="2step_master",
+                           riskPerTradeIdea={"applicable": False})
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=legacy)).status_code == 200
+        assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
         # The page says the account is flat: everything is closed.
         await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(positions=[], hasPositions=False, openPositionCount=0))
         assert await ctx.q("SELECT 1 FROM positions WHERE is_active") == []
