@@ -1222,7 +1222,11 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
         "passed":   trading_days >= min_days,
     }
     checks["no_breach"] = breach_check
-    all_passed = all(c["passed"] is True for c in checks.values())
+    # The static phase table and client heartbeat cannot verify account-specific
+    # firm terms, feed freshness/provenance or complete criterion coverage.
+    # Never accept verification flags supplied by the heartbeat.
+    eligibility_verified = False
+    all_passed = eligibility_verified and all(inputs.values()) and all(c["passed"] is True for c in checks.values())
 
     payout_info = None
     if is_master:
@@ -1280,10 +1284,21 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
         "breach_known":    breach_known,
         "inputs_known":    inputs,
         "all_passed":      all_passed,
+        "eligibility_verified": eligibility_verified,
         "next_phase":      rules.get("next_phase"),
         "checks":          checks,
         "payout":          payout_info,
     }
+
+
+def verified_checks_passed(ev: dict) -> bool:
+    known = ev.get("inputs_known") or {}
+    checks = ev.get("checks") or {}
+    return (ev.get("eligibility_verified") is True and ev.get("all_passed") is True
+            and ev.get("inputs_available") is True and ev.get("breached") is False
+            and ev.get("breach_known") is True and bool(checks)
+            and all(known.get(k) is True for k in ("account_type", "account_size", "balance", "loss_limits"))
+            and all(c.get("passed") is True for c in checks.values()))
 
 
 def format_payout_status(ev: dict, short: bool = False) -> str:
@@ -1312,7 +1327,7 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
                 f"📋 <b>{label}</b>\n"
                 f"{target_line}"
                 f"  Days: {trading_days}/{min_days}  |  {breach_text}\n"
-                f"  {'🎯 Criteria met! → '+next_phase if ev.get('all_passed') else '⏳ In progress'}"
+                f"  {'🎯 Criteria met! → '+next_phase if verified_checks_passed(ev) else '⏳ In progress'}"
             )
         lines = [f"📋 <b>Phase: {label}</b>  →  Next: {next_phase}\n"]
         if "profit_target" in checks:
@@ -1325,12 +1340,13 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
         lines.append(f"  {ck(c.get('passed'))} Trading days: {c.get('current',0)}/{c.get('required',5)}")
         c = checks.get("no_breach", {})
         lines.append(f"  {ck(c.get('passed'))} No breach: {c.get('current','')}")
-        if ev.get("all_passed"):
+        if verified_checks_passed(ev):
             lines.append(f"\n  🎯 <b>All criteria met! Ready to advance to {next_phase}.</b>")
         return "\n".join(lines)
 
     payout       = ev.get("payout") or {}
-    eligible     = payout.get("eligible")
+    eligible = (verified_checks_passed(ev)
+                and payout.get("eligible") is True and _positive(payout.get("payout_amount")))
     payout_amt   = payout.get("payout_amount", 0)
     profit_pct   = payout.get("profit_pct", 0)
     min_pct      = payout.get("min_profit_pct", 2)
@@ -1345,7 +1361,7 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
         profit_text = f"{profit_pct:.2f}%" if figures_known else "not confirmed"
         amount_text = f"  ${payout_amt:,.2f} ({split}% split)" if eligible else "  amount not confirmed"
         return (
-            f"💸 <b>Payout: {'ELIGIBLE ✅' if eligible else 'Not yet ⏳'}</b>"
+            f"💸 <b>Payout: {'Eligible (TaliTrade calculation). Confirm eligibility with your firm.' if eligible else 'Eligibility not confirmed'}</b>"
             f"{amount_text}\n"
             f"  Profit: {profit_text} | Days: {trading_days}/{min_days}" + (" | ❌ BREACHED" if breached else "")
         )
@@ -1356,16 +1372,16 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
         lines.append(f"  {ck(None)} Profit ≥{min_pct}%:  not confirmed (account size or balance not reported)")
     lines.append(f"  {ck(trading_days >= min_days)} Min trading days:  {trading_days}/{min_days}")
     lines.append(f"  {ck(None if ev.get('breach_known') is False else not breached)} No rule breach")
-    if payout.get("is_zero") and payout.get("consistency_note"):
+    if eligible and payout.get("is_zero") and payout.get("consistency_note"):
         cn = payout["consistency_note"]
         lines.append(f"\n  ℹ️ Consistency: biggest day ≤{cn['required_pct']}% of total profit")
         lines.append(f"  ℹ️ Safety cushion: ${cn['safety_cushion_usd']:.0f} cannot be requested")
-    if reward_splits:
+    if eligible and reward_splits:
         splits_str = "  |  ".join([f"{k.replace('_',' ').title()}: {v}%" for k, v in reward_splits.items()])
         lines.append(f"\n  📅 Reward splits: {splits_str}")
     if eligible:
-        lines.append(f"\n  ✅ <b>PAYOUT ELIGIBLE</b>")
-        lines.append(f"  Available ({split}% split): <b>${payout_amt:,.2f}</b>")
+        lines.append(f"\n  ✅ <b>Eligible (TaliTrade calculation). Confirm eligibility with your firm.</b>")
+        lines.append(f"  Estimated ({split}% split): <b>${payout_amt:,.2f}</b>")
     else:
         blockers = []
         if not figures_known:       blockers.append("Account size or balance not reported")
@@ -1373,7 +1389,7 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
         if trading_days < min_days: blockers.append(f"{min_days - trading_days} more trading day(s)")
         if breached:                blockers.append("Rule breach detected")
         elif ev.get("breach_known") is False: blockers.append("Loss limits not confirmed")
-        lines.append(f"\n  ⏳ Not yet eligible: {' · '.join(blockers)}")
+        lines.append(f"\n  ⏳ Eligibility not confirmed. {' · '.join(blockers)}")
     return "\n".join(lines)
 
 

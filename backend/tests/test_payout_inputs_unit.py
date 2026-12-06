@@ -63,7 +63,7 @@ def test_complete_inputs_still_evaluate_normally():
     assert ev["inputs_known"] == {"account_type": True, "account_size": True, "balance": True, "loss_limits": True}
     assert ev["checks"]["profit_target"]["passed"] is True
     assert ev["checks"]["no_breach"]["passed"] is True
-    assert ev["all_passed"] is True
+    assert ev["all_passed"] is False  # Local checks cannot confirm firm terms.
 
 
 @pytest.mark.parametrize("acct_type", ["2_step_phase1", "2_step_master"])
@@ -156,3 +156,11 @@ def test_summary_risk_and_header_do_not_invent_account_amounts():
     assert main._summary_risk_line("Daily", {"pct": 0, "remaining": 500}) == "✅ Daily: 0% ($500 remaining)"
 
     assert main._summary_risk_line("Daily", {"pct": 110, "remaining": 200}) == "🚨 Daily: 110% · breached"
+
+def test_heartbeat_cannot_self_certify_firm_terms():
+    ev = evaluate({"accountType": "2_step_master", "accountSize": 10000, "balance": 11500,
+                   "eligibility_verified": True, "rules_confirmed": True, **FULL_LOSS})
+    assert ev["eligibility_verified"] is False
+    assert ev["payout"]["eligible"] is False
+    for short in (True, False):
+        assert "Eligibility not confirmed" in main.format_payout_status(ev, short)
