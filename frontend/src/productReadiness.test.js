@@ -114,3 +114,10 @@ test('sheets take focus on open, close on Escape and return focus to their opene
     assert.equal(d.getElementById('notif-drawer').classList.contains('open'), true)
   } finally { window.close() }
 })
+
+test('notification filter pills keep their padding and border despite .btn-reset', () => {
+  const rule = app.match(/\n([^{\n]*\.drawer-tab)\{font-size:11px;[^}]*padding:5px 14px[^}]*\}/)
+  assert.ok(rule, 'pill rule present')
+  assert.equal(rule[1], '.drawer-tabs .drawer-tab', 'more specific than .btn-reset (one class), which is declared later')
+  assert.ok(app.indexOf('.btn-reset{') > app.indexOf(rule[0]))
+})
