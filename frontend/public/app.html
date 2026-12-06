@@ -255,6 +255,8 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-h
 #acct-overlay.open{background:rgba(0,0,0,0.6);pointer-events:all;}
 #acct-sheet{position:fixed;bottom:0;left:0;right:0;z-index:351;background:var(--s1);border-top:1px solid var(--border);border-radius:20px 20px 0 0;display:flex;flex-direction:column;transform:translateY(100%);transition:transform .38s var(--out);max-width:680px;margin:0 auto;padding-bottom:max(20px,env(safe-area-inset-bottom));}
 #acct-sheet.open{transform:translateY(0);}
+/* Primary / Remove account buttons in the switcher: at least the WCAG 2.5.8 minimum target height. */
+#acct-sheet .btn-ghost{min-height:24px;}
 .as-handle{width:36px;height:4px;border-radius:100px;background:var(--s3);margin:12px auto 0;}
 .as-header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px 10px;}
 .as-title{font-size:15px;font-weight:700;color:var(--text);}

@@ -121,3 +121,7 @@ test('notification filter pills keep their padding and border despite .btn-reset
   assert.equal(rule[1], '.drawer-tabs .drawer-tab', 'more specific than .btn-reset (one class), which is declared later')
   assert.ok(app.indexOf('.btn-reset{') > app.indexOf(rule[0]))
 })
+
+test('account switcher row actions are at least 24px tall (CSS only, the markup is unchanged)', () => {
+  assert.match(app, /\n#acct-sheet \.btn-ghost\{min-height:24px;\}/)
+})
