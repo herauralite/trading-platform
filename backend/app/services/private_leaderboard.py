@@ -162,9 +162,9 @@ def user_stats(accounts: list[AccountWindow]) -> dict:
     out["win_streak"] = {"available": True, "value": streak, "score": streak}
 
     daily = _daily_returns(pooled)
-    total = sum(daily.values())
-    if total > 0:
-        share = round(max(daily.values()) / total * 100)
+    gains = sum(v for v in daily.values() if v > 0)
+    if sum(daily.values()) > 0:          # defined only for a period that ends with a net profit
+        share = round(max(daily.values()) / gains * 100)      # of the profit made on winning days: 0-100 %
         out["consistency"] = {"available": True, "value": share, "days": len(daily), "score": share}
     else:
         out["consistency"] = {"available": False, "reason": "no_net_profit"}

@@ -63,7 +63,7 @@ redesign.
 
 **Privacy policy section (replaces the "Leaderboards" paragraph in the #211 draft once approved):**
 > **Rankings.** TaliTrade calculates your trading statistics (return as a percentage of the starting size you
-> confirmed, win rate, longest winning streak and best-day share) from the closed trades of your connected
+> confirmed, win rate, longest winning streak and the share of your profit that came from your best day) from the closed trades of your connected
 > Match-Trader accounts. You see these in My Rankings; nobody else does. Community Rankings is optional. If you
 > join, TaliTrade gives you a random Trader ID, and other participants see that ID, your rank and the statistic
 > being ranked, for evaluation and funded accounts separately, over the last 7, 30 or 365 days. They never see your

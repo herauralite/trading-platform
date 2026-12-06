@@ -60,6 +60,7 @@ def test_consistency_is_best_day_share_of_net_profit_and_needs_net_profit():
     assert s["consistency"] == {"available": True, "value": 50, "days": 3, "score": 50}
     assert user_stats([acct(pnls=[100])])["consistency"]["value"] == 100     # one day is allowed: no activity floor
     assert user_stats([acct(pnls=[50, -80])])["consistency"] == {"available": False, "reason": "no_net_profit"}
+    assert user_stats([acct(pnls=[60, -30, 40])])["consistency"]["value"] == 60   # of winning days' profit, never > 100 %
     per = {"a": user_stats([acct(pnls=[50, 50])]), "b": user_stats([acct(pnls=[100])])}
     assert rank_metric(per, "consistency")[0][0] == "a"                       # lower share ranks first
 
