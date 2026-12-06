@@ -281,6 +281,16 @@ def test_flat_account_closes_all_positions_but_a_missing_list_does_not(ctx):
         # A scrape that found no position rows but says positions exist must not close anything.
         await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(positions=[], hasPositions=True))
         assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
+        # A balance-only scrape with no position fields cannot close the previous position either.
+        unknown = heartbeat(positions=[])
+        del unknown["hasPositions"], unknown["openPositionCount"]
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=unknown)).status_code == 200
+        assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
+        legacy = heartbeat(positions=[], hasPositions=False, openPositionCount=0,
+                           accountSize=10000, accountType="2step_master",
+                           riskPerTradeIdea={"applicable": False})
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=legacy)).status_code == 200
+        assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
         # The page says the account is flat: everything is closed.
         await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(positions=[], hasPositions=False, openPositionCount=0))
         assert await ctx.q("SELECT 1 FROM positions WHERE is_active") == []
@@ -739,4 +749,17 @@ def test_payout_says_when_it_has_no_live_inputs_instead_of_assuming_a_flat_accou
         await _age_heartbeat(ctx, ACCT_A, main.ACCOUNT_DATA_TTL_SECONDS + 600)
         stale = (await ctx.http.get("/extension/payout", params={"account_id": ACCT_A}, headers=session(ALICE))).json()
         assert stale["inputs_available"] is False
+    run(ctx, scenario)
+
+
+def test_unknown_size_trade_ingest_does_not_assume_a_10000_limit(ctx):
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        pending = trade(pnl=24000.0, accountSize=None, accountSizeSource="unknown")
+        first = await ctx.http.post("/extension/trade", headers=bearer(tok), json=pending)
+        assert first.json()["persisted"] is True
+        await ctx.http.post("/extension/trade", headers=bearer(tok), json=pending)
+        bounded = trade(pnl=25000.0, accountSize=10000, accountSizeSource="reported")
+        assert (await ctx.http.post("/extension/trade", headers=bearer(tok), json=bounded)).json()["persisted"] is False
+        assert [float(row["pnl"]) for row in await ctx.q("SELECT pnl FROM trades")] == [24000.0]
     run(ctx, scenario)

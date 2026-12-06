@@ -1,0 +1,61 @@
+import os
+
+import pytest
+
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test_db")
+
+from app.main import ExtensionData, TradeData
+from app.services.connector_ingest import validate_trade_pnl
+
+
+@pytest.mark.parametrize("schema", [ExtensionData, TradeData])
+def test_legacy_fields_remain_reported_and_missing_fields_are_unknown(schema):
+    old = schema(accountSize=100000, accountType="2step_eval")
+    assert (old.accountSize, old.accountSizeSource) == (100000, "reported")
+    assert (old.accountType, old.accountTypeSource) == ("2step_eval", "reported")
+    assert schema().accountSizeSource == "unknown"
+
+
+@pytest.mark.parametrize("source", ["estimated", "unknown", "stale"])
+def test_uncertain_metadata_is_retained_without_confirming_an_estimate(source):
+    wire = ExtensionData(accountSize=10000, accountType="2step_master",
+                         accountSizeSource=source, accountTypeSource=source)
+    assert wire.accountSize is None and wire.accountType is None
+    assert wire.accountSizeSource == wire.accountTypeSource == source
+
+
+def test_extension_cannot_claim_provider_verification():
+    assert ExtensionData(accountSize=10000, accountSizeSource="verified").accountSizeSource == "reported"
+
+
+@pytest.mark.parametrize(("pnl", "size", "valid"), [
+    (24000, None, True), (24000, 100000, True), (24000, 10000, False),
+    (0, None, True), (float("inf"), None, False), ("NaN", None, False), (True, None, False), (None, None, False),
+])
+def test_pnl_validation_uses_a_known_bound_and_rejects_invalid_values(pnl, size, valid):
+    value, rejection = validate_trade_pnl(pnl, size)
+    assert (rejection is None) is valid
+    if valid:
+        assert value == pnl
+
+
+@pytest.mark.parametrize(("schema", "payload"), [
+    (ExtensionData, {"accountSize": True}), (TradeData, {"accountSize": False}),
+    (TradeData, {"pnl": True}), (TradeData, {"pnl": False}),
+])
+def test_wire_model_rejects_boolean_numbers(schema, payload):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        schema(**payload)
+
+
+def test_shipped_defaults_are_ambiguous_until_reported():
+    raw = dict(accountSize=10000, accountType="2step_master", hasPositions=False,
+               openPositionCount=0, positions=[], riskPerTradeIdea={"applicable": False})
+    old = ExtensionData(**raw)
+    assert old.accountSize is old.accountType is old.openPositionCount is old.hasPositions is None
+    assert TradeData(accountSize=10000, accountType="2step_master").accountSize is None
+    new = ExtensionData(**raw, accountSizeSource="reported", accountTypeSource="reported")
+    assert new.accountSize == 10000 and new.accountType == "2step_master"
+    assert new.hasPositions is False and new.openPositionCount == 0
