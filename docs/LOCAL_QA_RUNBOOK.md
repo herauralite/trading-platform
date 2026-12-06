@@ -98,6 +98,13 @@ The HTTP proxy covers proxy-aware API requests. Browser CSP and CDP cover the pa
 they are applied. Direct sockets, other browser targets, and subprocesses remain outside an OS network
 sandbox. Do not use production credentials or a daily browser profile.
 
+**Expected log line.** While the page is open, the API log shows
+`qa_live_stack: blocked outbound request to nfs.faireconomy.media (QA HTTP proxy)`. This is the news widget asking for the
+economic calendar; the sink answers 403 and nothing leaves the machine. The calendar is then empty (see the news fix PR for how that is shown). It is not a
+defect and must not be fixed by allowing the host: synthetic QA keeps outbound HTTP closed. Production is unaffected, because the
+proxy variables exist only in the launcher's child environment. `test_no_http_client_overrides_the_proxy_environment` keeps
+app code from giving a client its own proxy, mounts or transport, which would bypass the sink.
+
 ## Network interruption by hand
 Use the polling script above for a repeatable result. To watch it yourself: in the browser pane or
 Opera DevTools → Network → Offline for 30 s on an API account (fixture preview `?preview=positions`).
