@@ -507,6 +507,9 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
   .dash-layout{grid-template-columns:minmax(250px,27%) minmax(0,1fr);grid-template-areas:"challenge challenge" "summary metrics" "summary trades";align-items:start;gap:14px}
   .dash-metrics .overview-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
   .dash-summary{position:sticky;top:70px}
+  /* Legacy (extension) accounts have no account-setup summary: no empty sidebar column beside the metrics. */
+  #page-dash[data-mode="legacy"] .dash-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"challenge" "metrics" "trades"}
+  #page-dash[data-mode="legacy"] .dash-summary{display:none}
 }
 @media(min-width:1280px){ .dash-metrics .overview-grid{grid-template-columns:repeat(4,minmax(0,1fr))} }
 /* challenge progress */
@@ -1912,7 +1915,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 
 <!-- CHALLENGES -->
 <div id="page-challenges" class="page">
-  <div class="sec-head"><div class="sec-label">Challenge Status</div><div class="sec-meta" id="challengeMeta">Loading...</div></div>
+  <div class="sec-head"><div class="sec-label">Challenge Status</div><div class="sec-meta" id="challengeStatusMeta">Loading...</div></div>
   <div id="challengeStatusList">
     <div class="card card-p" style="text-align:center;padding:20px;color:var(--t3);font-size:12px">Loading challenge status...</div>
   </div>
@@ -1975,6 +1978,7 @@ function showPage(p){
   const el=document.getElementById('page-'+p);if(el)el.classList.add('active');
   window.scrollTo({top:0,behavior:'smooth'});
 }
+function openDashboardPage(){ const d=document.querySelector('.bnav-item[data-page="dash"]'); if(d){ d.click(); d.focus({preventScroll:true}); } }
 document.querySelectorAll('.bnav-item').forEach(item=>{
   item.addEventListener('click',()=>{
     const p=item.dataset.page;
@@ -2354,7 +2358,11 @@ function renderAcctSheet(){
     } else if(isActive){
       subTxt='<span style="color:var(--blue)">Live · syncing</span>';
     } else if(lastSeen){
-      const ageMins=Math.round((Date.now()-new Date(lastSeen).getTime())/60000);
+      // Prefer the server's own age; otherwise read last_updated (naive UTC) as UTC, never as local time,
+      // which put the age off by the browser's UTC offset (negative west of UTC).
+      const serverAge=liveAcct?.freshness&&typeof liveAcct.freshness.age_seconds==='number'?liveAcct.freshness.age_seconds:null;
+      const seenMs=new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(lastSeen)?lastSeen:lastSeen+'Z').getTime();
+      const ageMins=Math.max(0,Math.round(serverAge!=null?serverAge/60:(Date.now()-seenMs)/60000));
       subTxt=ageMins<5?'<span style="color:var(--t2)">Tap to switch · '+ageMins+'m ago</span>':'<span style="color:var(--t3)">Last seen '+ageMins+'m ago</span>';
     } else {
       subTxt='<span style="color:var(--t3)">Tap to switch</span>';
@@ -3193,11 +3201,36 @@ document.addEventListener('click',(ev)=>{
   const t=ev.target.closest&&ev.target.closest('[data-goto]'); if(!t) return;
   const item=document.querySelector('.bnav-item[data-page="'+t.getAttribute('data-goto')+'"]'); if(item) item.click();
 });
-// Closed sheets stay out of the keyboard order and away from screen readers until they open.
-['acct-sheet','add-acct-sheet','notif-drawer','rulesSheet'].forEach(id=>{
+// Closed sheets stay out of the keyboard order and away from screen readers until they open. An opening
+// sheet takes keyboard focus (its close control, unless it already focused something of its own), Escape
+// closes the top one through its own close control, and focus then returns to what opened it.
+const SHEET_CLOSE={'rulesSheet':'rulesBack','add-acct-sheet':'addAcctClose','notif-drawer':'drawerClose','acct-sheet':'acctSheetClose'};
+const sheetOpener={};
+Object.keys(SHEET_CLOSE).forEach(id=>{
   const el=document.getElementById(id); if(!el) return;
-  const sync=()=>{ if(el.classList.contains('open')) el.removeAttribute('inert'); else el.setAttribute('inert',''); };
+  let wasOpen=false;
+  const sync=()=>{
+    const open=el.classList.contains('open');
+    if(open) el.removeAttribute('inert'); else el.setAttribute('inert','');
+    if(open&&!wasOpen){
+      const a=document.activeElement;
+      sheetOpener[id]=a&&a!==document.body&&!el.contains(a)?a:null;
+      requestAnimationFrame(()=>{ if(el.classList.contains('open')&&!el.contains(document.activeElement)) document.getElementById(SHEET_CLOSE[id])?.focus({preventScroll:true}); });
+    } else if(!open&&wasOpen){
+      const back=sheetOpener[id]; sheetOpener[id]=null;
+      const lost=document.activeElement===document.body||el.contains(document.activeElement);
+      if(lost&&back&&back.isConnected&&!back.closest('[inert]')) try{ back.focus({preventScroll:true}); }catch(_){}
+    }
+    wasOpen=open;
+  };
   sync(); new MutationObserver(sync).observe(el,{attributes:true,attributeFilter:['class']});
+});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||e.defaultPrevented) return;
+  const id=Object.keys(SHEET_CLOSE).find(k=>document.getElementById(k)?.classList.contains('open'));
+  if(!id) return;
+  e.preventDefault();
+  document.getElementById(SHEET_CLOSE[id])?.click();
 });
 function renderDashboardLayout(){ setDashMode(); renderHeaderAccount(); renderChallengeBlock(); renderDashBanners(); }
 
@@ -3889,7 +3922,7 @@ async function fetchLeaderboard(){
         <div class="lb-rank ${rankCls}">${r.rank}</div>
         <div class="lb-avatar" style="background:${isYou?'linear-gradient(135deg,var(--blue),#1a8bc4)':grad}">${isYou?'You':initial}</div>
         <div class="lb-name">${isYou?'You':'Trader'}<div style="font-size:10px;color:var(--t3)">${szLabel} · ${winRateLabel||r.tradeCount+' trades'}</div></div>
-        <div class="lb-profit ${r.totalPnl>=0?'txt-green':'txt-red'}">${r.totalPnl>=0?'+':''}\$${Math.abs(r.totalPnl).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</div>
+        <div class="lb-profit ${r.totalPnl>=0?'txt-green':'txt-red'}">${r.totalPnl>=0?'+':'-'}\$${Math.abs(r.totalPnl).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</div>
       </div>`;
     }).join('');
   }catch(e){
@@ -4672,8 +4705,10 @@ function setHistoryDatePreset(v){
 function applyCustomHistoryRange(){
   const start=document.getElementById('historyStartDate')?.value||'';
   const end=document.getElementById('historyEndDate')?.value||'';
-  historyState.customStart=start;
-  historyState.customEnd=end;
+  // A range entered back to front (From after To) means the same days: use it in order instead of matching nothing.
+  const swap=start&&end&&start>end;
+  historyState.customStart=swap?end:start;
+  historyState.customEnd=swap?start:end;
   historyState.datePreset='custom';
   persistHistoryPrefs();
   resetHistoryState(true);
@@ -5023,7 +5058,7 @@ async function fetchNews(){
 
 async function fetchChallenges(){
   const host=document.getElementById('challengeStatusList');
-  const meta=document.getElementById('challengeMeta');
+  const meta=document.getElementById('challengeStatusMeta');   // not #challengeMeta: that one belongs to the dashboard's progress card
   if(!host||!meta)return;
   if((window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct))){ meta.textContent='Not available for API accounts yet'; host.innerHTML='<div style="text-align:center;padding:24px;color:var(--t3);font-size:12px">Challenge and stage rules are not set up for Match-Trader API accounts yet.</div>'; return; }
   if(!activeAcct){
@@ -5031,14 +5066,14 @@ async function fetchChallenges(){
     host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Connect an account to see challenge progress.</div>';
     return;
   }
-  meta.textContent='Account '+activeAcct;
+  meta.textContent=(document.getElementById('tbAcctName')?.textContent||'').trim()||'Active account';   // the account's name, as in the header
   host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Loading challenge and payout checks…</div>';
   try{
     const res=await fetch(API+'/extension/payout?account_id='+encodeURIComponent(activeAcct),{headers:taliAuthHeaders()});
     if(!res.ok) throw new Error('payout failed');
     const ev=await res.json();
     const checks=Object.values(ev.checks||{});
-    host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${ev.label||'Challenge'}</div></div><div><div class="cc-price">${ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${ev.account_type||'fundingpips'}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed?'txt-green':'txt-red'}">${c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><div class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip">${ev.breached?'Breached — review rules':'Track payout in Dashboard'}</div></div></div>`;
+    host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${ev.label||'Challenge'}</div></div><div><div class="cc-price">${ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${ev.account_type||'fundingpips'}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed?'txt-green':'txt-red'}">${c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><button type="button" class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip" onclick="${ev.breached?'openRules()':'openDashboardPage()'}">${ev.breached?'Breached — review rules':'Track payout in Dashboard'}</button></div></div>`;
   }catch(_){
     host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--red);font-size:12px">Could not load challenge state.</div>';
   }
