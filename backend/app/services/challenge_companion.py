@@ -168,9 +168,35 @@ def apply(s, action, quizzes, day):
         raise HTTPException(422, "Challenge action unavailable")
 
 
+def daily_answered_on(s: dict, period: str) -> bool:
+    """True when this period's daily question was answered (right or wrong). Read-only: no XP here."""
+    attempt = s.get("dailyAttempt") or {}
+    return attempt.get("period") == period or s.get("daily") == period
+
+
+async def learning_zone(conn, owner, tz: str | None, now: datetime) -> tuple[str, dict]:
+    """The trader's learning time zone (adopting the browser's zone under the same once-a-week rule as
+    the quizzes) and the profile, without touching XP. Shared with Discipline so both use one day."""
+    params = {"owner": owner}
+    await conn.execute(text("""INSERT INTO challenge_companions(owner_id, profile)
+        VALUES (:owner, CAST(:data AS jsonb)) ON CONFLICT DO NOTHING"""), {**params, "data": json.dumps(_initial())})
+    revision, s = (await conn.execute(text("""SELECT revision, profile FROM challenge_companions
+        WHERE owner_id=:owner FOR UPDATE"""), params)).one()
+    before = s.get("tz"), s.get("tzChangedAt")
+    adopt_timezone(s, tz, now)
+    if (s.get("tz"), s.get("tzChangedAt")) != before:
+        await conn.execute(text("""UPDATE challenge_companions SET profile=CAST(:data AS jsonb), revision=:revision
+            WHERE owner_id=:owner"""), {**params, "revision": revision + 1, "data": json.dumps(s)})
+    return s.get("tz") or DEFAULT_TIMEZONE, s
+
+
+def _initial() -> dict:
+    return {"turtle": colorway(), "xp": 0, "shuffleCount": 0, "skin": "moss"}
+
+
 async def profile(conn, owner, action=None, tz: str | None = None, now: datetime | None = None):
     now = now or datetime.now(timezone.utc)
-    initial = {"turtle": colorway(), "xp": 0, "shuffleCount": 0, "skin": "moss"}
+    initial = _initial()
     params = {"owner": owner}
     await conn.execute(text("""INSERT INTO challenge_companions(owner_id, profile)
         VALUES (:owner, CAST(:data AS jsonb)) ON CONFLICT DO NOTHING"""), {**params, "data": json.dumps(initial)})

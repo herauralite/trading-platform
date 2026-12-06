@@ -143,7 +143,7 @@ def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch, 
     monkeypatch.setattr(main.config_check, "validate", stub("config"))
     for name in ("ensure_trades_table", "ensure_users_tables", "ensure_connector_tables",
                  "backfill_legacy_prop_accounts_to_trading_accounts", "ensure_waitlist_table",
-                 "ensure_demo_scores_table", "setup_telegram_webhook"):
+                 "ensure_demo_scores_table", "ensure_discipline_tables", "setup_telegram_webhook"):
         monkeypatch.setattr(main, name, stub(name))
     monkeypatch.setattr(main.ingest_auth, "ensure_integration_tokens_table", stub("tokens"))
     monkeypatch.setattr(main.auth_rate_limit, "ensure_schema", stub("auth_rate_limit_schema"))
@@ -184,7 +184,11 @@ def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch, 
     # Every schema step runs inside the cross-instance lock; the Telegram webhook call runs after it.
     assert calls.index("community_bot_setup") < calls.index("lock:release")
     assert ("setup_telegram_webhook" in calls) == jobs_enabled
+    if jobs_enabled:
+        assert calls.index("lock:release") < calls.index("setup_telegram_webhook")
     assert calls.count("worker:start") == calls.count("worker:stop") == (5 if jobs_enabled else 0)
+    # Discipline tables are created after users (foreign key) and inside the lock.
+    assert calls.index("ensure_users_tables") < calls.index("ensure_discipline_tables") < calls.index("lock:release")
     assert calls.index("auth_rate_limit_schema") < calls.index("lock:release")
 
 

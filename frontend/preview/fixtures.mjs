@@ -16,6 +16,7 @@
 //
 // The two ledger-* progress payloads are not hand-written: ledger-cases.json is produced by the real
 // backend (backend/tests/ledger_preview_cases.py) and a backend test keeps it current.
+import { createDisciplineFake } from './discipline-fake.mjs'
 import fs from 'node:fs'
 const LEDGER_CASES = JSON.parse(fs.readFileSync(new URL('./ledger-cases.json', import.meta.url), 'utf8'))
 // reset-* states: the daily loss reference at the firm reset, also produced by the real backend
@@ -234,8 +235,9 @@ function confirmPayload(progress, firm) {
   return out
 }
 
-export function createPreviewBackend(name, { now = () => Date.now() } = {}) {
+export function createPreviewBackend(name, { now = () => Date.now(), discipline = true } = {}) {
   if (!SCENARIOS[name]) name = 'challenge'
+  const disciplineFake = createDisciplineFake(name, { now, enabled: discipline })
   const t0 = now()
   const accounts = accountsFor(name, t0)
   const profiles = {}
@@ -257,10 +259,12 @@ export function createPreviewBackend(name, { now = () => Date.now() } = {}) {
     first_trade_at: a.trades.length ? a.trades[a.trades.length - 1].close_time : null, earliest_boundary: 'account_created_at', account_created_at: iso(t0 - 60 * DAY), target_from: iso(t0 - 60 * DAY), window_limited: false, gaps: [], retention_known: false, attempts: 1, queued_ranges: 0 })
 
   return {
-    name, accounts,
+    name, accounts, discipline: disciplineFake,
     async handle(method, pathAndQuery, bodyText) {
       const u = new URL(pathAndQuery, 'http://preview.local'), p = u.pathname
       const ok = (body, status = 200) => ({ status, body })
+      const fromDiscipline = disciplineFake.handle(method, u, bodyText)
+      if (fromDiscipline) return fromDiscipline
       if (p === '/auth/telegram/config') return ok({ ok: true, config: { botUsername: 'PreviewBot', loginDomain: 'localhost', authMode: 'legacy_widget', hasBotToken: false } })
       if (p === '/auth/me') return ok({ user: { telegram_user_id: '424242', first_name: 'Preview' }, accounts: [] })
       if (p === '/extension/news') return ok({ events: [] })
