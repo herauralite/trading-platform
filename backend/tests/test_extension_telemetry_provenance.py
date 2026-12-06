@@ -70,3 +70,19 @@ def test_v12_cached_balance_and_real_flat_are_unconfirmed_even_for_known_rules()
     new = ExtensionData(**raw, accountSizeSource="reported", accountTypeSource="reported")
     assert not new.extensionUpgradeRequired
     assert new.balance == 99500 and new.openPositionCount == 0
+
+
+def test_restart_quarantines_predeployment_heartbeat(monkeypatch):
+    import asyncio
+    from app import main
+
+    async def rows(*args):
+        return {"qa": dict(received_at="2026-12-06T00:00:00Z", accountType="2step_eval",
+                           accountSize=100000, balance=99500, hasPositions=False, openPositionCount=0)}
+
+    monkeypatch.setattr(main.live_status, "load_active_heartbeats", rows)
+    monkeypatch.setattr(main, "account_data_store", {})
+    asyncio.run(main.sync_live_accounts(1, ["qa"]))
+    restored = main.account_data_store["qa"]
+    assert restored["extensionUpgradeRequired"]
+    assert restored["balance"] is restored["openPositionCount"] is None

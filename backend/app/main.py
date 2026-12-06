@@ -2596,6 +2596,7 @@ async def sync_live_accounts(user_id: str, account_ids: list[str] | None = None)
             continue
         if current and str(current.get("last_updated") or "") >= received:
             continue
+        hb = ExtensionData.discard_legacy_scrape_defaults(hb)
         account_data_store[aid] = {**{k: v for k, v in hb.items() if k != "received_at"}, "accountId": aid,
                                    "closedTrades": [], "telegramUserId": user_id, "_owner": user_id,
                                    "last_updated": received}
