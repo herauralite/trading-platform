@@ -33,7 +33,7 @@ function fakeApi() {
     const u = new URL(url, 'http://api.test')
     if (u.pathname === '/auth/me') return { user: { telegramUserId: '900000001', telegram_user_id: '900000001', firstName: 'QA' }, accounts: [{ accountId: ACCT, accountType: 'evaluation', accountSize: 10000, label: 'QA legacy 10K', is_primary: true, is_active: true }] }
     if (u.pathname === '/extension/status') return api.live ? { accounts: { [ACCT]: heartbeat() }, count: 1, stale_accounts: {} } : { accounts: {}, count: 0, stale_accounts: { [ACCT]: heartbeat() } }
-    if (u.pathname === '/extension/payout') { api.payoutCalls++; return payout() }
+    if (u.pathname === '/extension/payout') { api.payoutCalls++; return api.override ?? payout() }
     if (u.pathname === '/extension/journal') return { trades: [], total: 0 }
     return {}
   }
@@ -47,6 +47,26 @@ function fakeApi() {
   }
   return api
 }
+
+test('fresh confirmed breach without balance clears figures and survives on both views until expiry', async () => {
+  const api = fakeApi()
+  const w = await boot(api)
+  const text = id => w.document.getElementById(id).textContent
+  try {
+    api.balance = null
+    api.override = { inputs_available: false, breached: true, breach_known: true }
+    await w.fetchStatus()
+    await w.fetchPayout()
+    await w.fetchChallenges()
+    assert.equal(text('payoutBadge'), 'Breached')
+    assert.equal(text('payoutHeroAmt'), '—')
+    assert.match(text('challengeStatusList'), /Breached/)
+    api.live = false
+    await w.fetchStatus()
+    assert.equal(text('payoutBadge'), 'Not current')
+    assert.doesNotMatch(text('challengeStatusList'), /Breached/)
+  } finally { w.close() }
+})
 
 async function boot(api) {
   const dom = new JSDOM(html, {
