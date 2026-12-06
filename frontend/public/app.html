@@ -5059,7 +5059,9 @@ async function fetchAnalytics(){
     if(bsEl)bsEl.textContent=bestSym?bestSym[0]:'—';
     if(bspEl)bspEl.textContent=bestSym?pnl(bestSym[1]):'—';
     if(gsEl){gsEl.textContent=streak>0?streak+'d':'0';gsEl.className='stat-box-val '+(streak>=3?'txt-green':streak>0?'txt-blue':'txt-dim');}
-    if(gsSubEl)gsSubEl.textContent=streak>=3?'🔥 on fire!':streak>0?'keep it going':'start a streak';
+    // Neutral wording: a run of positive trading days is recognised, not pushed. Days without trades are skipped
+    // (dayPnl has trading days only), so rest days never end the run.
+    if(gsSubEl)gsSubEl.textContent=streak>0?'positive trading days in a row':'counts trading days only';
     currentSym=(bestSym&&bestSym[0])||currentSym;
 
     // Equity curve

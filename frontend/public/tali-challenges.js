@@ -89,12 +89,13 @@
     .quest .quiz-miss{background:#2a2418;border:1px solid #8a7140;border-radius:10px;padding:12px 14px;color:#f3ead8}
     .quest .quiz-miss p{margin:6px 0 4px;color:#e0d5bf}.quest .quiz-miss small,.quest .quiz-note{display:block;color:#a9b4bf;font-size:12px;margin-top:6px}
     .quest .quiz-miss:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+    .quest .qrow.untracked .qxp{color:var(--t3)}
   `;
   document.head.append(style);
   let state, wardrobeOpen=false, busy=false, session='', openPanel='';
   const milestones = [
     ['Link your first account',25,'Connect a trading account'],
-    ['Import your first closed trade',25,'Earned once, from a broker import'],
+    ['Import your first closed trade',25,'Earned once, from a Match-Trader import'],
     ['Review one trade',50,'Write down one decision to repeat or change'],
     ['Pass an evaluation',250,'Complete the evaluation phase'],
     ['Reach Master funded status',500,'Receive a funded account'],
@@ -155,6 +156,10 @@
 
   }
   const goals={risk:'Review my risk limits',evaluation:'Pass an evaluation',payout:'Receive my first payout'};
+  // Evaluation, funded and payout milestones need the firm's own confirmed records, which no connected integration
+  // provides yet: they are shown as not tracked rather than as something the trader can complete here.
+  const UNTRACKED='Not tracked yet: TaliTrade can’t confirm this from your connected accounts.';
+  const untracked=i=>i>=3;
   function quiz(kind){return state.quizzes[kind].item;}
   function periodKey(kind){return state.quizzes[kind].period;}
   function panel(id,title,status,aside,body){
@@ -179,10 +184,10 @@
     const readRisk=state.riskDay===period.day;
     const hit=selected==='risk' && readRisk;
     const choices=Object.entries(goals).map(([id,name])=>`<button class="choice" data-goal-id="${id}" aria-pressed="${selected===id}">${name}</button>`).join('');
-    const body=selected?`<p>${selected==='risk'?(readRisk?'Risk limits viewed today.':'Open your dashboard limits for today’s review.'):'Awaiting firm confirmation.'}</p>${selected==='risk'&&!readRisk?'<button data-review-risk>View risk limits</button>':''}<details><summary>Change goal</summary>${choices}</details>`:choices;
+    const body=selected?`<p>${selected==='risk'?(readRisk?'Risk limits viewed today.':'Open your dashboard limits for today’s review.'):'TaliTrade can’t confirm this from your connected accounts yet, so it isn’t tracked here. Your firm’s dashboard shows your progress.'}</p>${selected==='risk'&&!readRisk?'<button data-review-risk>View risk limits</button>':''}<details><summary>Change goal</summary>${choices}</details>`:choices;
     return `<h3>Your challenges</h3><div class="qlist activities">${quizRow('daily')}${quizRow('weekly')}
     <div class="qrow"><div><strong>Three days of practice</strong><small>${Math.min(days,3)} of 3 daily challenges this week</small></div><span class="qxp">+75 XP</span></div>
-    ${panel('goal','My goal',selected?goals[selected]:'Choose what you want to work toward',selected?(hit?'✓ Complete':'In progress'):'Choose',body)}</div>`;
+    ${panel('goal','My goal',selected?goals[selected]:'Choose what you want to work toward',selected?(hit?'✓ Complete':selected==='risk'?'In progress':'Not tracked yet'):'Choose',body)}</div>`;
   }
   function render(){
     const period={day:periodKey('daily'),week:periodKey('weekly')};
@@ -202,7 +207,7 @@
     ${looks.slice(1).map(([id,name,cost])=>`<button type="button" data-look="${id}" aria-pressed="${id===shown[0]}"><span class="swatch">${portrait([id,name],level,true)}</span>${name}<small>${id===equipped[0]?'Equipped':cost>xp?cost.toLocaleString()+' XP':'Unlocked'}</small></button>`).join('')}</div>
     ${shown[0]!==equipped[0]?`<button class="equip" data-equip ${shown[2]>xp?'disabled':''}>${shown[2]>xp?'Try-on · unlock at '+shown[2].toLocaleString()+' XP':'Equip '+shown[1]}</button>`:''}
     <label><input type="checkbox" data-hide ${state.hide?'checked':''}> Hide companion</label></details>
-    ${practiceView(period)}<p class="quiz-note">XP tracks learning practice. It is not a record of how you trade.</p><h3>Your milestones</h3><div class="qlist milestone-list">${milestones.map(([name,points,hint],i)=>`<div class="qrow"><div><strong>${name}</strong><small>${earned[i]?'✓ Completed':i===6?'Awaiting firm confirmation':hint}</small></div><span class="qxp">+${points} XP</span></div>${i===2&&state.imported&&!earned[i]?'<form class="qjournal"><label>Trade reflection<textarea required maxlength="400" rows="2" placeholder="What would you repeat or change?"></textarea></label><button>Save review · earn 50 XP</button></form>':''}`).join('')}</div>`;
+    ${practiceView(period)}<p class="quiz-note">XP tracks learning practice. It is not a record of how you trade.</p><h3>Your milestones</h3><div class="qlist milestone-list">${milestones.map(([name,points,hint],i)=>`<div class="qrow${untracked(i)&&!earned[i]?' untracked':''}"><div><strong>${name}</strong><small>${earned[i]?'✓ Completed':untracked(i)?UNTRACKED:i===2&&!state.imported?'Opens after your first Match-Trader import':hint}</small></div><span class="qxp">+${points} XP</span></div>${i===2&&state.imported&&!earned[i]?'<form class="qjournal"><label>Trade reflection<textarea required maxlength="400" rows="2" placeholder="What would you repeat or change?"></textarea></label><button>Save review · earn 50 XP</button></form>':''}`).join('')}</div>`;
     if(typeof state.note==='string'){const review=document.createElement('details');review.className='qjournal';review.innerHTML='<summary>Your saved reflection</summary><p></p>';review.querySelector('p').textContent=state.note;root.querySelector('.milestone-list').children[2].after(review);}
   }
   const notice=document.createElement('div');
