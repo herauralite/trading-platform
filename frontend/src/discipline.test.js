@@ -562,3 +562,13 @@ test('a superseded Telegram login cannot restore the previous user or notify the
   assert.deepEqual(sent,['B'])
   assert.deepEqual(applied,['B'])
 })
+
+test('readable calendar and toggles: today-complete day number is dark on green; summaries are at least 24px tall', () => {
+  const css = script.replace(/\r\n/g, '\n')
+  // The today rule sets light text; a later, more specific rule must restore dark text once today is complete.
+  const light = css.indexOf('.dsc-cal li.s-today .dsc-dn{color:var(--text)}')
+  const dark = css.indexOf('.dsc-cal li.s-today.t-complete .dsc-dn{color:#0f2a22}')
+  assert.ok(light >= 0 && dark > light, 'today-complete day number keeps dark text on the green fill (WCAG 1.4.3)')
+  // 13px text + 6px top and bottom padding: a summary target of about 27px (WCAG 2.5.8 minimum is 24px).
+  assert.match(css, /\.dsc details>summary\{[^}]*padding:6px 0/)
+})
