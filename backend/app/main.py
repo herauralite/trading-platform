@@ -1363,6 +1363,11 @@ async def _run_schema_steps(step):
     await step("community_bot_setup", community_bot.setup)
 
 
+def _qa_background_jobs_disabled() -> bool:
+    return (os.getenv("TALITRADE_ENV") == "qa-local"
+            and os.getenv("TALITRADE_QA_DISABLE_BACKGROUND_JOBS") == "1")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting TaliTrade...")
@@ -1372,18 +1377,20 @@ async def lifespan(app: FastAPI):
     async with schema_lock.startup_schema_lock():
         await _run_schema_steps(step)
     from app.services import community_bot
-    await setup_telegram_webhook()  # never raises: a Telegram outage must not block startup
     stop_event = asyncio.Event()
-    sup = health.supervise_task
-    tasks = [
-        sup(asyncio.create_task(community_bot.run()), "community_bot"),
-        sup(asyncio.create_task(news_scheduler()), "news_scheduler"),
-        sup(asyncio.create_task(weekend_scheduler()), "weekend_scheduler"),
-        sup(asyncio.create_task(daily_summary_scheduler()), "daily_summary_scheduler"),
-        sup(asyncio.create_task(connector_sync_worker_loop(stop_event, worker_id=SYNC_WORKER_ID)), "connector_sync_worker"),
-    ]
-    if mt_api_config.worker_enabled():
-        tasks.append(sup(asyncio.create_task(mt_api_worker.worker_loop(stop_event)), "mt_api_worker"))
+    tasks = []
+    if not _qa_background_jobs_disabled():
+        await setup_telegram_webhook()  # never raises: a Telegram outage must not block startup
+        sup = health.supervise_task
+        tasks = [
+            sup(asyncio.create_task(community_bot.run()), "community_bot"),
+            sup(asyncio.create_task(news_scheduler()), "news_scheduler"),
+            sup(asyncio.create_task(weekend_scheduler()), "weekend_scheduler"),
+            sup(asyncio.create_task(daily_summary_scheduler()), "daily_summary_scheduler"),
+            sup(asyncio.create_task(connector_sync_worker_loop(stop_event, worker_id=SYNC_WORKER_ID)), "connector_sync_worker"),
+        ]
+        if mt_api_config.worker_enabled():
+            tasks.append(sup(asyncio.create_task(mt_api_worker.worker_loop(stop_event)), "mt_api_worker"))
     health.startup_state.complete = True
     logger.info("Startup complete: %s background tasks running", len(tasks))
     try:
@@ -1394,7 +1401,8 @@ async def lifespan(app: FastAPI):
         for t in tasks:
             t.cancel()
         # Give tasks a bounded window to unwind (release leases, close clients) before the process exits.
-        await asyncio.wait(tasks, timeout=10)
+        if tasks:
+            await asyncio.wait(tasks, timeout=10)
         logger.info("Shutting down.")
 
 

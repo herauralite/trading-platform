@@ -11,7 +11,7 @@ Each release record identifies the candidate SHA, target environment, date, test
 | Private staging | Provision a separate API, PostgreSQL database and restricted frontend, a dedicated Telegram bot and approved test chat, and designated test broker accounts. Use separate app/session and extension keys. | Requires access controls, budget approval for paid services, and confirmation that production DB, bot and secrets are absent. Never deploy loopback fixture authentication. No staging service is provisioned by this change. Local and existing CI add no paid infrastructure. |
 | Production | Read-only smoke and specifically authorized test identities at the production domains. | No synthetic writes to customer accounts. Confirm feature flags by presence and effective behavior without exposing values. |
 
-For network recovery, use a disposable test tab. Record the current sync status, interrupt only that browser's network, then restore it. Verify stale or disconnected UI, a fresh successful request and a fresh sync indicator without reload. Match-Trader uses polling. Apply an SSE recovery check only to a path with a confirmed event stream. Check duplicate application and account isolation after switching.
+For network recovery, use a disposable test tab. Record the current sync status, interrupt only that browser's network, then restore it. Verify stale or disconnected UI, a fresh successful request and a fresh sync indicator without reload. Match-Trader uses polling. There is no SSE path in the application (see "Requirement change" below). Check duplicate application and account isolation after switching.
 
 ## Verification matrix
 
@@ -20,10 +20,34 @@ For network recovery, use a disposable test tab. Record the current sync status,
 | Infrastructure | Startup and DB tests, CORS, rate limits and TLS configuration tests | API and DB readiness, SHA consistency, variable names, DNS, TLS, runtime errors | Same checks against real aliases, two independent edge networks, no shared identity, verify configured rejection behavior using approved defensive test coverage |
 | Auth and security | Session expiry/refresh, ownership, unauthorized access, extension-token restrictions, replay tests, Gitleaks exact range | Telegram sign-in, ordinary/test-user isolation, token scope, retry | Authorized normal sign-in and read-only smoke. Historical Neon evidence remains a separate release gate |
 | Guardian | API disclosure, legacy comparison fixtures, threshold and estimate calculations | Demo and legacy fixture switching, notifying eligible test users only, no unsupported alerts, desktop/tablet/mobile | API disclosure and accurate risk meters on real desktop/mobile, legacy state and authorized delivery |
-| Sync | Polling and stale-state unit coverage, connector flows and extension worker/queue tests | Offline/online and, where present, SSE reconnect, deduplication and account isolation | Observe live polling recovery without reload on a designated account and verify the v1.2 extension on test connectivity |
+| Sync | Polling and stale-state unit coverage, connector flows, extension worker/queue tests, `scripts/qa/polling_recovery_check.mjs` and `scripts/qa/extension_runtime_check.mjs` (real Chromium) | Live synchronization recovery (below), deduplication and account isolation | Live synchronization recovery (below) on a designated account, and the v1.2 extension on test connectivity |
 | Discipline | Flag defaults and allowlist, ownership, routine and rest days, late reflection, timezone, calendar, persistence and idempotency tests | Full owner and ordinary-user acceptance, mobile keyboard flow, persistence after reload, safe additive schema rollback | Disabled and inaccessible before owner allowlist. Owner/control-account verification requires separate release approval |
 | Learning and XP | Scoring, wrong answers, deduplication and PostgreSQL race tests | Retry and reconnect with designated correct/incorrect and concurrent submissions | Test only with designated identities and authorized writes |
 | UI and related flows | Built frontend flows including analytics, pagination, account setup, empty and retry paths | Desktop, tablet, mobile, keyboard, accessibility, journal, notifications, settings, network and console | Redacted screenshots and actual failed-request trace from signed-in test session |
+
+## Requirement change: live synchronization recovery (2026-12-04)
+
+**SSE reconnection: not applicable.** No server-sent events transport exists in the inspected application
+(no `EventSource` or `text/event-stream` in `frontend/public` or `backend/app` at `main` `b0c2264`).
+Match-Trader data is polled (snapshot read about every 10 s; 8 s throttle), and the legacy extension
+pushes heartbeats every 5 s. If an event stream is added later, this requirement must be extended to
+it before release.
+
+**Replaced by: live synchronization recovery using the application's actual transport.** For a
+designated Match-Trader account (and, where used, a legacy extension account), verify:
+
+| # | Requirement | Pass condition |
+|---|---|---|
+| S1 | Polling recovery | After network loss of at least 30 s, a fresh successful snapshot read occurs within about 20 s of reconnection, **without a page reload**. |
+| S2 | Truthful states | While unreachable, the status says so ("connection error" / "delayed"/"stale" with an age) for the whole outage and never reads "synced". The last known figures stay visible and labelled. (Fixed by #191; see #192 evidence.) |
+| S3 | Stale data | A feed that stops (extension heartbeat, broker freshness) is shown as stale with its age, never as live. |
+| S4 | Account isolation | Switching accounts during or after an outage never shows one account's figures under another (header, balance and status follow the selection). |
+| S5 | Duplicate protection | Re-delivered or repeated sync data creates no duplicate accounts, positions, snapshots or alerts. |
+
+**Local evidence does not satisfy the production gate.** Loopback results (`docs/qa-evidence/local-live-2026-12/`:
+polling recovery 7/7, extension runtime 7/7, duplicate heartbeats, account switching) satisfy the
+automated and isolated-QA columns only. Production acceptance still requires S1–S5 to be observed on a
+designated live account with authorization, recorded with redacted evidence.
 
 ## Promotion gates
 

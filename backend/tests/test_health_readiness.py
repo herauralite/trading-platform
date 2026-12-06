@@ -124,8 +124,15 @@ def test_background_task_crash_is_logged_not_lost(caplog):
     assert "abc123" not in caplog.text
 
 
-def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch):
+@pytest.mark.parametrize(("environment", "switch", "jobs_enabled"), [
+    ("qa-local", "1", False),
+    ("qa-local", "", True),
+    ("production", "1", True),
+])
+def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch, environment, switch, jobs_enabled):
     """Full lifespan with every DB/network dependency stubbed: ready after startup, not ready after shutdown."""
+    monkeypatch.setenv("TALITRADE_ENV", environment)
+    monkeypatch.setenv("TALITRADE_QA_DISABLE_BACKGROUND_JOBS", switch)
     calls = []
 
     def stub(name):
@@ -133,6 +140,7 @@ def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch):
             calls.append(name)
         return _f
 
+    monkeypatch.setattr(main.config_check, "validate", stub("config"))
     for name in ("ensure_trades_table", "ensure_users_tables", "ensure_connector_tables",
                  "backfill_legacy_prop_accounts_to_trading_accounts", "ensure_waitlist_table",
                  "ensure_demo_scores_table", "ensure_discipline_tables", "setup_telegram_webhook"):
@@ -144,7 +152,11 @@ def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch):
     monkeypatch.setattr(main.setup_config, "enabled", lambda: False)
 
     async def forever(*a, **k):
-        await asyncio.Event().wait()
+        calls.append("worker:start")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            calls.append("worker:stop")
 
     for name in ("news_scheduler", "weekend_scheduler", "daily_summary_scheduler", "connector_sync_worker_loop"):
         monkeypatch.setattr(main, name, forever)
@@ -164,13 +176,17 @@ def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch):
     async def _run():
         async with main.lifespan(main.app):
             assert health.startup_state.complete is True
+            await asyncio.sleep(0)
         assert health.startup_state.complete is False
 
     asyncio.run(_run())
-    assert calls[:4] == ["lock:acquire", "ensure_trades_table", "ensure_users_tables", "ensure_connector_tables"]
+    assert calls[:5] == ["config", "lock:acquire", "ensure_trades_table", "ensure_users_tables", "ensure_connector_tables"]
     # Every schema step runs inside the cross-instance lock; the Telegram webhook call runs after it.
-    assert calls.index("community_bot_setup") < calls.index("lock:release") < calls.index("setup_telegram_webhook")
-    assert "community_bot_setup" in calls and "setup_telegram_webhook" in calls
+    assert calls.index("community_bot_setup") < calls.index("lock:release")
+    assert ("setup_telegram_webhook" in calls) == jobs_enabled
+    if jobs_enabled:
+        assert calls.index("lock:release") < calls.index("setup_telegram_webhook")
+    assert calls.count("worker:start") == calls.count("worker:stop") == (5 if jobs_enabled else 0)
     # Discipline tables are created after users (foreign key) and inside the lock.
     assert calls.index("ensure_users_tables") < calls.index("ensure_discipline_tables") < calls.index("lock:release")
     assert calls.index("auth_rate_limit_schema") < calls.index("lock:release")
