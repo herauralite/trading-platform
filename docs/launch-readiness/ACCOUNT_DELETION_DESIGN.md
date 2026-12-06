@@ -79,4 +79,4 @@ Requests that can't be verified (for example, the Telegram account was lost) are
 2. Deletion record: keep it or not, for how long, and which legal basis applies.
 3. Target response time for requests, and whether to state it. **The design does not promise one.**
 4. Whether Phase 2 self-service is wanted, and whether to have a grace period.
-5. Whether the public leaderboard can show a user before they opt in (blocker B-P1 in `CLOSED_BETA_CHECKLIST.md`).
+5. Leaderboards (blocker B-P1): contained by #215. If #216 is approved, `leaderboard_participants` is deleted with the user (foreign key `ON DELETE CASCADE`).

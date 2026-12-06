@@ -32,7 +32,7 @@
 
 **Daily Discipline** (shown only if it has been enabled for you). This covers your day type, your preparation and plan answers, and your **reflections**, including any notes you write. Edits are kept as revisions for that day. These notes are private to you. We do not use them for anything except showing them back to you. [[DECISION: confirm. Also decide whether reflections may ever be used, in aggregate or anonymised, to improve the product. The default in this draft is no.]]
 
-**Leaderboards.** [[DECISION, blocker B-P1: today the public leaderboard shows the first name and trading results of every active account. Before publishing, either (a) make it opt-in and state that here, or (b) state that it is public by default and how to opt out. Draft text for (a): "If you choose to appear on a leaderboard, other people can see your first name and summary results (number of trades, win rate and total P&L). Account numbers are never shown."]]
+**Leaderboards.** [[DECISION, blocker B-P1: the public leaderboard is contained by #215 (no participants shown). If the private rankings in #216 are approved, use this text; otherwise state that TaliTrade has no leaderboard.]] "Private rankings are optional and off unless you join. If you join, other participants see only a random TaliTrade Trader ID, your rank and your monthly return as a percentage. They never see your name, photo, account number, balance or dollar amounts. You can leave at any time; leaving removes you immediately, and deleting your account removes your participation."
 
 **Security and operations.**
 - We count sign-in attempts to stop abuse. Network addresses used for this are stored only as one-way hashes.

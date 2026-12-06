@@ -42,8 +42,9 @@
 | Data | Where stored | Source | Notes |
 |---|---|---|---|
 | Challenges companion: XP, quiz progress, goal, appearance, time zone | `challenge_companions.profile` (JSONB) | `backend/app/services/challenge_companion.py` | `ON DELETE CASCADE` from `users`. |
-| Demo game scores: Telegram id, **username, photo URL**, best P&L | `demo_scores` | `main.py` | Served by `/demo/leaderboard`. |
-| **Public leaderboard** | Computed from `trading_accounts`, `prop_accounts`, `trades`, `users` | `main.py` `GET /leaderboard` | **Needs no sign-in.** It returns the first name, account type and size, trade count, wins, losses and total P&L for **every active account, with no opt-in**. See blocker B-P1. |
+| Demo game scores: Telegram id, **username, photo URL**, best P&L | `demo_scores` | `main.py` | Served by `/demo/leaderboard`. With #215 the route returns only rank, best P&L and whether the row is the viewer's; the stored username and photo are still collected (remove with the replacement). |
+| **Public leaderboard** | Computed from `trading_accounts`, `prop_accounts`, `trades`, `users` | `main.py` `GET /leaderboard` | **Today (main): needs no sign-in** and returns the first name, account type and size, trade count, wins, losses and total P&L for **every active account, with no opt-in** (blocker B-P1). With #215 it needs sign-in and returns no participants. |
+| Private rankings (proposed, #216) | `leaderboard_participants` (Telegram id, random Trader ID, consent version, joined time) + confirmed Match-Trader accounts | `services/private_leaderboard.py` | Off unless `TALITRADE_PRIVATE_LEADERBOARD`. Opt-in; others see only Trader ID, rank and return %. Withdrawal deletes the row; account deletion cascades. |
 | Product analytics | **None found.** No Google Analytics, PostHog, Sentry, Clarity, Mixpanel or similar. | Search of `frontend/public`, `backend/app` | Waitlist tables `waitlist` (username) and `verified_waitlist` (Telegram id) exist. |
 | Device preferences: compact mode, history filters, active account, banner and drawer read state, payout view | Browser `localStorage` | `app.html` | Stays on the device. |
 
