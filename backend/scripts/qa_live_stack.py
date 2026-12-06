@@ -210,6 +210,94 @@ async def check_database(app_dir: Path) -> None:
         refuse("PostgreSQL does not match the explicitly selected disposable QA cluster and database")
 
 
+# Synthetic rankings participants (ids 900000101+), only when the rankings schema exists. Deterministic (seeded
+# per id) trades spread over up to a year, with complete closed-trade history coverage recorded, so 7/30/365-day
+# windows all have data. Funded: 8 participants (one with history that only covers the last 10 days, one with a
+# closing entry whose P&L is unknown: both are left out where they should be). Evaluation: 3, so it stays
+# "collecting". The QA ordinary user gets a confirmed funded account and is NOT enrolled, so My Rankings and the
+# join -> compare -> leave flow can be tried. The owner and returning users get no Match-Trader account here.
+LB_SYNTHETIC = [  # (id, cohort, size, trades, days of history, win probability, history)
+    ("900000101", "master", 10000, 60, 300, 0.62, "full"),
+    ("900000102", "master", 25000, 25, 200, 0.48, "full"),
+    ("900000103", "master", 50000, 90, 365, 0.55, "full"),
+    ("900000104", "master", 10000, 12, 40, 0.75, "full"),
+    ("900000105", "master", 100000, 30, 365, 0.50, "full"),
+    ("900000106", "master", 5000, 45, 150, 0.58, "full"),
+    ("900000107", "master", 10000, 20, 25, 0.65, "full"),
+    ("900000108", "master", 10000, 35, 365, 0.60, "partial"),
+    ("900000109", "master", 10000, 15, 60, 0.60, "unknown_pnl"),
+    ("900000111", "evaluation", 10000, 20, 30, 0.60, "full"),
+    ("900000112", "evaluation", 25000, 15, 30, 0.50, "full"),
+    ("900000113", "evaluation", 50000, 18, 30, 0.55, "full"),
+]
+
+
+def synthetic_trades(uid: str, size: float, n: int, days: int, win_p: float, now: datetime) -> list[tuple]:
+    import random
+    rnd = random.Random(int(uid))
+    out = []
+    for i in range(n):
+        ago = rnd.uniform(0.05, days)
+        win = rnd.random() < win_p
+        pnl = round(size * (rnd.uniform(0.001, 0.008) if win else -rnd.uniform(0.001, 0.007)), 2)
+        out.append((now - timedelta(days=ago), pnl))
+    return out
+
+
+async def seed_private_leaderboard(engine, now: datetime | None = None) -> bool:
+    from sqlalchemy import text
+    async with engine.begin() as c:
+        for t in ("leaderboard_participants", "mtapi_closed_positions", "mtapi_history_intervals", "mtapi_sync_state"):
+            if not (await c.execute(text("SELECT to_regclass(:t) IS NOT NULL"), {"t": t})).scalar():
+                return False
+    from app.services.account_setup.store import SetupStore
+    from app.services import private_leaderboard as plb
+    await SetupStore(lambda: engine).ensure_schema()
+    now = now or datetime.now(timezone.utc)
+    rows = [(u, k, s, n, d, w, h, True) for u, k, s, n, d, w, h in LB_SYNTHETIC]
+    rows.append((QA["ordinary"]["id"], "master", 10000, 40, 120, 0.57, "full", False))
+    host = "qa-synthetic.invalid"
+    async with engine.begin() as c:
+        for uid, kind, size, n, days, win_p, history, enrol in rows:
+            if uid.startswith("9000001"):
+                await c.execute(text("""INSERT INTO users(telegram_user_id, first_name) VALUES (:id, :n)
+                    ON CONFLICT (telegram_user_id) DO NOTHING"""), {"id": uid, "n": "Synthetic " + uid[-3:]})
+            login = "QA-SYN-" + uid[-3:]
+            created = now - timedelta(days=days + 1)
+            cid = (await c.execute(text("""SELECT id FROM mtapi_connections WHERE platform_host = :h AND external_login = :l
+                AND status <> 'disconnected'"""), {"h": host, "l": login})).scalar()
+            if cid is None:
+                cid = (await c.execute(text("""INSERT INTO mtapi_connections (user_id, platform_host, external_login, broker_name,
+                    account_currency, account_type, status, account_created_at)
+                    VALUES (:u, :h, :l, 'QA Synthetic', 'USD', 'DEMO', 'active', :created) RETURNING id"""),
+                    {"u": uid, "h": host, "l": login, "created": created})).scalar()
+            data = {"status": "saved", "type": kind, "size": {"amount": str(size), "currency": "USD"}}
+            await c.execute(text("""INSERT INTO account_setup_profiles (user_id, provider, platform_host, external_login, data)
+                VALUES (:u, 'matchtrader_api', :h, :l, CAST(:d AS JSONB)) ON CONFLICT DO NOTHING"""),
+                {"u": uid, "h": host, "l": login, "d": json.dumps(data)})
+            for i, (t, pnl) in enumerate(synthetic_trades(uid, size, n, days, win_p, now)):
+                unknown = history == "unknown_pnl" and i == 0
+                if unknown:
+                    t = now - timedelta(hours=1)        # recent, so the account is left out of every period
+                await c.execute(text("""INSERT INTO mtapi_closed_positions (connection_id, uid, position_id, symbol, close_time,
+                    net_profit, raw) VALUES (:c, :u, :u, 'EURUSD', :t, :p, '{}') ON CONFLICT DO NOTHING"""),
+                    {"c": cid, "u": f"qa-syn-{uid}-{i}", "t": t, "p": None if unknown else pnl})
+            # Closed-trade history coverage as the sync worker records it: requested back to account creation
+            # (or, for "partial", only the last 10 days) and synced up to now.
+            covered_from = created if history != "partial" else now - timedelta(days=10)
+            await c.execute(text("""INSERT INTO mtapi_history_intervals (connection_id, resource, range_from, range_to, kind, status)
+                VALUES (:c, 'closed_positions', :f, :t, 'backfill', 'done') ON CONFLICT DO NOTHING"""),
+                {"c": cid, "f": int(covered_from.timestamp() * 1000), "t": int(now.timestamp() * 1000)})
+            await c.execute(text("""INSERT INTO mtapi_sync_state (connection_id, resource, cursor_ms, last_success_at)
+                VALUES (:c, 'closed_positions', :cur, :at) ON CONFLICT (connection_id, resource)
+                DO UPDATE SET cursor_ms = EXCLUDED.cursor_ms, last_success_at = EXCLUDED.last_success_at"""),
+                {"c": cid, "cur": int(now.timestamp() * 1000), "at": now})
+            if enrol:
+                await c.execute(text("""INSERT INTO leaderboard_participants (user_id, trader_id, consent_version)
+                    VALUES (:u, :t, :v) ON CONFLICT DO NOTHING"""), {"u": uid, "t": plb.new_trader_id(), "v": plb.CONSENT_VERSION})
+    return True
+
+
 async def seed(api: str, app_dir: Path, out: Path, tz: str) -> None:
     sys.path.insert(0, str(app_dir))
     from sqlalchemy import text
@@ -283,6 +371,7 @@ async def seed(api: str, app_dir: Path, out: Path, tz: str) -> None:
                             {"d": day_id, "k": a, "j": json.dumps(data), "r": "qa-seed-" + a,
                              "t": datetime.combine(d, datetime.min.time(), timezone.utc) + timedelta(hours=9)})
     sessions["_discipline_seeded"] = bool(discipline)
+    sessions["_leaderboard_seeded"] = await seed_private_leaderboard(engine)
     await engine.dispose()
     write_private(out, json.dumps({"api": api, **sessions}, indent=1))
 
@@ -380,6 +469,7 @@ def build_env(base: dict, database: str, db_root_cert: str, frontend_origin: str
         "TALITRADE_MT_API_WORKER_ENABLED": "false",         # never polls a broker
         "TALITRADE_MT_API_CONNECT_ENABLED": "false",        # a real broker token cannot be submitted locally
         "TALITRADE_DISCIPLINE": ",".join([QA["owner"]["id"], QA["returning"]["id"]]),
+        "TALITRADE_PRIVATE_LEADERBOARD": "all",             # founder-review draft; off in production unless set
         "TALITRADE_RATE_LIMIT_DISABLED": "false",
         "PYTHONIOENCODING": "utf-8",
     })
