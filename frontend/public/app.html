@@ -3998,21 +3998,20 @@ async function fetchPayout(){
     if(!res.ok)throw new Error('status '+res.status);
     const payload=await res.json();
     if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct||!hasCurrentLegacyFreshness()) return;
-    if(payload&&payload.inputs_available===false){
+    if(payload&&payload.inputs_available===false&&payload.breached===true&&payload.breach_known===true){
       renderPayoutAwaitingUpdate();
-      if(payload.breached===true&&payload.breach_known===true){
-        const warning='Rule breach detected · Balance unavailable';
-        overviewState.payout={progressVal:'Breached',progressSub:warning,progressTone:'txt-red'};
-        dashboardState.payout={...overviewState.payout};
-        renderOverviewCards();
-        renderDashboardCards();
-        document.getElementById('payoutHeroSplit').textContent=warning;
-        document.getElementById('payoutBadge').textContent='Breached';
-        document.getElementById('payoutBadge').className='ph-badge breached';
-        document.getElementById('payoutChecks').textContent='Review account rules. Payout figures are unavailable.';
-      }
+      const warning='Rule breach detected · Balance unavailable';
+      overviewState.payout={progressVal:'Breached',progressSub:warning,progressTone:'txt-red'};
+      dashboardState.payout={...overviewState.payout};
+      renderOverviewCards();
+      renderDashboardCards();
+      document.getElementById('payoutHeroSplit').textContent=warning;
+      document.getElementById('payoutBadge').textContent='Breached';
+      document.getElementById('payoutBadge').className='ph-badge breached';
+      document.getElementById('payoutChecks').textContent='Review account rules. Payout figures are unavailable.';
       return;
     }
+    if(payload&&payload.inputs_available===false){ renderPayoutAwaitingUpdate(); return; }
     payoutAwaitingUpdate=null;
     renderPayout(payload);
   }catch(e){
