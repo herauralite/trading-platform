@@ -53,12 +53,25 @@ const check = (name, pass, detail) => { result.checks.push({ name, pass: !!pass,
 
 await send('Page.enable'); await send('Fetch.enable', { patterns: [{ urlPattern: '*tali-motion*' }] })
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__raf=0;const __r=window.requestAnimationFrame.bind(window);window.requestAnimationFrame=function(c){window.__raf++;return __r(c)};` })
+// Wait for the app, not the clock: with a fixed 4.5 s sleep a cold load (first run after a server start) could reach
+// the harness setup before the legacy card existed and crash it. Fails the run loudly if not ready within 20 s.
+async function appReady() {
+  const t0 = Date.now()
+  for (;;) {
+    await sleep(250)
+    let ok = false
+    try { ok = await ev(`document.readyState==='complete'&&typeof setBar==='function'&&typeof showPage==='function'&&!!document.getElementById('rb1')&&typeof ACCOUNTS==='object'&&Object.keys(ACCOUNTS).length>=2&&!!activeAcct`) } catch { /* navigating */ }
+    if (ok) break
+    if (Date.now() - t0 > 20000) throw new Error('the dashboard preview was not ready within 20 s')
+  }
+  await sleep(1500)   // the first render's own entrance motion and meter settling
+}
 async function open({ width = 1280, height = 800, touch = false, reduce = false, block = [] } = {}) {
   blocked = block
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: touch })
   await send('Emulation.setTouchEmulationEnabled', { enabled: touch })
   await media(reduce)
-  await send('Page.navigate', { url: `${origin}/app?preview=reset-confirm` }); await sleep(4500)
+  await send('Page.navigate', { url: `${origin}/app?preview=reset-confirm` }); await appReady()
   // Harness: the legacy limit card is hidden for API accounts; make it measurable (it is never shown this way to users).
   await ev(`(()=>{const b=document.getElementById('rb1');let e=b;while(e&&e!==document.body){if(getComputedStyle(e).display==='none'){e.hidden=false;e.style.setProperty('display','block','important')}e.classList.remove('sk-out');e=e.parentElement}
     window.__q={
