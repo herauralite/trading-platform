@@ -2569,6 +2569,7 @@ function renderAddAccountFlow(){
           <div>The token is shown only once. Your broker must have <b>Trader API</b> enabled for your account: if API Access is missing or the token is refused, ask the broker to enable it.</div>
         </details>
         <div style="font-size:11px;color:rgba(148,163,184,0.6);line-height:1.6">TaliTrade uses this connection only to read balances, positions and trade history. Generate a read-only token; trading access is not needed.</div>
+        <div id="mtApiAlertNote" role="note" style="font-size:11px;color:rgba(232,240,255,0.85);line-height:1.6"><b>Limit alerts are not available for API accounts.</b> TaliTrade shows daily loss and drawdown on the dashboard, but does not send a warning when you approach a limit. If Telegram messages are on, you get one when the account connects and when a trade closes.</div>
         <div style="font-size:11px;color:rgba(148,163,184,0.5)">The token is sent once, encrypted on the server and never shown again. You can disconnect at any time.</div>
         ${addAcctFlowState.loading?'<div style="font-size:12px;color:#2AABEE;padding:4px 0">Verifying with Match-Trader…</div>':''}
       </div>
@@ -5326,7 +5327,9 @@ function renderDrawer(){
   }
   const items=getFilteredItems();
   if(!items.length){
-    const msg=drawerTab==='alerts'?'No active risk alerts':drawerTab==='news'?'No upcoming news events':'All clear — nothing to report';
+    // An API account has no limit alerts at all, so an empty list says nothing about its limits.
+    const apiAcct=!!(activeAcct&&window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct));
+    const msg=drawerTab==='alerts'?(apiAcct?'Limit alerts are not available for API accounts. Check daily loss and drawdown on the dashboard.':'No active risk alerts'):drawerTab==='news'?'No upcoming news events':'All clear — nothing to report';
     body.innerHTML=`<div class="notif-empty"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><p>${msg}</p></div>`;
     return;
   }
