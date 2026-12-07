@@ -60,8 +60,10 @@ It is never for data. New work uses the tokens above.
 | `play(key, el, keyframes, options)` | Web Animations with **one live animation per key**. A new call cancels the old one, so rapid switching can't leave stale motion running. Returns `null` under reduced motion or in a hidden tab. |
 | `cancel(key)`, `cancelAll(prefix?)` | Stop immediately: the element shows its true end state. |
 | `enter(elements, {stagger, duration, distance})` | Group entrance (opacity and translate only), 40 ms stagger. |
-| `meters(container, {scope, fresh, selector})` | Call after re-rendering progress bars. It compares with the last render for the same `scope` (account) and moves only bars whose figure changed. Movement starts from the **visible** position if an earlier move was interrupted. |
-| `accountSwap()` | Call on account switch. Cancels per-account motion, empties hidden legacy meters without a transition, and lets the header's account name arrive (180 ms). |
+| `progress(el, {scope, key, value, rule, tone, critical, confirmed})` | The single entry point for motion on a progress bar. Set the bar's width first; this call may then move it from the previously shown figure. See **Progress rules** below. Returns whether it moved. |
+| `meters(container, {scope, fresh, meters})` | For the challenge block: calls `progress()` for each meter from `challengeView()`, matched by the stable `data-meter-id` on its bar (never by position), using the meter's `motion` record (`rule`, `confirmed`, `critical`). Meters that disappeared are forgotten. |
+| `forget(prefix?)` | Drops remembered readings (all, or keys starting with `prefix`, e.g. `'meter:'`), so the next reading is a first view. Called when the challenge block is not ready (loading, error, disabled, legacy account). |
+| `accountSwap()` | Call on account switch. Forgets every remembered reading, cancels per-account motion, empties hidden legacy meters without a transition, and lets the header's account name arrive (180 ms). |
 | `progressDuration(fraction)` | 300 ms for a small move, up to 500 ms for a full-width one. |
 | `reduced()`, `cursorEnabled()`, `tokens` | Read current state. |
 
@@ -70,12 +72,35 @@ Automatic behaviour:
 - `<html class="tm-hidden">` pauses CSS animations in a hidden tab, and script animations are cancelled.
 - The analytics equity line (`#equityPath`) draws in (520 ms, Intelligence curve) only when its `d` changes and the page is visible.
 
+### Progress rules (Guardian)
+
+A bar moves only from one **confirmed, current, same-account** reading of the **same rule** to the next, inside
+the same status. Everything else is drawn at its figure at once:
+
+| Situation | Behaviour |
+|---|---|
+| First view, or the first reading after a switch, reload, or a non-ready block | drawn at once (never from zero) |
+| Identical reading (poll) | nothing happens |
+| Unconfirmed, estimated, stale/"balance delayed", last-known figures after an error, not live (legacy) | drawn at once, and the memory is dropped, so the **recovery** is also drawn at once |
+| Critical reading (breach, `tone: bad`, no room left) | drawn at once, never interpolated from a safer figure |
+| Status (tone) change, e.g. Caution → Warning | drawn at once: the colour and the figure arrive together |
+| Rule change: another target or limit, mode, measurement, reset reference or daily period | drawn at once: it is a different meter, not progress |
+| Different account (scope), including A → B → A before B renders | memory cleared; drawn at once |
+| Reduced motion, hidden tab | drawn at once; a running move is cancelled to its end state when the setting changes |
+| Interrupted move | the next move starts from where the bar visibly is |
+
+Confirmation comes from the data model, not the view: `meterFromRow()` in `tali-matchtrader-api.js` sets
+`motion.confirmed` only for `state: 'ok'` rows that are neither estimated nor stale; balance comparisons are never
+confirmed. Legacy bars are confirmed only while the payout status is live for the active account and the
+extension freshness window has not expired. Bars have **no CSS transition** (`.bar-fill`, `.meter-bar>span`), so
+reduced motion can't be defeated by a more specific transition rule; all bar motion goes through `progress()`.
+
 ## 4. Reduced motion contract
 
 Under `prefers-reduced-motion: reduce`:
 - every animation and transition collapses to 0.01 ms, so end states and `animationend` handlers still apply;
 - nothing loops;
-- smooth scrolling is off;
+- smooth scrolling is off, in CSS and in script (`showPage()` passes `behavior:'auto'`);
 - the custom cursor is replaced by the system cursor;
 - `TaliMotion.play` does nothing.
 
@@ -87,6 +112,7 @@ and the landing page already do).
 - Animate `transform` and `opacity`. Bar fills animate `width` inside a fixed-size track; that is a small, contained layout. A `scaleX` fill would distort the end cap.
 - No perpetual loops for decoration. A loop must stop when its purpose ends (the cursor ring stops once it arrives) and pause in hidden tabs.
 - No replay on polling: render only when the figures changed (the challenge block already compares HTML), and animate only differences.
+- Cascade, timing and pointer behaviour: `node scripts/qa/motion_browser_check.mjs http://127.0.0.1:5199` (real Chromium, 36 checks).
 - Check with `node scripts/qa/motion_check.mjs http://127.0.0.1:5199`. It fails on:
   - idle frame loops;
   - infinite idle animations;
@@ -106,6 +132,23 @@ and the landing page already do).
 
 ## 7. Rollback
 
-Remove the two lines that load `tali-motion.css` and `tali-motion.js` in `app.html`. Every hook in the page is
-guarded with `if(window.TaliMotion)`. The cursor code then keeps the custom cursor (`cursorOn()` returns true
-without the module), as before. Alternatively, revert the PR commit.
+There are two different operations.
+
+**Disable the layer** (fast, one file): remove the two lines that load `tali-motion.css` and `tali-motion.js` in
+`app.html`. Every hook is guarded (`if(window.TaliMotion)` / `typeof TaliMotion`). Measured in Chromium with both
+files blocked (`motion_browser_check.mjs`):
+- the page's own `.bar-fill` transition returns: 1.4 s (1.2 s inline on payout bars) on the overshooting spring, so a bar moving to 60 % peaks
+  at about 63.9 % before settling, and moves on first view, between accounts and under reduced motion, as on main
+  before this PR;
+- the reduced-motion contract, tokens, sheet/page timings and hidden-tab pause are gone;
+- the system cursor is shown everywhere and the branded cursor is not drawn (the page hides the system cursor
+  only under `html.tm-cursor`, which only the module sets);
+- what stays from this PR: the idle-free cursor code, `showPage()`'s reduced-motion scroll, the `data-meter-id`
+  hooks and the `motion` fields in `challengeView()`. None of them change figures.
+
+If only one file fails to load, the result is still safe: without the script, the system cursor and instant bars;
+without the stylesheet, the branded cursor only for a mouse with motion allowed, and bars still drawn by the script.
+
+**Revert the implementation**: revert this PR's commits (`git revert` of the merge or of each commit). That also
+restores the original cursor code (system cursor hidden on every device, perpetual frame loop), the floating
+dials and the hidden skeleton shimmer.

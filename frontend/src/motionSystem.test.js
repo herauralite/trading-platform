@@ -23,13 +23,14 @@ test('tokens sit inside the motion specification ranges', () => {
   }
 })
 
-test('Guardian easing never passes its end value, and every progress bar uses it (inline styles included)', () => {
+test('Guardian easing never passes its end value; bars have no CSS transition of their own', () => {
   const [, y1, , y2] = bezier('out')
   assert.ok(y1 >= 0 && y1 <= 1 && y2 >= 0 && y2 <= 1, 'control points stay within [0,1], so the curve is monotone')
   assert.match(css, /--m-ease-guardian:var\(--m-ease-out\)/)
-  assert.match(css, /\.bar-fill\{transition:width var\(--m-progress\) var\(--m-ease-guardian\)!important\}/)
-  // The page still writes an overshooting inline transition into some bar templates; !important must beat it.
-  assert.ok(/bar-fill[^>]*transition:width 1\.2s var\(--spring\)/.test(appHtml), 'precondition: inline spring still present in templates')
+  // Every bar change is drawn at once unless TaliMotion.progress() moves it, so no transition can outrank the
+  // reduced-motion rule (the computed style is checked in real Chromium by scripts/qa/motion_browser_check.mjs).
+  assert.match(css, /\.bar-fill,\.meter-bar>span\{transition:none!important\}/)
+  assert.doesNotMatch(css, /\.bar-fill\{transition:width/)
 })
 
 test('decorative loops stop: hidden skeletons and the floating limit dials', () => {
@@ -77,12 +78,9 @@ function moduleDom(body, media) {
   w.eval(js)
   return { w, anims, doc: w.document }
 }
-const METERS = '<div id="m"><div class="meter-bar"><span style="width:40%"></span></div><div class="meter-bar"><span style="width:82%"></span></div></div>'
-const redraw = (doc, a, b) => { doc.getElementById('m').innerHTML = `<div class="meter-bar"><span style="width:${a}%"></span></div><div class="meter-bar"><span style="width:${b}%"></span></div>` }
-
 test('settings: data-motion and the cursor follow the user, also when changed while open', () => {
   const media = mediaWorld()
-  const { w, anims, doc } = moduleDom(METERS, media)
+  const { w, anims, doc } = moduleDom('', media)
   const root = doc.documentElement
   assert.equal(root.getAttribute('data-motion'), 'full'); assert.ok(root.classList.contains('tm-cursor'))
   w.TaliMotion.play('x', doc.body, [{ opacity: 0 }, { opacity: 1 }], { duration: 200 })
@@ -117,57 +115,165 @@ test('hidden tab: marked for CSS to pause, and running motion is cancelled', () 
   w.close()
 })
 
-test('meters: a first view and an identical poll never move; a confirmed change moves from the old figure', () => {
-  const { w, anims, doc } = moduleDom(METERS, mediaWorld())
-  const box = doc.getElementById('m'), M = w.TaliMotion
-  assert.equal(M.meters(box, { scope: 'A', fresh: true }), 0, 'first view of an account: bars are drawn at their figure')
-  redraw(doc, 40, 82); assert.equal(M.meters(box, { scope: 'A', fresh: true }), 0, 'same figures: nothing replays')
-  redraw(doc, 40, 90); assert.equal(M.meters(box, { scope: 'A', fresh: true }), 1, 'only the bar that changed moves')
+// ── progress(): the rules for one bar ──
+function bar(doc, id, width) { const el = doc.createElement('div'); el.id = id; el.style.width = width + '%'; doc.body.appendChild(el); return el }
+const set = (el, w) => { el.style.width = w + '%'; return w }
+const LIVE = { scope: 'A', key: 'legacy:2', rule: '2000', tone: 'bar-blue', confirmed: true }
+
+test('progress: a first view and an identical reading never move; a confirmed change moves from the old figure', () => {
+  const { w, anims, doc } = moduleDom('', mediaWorld())
+  const M = w.TaliMotion, el = bar(doc, 'b', 40)
+  assert.equal(M.progress(el, LIVE), false, 'first view: drawn at its figure')
+  assert.equal(M.progress(el, LIVE), false, 'same reading on the next poll: nothing replays')
+  set(el, 55); assert.equal(M.progress(el, LIVE), true)
   const a = anims.at(-1)
-  assert.equal(JSON.stringify(a.keyframes), JSON.stringify([{ width: '82%' }, { width: '90%' }]))
-  assert.ok(a.options.duration >= 300 && a.options.duration <= 500)
-  assert.equal(a.options.easing, M.tokens.guardian)
-  assert.equal(box.querySelectorAll('span')[1].style.width, '90%', 'the markup keeps the true end state')
+  assert.equal(JSON.stringify(a.keyframes), JSON.stringify([{ width: '40%' }, { width: '55%' }]))
+  assert.ok(a.options.duration >= 300 && a.options.duration <= 500); assert.equal(a.options.easing, M.tokens.guardian)
+  assert.equal(el.style.width, '55%', 'the markup keeps the true end state')
   w.close()
 })
 
-test('meters: an interrupted move continues from where the bar visibly is', () => {
-  const { w, anims, doc } = moduleDom(METERS, mediaWorld())
-  const box = doc.getElementById('m'), M = w.TaliMotion
-  M.meters(box, { scope: 'A' }); redraw(doc, 40, 90); M.meters(box, { scope: 'A' })
-  anims.at(-1).progress = 0.5                                          // halfway from 82 to 90
-  redraw(doc, 40, 70); M.meters(box, { scope: 'A' })
+test('progress: an interrupted move continues from where the bar visibly is', () => {
+  const { w, anims, doc } = moduleDom('', mediaWorld())
+  const M = w.TaliMotion, el = bar(doc, 'b', 40)
+  M.progress(el, LIVE); set(el, 80); M.progress(el, LIVE)
+  anims.at(-1).progress = 0.5                                            // halfway from 40 to 80
+  set(el, 50); M.progress(el, LIVE)
   assert.equal(anims.at(-2).cancelled, true)
-  assert.equal(JSON.stringify(anims.at(-1).keyframes), JSON.stringify([{ width: '86%' }, { width: '70%' }]))
+  assert.equal(JSON.stringify(anims.at(-1).keyframes), JSON.stringify([{ width: '60%' }, { width: '50%' }]))
   w.close()
 })
 
-test('meters: never across accounts, never for last-known figures, never with reduced motion', () => {
-  const media = mediaWorld()
-  const { w, anims, doc } = moduleDom(METERS, media)
-  const box = doc.getElementById('m'), M = w.TaliMotion
-  M.meters(box, { scope: 'A' })
-  redraw(doc, 10, 20); assert.equal(M.meters(box, { scope: 'B' }), 0, 'account B never interpolates from account A')
-  redraw(doc, 15, 25); assert.equal(M.meters(box, { scope: 'B', fresh: false }), 0, 'stale/error: drawn at once')
-  media.set('reduce', true)
-  redraw(doc, 30, 35); assert.equal(M.meters(box, { scope: 'B' }), 0)
+test('progress: unconfirmed, estimated or stale readings are drawn at once, and so is the recovery after them', () => {
+  const { w, anims, doc } = moduleDom('', mediaWorld())
+  const M = w.TaliMotion, el = bar(doc, 'b', 40)
+  M.progress(el, LIVE)
+  set(el, 45); assert.equal(M.progress(el, { ...LIVE, confirmed: false }), false, 'stale/estimated reading: no motion')
+  set(el, 50); assert.equal(M.progress(el, LIVE), false, 'first confirmed reading after it: no motion from the stale figure')
+  set(el, 52); assert.equal(M.progress(el, LIVE), true, 'then normal again')
+  assert.equal(anims.length, 1)
+  w.close()
+})
+
+test('progress: critical readings and status changes appear immediately, never interpolated from a safer state', () => {
+  const { w, anims, doc } = moduleDom('', mediaWorld())
+  const M = w.TaliMotion, el = bar(doc, 'b', 60)
+  M.progress(el, LIVE)
+  set(el, 95); assert.equal(M.progress(el, { ...LIVE, tone: 'bar-red', critical: true }), false, 'safe -> critical: at once')
+  set(el, 97); assert.equal(M.progress(el, { ...LIVE, tone: 'bar-red', critical: true }), false, 'still critical: at once')
+  set(el, 70); assert.equal(M.progress(el, { ...LIVE, tone: 'bar-orange' }), false, 'tone changed: at once')
+  set(el, 74); assert.equal(M.progress(el, { ...LIVE, tone: 'bar-orange' }), true, 'same status, confirmed: moves')
+  assert.equal(anims.length, 1)
+  w.close()
+})
+
+test('progress: a changed target or limit is a new rule, not progress', () => {
+  const { w, anims, doc } = moduleDom('', mediaWorld())
+  const M = w.TaliMotion, el = bar(doc, 'b', 40)
+  M.progress(el, LIVE)
+  set(el, 20); assert.equal(M.progress(el, { ...LIVE, rule: '4000' }), false)
   assert.equal(anims.length, 0)
   w.close()
 })
 
-test('accountSwap(): hidden legacy meters are emptied without a transition and per-account motion stops', () => {
-  const body = '<button id="btnAccounts"><span class="tb-info">Acct B</span></button><div id="realRisk" class="sk-out"><div class="bar-fill" id="rb1" style="width:73%"></div></div>' + METERS
-  const { w, anims, doc } = moduleDom(body, mediaWorld())
-  const M = w.TaliMotion, box = doc.getElementById('m')
-  M.meters(box, { scope: 'A' }); redraw(doc, 40, 99); M.meters(box, { scope: 'A' })
-  const running = anims.at(-1)
-  M.accountSwap()
-  assert.equal(running.cancelled, true)
-  const rb = doc.getElementById('rb1')
-  assert.equal(rb.style.width, '0%'); assert.equal(rb.style.getPropertyValue('transition'), '', 'no transition override is left behind')
-  const id = anims.at(-1)
-  assert.equal(id.el, doc.querySelector('#btnAccounts .tb-info')); assert.ok(id.options.duration <= 200)
+test('progress: never across accounts, including A -> B -> A before B renders', () => {
+  const { w, anims, doc } = moduleDom('<button id="btnAccounts"><span class="tb-info">x</span></button>', mediaWorld())
+  const M = w.TaliMotion, el = bar(doc, 'b', 40)
+  M.progress(el, LIVE)
+  set(el, 10); assert.equal(M.progress(el, { ...LIVE, scope: 'B' }), false, 'account B never moves from account A')
+  set(el, 40); M.progress(el, LIVE)                                        // back on A, remembered as 40
+  M.accountSwap()                                                          // A -> B (B renders nothing)
+  M.accountSwap()                                                          // B -> A
+  set(el, 55); assert.equal(M.progress(el, LIVE), false, 'A after a round trip is a first view')
+  assert.equal(anims.filter((a) => a.el === el).length, 0)
   w.close()
+})
+
+test('progress: reduced motion and hidden tabs draw at once', () => {
+  const media = mediaWorld()
+  const { w, anims, doc } = moduleDom('', media)
+  const M = w.TaliMotion, el = bar(doc, 'b', 40)
+  M.progress(el, LIVE); media.set('reduce', true)
+  set(el, 60); assert.equal(M.progress(el, LIVE), false)
+  media.set('reduce', false)
+  Object.defineProperty(doc, 'hidden', { configurable: true, get: () => true })
+  set(el, 70); assert.equal(M.progress(el, LIVE), false)
+  assert.equal(anims.length, 0)
+  w.close()
+})
+
+// ── meters(): Match-Trader meters matched by meter id ──
+const meterBars = (doc, list) => { doc.getElementById('m').innerHTML = list.map(([id, wd]) => `<div class="meter-bar"><span data-meter-id="${id}" style="width:${wd}%"></span></div>`).join('') }
+const mt = (id, extra = {}) => ({ id, tone: 'ok', motion: { rule: id + '-rule', confirmed: true, critical: false }, ...extra })
+
+test('meters: bars are matched by meter id, so a missing or reordered meter never inherits another rule\'s width', () => {
+  const { w, anims, doc } = moduleDom('<div id="m"></div>', mediaWorld())
+  const M = w.TaliMotion, box = doc.getElementById('m')
+  meterBars(doc, [['target', 30], ['daily', 50], ['overall', 70]])
+  M.meters(box, { scope: 'A', meters: [mt('target'), mt('daily'), mt('overall')] })
+  // target becomes unavailable (no bar): daily and overall must not take target's or each other's old width
+  meterBars(doc, [['daily', 52], ['overall', 70]])
+  assert.equal(M.meters(box, { scope: 'A', meters: [mt('target'), mt('daily'), mt('overall')] }), 1)
+  assert.equal(JSON.stringify(anims.at(-1).keyframes), JSON.stringify([{ width: '50%' }, { width: '52%' }]))
+  anims.at(-1).playState = 'finished'                                    // that move completed
+  // reordered markup: still matched by id
+  meterBars(doc, [['overall', 72], ['daily', 52], ['target', 35]])
+  assert.equal(M.meters(box, { scope: 'A', meters: [mt('target'), mt('daily'), mt('overall')] }), 1, 'only overall moves; target is a first view again')
+  assert.equal(anims.at(-1).el.getAttribute('data-meter-id'), 'overall')
+  assert.equal(JSON.stringify(anims.at(-1).keyframes), JSON.stringify([{ width: '70%' }, { width: '72%' }]))
+  w.close()
+})
+
+test('meters: only confirmed readings move; last-known figures, missing motion data and a non-ready block do not', () => {
+  const { w, anims, doc } = moduleDom('<div id="m"></div>', mediaWorld())
+  const M = w.TaliMotion, box = doc.getElementById('m')
+  meterBars(doc, [['daily', 50]]); M.meters(box, { scope: 'A', meters: [mt('daily')] })
+  meterBars(doc, [['daily', 55]]); assert.equal(M.meters(box, { scope: 'A', fresh: false, meters: [mt('daily')] }), 0, 'error: last figures')
+  meterBars(doc, [['daily', 56]]); assert.equal(M.meters(box, { scope: 'A', meters: [mt('daily')] }), 0, 'recovery is a first view')
+  meterBars(doc, [['daily', 58]]); assert.equal(M.meters(box, { scope: 'A', meters: [{ id: 'daily', tone: 'ok' }] }), 0, 'no motion data: never confirmed')
+  meterBars(doc, [['daily', 60]]); M.meters(box, { scope: 'A', meters: [mt('daily')] })
+  M.forget('meter:')                                                       // the block went to loading/error
+  meterBars(doc, [['daily', 62]]); assert.equal(M.meters(box, { scope: 'A', meters: [mt('daily')] }), 0)
+  meterBars(doc, [['daily', 64]]); assert.equal(M.meters(box, { scope: 'A', meters: [mt('daily', { motion: { rule: 'daily-rule', confirmed: false } })] }), 0, 'estimate')
+  assert.equal(anims.length, 0)
+  w.close()
+})
+
+// ── the meter model: what counts as a confirmed reading ──
+function core() {
+  const dom = new JSDOM('<!DOCTYPE html>', { runScripts: 'outside-only' })
+  dom.window.eval(fs.readFileSync(new URL('../public/tali-matchtrader-api.js', import.meta.url), 'utf8'))
+  return dom.window.TaliMatchTraderCore
+}
+const targetRow = (o = {}) => ({ id: 'payout_target', kind: 'target', measurable: true, status: 'in_progress', status_label: 'In progress', tone: 'cyan', target: '2000.00', current: '500.00', remaining: '1500.00', fraction: 0.25, ratio_percent: '25.0', baseline: { kind: 'starting_size', amount: '50000.00' }, ...o })
+const dailyRow = (o = {}) => ({ id: 'daily_loss', kind: 'limit', measurable: true, status: 'within', status_label: 'Within limit', tone: 'green', limit: '2000.00', used: '400.00', remaining: '1600.00', fraction: 0.2, ratio_percent: '20.0', reset: '17:00', reset_zone: 'UTC', reference: { kind: 'sod_higher', reset_at: '2026-12-06T17:00:00Z' }, ...o })
+const overallRow = (o = {}) => ({ id: 'overall_drawdown', kind: 'limit', measurable: true, status: 'within', status_label: 'Within limit', tone: 'green', limit: '3000.00', used: '600.00', remaining: '2400.00', fraction: 0.2, ratio_percent: '20.0', mode: 'static', measured_on: 'balance', floor: '47000.00', ...o })
+const view = (C, rows, extra = {}) => C.challengeView({ currency: 'USD', overview: { row: 'payout_target' }, rows, ...extra }, {})
+
+test('model: confirmed only for a current, measured reading; never for estimates, unconfirmed, delayed or comparisons', () => {
+  const C = core()
+  const ok = view(C, [targetRow(), dailyRow(), overallRow()]).meters
+  assert.equal(JSON.stringify(ok.map((m) => m.motion.confirmed)), '[true,true,true]')
+  assert.equal(view(C, [targetRow(), dailyRow({ status: 'estimated', estimate_reason: 'near_reset_equity', sample_at: '2026-12-06T17:02:00Z' })]).meters[1].motion.confirmed, false, 'estimated')
+  assert.equal(view(C, [targetRow({ status: 'unconfirmed', unconfirmed_reason: 'still importing' })]).meters[0].motion.confirmed, false, 'unconfirmed')
+  assert.equal(view(C, [targetRow(), dailyRow({ stale: true })]).meters[1].motion.confirmed, false, 'balance delayed')
+  const cmp = view(C, [targetRow(), dailyRow(), overallRow({ status: 'unconfirmed', unexplained: true })], { reconciliation: { broker_balance: '49500.00' } }).meters[2]
+  assert.equal(cmp.state, 'balance-comparison'); assert.equal(cmp.motion.confirmed, false, 'broker balance comparison')
+  const missing = view(C, [targetRow()]).meters[1]
+  assert.equal(missing.state, 'missing'); assert.equal(missing.motion, undefined, 'no bar, no motion data')
+})
+
+test('model: breaches are critical; the rule identity follows target, limit and the daily period', () => {
+  const C = core()
+  const breach = view(C, [targetRow(), dailyRow({ status: 'breached', tone: 'red', used: '2100.00', remaining: '-100.00', fraction: 1 })]).meters[1]
+  assert.equal(breach.motion.critical, true)
+  const atLimit = view(C, [targetRow(), dailyRow({ tone: 'amber', used: '2000.00', remaining: '0.00', fraction: 1 })]).meters[1]
+  assert.equal(atLimit.motion.critical, true, 'no room left')
+  const base = view(C, [targetRow(), dailyRow()]).meters
+  assert.equal(view(C, [targetRow({ current: '600.00' }), dailyRow({ used: '500.00', remaining: '1500.00' })]).meters[0].motion.rule, base[0].motion.rule, 'progress keeps the rule')
+  assert.notEqual(view(C, [targetRow({ target: '3000.00' }), dailyRow()]).meters[0].motion.rule, base[0].motion.rule, 'new target')
+  assert.notEqual(view(C, [targetRow(), dailyRow({ limit: '2500.00' })]).meters[1].motion.rule, base[1].motion.rule, 'new limit')
+  assert.notEqual(view(C, [targetRow(), dailyRow({ reference: { kind: 'sod_higher', reset_at: '2026-12-07T17:00:00Z' } })]).meters[1].motion.rule, base[1].motion.rule, 'new daily period')
 })
 
 test('equity line draws in only when its data changes, and only on the visible page', async () => {
@@ -193,7 +299,7 @@ const publicFiles = requestInterceptor((request) => {
   if (/^\/tali-[\w-]+\.js$/.test(path) && fs.existsSync(file)) return new Response(fs.readFileSync(file), { headers: { 'Content-Type': 'application/javascript' } })
   return new Response('', { status: 404 })
 })
-async function bootPage({ fine }) {
+async function bootPage({ fine, anims = null }) {
   const accounts = [{ accountId: 'QA-A', accountType: 'evaluation', accountSize: 10000, label: 'QA A', is_primary: true, is_active: true },
     { accountId: 'QA-B', accountType: 'evaluation', accountSize: 25000, label: 'QA B', is_primary: false, is_active: true }]
   const fetch = async (url) => {
@@ -212,6 +318,12 @@ async function bootPage({ fine }) {
       w.fetch = fetch; w.__TALI_CONFIG__ = { apiBase: 'http://api.test' }; w.scrollTo = () => {}
       w.matchMedia = (q) => ({ matches: /pointer: fine/.test(q) ? fine : false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
       const raf = w.requestAnimationFrame.bind(w); w.requestAnimationFrame = (cb) => { counter.raf++; return raf(cb) }
+      if (anims) {
+        w.Element.prototype.animate = function (keyframes, options) {
+          const a = { el: this, keyframes, options, playState: 'running', effect: { getComputedTiming: () => ({ progress: 0 }) }, cancel() { this.playState = 'idle'; if (this.oncancel) this.oncancel() } }
+          anims.push(a); return a
+        }
+      }
     },
   })
   await new Promise((r) => dom.window.addEventListener('load', r))
@@ -255,5 +367,44 @@ test('page: switching account empties the hidden legacy meters instead of slidin
     w.switchAccount(target)
     assert.equal(rb.style.width, '0%')
     assert.equal(w.document.getElementById('realRisk').classList.contains('sk-out'), true, 'still behind the skeleton until data arrives')
+  } finally { w.close() }
+})
+
+test('page: legacy meters move only between confirmed same-account readings; first view, critical, stale, recovery and A -> B -> A snap', { timeout: 30000 }, async () => {
+  const anims = []
+  const { w } = await bootPage({ fine: false, anims })
+  try {
+    const live = () => w.eval('payoutLiveness={acct:activeAcct,live:true}; legacyFreshness={account:activeAcct,until:performance.now()+60000}')
+    const set = (p) => w.eval(`setBar(1,${p},${p * 10},1000,${1000 - p * 10},[])`)
+    const moves = () => anims.filter((a) => a.el.id === 'rb1')
+    const done = () => anims.forEach((a) => { a.playState = 'finished' })
+    const A = w.eval('activeAcct'), B = Object.keys(w.eval('ACCOUNTS')).find((k) => k !== A)
+    live(); w.TaliMotion.forget()
+    set(20); assert.equal(moves().length, 0, 'first view is drawn, not animated from zero')
+    set(20); assert.equal(moves().length, 0, 'identical poll')
+    set(30); assert.equal(moves().length, 1); assert.equal(JSON.stringify(moves()[0].keyframes), JSON.stringify([{ width: '20%' }, { width: '30%' }])); done()
+    set(95); assert.equal(moves().length, 1, 'critical appears at once'); assert.equal(w.document.getElementById('rb1').style.width, '95%')
+    set(97); assert.equal(moves().length, 1, 'a deeper breach (same red tone) is never interpolated')
+    set(60); assert.equal(moves().length, 1, 'leaving critical is a status change: drawn at once')
+    set(70); assert.equal(moves().length, 2, 'a confirmed change within one status moves'); done()
+    w.eval('legacyFreshness=null')
+    set(72); assert.equal(moves().length, 2, 'a stale reading is drawn at once')
+    live(); set(74); assert.equal(moves().length, 2, 'recovery after stale is a first view')
+    w.eval("payoutLiveness={acct:activeAcct,live:false}"); set(76); assert.equal(moves().length, 2, 'not live: drawn at once')
+    live(); set(77); set(78); assert.equal(moves().length, 3); done()
+    w.switchAccount(B); w.switchAccount(A)                                    // A -> B -> A before B ever rendered
+    live(); set(79); assert.equal(moves().length, 3, 'back on A: nothing remembered from before the switch')
+    set(66); assert.equal(moves().length, 4)
+    w.eval('setBar(1,66,660,2000,1340,[])'); assert.equal(moves().length, 4, 'a changed limit is a new rule')
+  } finally { w.close() }
+})
+
+test('page: a non-ready challenge block forgets its meters', { timeout: 30000 }, async () => {
+  const { w } = await bootPage({ fine: false })
+  try {
+    w.TaliMotion.progress(w.document.createElement('span'), { scope: w.eval('activeAcct'), key: 'meter:daily', value: 40, confirmed: true })
+    w.eval('renderChallengeBlock()')
+    const el = w.document.createElement('span'); el.style.width = '50%'
+    assert.equal(w.TaliMotion.progress(el, { scope: w.eval('activeAcct'), key: 'meter:daily', value: 50, confirmed: true }), false, 'nothing remembered')
   } finally { w.close() }
 })

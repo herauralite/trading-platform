@@ -28,7 +28,7 @@
   --out:cubic-bezier(0.23,1,0.32,1);
 }
 body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-height:100vh;-webkit-font-smoothing:antialiased;overflow-x:hidden;}
-*{cursor:none!important;}
+html.tm-cursor *{cursor:none!important;}   /* only while the motion layer draws its cursor */
 #cur{position:fixed;width:8px;height:8px;background:var(--blue);border-radius:50%;pointer-events:none;z-index:9999;transform:translate(-50%,-50%);will-change:left,top;}
 #cur-ring{position:fixed;width:28px;height:28px;border:1.5px solid rgba(42,171,238,0.4);border-radius:50%;pointer-events:none;z-index:9998;transform:translate(-50%,-50%);transition:width .3s var(--spring),height .3s var(--spring);will-change:left,top;}
 #cur-ring.h{width:42px;height:42px;border-color:rgba(42,171,238,0.6);}
@@ -1957,7 +1957,9 @@ let liveBalance=10000;
 const cur=document.getElementById('cur'),ring=document.getElementById('cur-ring');
 let mx=0,my=0,rx=0,ry=0,curFrame=0;
 cur.style.left=cur.style.top=ring.style.left=ring.style.top='0';   // positioned by transform
-const cursorOn=()=>!window.TaliMotion||TaliMotion.cursorEnabled();
+const curShow=on=>{cur.style.visibility=ring.style.visibility=on?'':'hidden';};   // drawn only after a real mouse move, even if the motion files fail to load
+curShow(false);
+const cursorOn=()=>!!window.TaliMotion&&TaliMotion.cursorEnabled();   // module missing: the system cursor stays
 function curFollow(){
   curFrame=0;
   rx+=(mx-rx)*.14;ry+=(my-ry)*.14;
@@ -1967,11 +1969,14 @@ function curFollow(){
 }
 document.addEventListener('mousemove',e=>{
   mx=e.clientX;my=e.clientY;
-  if(!cursorOn())return;
+  if(!cursorOn()){curShow(false);return;}
+  curShow(true);
   document.documentElement.classList.add('tm-cursor-live');
   cur.style.transform=`translate(${mx}px,${my}px) translate(-50%,-50%)`;
   if(!curFrame)curFrame=requestAnimationFrame(curFollow);
 },{passive:true});
+// The pointer left the window: hide the drawn cursor instead of leaving it stranded at the edge.
+document.addEventListener('mouseout',e=>{ if(!e.relatedTarget){ document.documentElement.classList.remove('tm-cursor-live'); curShow(false); } },{passive:true});
 document.addEventListener('mousedown',()=>ring.classList.add('c'));
 document.addEventListener('mouseup',()=>ring.classList.remove('c'));
 // Delegated, so cards rendered after load get the hover ring too.
@@ -1992,7 +1997,7 @@ document.querySelectorAll('.rip').forEach(el=>{
 function showPage(p){
   document.querySelectorAll('.page').forEach(pg=>pg.classList.remove('active'));
   const el=document.getElementById('page-'+p);if(el)el.classList.add('active');
-  window.scrollTo({top:0,behavior:'smooth'});
+  window.scrollTo({top:0,behavior:window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
 document.querySelectorAll('.bnav-item').forEach(item=>{
   item.addEventListener('click',()=>{
@@ -3164,7 +3169,7 @@ function meterHtml(m,i){
   if(showsFigures){
     const pct=Math.round((m.fraction||0)*1000)/10;
     h+=`<div class="meter-value v-${m.headlineTone||'plain'}">${escapeHtml(m.headline)}</div>`+(m.headlineNote?`<div class="meter-note">${escapeHtml(m.headlineNote)}</div>`:'')+
-      `<div class="meter-bar ${m.barKind==='usage'?'is-usage':'is-progress'}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-valuetext="${escapeHtml(m.barLabel||'')}" aria-labelledby="meterQ${i}"><span style="width:${pct}%"></span></div>`+
+      `<div class="meter-bar ${m.barKind==='usage'?'is-usage':'is-progress'}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-valuetext="${escapeHtml(m.barLabel||'')}" aria-labelledby="meterQ${i}"><span data-meter-id="${escapeHtml(m.id)}" style="width:${pct}%"></span></div>`+
       `<div class="meter-foot"><span>${escapeHtml(m.barLabel||'')}</span>${m.detail?`<span>${escapeHtml(m.detail)}</span>`:''}</div>`;
   }
   if(!showsFigures && m.id==='daily' && m.state!=='missing'){
@@ -3186,7 +3191,7 @@ var dashChallenge=null;
 function renderChallengeBlock(){
   const box=document.getElementById('challengeBlock'),body=document.getElementById('challengeBody'),meta=document.getElementById('challengeMeta');
   if(!box||!body) return;
-  if(!dashIsApi()){ box.hidden=true; body.innerHTML=''; delete body.dataset.rendered; dashChallenge=null; return; }
+  if(!dashIsApi()){ box.hidden=true; body.innerHTML=''; delete body.dataset.rendered; dashChallenge=null; if(window.TaliMotion) TaliMotion.forget('meter:'); return; }
   box.hidden=false;
   const snap=TaliMatchTrader.snapshotFor(activeAcct);
   const view=TaliMatchTraderCore.challengeView(TaliMatchTrader.progressFor(activeAcct),{
@@ -3198,6 +3203,7 @@ function renderChallengeBlock(){
     meta.textContent=view.state==='ready'&&p&&p.server_time?'Checked '+TaliMatchTraderCore.formatDateTime(p.server_time):'';
   }
   if(view.state!=='ready'){
+    if(window.TaliMotion) TaliMotion.forget('meter:');   // loading/error/disabled: the next figures are a first view
     const html=`<div class="challenge-state is-${view.state}" role="${view.state==='error'?'alert':'status'}"><p>${escapeHtml(view.message)}</p>`+
       (view.state==='error'?'<button type="button" class="meter-act" data-challenge-retry>Retry</button>':'')+'</div>';
     if(body.dataset.rendered!==html){ body.innerHTML=html; body.dataset.rendered=html; }
@@ -3208,8 +3214,9 @@ function renderChallengeBlock(){
   // Preserve focus during routine refreshes when the figures match.
   if(body.dataset.rendered===html&&body.firstChild) return;
   body.innerHTML=html; body.dataset.rendered=html;
-  // Bars move only for a confirmed change on this account; last-known figures shown during an error stay still.
-  if(window.TaliMotion) TaliMotion.meters(body,{scope:activeAcct,fresh:!view.error});
+  // Bars move only between confirmed, current readings of the same rule on this account (never into a breach);
+  // last-known figures shown during an error, estimates and comparisons are drawn at once.
+  if(window.TaliMotion) TaliMotion.meters(body,{scope:activeAcct,fresh:!view.error,meters:view.meters});
 }
 document.getElementById('challengeBody')?.addEventListener('click',(ev)=>{
   const retry=ev.target.closest('[data-challenge-retry]');
@@ -3674,6 +3681,9 @@ function setBar(idx,pct,used,limit,remaining,chips){
   const pctEl=document.getElementById('rp'+idx),tag=document.getElementById('r'+idx+'tag');
   card.className='rcard rip '+st.cls;
   bar.className='bar-fill '+st.barCls;bar.style.width=c+'%';
+  // Motion only between two live, current readings of the same limit on this account, and never into Critical.
+  if(typeof TaliMotion!=='undefined') TaliMotion.progress(bar,{scope:activeAcct,key:'legacy:'+idx,value:c,rule:String(limit),tone:st.barCls,critical:st.cls==='breach',
+    confirmed:known&&payoutLiveness.acct===activeAcct&&payoutLiveness.live===true&&legacyFreshness?.account===activeAcct&&performance.now()<legacyFreshness.until});
   pctEl.textContent=known?Math.round(real):'—';pctEl.parentElement.className='rpct '+st.pctCls;
   tag.className='tag '+st.tagCls;tag.textContent=st.tagTxt;
   const sub=document.getElementById('r'+idx+'sub');if(sub)sub.textContent=Number(limit)>0?'Max '+usd(limit):'Limit not confirmed';

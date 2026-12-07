@@ -30,7 +30,7 @@ Severity: **H** = misrepresents data or blocks a user group; **M** = measurable 
 
 | # | Finding | Sev | Status |
 |---|---|---|---|
-| A1 | Legacy risk meters (`.bar-fill`, `setBar`) transitioned for **1.4 s on an overshooting spring**. The track is `overflow:visible`, so a meter going 60 → 97 % drew to **100.6 % of its track, past the limit marker**, before settling at about 1.3 s. | H | Fixed: 450 ms, no-overshoot Guardian curve, `!important` beats the inline 1.2 s spring in templates |
+| A1 | Legacy risk meters (`.bar-fill`, `setBar`) transitioned for **1.4 s on an overshooting spring**. The track is `overflow:visible`, so a meter going 60 → 97 % drew to **100.6 % of its track, past the limit marker**, before settling at about 1.3 s. | H | Fixed: bars have no CSS transition at all (`transition:none!important` also beats the inline 1.2 s spring); motion only through `TaliMotion.progress` (Guardian curve, never past the figure, never into Critical). Review correction: the first fix kept a 450 ms `!important` transition that out-ranked the reduced-motion rule |
 | A2 | On an account switch, the hidden legacy meters kept the previous account's width, so the next account's first reading slid **from the other account's figure**. | H | Fixed: `TaliMotion.accountSwap()` empties hidden meters without a transition |
 | A3 | `app.html` ignored `prefers-reduced-motion` entirely: page entrance, sheets, ripple, shimmer, blinking dot, smooth scroll and the trailing cursor all kept moving. | H | Fixed: a global reduced-motion contract, live-updated |
 | A4 | `*{cursor:none!important}` hid the **system cursor on every device**, including touch, reduced motion and forced colours. A drawn dot replaced it. | H | Fixed: the custom cursor only on `(hover:hover) and (pointer:fine)`, with motion allowed and no forced colours |
@@ -44,8 +44,22 @@ Severity: **H** = misrepresents data or blocks a user group; **M** = measurable 
 | A12 | Match-Trader challenge meters already skip identical re-renders (no polling replay), but a genuine change **snapped** with no continuity. | L | Added: same-account changes glide from the visible value (300–500 ms) |
 | A13 | Equity line updated with no transition; identical redraws were harmless. | L | Added: draw-in only when the data changes, on the visible page |
 | A14 | Pace idle loops (bob, blink, steps) run continuously while Challenges is open. They pause in hidden tabs now, but not when scrolled out of view. | L | Deferred: `tali-challenges.js` is being edited by #200/#208 |
-| A15 | `showPage()` always smooth-scrolls to the top (`behavior:'smooth'` ignores the CSS reduced-motion rule). | L | Deferred: the line sits between #207's and #206's edits; fold in after they merge |
+| A15 | `showPage()` always smooth-scrolls to the top (`behavior:'smooth'` ignores the CSS reduced-motion rule). | L | Fixed: `behavior:'auto'` under reduced motion. Merges cleanly with #206 and #207 (rehearsed) |
 | A16 | Several inline styles still declare `transition:width 1.2s var(--spring)` (now overridden). | L | Deferred clean-up after the readiness PRs merge |
+
+### Independent review corrections (HOLD at 60e2bd4)
+
+| # | Finding | Fix | Evidence |
+|---|---|---|---|
+| R1 | `.bar-fill` kept a 450 ms `!important` transition whose specificity beat the universal reduced-motion rule | Bars have no CSS transition; script motion is refused under reduced motion and cancelled when the setting changes | `motion_browser_check.mjs`: computed `transition`, all-element scan, setting changed mid-move |
+| R2 | Challenge meters were matched by position | Stable `data-meter-id`; missing, reordered and renamed meters never inherit another's width | `motionSystem.test.js` meters tests |
+| R3 | Memory survived an account change or a non-ready block | Memory scoped to the account; cleared by `accountSwap()` and `forget('meter:')` | A → B → A in jsdom and Chromium |
+| R4 | Estimated, unconfirmed or stale readings could animate | `motion.confirmed` from the model; legacy confirmed only while live and fresh | model tests, legacy page test, browser check |
+| R5 | A breach could glide in from a safe figure | `critical` and status (tone) changes are drawn at once | jsdom + Chromium (95 % and 97 % appear in the same frame) |
+| R6 | First-view legacy meters could fill from 0 | No memory → no motion | jsdom + Chromium |
+| R7 | `showPage()` smooth scroll under reduced motion | see A15 | Chromium: `scrollY` 0 synchronously under reduced motion |
+| R8 | Cursor fallback unverified | The page hides the system cursor only under `html.tm-cursor`; the drawn cursor needs the module and a real mouse move, hides when the pointer leaves | Chromium: script blocked, stylesheet blocked, both, touch, reduced motion, capability change, pointer leaving |
+| R9 | Rollback conflated disabling and reverting | Separate sections, with measured disabled-layer behaviour | `MOTION_SYSTEM.md` §7 |
 
 **What was already good and stays as is:**
 - The onboarding scenes in `tali-account-setup.js` play only for the real state. The "detect" scene appears in invite mode, after the account was detected, and a scene-identity guard prevents replays.
@@ -65,8 +79,9 @@ Full JSON: `docs/qa-evidence/motion-2026-12/motion-check-*.json`. Earlier repeat
 | Style recalculations over 6 navigations, reduced motion | 175–242 | 25–28 |
 | Page entrance under reduced motion | 350 ms | instant |
 | System cursor on touch / reduced motion | hidden | shown |
-| Meter 60 → 97 %: peak drawn / settled | **100.6 % / ~1.35 s** | **97 % / ~0.36 s** |
-| Cumulative layout shift | 0–0.0004 | 0–0.0005 (one earlier run 0.031) |
+| Meter 60 → 97 %: peak drawn / settled | **100.6 % / ~1.35 s** | **97 %, drawn at once** (97 % is Critical: never interpolated) |
+| Confirmed same-status move, 55 → 85 % (real `setBar()` path) | n/a | peak 85 %, 360 ms Guardian curve |
+| Cumulative layout shift | 0–0.0004 | 0–0.0005 (single runs of 0.031 under desktop reduced motion, below the 0.1 threshold) |
 | Rules failed by the check | 12 | 0 |
 
 Cold-start runs (the first view after Chromium launches) vary by a few hundred ms of task time on both sides. Only

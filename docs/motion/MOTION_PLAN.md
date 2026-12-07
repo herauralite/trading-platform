@@ -9,14 +9,14 @@ the motion-foundation draft PR (not merged, not deployed).
 | P | Item | Pillar | Purpose | Status |
 |---|---|---|---|---|
 | 1 | Reduced-motion contract for `/app`, live-updated | All | Accessibility | **Shipped in PR** |
-| 2 | Limit meters never draw past their figure; 450 ms, no overshoot | Guardian | Honest information | **Shipped in PR** |
+| 2 | Limit meters never draw past their figure; 300–500 ms by distance, no overshoot, never into Critical | Guardian | Honest information | **Shipped in PR** |
 | 3 | No cross-account slide on switch; header names the new account (180 ms) | Guardian | Continuity, isolation | **Shipped in PR** |
 | 4 | System cursor restored for touch, reduced motion and forced colours; no idle frame loop | All | Accessibility, battery | **Shipped in PR** |
 | 5 | Stop invisible and decorative loops (hidden skeleton shimmer, floating dials); pause in hidden tabs | Guardian | Battery, calm | **Shipped in PR** |
 | 6 | Motion tokens; page entrance 240 ms; sheets 300/240 ms; press feedback 120 ms; no sticky hover on touch | All | Consistency, feedback | **Shipped in PR** |
-| 7 | Match-Trader meters glide only on a confirmed same-account change, from the visible value | Guardian | Explain a change | **Shipped in PR** |
+| 7 | Meters (legacy and Match-Trader) glide only between confirmed, current, same-account readings of the same rule and status; critical readings appear at once | Guardian | Explain a change | **Shipped in PR** |
 | 8 | Equity line draws in when its data changes (not on identical redraws) | Intelligence | Explain a change | **Shipped in PR** |
-| 9 | `showPage()` honours reduced motion for its scroll-to-top | All | Accessibility | Next, after #206/#207 merge (adjacent lines) |
+| 9 | `showPage()` honours reduced motion for its scroll-to-top | All | Accessibility | **Shipped in PR** (review correction; rehearsed against #206/#207) |
 | 10 | Fold the overridden inline `1.2s var(--spring)` bar transitions and old sheet durations into the tokens | All | Maintainability | Next, after the readiness PRs merge |
 | 11 | Account sheet: selected-row indicator glides between rows; a list entrance staggered at 40 ms | Guardian | Continuity | Next. Needs a two-account preview scenario first |
 | 12 | Notification drawer and tabs: an indicator that slides between tabs; new items enter once (never on re-poll) | Guardian | Continuity | Next. #206 touches the drawer |
@@ -33,10 +33,14 @@ the motion-foundation draft PR (not merged, not deployed).
 3. **First views and account switches do not animate meters.** Only same-account changes do. The setup sheet's rings keep their existing first-view fill, because they explain a setup step.
 4. **Equity curve segments stay straight.** A smoothed curve would draw invented values between closed trades, so "smooth curve rendering" was declined for data lines.
 5. **No new dependencies.** CSS, SVG and the Web Animations API cover everything shipped. GSAP, Motion, Lottie and Rive were not needed; Rive is evaluated only in the Pace proposal.
-6. **Overrides instead of edits.** `tali-motion.css` loads after the page's styles, so eight open readiness PRs that edit the same `<style>` block don't conflict. Item 10 consolidates later.
+6. **A status change is drawn at once.** When a reading crosses into another status (Safe → Caution, anything → Critical), the bar does not glide: colour and figure arrive together. Gliding is kept for changes within one status.
+7. **The daily period is part of a meter's identity.** A new reset reference or reset time means a new daily meter, so the first reading after a reset is drawn at once, never glided down from yesterday's figure.
+8. **The branded cursor needs the motion script.** If it fails to load, the system cursor is used everywhere (the old page hid it on every device).
+9. **Overrides instead of edits.** `tali-motion.css` loads after the page's styles, so eight open readiness PRs that edit the same `<style>` block don't conflict. Item 10 consolidates later. One exception after review: the page's `*{cursor:none}` rule is scoped to `html.tm-cursor` (one line; rehearsed against the readiness PRs).
 
 ## Verification limits
 
+- **Browser regression checks:** `scripts/qa/motion_browser_check.mjs` (36 checks, real cascade and Web Animations). It drives the page's own `setBar()` with its own freshness variables inside the synthetic preview; the hidden legacy card is made measurable by the harness.
 - **Verified:** Chromium only, headless and desktop-pane, with device emulation (390, 1280 and 480 px) and emulated reduced motion and touch.
 - **Not verified:**
   - iOS Safari, Android Chrome, Telegram WebView and physical low-end devices;

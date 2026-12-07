@@ -26,10 +26,13 @@
   --m-ease-intelligence:cubic-bezier(.65,0,.35,1);  /* fluid, analytical: chart and insight reveals */
 }
 
-/* ── Guardian: progress graphics never overshoot the figure they show ─────────────────────────────────
- * The page's bars used a 1.4 s overshooting spring (inline 1.2 s in some templates). On a meter near its
- * limit the fill drew past the end of its track before settling. Same distance, honest curve, 450 ms. */
-.bar-fill{transition:width var(--m-progress) var(--m-ease-guardian)!important}
+/* ── Guardian: progress graphics never move on their own ──────────────────────────────────────────────
+ * The page gave every bar a 1.4 s overshooting spring (inline 1.2 s in some templates). A meter near its limit
+ * drew past the end of its track, a new account's bar slid from the previous account's figure, and the
+ * transition outranked the reduced-motion rule below. Bars now change at once; TaliMotion.progress() moves one
+ * only between two confirmed, current readings of the same rule on the same account (no overshoot, 300-500 ms,
+ * never with reduced motion). */
+.bar-fill,.meter-bar>span{transition:none!important}
 
 /* ── Navigation ─────────────────────────────────────────────────────────────────────────────────────── */
 .page{animation-duration:var(--m-page)}

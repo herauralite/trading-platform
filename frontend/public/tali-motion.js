@@ -5,12 +5,14 @@
  * - Marks hidden tabs (<html class="tm-hidden">) so CSS can pause animations.
  * - play()/cancel(): Web Animations with one live animation per key, so a newer state always replaces an
  *   older one (rapid account switching never leaves a stale animation running). No-ops under reduced motion.
- * - meters(): moves the dashboard's progress graphics only when the same account's figure really changed
- *   and the reading is current. Never on a first view, an account switch, an unchanged poll, a stale or
- *   error state, a hidden tab or reduced motion. The markup always holds the true end state, so the bar is
- *   correct with motion off, with scripts off and for assistive technology. Numbers are never animated.
- * - accountSwap(): cancels per-account motion and empties hidden legacy meters, so the next account's first
- *   reading never slides from the previous account's position.
+ * - progress()/meters(): a progress graphic (bar width) moves only between two CONFIRMED, CURRENT readings
+ *   of the SAME rule on the SAME account, while its status stays the same. Everything else is drawn at once:
+ *   a first view, an account switch (A -> B -> A included), a changed target or limit, an estimate, a
+ *   balance comparison, a stale/error/"last figures" state, recovery after any of those, a critical or breach
+ *   reading, any status change, a hidden tab and reduced motion. Bars are matched by their meter id, never by
+ *   position. The markup always holds the true end state; numbers are never animated.
+ * - accountSwap(): forgets every per-account reading, cancels per-account motion and empties hidden legacy
+ *   meters, so nothing carries over from the previous account.
  * - Draws the analytics equity line in when its data changes (never on an identical redraw).
  */
 (function (global) {
@@ -85,49 +87,70 @@
   doc.addEventListener('visibilitychange', onVisibility);
   sync(); onVisibility();
 
-  // ── Guardian meters ──
-  var meterMemory = new WeakMap();   // container -> { scope, values: [width %], anims: [{from,to,anim}] }
-  function widthOf(el) { var w = parseFloat(el.style.width); return isFinite(w) ? Math.max(0, Math.min(100, w)) : null; }
-  function visibleValue(rec) {
-    if (!rec || !rec.anim || rec.anim.playState !== 'running') return null;
-    try { var p = rec.anim.effect.getComputedTiming().progress; return p == null ? null : rec.from + (rec.to - rec.from) * p; } catch { return null; }
+  // ── Guardian progress graphics ──
+  // Memory belongs to one account at a time. A reading is remembered only when it is confirmed and current;
+  // anything else forgets it, so the next confirmed reading is treated as a first view (drawn, not moved).
+  var progressScope = null;
+  var progressMemory = new Map();   // key -> { value, rule, tone, from, to, anim }
+  function clamp(v) { v = Number(v); return isFinite(v) ? Math.max(0, Math.min(100, v)) : null; }
+  function widthOf(el) { return clamp(parseFloat(el && el.style.width)); }
+  function forgetKey(key) { cancel('progress:' + key); progressMemory.delete(key); }
+  function forget(prefix) {
+    Array.from(progressMemory.keys()).forEach(function (k) { if (!prefix || k.indexOf(prefix) === 0) forgetKey(k); });
   }
-  function meters(container, opts) {
+  function shownValue(rec) {
+    if (!rec) return null;
+    if (rec.anim && rec.anim.playState === 'running') {
+      try { var p = rec.anim.effect.getComputedTiming().progress; if (p != null) return rec.from + (rec.to - rec.from) * p; } catch { /* finished */ }
+    }
+    return rec.value;
+  }
+  // o: { scope, key, value (0-100, the width already written to el), rule, confirmed, critical, tone }
+  function progress(el, o) {
+    o = o || {};
+    var scope = String(o.scope == null ? '' : o.scope);
+    if (scope !== progressScope) { forget(); progressScope = scope; }
+    var key = String(o.key), to = o.value == null ? widthOf(el) : clamp(o.value);
+    var rule = String(o.rule == null ? '' : o.rule), tone = String(o.tone == null ? '' : o.tone);
+    var prev = progressMemory.get(key), from = shownValue(prev);
+    cancel('progress:' + key);
+    if (!el || to == null || !o.confirmed) { progressMemory.delete(key); return false; }
+    var rec = { value: to, rule: rule, tone: tone };
+    progressMemory.set(key, rec);
+    if (!prev || from == null || prev.rule !== rule || prev.tone !== tone || o.critical || Math.abs(to - from) < 0.05) return false;
+    var anim = play('progress:' + key, el, [{ width: from + '%' }, { width: to + '%' }], { duration: progressDuration((to - from) / 100), easing: TOKENS.guardian });
+    if (anim) { rec.from = from; rec.to = to; rec.anim = anim; }
+    return !!anim;
+  }
+  // Match-Trader challenge meters: call after re-rendering, with the view's meters. Each bar is found by its
+  // data-meter-id; m.motion = { rule, confirmed, critical } comes from the meter model.
+  function meters(container, o) {
+    o = o || {};
     if (!container) return 0;
-    opts = opts || {};
-    var scope = String(opts.scope == null ? '' : opts.scope);
-    var bars = Array.prototype.slice.call(container.querySelectorAll(opts.selector || '.meter-bar>span'));
-    var values = bars.map(widthOf);
-    var mem = meterMemory.get(container);
-    var prev = mem && mem.scope === scope ? mem.values.map(function (v, i) { var live = visibleValue(mem.anims[i]); return live == null ? v : live; }) : null;
-    if (mem) mem.anims.forEach(function (rec, i) { if (rec) cancel('meter:' + mem.key + ':' + i); });
-    var key = mem && mem.key || String(Math.random()).slice(2, 10);
-    var rec = { scope: scope, key: key, values: values, anims: [] };
-    meterMemory.set(container, rec);
-    if (!prev || opts.fresh === false || reduced() || doc.hidden) return 0;
-    var moved = 0;
-    bars.forEach(function (bar, i) {
-      var from = prev[i], to = values[i];
-      if (from == null || to == null || Math.abs(to - from) < 0.05) return;
-      var anim = play('meter:' + key + ':' + i, bar, [{ width: from + '%' }, { width: to + '%' }],
-        { duration: progressDuration((to - from) / 100), easing: TOKENS.guardian });
-      if (anim) { rec.anims[i] = { from: from, to: to, anim: anim }; moved++; }
+    var moved = 0, seen = {};
+    (o.meters || []).forEach(function (m) {
+      if (!m || !m.id) return;
+      var key = 'meter:' + m.id, bar = container.querySelector('[data-meter-id="' + String(m.id).replace(/"/g, '') + '"]');
+      seen[key] = true;
+      if (!bar) { forgetKey(key); return; }
+      var mo = m.motion || {};
+      if (progress(bar, { scope: o.scope, key: key, rule: mo.rule, tone: m.tone, critical: !!mo.critical,
+        confirmed: o.fresh !== false && mo.confirmed === true })) moved++;
     });
+    if (String(o.scope == null ? '' : o.scope) === progressScope)
+      Array.from(progressMemory.keys()).forEach(function (k) { if (k.indexOf('meter:') === 0 && !seen[k]) forgetKey(k); });
     return moved;
   }
 
   // ── account switching ──
   function accountSwap(opts) {
     opts = opts || {};
-    cancelAll('meter:'); cancelAll('equity');
-    // Legacy meters sit in panels that are hidden until the new account's data arrives. Empty them now, with
-    // no transition, so that data fills them from zero rather than from the previous account's figure.
-    var legacy = doc.querySelectorAll(opts.legacyBars || '#realRisk .bar-fill,#payoutHero .bar-fill,#ppBar');
-    Array.prototype.forEach.call(legacy, function (b) { b.style.setProperty('transition', 'none', 'important'); b.style.width = '0%'; });
-    if (legacy.length) {
-      void root.offsetWidth;
-      Array.prototype.forEach.call(legacy, function (b) { b.style.removeProperty('transition'); });
-    }
+    forget(); progressScope = null;
+    cancelAll('equity');
+    // Legacy meters sit in panels hidden until the new account's data arrives: empty them now, so the previous
+    // account's position is never on screen under the new account's name.
+    Array.prototype.forEach.call(doc.querySelectorAll(opts.legacyBars || '#realRisk .bar-fill,#payoutHero .bar-fill,#ppBar'),
+      function (b) { b.style.width = '0%'; });
     // The header is the one place that names the account: let its new name arrive visibly.
     var id = doc.querySelector(opts.identity || '#btnAccounts .tb-info');
     play('account-identity', id, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }],
@@ -154,6 +177,6 @@
 
   global.TaliMotion = Object.freeze({
     tokens: TOKENS, reduced: reduced, play: play, cancel: cancel, cancelAll: cancelAll, enter: enter,
-    progressDuration: progressDuration, meters: meters, accountSwap: accountSwap, cursorEnabled: function () { return root.classList.contains('tm-cursor'); }
+    progressDuration: progressDuration, progress: progress, meters: meters, forget: forget, accountSwap: accountSwap, cursorEnabled: function () { return root.classList.contains('tm-cursor'); }
   });
 })(typeof window !== 'undefined' ? window : globalThis);
