@@ -1,0 +1,7 @@
+constraints 69
+indexes 70
+tables 38
+trades 500000 17257d7bcab5fbda90dd0555f4500646
+trades_id_seq 500000
+trading_accounts 5000 b230a0e3b473c015e2a1ce8e659cfd21
+users 5000 ae1f42191b276169c54176f4f4c934a3

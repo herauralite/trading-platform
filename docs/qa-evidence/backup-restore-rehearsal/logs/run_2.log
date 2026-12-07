@@ -1,0 +1,18 @@
+== seed synthetic data
+already seeded
+src size: 175 MB
+== backup (custom format)
+dump_seconds 3.13
+dump_bytes 16711055
+table_data_entries 38
+== restore into a new database
+restore_seconds 10.10
+== verify
+VERIFY: identical
+constraints 69
+indexes 70
+tables 38
+trades 500000 299070070523c8f2ee31272ed7a19bfa
+trades_id_seq 500000
+trading_accounts 5000 b230a0e3b473c015e2a1ce8e659cfd21
+users 5000 ae1f42191b276169c54176f4f4c934a3
