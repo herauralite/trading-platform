@@ -49,7 +49,9 @@ export function parseOidcCallbackPayload(hash, { expectedState = null, storedNon
     ok: true,
     idToken,
     state,
-    nonce: params.get('nonce') || storedNonce || null,
+    // Only the nonce this browser stored when it started the attempt. A nonce in the URL is ignored: the server
+    // issued the nonce, so a value from the callback URL could only come from someone else's link.
+    nonce: storedNonce || null,
   }
 }
 

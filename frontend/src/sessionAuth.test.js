@@ -110,14 +110,19 @@ test('OIDC callback is rejected when returned state does not match expected stat
   assert.match(parsed.error, /OIDC state mismatch/i)
 })
 
-test('OIDC callback is allowed when returned state matches expected state', () => {
-  const parsed = parseOidcCallbackPayload('#id_token=token123&state=state-1&nonce=nonce-1', { expectedState: 'state-1', storedNonce: 'stored' })
+test('OIDC callback is allowed when returned state matches expected state, and uses the stored nonce', () => {
+  const parsed = parseOidcCallbackPayload('#id_token=token123&state=state-1&nonce=from-the-url', { expectedState: 'state-1', storedNonce: 'stored' })
   assert.deepEqual(parsed, {
     ok: true,
     idToken: 'token123',
     state: 'state-1',
-    nonce: 'nonce-1',
+    nonce: 'stored',
   })
+})
+
+test('OIDC callback never takes the nonce from the URL', () => {
+  const parsed = parseOidcCallbackPayload('#id_token=token123&state=state-1&nonce=from-the-url', { expectedState: 'state-1' })
+  assert.equal(parsed.nonce, null)
 })
 
 test('OIDC correlation values are cleared after callback completion or failure', () => {
