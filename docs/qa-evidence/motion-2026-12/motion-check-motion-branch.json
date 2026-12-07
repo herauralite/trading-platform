@@ -1,20 +1,20 @@
 {
  "label": "motion-branch",
  "origin": "http://127.0.0.1:5371",
- "at": "2026-12-07T06:40:34.985Z",
+ "at": "2026-12-07T13:30:17.094Z",
  "chromium": "chromium-1255",
  "runs": {
   "desktop": {
    "cursor": {
-    "systemHidden": true,
+    "systemHidden": false,
     "custom": true
    },
    "idle": {
     "rafPerSec": 0,
-    "styleRecalcs": 4,
-    "layouts": 4,
-    "taskMs": 92,
-    "scriptMs": 8,
+    "styleRecalcs": 1,
+    "layouts": 1,
+    "taskMs": 24,
+    "scriptMs": 6,
     "animations": {
      "running": 0,
      "infinite": 0,
@@ -22,15 +22,15 @@
     }
    },
    "navigation": {
-    "styleRecalcs": 146,
-    "layouts": 28,
-    "taskMs": 398,
-    "scriptMs": 33,
+    "styleRecalcs": 143,
+    "layouts": 27,
+    "taskMs": 370,
+    "scriptMs": 28,
     "pageAnimation": "pageIn 0.24s"
    },
-   "cls": 0.0252,
-   "clsDuringLoad": 0,
-   "longAnimationFrames": 10
+   "cls": 0,
+   "clsDuringLoad": 0.0303,
+   "longAnimationFrames": 11
   },
   "desktop-reduced": {
    "cursor": {
@@ -41,8 +41,8 @@
     "rafPerSec": 0,
     "styleRecalcs": 1,
     "layouts": 1,
-    "taskMs": 13,
-    "scriptMs": 5,
+    "taskMs": 12,
+    "scriptMs": 6,
     "animations": {
      "running": 0,
      "infinite": 0,
@@ -52,12 +52,12 @@
    "navigation": {
     "styleRecalcs": 28,
     "layouts": 28,
-    "taskMs": 242,
-    "scriptMs": 25,
+    "taskMs": 236,
+    "scriptMs": 27,
     "pageAnimation": "pageIn 1e-05s"
    },
    "cls": 0,
-   "clsDuringLoad": 0.0313,
+   "clsDuringLoad": 0.1426,
    "longAnimationFrames": 2
   },
   "mobile": {
@@ -69,8 +69,8 @@
     "rafPerSec": 0,
     "styleRecalcs": 1,
     "layouts": 1,
-    "taskMs": 19,
-    "scriptMs": 8,
+    "taskMs": 11,
+    "scriptMs": 6,
     "animations": {
      "running": 0,
      "infinite": 0,
@@ -78,15 +78,15 @@
     }
    },
    "navigation": {
-    "styleRecalcs": 154,
-    "layouts": 29,
-    "taskMs": 388,
-    "scriptMs": 32,
+    "styleRecalcs": 150,
+    "layouts": 27,
+    "taskMs": 339,
+    "scriptMs": 28,
     "pageAnimation": "pageIn 0.24s"
    },
    "cls": 0,
    "clsDuringLoad": 0,
-   "longAnimationFrames": 4
+   "longAnimationFrames": 7
   },
   "mobile-reduced": {
    "cursor": {
@@ -97,8 +97,8 @@
     "rafPerSec": 0,
     "styleRecalcs": 1,
     "layouts": 1,
-    "taskMs": 19,
-    "scriptMs": 10,
+    "taskMs": 12,
+    "scriptMs": 6,
     "animations": {
      "running": 0,
      "infinite": 0,
@@ -106,15 +106,15 @@
     }
    },
    "navigation": {
-    "styleRecalcs": 27,
-    "layouts": 27,
-    "taskMs": 242,
-    "scriptMs": 32,
+    "styleRecalcs": 26,
+    "layouts": 26,
+    "taskMs": 227,
+    "scriptMs": 27,
     "pageAnimation": "pageIn 1e-05s"
    },
    "cls": 0,
    "clsDuringLoad": 0,
-   "longAnimationFrames": 3
+   "longAnimationFrames": 4
   }
  },
  "failures": [],
@@ -123,6 +123,15 @@
   "to": 97,
   "peakRenderedPercent": 97,
   "settledMs": 0,
-  "frames": 96
+  "frames": 95
+ },
+ "notJudged": {
+  "loadLayoutShift": {
+   "desktop": 0.0303,
+   "desktop-reduced": 0.1426,
+   "mobile": 0,
+   "mobile-reduced": 0
+  },
+  "note": "Load-time layout shift (data arriving) is reported, not judged. A PASS covers motion rules only, not whole-page CLS."
  }
 }
