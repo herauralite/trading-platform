@@ -18,6 +18,17 @@
  *   setupSheet   the setup sheet opened or closed
  *   setupStep    the setup sheet shows step i of n
  *   setupSaved   the setup PUT succeeded. The status is the server's
+ *   session      the signed-in identity was applied ({user: id}) or removed ({user: null}): sign-in, same-tab
+ *                replacement, sign-out or a rejected session
+ *
+ * Scope: one journey belongs to one session and one connection attempt.
+ *   - An attempt is the add-account sheet's own flow-state object (the app makes a new one each time the sheet opens)
+ *     at the moment its token is submitted. 'activated' is accepted only once that same object has finished loading
+ *     without an error, so a late answer to an earlier, abandoned attempt can never complete the current one.
+ *   - Opening the token step again (a second new connection, after Hide or not) starts a fresh journey; no reload.
+ *   - Any change of signed-in identity, or signing out, clears the journey, every remembered sync state and the rail,
+ *     so nothing about one user's account can appear in another session.
+ *   - After that, sync, history and setup events count only for the attempt's own account key.
  *
  * Rules:
  *   - A refused verification stops the rail at Verify, in red. Nothing after it moves.
@@ -28,6 +39,8 @@
  *   - Nothing is announced. The app already announces the form's errors, the connection, the first snapshot and
  *     the import count, so the rail's status line is plain text: no live region, no duplicates.
  *   - Reduced motion, or a hidden tab: no spinners and no drawing. The same states appear at once.
+ *   - Without connection-journey.css (it sets --tcj-ready) no rail is ever shown, so a failed stylesheet cannot leave
+ *     an unstyled rail on the page.
  */
 (function (global) {
   'use strict';
@@ -40,9 +53,15 @@
   function tm() { return global.TaliMotion || null; }
   function fresh() {
     return { shown: false, dismissed: false, verify: 'idle', connect: 'idle', sync: 'idle', history: 'idle', setup: 'idle',
-      key: null, name: '', trades: null, syncLabel: '', step: null, steps: null, setupOpen: false };
+      key: null, name: '', trades: null, syncLabel: '', step: null, steps: null, setupOpen: false, attempt: 0, owner: null };
   }
-  var J = fresh(), panel = null, last = {}, seenSync = {};
+  // ref: the add-account flow-state object of the current attempt (kept outside J so state() never exposes it).
+  var J = fresh(), ref = null, panel = null, last = {}, seenSync = {}, owner = null, seq = 0, styled = false;
+  function restart(withRef) { J = fresh(); last = {}; ref = withRef || null; J.attempt = ++seq; J.owner = owner; }
+  function stylesReady() {
+    if (!styled) styled = getComputedStyle(doc.documentElement).getPropertyValue('--tcj-ready').trim() === '1';
+    return styled;
+  }
 
   function build() {
     panel = doc.createElement('section');
@@ -132,7 +151,7 @@
 
   function paint() {
     var T = tm();
-    if (!T || !panel || !J.shown || J.dismissed) { if (panel) panel.hidden = true; return; }
+    if (!T || !panel || !J.shown || J.dismissed || !stylesReady()) { if (panel) panel.hidden = true; return; }
     dock();
     panel.hidden = false;
     var still = T.reduced() || doc.hidden;
@@ -181,18 +200,35 @@
     if (!panel) build();
     data = data || {};
     switch (kind) {
-      case 'flow':
+      case 'session': {
+        var who = data.user == null || data.user === '' ? null : String(data.user);
+        if (who === owner) return;
+        owner = who;
+        restart(null); seenSync = {};
+        break;
+      }
+      case 'flow': {
         // Only a new Match-Trader connection, on its token step. A token replacement is not a new journey.
-        if (data.path !== 'matchtraderApi' || data.step !== 2 || data.rotating || J.connect === 'done') return;
-        if (data.loading) { if (J.verify !== 'active') { J = fresh(); last = {}; } J.shown = true; J.verify = 'active'; }
-        else if (J.verify === 'active' && data.error) J.verify = 'failed';
+        if (data.path !== 'matchtraderApi' || data.step !== 2 || data.rotating) return;
+        var same = !!data.ref && data.ref === ref;
+        if (data.loading) {
+          // A submit from another sheet opening, or a resubmit after a refusal, is a new attempt. The first submit
+          // from the opening whose token step is showing continues that opening's journey.
+          if (!same || J.verify === 'failed' || J.verify === 'done') restart(data.ref);
+          J.shown = true; J.verify = 'active';
+        } else if (!same) {
+          // The token step of a new sheet opening: a fresh journey, whatever the previous one reached.
+          restart(data.ref); J.shown = true;
+        } else if (J.verify === 'active' && data.error) J.verify = 'failed';
         else if (J.verify === 'idle') J.shown = true;
         break;
+      }
       case 'flowClosed':
         if (J.connect !== 'done') J.shown = false;   // nothing connected: nothing to follow on the dashboard
         break;
       case 'activated':
-        if (J.verify !== 'active' || !/^mtapi:/.test(String(data.key || ''))) return;
+        // Only the answer to this attempt: its own flow state has finished loading, without an error, in this session.
+        if (J.verify !== 'active' || !ref || ref.loading || ref.error || J.owner !== owner || !/^mtapi:/.test(String(data.key || ''))) return;
         J.verify = 'done'; J.connect = 'done'; J.key = data.key; J.name = String(data.name || ''); J.shown = true;
         if (seenSync[data.key]) adoptSync(seenSync[data.key]);
         break;

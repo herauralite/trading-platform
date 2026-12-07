@@ -58,7 +58,8 @@ const key = async (k, code, vk) => {
 }
 
 const result = { origin, at: new Date().toISOString(), chromium: path.basename(path.dirname(path.dirname(chrome))), checks: [], perf: {} }
-const check = (name, pass, detail) => { result.checks.push({ name, pass: !!pass, detail }); console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${detail === undefined ? '' : '  ' + JSON.stringify(detail)}`) }
+// pass === null: the fixture cannot exercise the check. Reported as SKIP (never as a pass) and listed in result.skipped.
+const check = (name, pass, detail) => { const skip = pass === null; result.checks.push({ name, pass: skip ? null : !!pass, detail }); console.log(`${skip ? 'SKIP' : pass ? 'PASS' : 'FAIL'}  ${name}${detail === undefined ? '' : '  ' + JSON.stringify(detail)}`) }
 
 await send('Page.enable'); await send('Fetch.enable', { patterns: [{ urlPattern: '*motion*' }] })
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__cls={load:0,post:0,mark:false,rail:0,entries:[]};try{new PerformanceObserver(l=>{for(const e of l.getEntries()){if(e.hadRecentInput)continue;window.__cls[window.__cls.mark?'post':'load']+=e.value;if(!window.__cls.mark)continue;const src=(e.sources||[]).map(x=>{const n=x.node;if(!n||!n.nodeType)return'?';const el=n.nodeType===1?n:n.parentElement;const r=document.getElementById('tcjJourney');const near=r&&(r.contains(el)||(r.parentElement&&r.parentElement.contains(el)&&!!(r.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)&&r.parentElement!==document.body));if(near)window.__cls.railHit=true;return (near?'RAIL:':'')+(el.id||el.className||el.tagName).toString().slice(0,40)});const ev=window.__cls.railEvents||[];if(src.some(x=>x.startsWith('RAIL:'))&&ev.some(t=>e.startTime>=t-20&&e.startTime-t<120))window.__cls.rail+=e.value;window.__cls.entries.push({v:+e.value.toFixed(4),t:Math.round(e.startTime),src})}}).observe({type:'layout-shift',buffered:true});window.__cls.railEvents=[];let ro=null,seen=null,lastH=-1;new MutationObserver(()=>{const r=document.getElementById('tcjJourney');if(!r)return;if(r!==seen){seen=r;ro=new ResizeObserver(()=>{const h=r.offsetHeight;if(h!==lastH){lastH=h;window.__cls.railEvents.push(performance.now())}});ro.observe(r)}}).observe(document.documentElement,{childList:true,subtree:true});let parent=null;setInterval(()=>{const r=document.getElementById('tcjJourney');const p=r&&!r.hidden?r.parentElement:null;if(p!==parent){parent=p;window.__cls.railEvents.push(performance.now())}},16)}catch(_){}` })
@@ -204,9 +205,55 @@ result.perf.clsPhoneWithout = await ev(`({load:+window.__cls.load.toFixed(4),pos
 console.log('layout shift, phone journey (first 4 s after connecting), with the rail:', JSON.stringify(result.perf.clsPhone), 'without:', JSON.stringify(result.perf.clsPhoneWithout))
 check('the rail causes no post-load layout shift: no shifted element is the rail, inside it, or after it in its container', result.perf.clsPhone.fromRail === 0 && result.perf.clsDesktop.fromRail === 0, { phone: result.perf.clsPhone, desktop: result.perf.clsDesktop, phoneWithout: result.perf.clsPhoneWithout })
 
+// ── 11. Scope: one journey per session and per connection attempt (independent HOLD on bb4cde1) ──
+const railText = `(()=>{const p=document.getElementById('tcjJourney');return p&&!p.hidden?p.textContent:''})()`
+// 11a. Connect A, Hide, then a second new connection in the same tab, without a reload.
+await load()
+await connect('qa-token-abcdefghijklmnopqrstuvwxyz'); await sleep(2600)
+const a = await ev(SAMPLE)
+const hideA = await rectOf('#tcjJourney .tcj-hide'); await click(hideA.x, hideA.y); await sleep(200)
+await ev(`(async()=>{const c=document.querySelector('#setup-sheet.open #setupClose');if(c){c.click();await new Promise(r=>setTimeout(r,400))}openAddAccountFlow();await new Promise(r=>setTimeout(r,700));setAddAccountPath('matchtraderApi');return 1})()`)
+const b0 = await ev(SAMPLE)
+check('second connection, after Hide, no reload: the token step shows a fresh rail with nothing of the first journey', a.J.connect === 'done' && b0.where === 'add' && b0.J.connect === 'idle' && b0.J.verify === 'idle' && !b0.J.dismissed && b0.J.attempt > a.J.attempt && !b0.status.includes(a.J.name), { first: { attempt: a.J.attempt, name: a.J.name }, second: { attempt: b0.J.attempt, where: b0.where, status: b0.status } })
+await ev(`document.getElementById('mtApiTokenInput').value='qa-token-abcdefghijklmnopqrstuvwxyz'`)
+const sub2 = await rectOf('#addAcctFooter .btn-blue'); await click(sub2.x, sub2.y)
+s = await samples(3000)
+check('second connection: verifies, connects and restarts first sync and history for its own attempt', s.some((x) => x.J.verify === 'active' && x.where === 'add') && s.at(-1).J.connect === 'done' && s.at(-1).J.attempt === b0.J.attempt && ['queued', 'active', 'done'].includes(s.at(-1).J.sync), { seq: steps(s, (x) => x.J.verify + '/' + x.J.connect + '/' + x.J.sync), attempt: s.at(-1).J.attempt })
+
+// 11b. Switching the dashboard to another account does not change the journey's account.
+const others = await ev(`Object.keys(ACCOUNTS).filter(k=>k!==${JSON.stringify(s.at(-1).J.key)})`)
+const before = await ev(SAMPLE)
+if (others.length) { await ev(`switchAccount(${JSON.stringify(others[0])})`); await sleep(800) }
+const after = await ev(SAMPLE)
+check('account switching: the rail keeps its own account and status; the other account changes nothing (SKIP on this one-account fixture; key scoping is unit-tested)', !others.length ? null : (after.active === others[0] && after.J.key === before.J.key && after.J.name === before.J.name && after.J.attempt === before.J.attempt), { switchedTo: others[0], key: [before.J.key, after.J.key], name: after.J.name })
+
+// 11c. Same-tab session replacement by a second synthetic identity, through the app's own sign-in path.
+await ev(`applyUserToTopbar({telegramUserId:'900000002',telegram_user_id:'900000002',firstName:'QA Two',username:'qa_two'})`); await sleep(200)
+const r1 = await ev(SAMPLE)
+check('same-tab replacement by another identity: the rail disappears and the journey is cleared', r1.where === 'hidden' && r1.J.connect === 'idle' && r1.J.key === null && r1.J.name === '' && r1.J.owner === '900000002', { where: r1.where, J: { connect: r1.J.connect, key: r1.J.key, owner: r1.J.owner } })
+await ev(`(async()=>{openAddAccountFlow();await new Promise(r=>setTimeout(r,700));setAddAccountPath('matchtraderApi');return 1})()`)
+const r2 = await ev(SAMPLE), r2t = await ev(railText)
+check('the new identity’s first token step shows a fresh rail; the previous user’s account appears nowhere in it', r2.where === 'add' && r2.J.connect === 'idle' && !r2t.includes(before.J.name), { where: r2.where, text: r2t })
+await ev(`closeAddAccountFlow()`)
+
+// 11d. Sign-out / rejected session (clearStoredSession is what handleSessionRejected runs before reloading).
+await load()
+await connect('qa-token-abcdefghijklmnopqrstuvwxyz'); await sleep(2600)
+const so0 = await ev(SAMPLE)
+await ev(`clearStoredSession()`); await sleep(200)
+const so1 = await ev(SAMPLE)
+check('sign-out or a rejected session: the rail disappears and nothing of the account is kept', so0.J.connect === 'done' && so1.where === 'hidden' && so1.J.key === null && so1.J.name === '' && so1.J.connect === 'idle', { before: so0.J.connect, after: { where: so1.where, key: so1.J.key } })
+
+// 11e. Stylesheet-only failure: the script loads, the stylesheet does not. No unstyled rail.
+await load({ block: ['/motion/connection-journey.css'] })
+await connect('qa-token-abcdefghijklmnopqrstuvwxyz'); await sleep(3000)
+const nc = await ev(`({rail:!!document.getElementById('tcjJourney')&&!document.getElementById('tcjJourney').hidden,active:activeAcct,J:window.TaliConnectionJourney&&TaliConnectionJourney.state().connect})`)
+check('blocked connection-journey.css only: the account connects; no (unstyled) rail is shown', !nc.rail && /^mtapi:/.test(nc.active) && nc.J === 'done', nc)
+
 ws.close(); proc.kill(); await sleep(300); try { fs.rmSync(profile, { recursive: true, force: true }) } catch { /* locked */ }
-const failed = result.checks.filter((c) => !c.pass).length
+const failed = result.checks.filter((c) => c.pass === false).length
+result.skipped = result.checks.filter((c) => c.pass === null).map((c) => c.name)
 result.pass = failed === 0
 if (outFile) fs.writeFileSync(outFile, JSON.stringify(result, null, 1))
-console.log(`${result.checks.length - failed}/${result.checks.length} checks pass`)
+console.log(`${result.checks.length - failed - result.skipped.length}/${result.checks.length - result.skipped.length} checks pass` + (result.skipped.length ? `, ${result.skipped.length} skipped` : ''))
 process.exit(failed ? 1 : 0)

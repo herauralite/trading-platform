@@ -12,8 +12,8 @@ const css = fs.readFileSync(new URL('../public/motion/connection-journey.css', i
 const appHtml = fs.readFileSync(new URL('../public/app.html', import.meta.url), 'utf8')
 const setupJs = fs.readFileSync(new URL('../public/tali-account-setup.js', import.meta.url), 'utf8')
 
-function world({ reduce = false, withRuntime = true } = {}) {
-  const dom = new JSDOM(`<!DOCTYPE html><html><body><main><h1 id="h">Dashboard</h1></main>
+function world({ reduce = false, withRuntime = true, withCss = true } = {}) {
+  const dom = new JSDOM(`<!DOCTYPE html><html><head>${withCss ? '<style>' + css + '</style>' : ''}</head><body><main><h1 id="h">Dashboard</h1></main>
     <div id="add-acct-sheet" class="open" role="dialog"><div class="aaf-header"><button id="x">Close</button></div><div class="aaf-body" id="addAcctFlowBody"></div></div>
     <div id="setup-sheet" role="dialog"><div id="setupMotion"></div><div id="setupBody"></div></div></body></html>`, { runScripts: 'outside-only', pretendToBeVisual: true })
   const w = dom.window
@@ -29,9 +29,14 @@ function world({ reduce = false, withRuntime = true } = {}) {
   const rail = () => doc.getElementById('tcjJourney')
   const looks = () => [...rail().querySelectorAll('.tcj-st')].map((g) => g.getAttribute('class').replace('tcj-st is-', ''))
   const subs = () => [...rail().querySelectorAll('.tcj-sub')].map((g) => g.textContent)
-  const flow = (o) => R('flow', { path: 'matchtraderApi', step: 2, loading: false, error: '', rotating: false, ...o })
-  const connected = () => { flow({ loading: true }); doc.getElementById('add-acct-sheet').classList.remove('open'); R('flowClosed'); R('activated', { key: 'mtapi:7', name: 'FundingPips · …1842' }) }
-  return { w, doc, R, rail, looks, subs, flow, connected, anims, J: () => w.TaliConnectionJourney.state() }
+  // The app's add-account flow state: a new object each time the sheet opens (openAddAccountFlow).
+  let sheet = { loading: false, error: '' }
+  const openSheet = () => { sheet = { loading: false, error: '' }; doc.getElementById('add-acct-sheet').classList.add('open'); return sheet }
+  const flow = (o = {}) => { const ref = o.ref || sheet; if ('loading' in o) ref.loading = o.loading; if ('error' in o) ref.error = o.error; return R('flow', { path: 'matchtraderApi', step: 2, loading: !!ref.loading, error: ref.error || '', rotating: false, ...o, ref }) }
+  // The connector's success path: loading ends, the sheet closes, then the account is activated.
+  const succeed = (key = 'mtapi:7', name = 'FundingPips · …1842', ref = sheet) => { ref.loading = false; doc.getElementById('add-acct-sheet').classList.remove('open'); R('flowClosed'); R('activated', { key, name }) }
+  const connected = (key, name) => { flow({ loading: true }); succeed(key, name) }
+  return { w, doc, R, rail, looks, subs, flow, connected, succeed, openSheet, sheet: () => sheet, anims, J: () => w.TaliConnectionJourney.state() }
 }
 
 test('without the Motion System runtime nothing is shown', () => {
@@ -61,8 +66,8 @@ test('connected: only when the app activates a new mtapi account after a verific
 })
 
 test('first sync follows the app’s own sync state, including one set before activation', () => {
-  const { R, flow, J, looks, subs } = world()
-  flow({ loading: true }); R('sync', { key: 'mtapi:7', state: { status: 'syncing', label: 'queued' } }); R('activated', { key: 'mtapi:7' })
+  const { R, flow, succeed, J, looks, subs } = world()
+  flow({ loading: true }); R('sync', { key: 'mtapi:7', state: { status: 'syncing', label: 'queued' } }); succeed('mtapi:7')
   assert.equal(J().sync, 'queued'); assert.equal(subs()[2], 'queued')
   R('sync', { key: 'mtapi:7', state: { status: 'syncing', label: 'running' } }); assert.equal(looks()[2], 'active')
   R('sync', { key: 'mtapi:9', state: { status: 'failed' } }); assert.equal(J().sync, 'active', 'another account’s sync is ignored')
@@ -121,4 +126,102 @@ test('hooks: guarded one-liners in the app’s own functions; the module reads n
   assert.doesNotMatch(feature, /fetch|XMLHttpRequest|\.json\(\)|MutationObserver|window\.\w+\s*=\s*function|submitToken/, 'no response interception or function wrappers')
   const act = appHtml.slice(appHtml.indexOf('activateAccount:(key)=>{'), appHtml.indexOf('afterDisconnect:'))
   assert.ok(act.indexOf("report('activated'") > act.indexOf('if(!ACCOUNTS[key]) return;'), 'reported only for a known account')
+})
+
+
+// ── Scope: one journey per session and per connection attempt (independent HOLD on bb4cde1) ──
+
+test('a second new connection in the same tab starts a fresh journey, after Hide too, without a reload', () => {
+  const { R, doc, rail, flow, connected, openSheet, J } = world()
+  connected('mtapi:7', 'Account A')
+  R('history', { key: 'mtapi:7', status: { state: 'imported', closed_trades: 40 } })
+  rail().querySelector('.tcj-hide').click()
+  assert.equal(J().dismissed, true)
+  openSheet(); flow()                                   // the token step of a new sheet opening
+  assert.equal(J().connect, 'idle'); assert.equal(J().dismissed, false); assert.equal(J().key, null)
+  assert.equal(rail().hidden, false)
+  assert.ok(!/Account A/.test(rail().textContent), 'nothing of the previous account is shown')
+  connected('mtapi:8', 'Account B')
+  assert.equal(J().key, 'mtapi:8'); assert.equal(J().history, 'idle', 'B starts its own history, not A’s')
+  assert.match(rail().textContent, /Account B/)
+  assert.equal(doc.querySelectorAll('#tcjJourney').length, 1)
+})
+
+test('events for the previous account arriving during the next attempt are ignored', () => {
+  const { R, flow, connected, openSheet, J } = world()
+  connected('mtapi:7', 'Account A')
+  openSheet(); flow({ loading: true })                  // B verifying
+  R('sync', { key: 'mtapi:7', state: { status: 'success', label: 'completed' } })
+  R('history', { key: 'mtapi:7', status: { state: 'imported', closed_trades: 9 } })
+  R('setupStep', { key: 'mtapi:7', step: 2, steps: 3 }); R('setupSaved', { key: 'mtapi:7', status: 'saved' })
+  assert.deepEqual([J().verify, J().connect, J().sync, J().history, J().setup], ['active', 'idle', 'idle', 'idle', 'idle'])
+})
+
+test('a late answer to an abandoned attempt cannot complete the current one', () => {
+  const { R, flow, openSheet, succeed, J } = world()
+  const a = openSheet(); flow({ loading: true })        // A submitted, still waiting on the server
+  R('flowClosed')                                       // the sheet is closed before A answers
+  const b = openSheet(); flow({ loading: true })        // B submitted from a new sheet opening
+  succeed('mtapi:7', 'Account A', a)                    // A's answer arrives now
+  assert.equal(J().connect, 'idle'); assert.equal(J().verify, 'active'); assert.equal(J().key, null)
+  succeed('mtapi:8', 'Account B', b)                    // B's own answer
+  assert.equal(J().connect, 'done'); assert.equal(J().key, 'mtapi:8'); assert.equal(J().name, 'Account B')
+})
+
+test('an activation while the attempt is still loading, or after a refusal, is ignored', () => {
+  const { R, flow, J } = world()
+  flow({ loading: true }); R('activated', { key: 'mtapi:7' })
+  assert.equal(J().connect, 'idle')
+  flow({ loading: false, error: 'Paste the read-only API token' }); R('activated', { key: 'mtapi:7' })
+  assert.equal(J().verify, 'failed'); assert.equal(J().connect, 'idle')
+  flow({ loading: true, error: '' })                    // a resubmit after a refusal is a new attempt
+  assert.equal(J().verify, 'active')
+})
+
+test('sign-out, a rejected session and same-tab replacement clear the journey and every remembered state', () => {
+  for (const change of [{ user: null }, { user: '900000002' }]) {
+    const { R, rail, flow, connected, succeed, openSheet, J } = world()
+    R('session', { user: '900000001' })
+    connected('mtapi:7', 'Account A')
+    R('sync', { key: 'mtapi:7', state: { status: 'success', label: 'completed' } })
+    R('history', { key: 'mtapi:7', status: { state: 'imported', closed_trades: 40 } })
+    R('session', change)
+    assert.equal(rail().hidden, true, 'the rail is gone')
+    assert.deepEqual([J().connect, J().key, J().name, J().sync, J().history], ['idle', null, '', 'idle', 'idle'])
+    // The new session's first connection reuses no remembered sync state of the old session, even for the same key.
+    openSheet(); flow({ loading: true })
+    assert.ok(!/Account A/.test(rail().textContent))
+    succeed('mtapi:7', 'Account C')
+    assert.equal(J().sync, 'idle', 'the old session’s completed sync is not adopted')
+  }
+})
+
+test('re-applying the same signed-in user (a refresh of the header) keeps the journey', () => {
+  const { R, connected, J } = world()
+  R('session', { user: '900000001' }); connected('mtapi:7', 'Account A')
+  R('session', { user: '900000001' })
+  assert.equal(J().key, 'mtapi:7')
+})
+
+test('an activation from a session that has since changed is ignored', () => {
+  const { R, flow, sheet, J } = world()
+  R('session', { user: '900000001' })
+  flow({ loading: true }); const a = sheet()
+  R('session', { user: '900000002' })                   // replaced in the same tab while A was verifying
+  a.loading = false; R('flowClosed'); R('activated', { key: 'mtapi:7', name: 'Account A' })
+  assert.equal(J().connect, 'idle'); assert.equal(J().key, null)
+})
+
+test('without connection-journey.css no rail is ever shown (no unstyled rail)', () => {
+  const { doc, connected } = world({ withCss: false })
+  connected()
+  const r = doc.getElementById('tcjJourney')
+  assert.ok(!r || r.hidden)
+})
+
+test('the app reports the session to the rail on sign-in, sign-out and rejection, and passes the flow state', () => {
+  assert.match(appHtml, /function applyUserToTopbar\(user\) \{\n\s*if \(window\.TaliConnectionJourney\) TaliConnectionJourney\.report\('session'/)
+  assert.match(appHtml, /function clearStoredSession\(\) \{[\s\S]{0,400}TaliConnectionJourney\.report\('session', \{ user: null \}\)/)
+  assert.match(appHtml, /profileSignOut[\s\S]{0,500}TaliConnectionJourney\.report\('session', \{ user: null \}\)/)
+  assert.match(appHtml, /report\('flow',\{[^}]*ref:addAcctFlowState\}/)
 })

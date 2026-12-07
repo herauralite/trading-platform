@@ -1,4 +1,5 @@
-/* Connection journey rail. Shown only by motion/connection-journey.js. */
+/* Connection journey rail. Shown only by motion/connection-journey.js, and only once this file has applied. */
+:root { --tcj-ready: 1; }
 #tcjJourney {
   color: var(--text); font: 12px/1.4 Inter, system-ui, sans-serif;
   background: var(--s2, #1e2c3a); border: 1px solid var(--border2); border-radius: 14px; padding: 8px 12px 6px;

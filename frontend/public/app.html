@@ -875,6 +875,7 @@ function clearStoredSession() {
   localStorage.removeItem(TALI_USER_KEY);
   sessionStorage.removeItem(TALI_TG_DONE_KEY);
   if (window.TaliMatchTrader) TaliMatchTrader.reset();
+  if (window.TaliConnectionJourney) TaliConnectionJourney.report('session', { user: null });
 }
 
 async function validateStoredSession() {
@@ -1473,6 +1474,7 @@ function startAccountLinkWatcher(telegramUserId) {
 }
 
 function applyUserToTopbar(user) {
+  if (window.TaliConnectionJourney) TaliConnectionJourney.report('session', { user: (user && (user.telegramUserId || user.telegram_user_id)) || null });
   const profileInner = document.querySelector('.tb-profile-inner');
   const displayName = user.firstName || user.username || 'Trader';
   if (profileInner) {
@@ -1507,6 +1509,7 @@ function applyUserToTopbar(user) {
       localStorage.removeItem(TALI_USER_KEY);
       localStorage.removeItem(TALI_SESSION_TOKEN_KEY);
       if (window.TaliMatchTrader) TaliMatchTrader.reset();   // drop API account data, timers and in-flight requests
+      if (window.TaliConnectionJourney) TaliConnectionJourney.report('session', { user: null });
       sessionStorage.removeItem(TALI_TG_DONE_KEY);
       sessionStorage.removeItem(TALI_AUTH_STATE_KEY);
       sessionStorage.removeItem(TALI_AUTH_NONCE_KEY);
@@ -2500,7 +2503,7 @@ function backAddAccountStep(){
 }
 
 function renderAddAccountFlow(){
-  if(window.TaliConnectionJourney) TaliConnectionJourney.report('flow',{path:addAcctFlowState.path,step:addAcctFlowState.step,loading:!!addAcctFlowState.loading,error:addAcctFlowState.error||'',rotating:!!addAcctFlowState.rotateAccountKey});
+  if(window.TaliConnectionJourney) TaliConnectionJourney.report('flow',{path:addAcctFlowState.path,step:addAcctFlowState.step,loading:!!addAcctFlowState.loading,error:addAcctFlowState.error||'',rotating:!!addAcctFlowState.rotateAccountKey,ref:addAcctFlowState});
   const body=document.getElementById('addAcctFlowBody');
   const footer=document.getElementById('addAcctFooter');
   const stepEl=document.getElementById('addAcctStepLabel');
