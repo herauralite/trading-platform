@@ -1219,7 +1219,11 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
         "passed":   trading_days >= min_days,
     }
     checks["no_breach"] = breach_check
-    all_passed = all(c["passed"] is True for c in checks.values())
+    # The static phase table and client heartbeat cannot verify account-specific
+    # firm terms, feed freshness/provenance or complete criterion coverage.
+    # Never accept verification flags supplied by the heartbeat.
+    eligibility_verified = False
+    all_passed = eligibility_verified and all(inputs.values()) and all(c["passed"] is True for c in checks.values())
 
     payout_info = None
     if is_master:
@@ -1277,10 +1281,21 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
         "breach_known":    breach_known,
         "inputs_known":    inputs,
         "all_passed":      all_passed,
+        "eligibility_verified": eligibility_verified,
         "next_phase":      rules.get("next_phase"),
         "checks":          checks,
         "payout":          payout_info,
     }
+
+
+def verified_checks_passed(ev: dict) -> bool:
+    known = ev.get("inputs_known") or {}
+    checks = ev.get("checks") or {}
+    return (ev.get("eligibility_verified") is True and ev.get("all_passed") is True
+            and ev.get("inputs_available") is True and ev.get("breached") is False
+            and ev.get("breach_known") is True and bool(checks)
+            and all(known.get(k) is True for k in ("account_type", "account_size", "balance", "loss_limits"))
+            and all(c.get("passed") is True for c in checks.values()))
 
 
 def format_payout_status(ev: dict, short: bool = False) -> str:
@@ -1309,7 +1324,7 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
                 f"📋 <b>{label}</b>\n"
                 f"{target_line}"
                 f"  Days: {trading_days}/{min_days}  |  {breach_text}\n"
-                f"  {'🎯 Criteria met! → '+next_phase if ev.get('all_passed') else '⏳ In progress'}"
+                f"  {'🎯 Criteria met! → '+next_phase if verified_checks_passed(ev) else '⏳ In progress'}"
             )
         lines = [f"📋 <b>Phase: {label}</b>  →  Next: {next_phase}\n"]
         if "profit_target" in checks:
@@ -1322,12 +1337,13 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
         lines.append(f"  {ck(c.get('passed'))} Trading days: {c.get('current',0)}/{c.get('required',5)}")
         c = checks.get("no_breach", {})
         lines.append(f"  {ck(c.get('passed'))} No breach: {c.get('current','')}")
-        if ev.get("all_passed"):
+        if verified_checks_passed(ev):
             lines.append(f"\n  🎯 <b>All criteria met! Ready to advance to {next_phase}.</b>")
         return "\n".join(lines)
 
     payout       = ev.get("payout") or {}
-    eligible     = payout.get("eligible")
+    eligible = (verified_checks_passed(ev)
+                and payout.get("eligible") is True and _positive(payout.get("payout_amount")))
     payout_amt   = payout.get("payout_amount", 0)
     profit_pct   = payout.get("profit_pct", 0)
     min_pct      = payout.get("min_profit_pct", 2)
@@ -1342,7 +1358,7 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
         profit_text = f"{profit_pct:.2f}%" if figures_known else "not confirmed"
         amount_text = f"  ${payout_amt:,.2f} ({split}% split)" if eligible else "  amount not confirmed"
         return (
-            f"💸 <b>Payout: {'ELIGIBLE ✅' if eligible else 'Not yet ⏳'}</b>"
+            f"💸 <b>Payout: {'Eligible (TaliTrade calculation). Confirm eligibility with your firm.' if eligible else 'Eligibility not confirmed'}</b>"
             f"{amount_text}\n"
             f"  Profit: {profit_text} | Days: {trading_days}/{min_days}" + (" | ❌ BREACHED" if breached else "")
         )
@@ -1353,16 +1369,16 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
         lines.append(f"  {ck(None)} Profit ≥{min_pct}%:  not confirmed (account size or balance not reported)")
     lines.append(f"  {ck(trading_days >= min_days)} Min trading days:  {trading_days}/{min_days}")
     lines.append(f"  {ck(None if ev.get('breach_known') is False else not breached)} No rule breach")
-    if payout.get("is_zero") and payout.get("consistency_note"):
+    if eligible and payout.get("is_zero") and payout.get("consistency_note"):
         cn = payout["consistency_note"]
         lines.append(f"\n  ℹ️ Consistency: biggest day ≤{cn['required_pct']}% of total profit")
         lines.append(f"  ℹ️ Safety cushion: ${cn['safety_cushion_usd']:.0f} cannot be requested")
-    if reward_splits:
+    if eligible and reward_splits:
         splits_str = "  |  ".join([f"{k.replace('_',' ').title()}: {v}%" for k, v in reward_splits.items()])
         lines.append(f"\n  📅 Reward splits: {splits_str}")
     if eligible:
-        lines.append(f"\n  ✅ <b>PAYOUT ELIGIBLE</b>")
-        lines.append(f"  Available ({split}% split): <b>${payout_amt:,.2f}</b>")
+        lines.append(f"\n  ✅ <b>Eligible (TaliTrade calculation). Confirm eligibility with your firm.</b>")
+        lines.append(f"  Estimated ({split}% split): <b>${payout_amt:,.2f}</b>")
     else:
         blockers = []
         if not figures_known:       blockers.append("Account size or balance not reported")
@@ -1370,7 +1386,7 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
         if trading_days < min_days: blockers.append(f"{min_days - trading_days} more trading day(s)")
         if breached:                blockers.append("Rule breach detected")
         elif ev.get("breach_known") is False: blockers.append("Loss limits not confirmed")
-        lines.append(f"\n  ⏳ Not yet eligible: {' · '.join(blockers)}")
+        lines.append(f"\n  ⏳ Eligibility not confirmed. {' · '.join(blockers)}")
     return "\n".join(lines)
 
 
@@ -1394,6 +1410,11 @@ async def _run_schema_steps(step):
     await step("community_bot_setup", community_bot.setup)
 
 
+def _qa_background_jobs_disabled() -> bool:
+    return (os.getenv("TALITRADE_ENV") == "qa-local"
+            and os.getenv("TALITRADE_QA_DISABLE_BACKGROUND_JOBS") == "1")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting TaliTrade...")
@@ -1403,18 +1424,20 @@ async def lifespan(app: FastAPI):
     async with schema_lock.startup_schema_lock():
         await _run_schema_steps(step)
     from app.services import community_bot
-    await setup_telegram_webhook()  # never raises: a Telegram outage must not block startup
     stop_event = asyncio.Event()
-    sup = health.supervise_task
-    tasks = [
-        sup(asyncio.create_task(community_bot.run()), "community_bot"),
-        sup(asyncio.create_task(news_scheduler()), "news_scheduler"),
-        sup(asyncio.create_task(weekend_scheduler()), "weekend_scheduler"),
-        sup(asyncio.create_task(daily_summary_scheduler()), "daily_summary_scheduler"),
-        sup(asyncio.create_task(connector_sync_worker_loop(stop_event, worker_id=SYNC_WORKER_ID)), "connector_sync_worker"),
-    ]
-    if mt_api_config.worker_enabled():
-        tasks.append(sup(asyncio.create_task(mt_api_worker.worker_loop(stop_event)), "mt_api_worker"))
+    tasks = []
+    if not _qa_background_jobs_disabled():
+        await setup_telegram_webhook()  # never raises: a Telegram outage must not block startup
+        sup = health.supervise_task
+        tasks = [
+            sup(asyncio.create_task(community_bot.run()), "community_bot"),
+            sup(asyncio.create_task(news_scheduler()), "news_scheduler"),
+            sup(asyncio.create_task(weekend_scheduler()), "weekend_scheduler"),
+            sup(asyncio.create_task(daily_summary_scheduler()), "daily_summary_scheduler"),
+            sup(asyncio.create_task(connector_sync_worker_loop(stop_event, worker_id=SYNC_WORKER_ID)), "connector_sync_worker"),
+        ]
+        if mt_api_config.worker_enabled():
+            tasks.append(sup(asyncio.create_task(mt_api_worker.worker_loop(stop_event)), "mt_api_worker"))
     health.startup_state.complete = True
     logger.info("Startup complete: %s background tasks running", len(tasks))
     try:
@@ -1425,7 +1448,8 @@ async def lifespan(app: FastAPI):
         for t in tasks:
             t.cancel()
         # Give tasks a bounded window to unwind (release leases, close clients) before the process exits.
-        await asyncio.wait(tasks, timeout=10)
+        if tasks:
+            await asyncio.wait(tasks, timeout=10)
         logger.info("Shutting down.")
 
 
@@ -1632,17 +1656,24 @@ async def save_demo_score(data: DemoScore, session_user_id: str = Depends(get_re
     return {"ok": True}
 
 @app.get("/demo/leaderboard")
-async def demo_leaderboard(limit: int = 10):
+async def demo_leaderboard(response: Response, limit: int = 10,
+                           viewer: Principal | None = Depends(ingest_auth.optional_session_principal)):
+    # PRIVACY CONTAINMENT (Dec 2026): no Telegram username or profile photo leaves this endpoint any more.
+    # Rows carry only the rank, the practice-game score and whether the row is the signed-in viewer's own.
+    response.headers["Cache-Control"] = "no-store, private"
     from app.core.database import engine
     async with engine.connect() as conn:
         result = await conn.execute(text("""
-            SELECT telegram_username, photo_url, best_pnl
+            SELECT telegram_user_id, best_pnl
             FROM demo_scores
             ORDER BY best_pnl DESC
             LIMIT :lim
-        """), {"lim": min(limit, 50)})
-        rows = [dict(r) for r in result.mappings().all()]
-    return {"leaderboard": rows}
+        """), {"lim": max(1, min(int(limit), 50))})
+        rows = result.mappings().all()
+    viewer_id = viewer.user_id if viewer else None
+    return {"leaderboard": [{"rank": i + 1, "best_pnl": float(r["best_pnl"] or 0),
+                             "isYou": bool(viewer_id and str(r["telegram_user_id"]) == viewer_id)}
+                            for i, r in enumerate(rows)]}
 
 
 @app.get("/auth/telegram/config")
@@ -3267,37 +3298,9 @@ async def test_db():
 
 # ─── Leaderboard ──────────────────────────────────────────────────────────────
 @app.get("/leaderboard")
-async def get_leaderboard(limit: int = 10, viewer: Principal | None = Depends(ingest_auth.optional_session_principal)):
-    # Public by design. Returns display name and aggregate performance only: no account ids.
-    limit = max(1, min(int(limit), 50))
-    from app.core.database import engine
-    async with engine.connect() as conn:
-        result = await conn.execute(text("""
-            WITH canonical_accounts AS (
-                SELECT ta.user_id AS telegram_user_id, ta.external_account_id AS account_id, ta.account_type, ta.account_size
-                FROM trading_accounts ta WHERE ta.user_id IS NOT NULL AND ta.is_active = TRUE
-            ),
-            legacy_fallback AS (
-                SELECT pa.telegram_user_id, pa.account_id, pa.account_type, pa.account_size
-                FROM prop_accounts pa WHERE pa.is_active = TRUE
-                  AND NOT EXISTS (SELECT 1 FROM canonical_accounts ca WHERE ca.telegram_user_id = pa.telegram_user_id AND ca.account_id = pa.account_id)
-            ),
-            all_accounts AS (SELECT * FROM canonical_accounts UNION ALL SELECT * FROM legacy_fallback)
-            SELECT aa.telegram_user_id, COALESCE(u.first_name, 'Trader') AS display_name, aa.account_id, aa.account_type, aa.account_size,
-                COUNT(t.id) AS trade_count, COALESCE(SUM(t.pnl), 0) AS total_pnl,
-                COALESCE(SUM(CASE WHEN t.pnl > 0 THEN 1 ELSE 0 END), 0) AS wins,
-                COALESCE(SUM(CASE WHEN t.pnl <= 0 THEN 1 ELSE 0 END), 0) AS losses
-            FROM all_accounts aa
-            LEFT JOIN trades t ON t.account_id = aa.account_id AND (t.source = 'scraper' OR t.source IS NULL)
-            LEFT JOIN users u ON u.telegram_user_id = aa.telegram_user_id
-            GROUP BY aa.telegram_user_id, u.first_name, aa.account_id, aa.account_type, aa.account_size
-            ORDER BY total_pnl DESC LIMIT :lim
-        """), {"lim": limit})
-        rows = [dict(r) for r in result.mappings().all()]
-    leaderboard = []
-    for i, row in enumerate(rows):
-        sz = row.get("account_size") or 10000; total_pnl = float(row.get("total_pnl") or 0)
-        trades = int(row.get("trade_count") or 0); wins = int(row.get("wins") or 0)
-        win_rate = round(wins / trades * 100) if trades else 0
-        leaderboard.append({"rank": i + 1, "displayName": row.get("display_name") or "Trader", "isYou": bool(viewer and str(row.get("telegram_user_id")) == viewer.user_id), "accountType": row.get("account_type"), "accountSize": sz, "totalPnl": round(total_pnl, 2), "pnlPct": round(total_pnl / sz * 100, 2) if sz else 0, "tradeCount": trades, "winRate": win_rate})
-    return {"leaderboard": leaderboard, "total": len(leaderboard)}
+async def get_leaderboard(response: Response, limit: int = 10, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    # PRIVACY CONTAINMENT (Dec 2026): this board used to be public and listed the first name, account size and
+    # dollar P&L of every active real account, with no opt-in. It now needs a session and returns no
+    # participants until the consent-based, pseudonymous replacement is approved. The app hides an empty board.
+    response.headers["Cache-Control"] = "no-store, private"
+    return {"leaderboard": [], "total": 0, "status": "paused"}
