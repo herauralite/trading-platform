@@ -1,0 +1,45 @@
+/* Prototype 3: connection journey. Isolated prototype; not loaded by the product. */
+#pjJourney {
+  position: fixed; z-index: 420; top: 66px; left: 50%; transform: translateX(-50%); width: min(620px, calc(100vw - 20px));
+  background: var(--s1, #17212b); border: 1px solid var(--border2); border-radius: 16px; padding: 10px 14px 8px;
+  box-shadow: 0 18px 40px -20px rgba(0, 0, 0, .7); color: var(--text); font: 12px/1.4 Inter, system-ui, sans-serif;
+}
+#pjJourney[hidden] { display: none; }
+#pjJourney.pj-docked { position: static; transform: none; width: auto; margin: 4px 16px 6px; box-shadow: none; background: var(--s2, #1e2c3a); }
+#pjJourney.is-failed { border-color: rgba(224, 92, 92, .45); }
+.pj-head { display: flex; align-items: center; justify-content: space-between; }
+.pj-title { font-weight: 700; font-size: 13px; }
+.pj-hide { background: none; border: 1px solid var(--border); color: var(--t2); border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 11px; cursor: pointer; }
+.pj-hide:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.pj-rail { display: block; width: 100%; height: auto; margin: 4px 0 2px; overflow: visible; }
+.pj-track { stroke: var(--s3); stroke-width: 2; fill: none; }
+.pj-fill { stroke: var(--blue); stroke-width: 2; fill: none; stroke-dasharray: 1; stroke-dashoffset: 1; }
+.pj-fill.on { stroke-dashoffset: 0; }
+.pj-st .pj-ring { fill: var(--s1); stroke: var(--s3); stroke-width: 2; }
+.pj-st .pj-prog { fill: none; stroke: var(--blue); stroke-width: 2.5; stroke-dasharray: 0 1; }
+.pj-st .pj-spin { fill: none; stroke: var(--blue); stroke-width: 2.5; stroke-linecap: round; opacity: 0; }
+.pj-st .pj-check, .pj-st .pj-x { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; }
+.pj-st .pj-check { stroke: #fff; }
+.pj-st .pj-x { stroke: #fff; }
+.pj-label { fill: var(--t2); font-size: 12px; font-weight: 600; }
+.pj-sub { fill: var(--t3); font: 600 10px 'JetBrains Mono', monospace; }
+/* states */
+.pj-st.is-active .pj-ring, .pj-st.is-queued .pj-ring, .pj-st.is-running .pj-ring, .pj-st.is-pending .pj-ring { stroke: rgba(42, 171, 238, .35); }
+.pj-st.is-active .pj-spin, .pj-st.is-running .pj-spin { opacity: 1; animation: pj-spin 1s linear infinite; transform-box: view-box; }
+.pj-st.is-queued .pj-spin { opacity: .55; animation: pj-spin 2.4s linear infinite; }
+.pj-st.is-active .pj-label, .pj-st.is-queued .pj-label, .pj-st.is-running .pj-label, .pj-st.is-done .pj-label { fill: var(--text); }
+.pj-st.is-done .pj-ring { fill: var(--blue); stroke: var(--blue); }
+.pj-st.is-done .pj-check { stroke-dashoffset: 0; }
+.pj-st.is-failed .pj-ring { fill: var(--red); stroke: var(--red); }
+.pj-st.is-failed .pj-x { stroke-dashoffset: 0; }
+.pj-st.is-failed .pj-label { fill: var(--red); }
+/* setup: the ring fills by the real step index, not by time */
+.pj-st.is-active[data-st="setup"] .pj-spin { opacity: 0; animation: none; }
+.pj-status { margin: 0; color: var(--t2); min-height: 1.4em; }
+#pjJourney.is-failed .pj-status { color: var(--red); }
+@keyframes pj-spin { to { transform: rotate(360deg); } }
+@media (max-width: 560px) { #pjJourney { top: 60px; } .pj-label { font-size: 15px; } .pj-sub { font-size: 13px; } }
+@media (prefers-reduced-motion: reduce) {
+  .pj-st .pj-spin { animation: none !important; opacity: 0 !important; }
+  .pj-st.is-active .pj-ring, .pj-st.is-queued .pj-ring, .pj-st.is-running .pj-ring { stroke: var(--blue); stroke-dasharray: 3 3; }
+}

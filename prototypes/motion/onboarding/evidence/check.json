@@ -1,0 +1,260 @@
+{
+  "prototype": "onboarding",
+  "origin": "http://127.0.0.1:5400",
+  "at": "2026-12-07T15:53:49.702Z",
+  "checks": [
+    {
+      "name": "panel appears only when the token step opens, starting at \"idle\"",
+      "pass": true,
+      "detail": {
+        "before": {
+          "shown": false
+        },
+        "after": {
+          "shown": true,
+          "verify": "idle"
+        }
+      }
+    },
+    {
+      "name": "verify spins exactly while the app is waiting on the server",
+      "pass": true,
+      "detail": {
+        "samplesWaiting": 16
+      }
+    },
+    {
+      "name": "refused token: rail stops at Verify in red; nothing after it moves; no account is added",
+      "pass": true,
+      "detail": {
+        "t": 3423,
+        "verify": "failed",
+        "loading": false,
+        "connect": "idle",
+        "key": null,
+        "known": false,
+        "active": "",
+        "sync": "idle",
+        "appSync": null,
+        "history": "idle",
+        "trades": null,
+        "setup": "idle",
+        "step": null,
+        "spinning": 0
+      }
+    },
+    {
+      "name": "refused token: status line says \"Not connected\" without repeating the form’s own alert",
+      "pass": true
+    },
+    {
+      "name": "refused token: no spinner keeps running after the refusal",
+      "pass": true,
+      "detail": {
+        "spinning": 0
+      }
+    },
+    {
+      "name": "retry: verify goes active again, then done only once the app has activated the new account",
+      "pass": true,
+      "detail": {
+        "t": 1811,
+        "verify": "done",
+        "loading": false,
+        "connect": "done",
+        "key": "mtapi:7",
+        "known": true,
+        "active": "mtapi:7",
+        "sync": "queued",
+        "appSync": "queued",
+        "history": "idle",
+        "trades": null,
+        "setup": "idle",
+        "step": null,
+        "spinning": 1,
+        "server": {
+          "sync": "queued",
+          "coverage": "pending",
+          "importState": "importing"
+        }
+      }
+    },
+    {
+      "name": "sync never runs ahead of the app: the station equals the app’s own sync label",
+      "pass": true,
+      "detail": [
+        "queued/queued",
+        "running/running",
+        "done/completed"
+      ]
+    },
+    {
+      "name": "sync is never shown completed before the server completed it",
+      "pass": true
+    },
+    {
+      "name": "history is never shown imported before the server finished it (coverage complete or import finished)",
+      "pass": true
+    },
+    {
+      "name": "sync moved through the server’s states in order",
+      "pass": true,
+      "detail": [
+        "idle",
+        "queued",
+        "running",
+        "done"
+      ]
+    },
+    {
+      "name": "history shows the server’s own closed-trade count while importing",
+      "pass": true,
+      "detail": [
+        5
+      ]
+    },
+    {
+      "name": "setup station shows the sheet’s own step (i of n), not a timer",
+      "pass": true,
+      "detail": {
+        "line": "FundingPips · ending 1842 · 1 of 3",
+        "setup": "active",
+        "step": 1,
+        "steps": 3
+      }
+    },
+    {
+      "name": "at rest: no frame loop from the prototype and no spinner in the panel",
+      "pass": true,
+      "detail": {
+        "rafCallsIn1s": 55,
+        "protoRafCallsIn1s": 0,
+        "running": 0,
+        "runningPageWide": 0,
+        "infinite": []
+      }
+    },
+    {
+      "name": "panel: labelled region, polite status line, decorative SVG hidden, focusable named Hide button",
+      "pass": true,
+      "detail": {
+        "region": "Connection progress",
+        "status": "polite",
+        "svgHidden": "true",
+        "hideFocus": true,
+        "hideName": "Hide connection progress"
+      }
+    },
+    {
+      "name": "reduced motion: same states, no spinner, no drawing",
+      "pass": true,
+      "detail": [
+        "active/idle",
+        "done/queued",
+        "done/running"
+      ]
+    }
+  ],
+  "perf": {
+    "idle": {
+      "rafCallsIn1s": 55,
+      "protoRafCallsIn1s": 0,
+      "running": 0,
+      "runningPageWide": 0,
+      "infinite": []
+    },
+    "longFramesMs": [
+      1046,
+      603,
+      236,
+      243,
+      132,
+      60,
+      134,
+      237,
+      53,
+      117,
+      53,
+      70,
+      120
+    ]
+  },
+  "recordings": [
+    {
+      "file": "onboarding-desktop.webm",
+      "viewport": "desktop",
+      "token": "accepted",
+      "frames": 541,
+      "seconds": 18,
+      "stills": [
+        {
+          "file": "still-desktop-ok-verifying.jpg",
+          "offsetMs": 24
+        },
+        {
+          "file": "still-desktop-ok-connected.jpg",
+          "offsetMs": 1858
+        },
+        {
+          "file": "still-desktop-ok-sync.jpg",
+          "offsetMs": 4146
+        },
+        {
+          "file": "still-desktop-ok-later.jpg",
+          "offsetMs": 9880
+        }
+      ]
+    },
+    {
+      "file": "onboarding-desktop-refused.webm",
+      "viewport": "desktop",
+      "token": "refused",
+      "frames": 162,
+      "seconds": 5.4,
+      "stills": [
+        {
+          "file": "still-desktop-refused-verifying.jpg",
+          "offsetMs": 48
+        },
+        {
+          "file": "still-desktop-refused-connected.jpg",
+          "offsetMs": 1745
+        },
+        {
+          "file": "still-desktop-refused-sync.jpg",
+          "offsetMs": 2164
+        },
+        {
+          "file": "still-desktop-refused-later.jpg",
+          "offsetMs": 1745
+        }
+      ]
+    },
+    {
+      "file": "onboarding-mobile.webm",
+      "viewport": "mobile",
+      "token": "accepted",
+      "frames": 531,
+      "seconds": 17.7,
+      "stills": [
+        {
+          "file": "still-mobile-ok-verifying.jpg",
+          "offsetMs": 42
+        },
+        {
+          "file": "still-mobile-ok-connected.jpg",
+          "offsetMs": 1801
+        },
+        {
+          "file": "still-mobile-ok-sync.jpg",
+          "offsetMs": 4209
+        },
+        {
+          "file": "still-mobile-ok-later.jpg",
+          "offsetMs": 9884
+        }
+      ]
+    }
+  ],
+  "pass": true
+}
