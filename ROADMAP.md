@@ -78,11 +78,11 @@ Vercel production READY on the main SHA above at baseline; Railway API and Postg
 
 ### Milestone B.1 — Motion & Craft (founder-approved direction, isolated; does not gate or outrank Milestone A)
 - Founder decisions, 2026-12-07: account sheet uses the **immediate exit** (no held close; the switch runs first and in full); landing uses the **Cinematic + Connected Ecosystem hybrid**; onboarding uses the **state-driven progress rail** (Verify → Connected → First sync → History → Setup); **every risk alert stays immediately visible** (no delayed or animated risk warning). These decisions authorize scoped implementation and isolated QA only, not merges, deployments, spending or changes to release restrictions.
-- Foundation #217 (`feat/motion-foundation`, `8dd8e53`): Motion System runtime, tokens, reduced-motion and a11y rules; independent source re-review PASS for prior findings; all hosted checks green; synchronization with #185/#198/#211 rehearsed with both test lists kept. Ready for integration review, not authorized to merge.
-- Stacked on #217, one narrow PR per surface: #218 account sheet (`6ca0650`), #219 notifications (`a0fa354`), #220 onboarding rail (`bb4cde1`). Independent of #217 and based on main: #221 landing (`8b0a20e`). Each carries `docs/qa-evidence/motion-*/` with before/after recordings, desktop/tablet/mobile screenshots, synthetic acceptance, regression, reduced-motion, performance, failure/recovery, rollback and untested environments. No prototype branch, prototype server, synthetic handler or fixture ships in deployed assets.
+- Foundation #217 (`feat/motion-foundation`, `6d7e755`, browser checks 55/55): Motion System runtime, tokens, reduced-motion and a11y rules; independent source re-review PASS for prior findings; all hosted checks green; synchronization with #185/#198/#211 rehearsed with both test lists kept. Ready for integration review, not authorized to merge.
+- Stacked on #217, one narrow PR per surface: #218 account sheet (`7e8e6b5`), #219 notifications (`6b169b2`), #220 onboarding rail (`5d98bdb`). Independent of #217 and based on main: #221 landing (`b13ebfc`). Heads as of 2026-12-07; check the PR before acting. Each carries `docs/qa-evidence/motion-*/` with before/after recordings, desktop/tablet/mobile screenshots, synthetic acceptance, regression, reduced-motion, performance, failure/recovery, rollback and untested environments. No prototype branch, prototype server, synthetic handler or fixture ships in deployed assets.
 - Principles: no idle loops; no animated financial numbers and no interpolation between accounts; no delayed risk warnings; reduced motion, keyboard and fallbacks for every effect; load-time and post-load layout shift reported separately.
 - Ownership: Claude Code implements and maintains #217–#221 and their evidence; Codex is integration lead and independent reviewer; the founder authorizes any merge or deployment. Sequencing after authorization: #217 first, then #218/#219/#220 rebased onto main in that order; #221 independently.
-- Open findings for other owners (not fixed in these PRs): `formatMoney` builds an `Intl.NumberFormat` per call (account-switch long frames occur with and without motion); drawer `.btn-reset` specificity removes the tab pill styling; notification drawer height changes by tab (447 → 269 px); post-load layout shift from the app's dashboard rebuild and sheets (onboarding rail contributes 0); first-run `motion_browser_check` showPage reduced-motion flake.
+- Open findings for other owners (not fixed in these PRs): `formatMoney` builds an `Intl.NumberFormat` per call, a possible contributor to the account-switch long frames, not a confirmed root cause of all of them (they occur with and without motion); drawer `.btn-reset` specificity removes the tab pill styling; notification drawer height changes by tab (447 → 269 px); post-load layout shift from the app's dashboard rebuild and sheets (onboarding rail contributes 0); first-run `motion_browser_check` showPage reduced-motion flake.
 - Not tested anywhere in this milestone: Safari/WebKit, Firefox, Telegram WebView, physical devices and screen readers.
 - Exit: founder authorization per PR, exact-head CI, independent review, and post-merge production smoke with rollback by revert.
 
@@ -157,6 +157,25 @@ At the start of each session read this roadmap, AGENTS.md, current main and rele
 Keep this document concise and current; detailed test evidence lives in the corresponding PR/runbook, not private chat-only state. Do not publish credentials, user identifiers, sensitive account data or screenshots containing personal information.
 
 ## 6. Progress log
+
+### 2026-12-07, targeted closeout: evidence qualifications and provider observations
+
+- **Hosted CI:** 52 workflows across 13 candidates passed (#173, #199, #202, #203, #145, #217–#224), all open and unmerged. No merge, deployment, production write or configuration change.
+- **#217:** the harness follow-up `6d7e755` records 55/55 browser checks (earlier reports said 54/54).
+- **#220:** the connector lifecycle finding from the independent review is fixed at the source in `5d98bdb`. A connect answer is bound to the sheet opening and session that sent it. A late success no longer closes a newer sheet or switches the dashboard. A late refusal stays on its own opening. A session change or sign-out drops the answer. Evidence: 210 unit tests; Chromium 42/42 with no skips, including a real account switch. The original connector fails exactly the five new browser checks. Awaiting exact-head re-review.
+- **#221:** dynamic preference handling improved in source; full independent acceptance pending.
+- **#222:** origin `no-store` is defense-in-depth. It does not prove that Cloudflare bypasses the API cache; that needs separate verification.
+- **#215 leaderboard:** anonymous production containment observed (read-only). Authenticated production acceptance is **pending**.
+- **Backup and restore rehearsal (local, synthetic):** passed three times on a disposable PostgreSQL 17.6. Content hashes and object counts were identical after restore, the app started on the restored copy, and both negative controls behaved as expected. This is isolated recovery acceptance, not production disaster recovery. Scripts, logs and the reproducible procedure are on branch `docs/backup-restore-rehearsal` (`012d1de`, `docs/qa-evidence/backup-restore-rehearsal/`).
+- **Provider observations, read-only, as recorded on #205 with their limits:**
+  - **Neon:** one accessible organization, with zero active projects and zero recoverable deleted projects. The historical project and account association and the revocation date are not verified, so the historical-credential gate stays **INCONCLUSIVE**.
+  - **Railway:**
+    - the production-named environment has deployment `c75f3033` SUCCESS and a `/health/ready` timeout of 300 s;
+    - `TALITRADE_DISCIPLINE` is absent from the service variable names;
+    - the PostgreSQL volume (us-west2, 500 MB) lists zero backups and zero schedules, and the development database likewise;
+    - the backend custom domain is listed as `api-test.talitrade.com`: confirm the API routing and database association before any backup change.
+  - **Production recovery: HOLD.** The owner-run drill restores into a new database, never over production.
+- Still open: Guardian, historical Neon revocation, live FundingPips, legal, and the production gates. Production Discipline stays off and #186 restricted. No authorization for any merge or deployment.
 
 ### 2026-12-07, Motion & Craft founder approval and implementation handoff (Claude Code)
 
