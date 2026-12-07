@@ -18,3 +18,6 @@ build/
 # Local databases and editor/tool scratch output
 *.db
 *.sqlite3
+
+# Local QA stack output (session tokens for synthetic QA identities)
+qa/.local/

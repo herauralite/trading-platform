@@ -3,7 +3,10 @@
 TaliTrade is a premium SaaS trading platform for prop firm traders. It combines live account ingestion, analytics, Telegram alerting, and a web dashboard so traders can run their desk from one place.
 
 ## Source of truth
-- `TALITRADE_CONTEXT.md` is the current-state operational source of truth for deployment, auth flow, endpoints, and launch status.
+- [ROADMAP.md](ROADMAP.md) is the canonical product roadmap, current release gates, ownership map and cross-session handoff contract.
+- [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLAUDE.md) are the agent entry points; read the roadmap at the start of every session.
+- [docs/RELEASE_VERIFICATION.md](docs/RELEASE_VERIFICATION.md) defines release evidence and promotion gates.
+- `TALITRADE_CONTEXT.md` is historical background, not a current deployment/authentication contract. Verify actual source and provider settings.
 - The original 25-file TaliTrade model is the intended blueprint, not an assumption that every detail is already implemented in this repo.
 
 
@@ -17,7 +20,7 @@ Treat these as release blockers for auth-related frontend edits. Preserve API-ba
 - **Backend (`backend/`)**: FastAPI API, Telegram webhook/bot logic, connector ingestion pipeline, account/trade persistence, health/admin endpoints.
 - **Frontend (`frontend/`)**: Vercel-hosted landing + `/app` SPA, onboarding gate, Telegram login widget, analytics UI.
 - **Extension (`extension/`)**: FundingPips scraper bridge (legacy-compatible connector) that posts live state and closed trades.
-- **Data plane**: Neon PostgreSQL behind backend persistence.
+- **Data plane**: Railway PostgreSQL behind backend persistence. Historical Neon credential revocation remains unresolved; see ROADMAP.md.
 
 ## Connector-first ingestion model (2026 pivot)
 
@@ -126,4 +129,4 @@ These routes are no longer part of the supported auth contract. Canonical caller
 - **Integration/hardening**: cross-subsystem contracts, launch blockers, observability, production safety guards.
 
 ## Working rule for Codex tasks
-Read `TALITRADE_CONTEXT.md` first, then implement the smallest safe change that fixes the live issue while preserving canonical production assumptions.
+Read `ROADMAP.md`, `AGENTS.md` and the applicable release runbook first, then inspect current refs and source before implementing the smallest safe change. Treat older context as historical; do not assume old credentials, endpoints or approval remain valid.

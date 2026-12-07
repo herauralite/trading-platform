@@ -48,3 +48,41 @@ def test_wire_model_rejects_boolean_numbers(schema, payload):
 
     with pytest.raises(ValidationError):
         schema(**payload)
+
+
+def test_shipped_defaults_are_ambiguous_until_reported():
+    raw = dict(accountSize=10000, accountType="2step_master", hasPositions=False,
+               openPositionCount=0, positions=[], riskPerTradeIdea={"applicable": False})
+    old = ExtensionData(**raw)
+    assert old.accountSize is old.accountType is old.openPositionCount is old.hasPositions is None
+    assert TradeData(accountSize=10000, accountType="2step_master").accountSize is None
+    new = ExtensionData(**raw, accountSizeSource="reported", accountTypeSource="reported")
+    assert new.accountSize == 10000 and new.accountType == "2step_master"
+    assert new.hasPositions is False and new.openPositionCount == 0
+
+
+def test_v12_cached_balance_and_real_flat_are_unconfirmed_even_for_known_rules():
+    raw = dict(accountSize=100000, accountType="2step_eval", balance=99500, equity=99500,
+               hasPositions=False, openPositionCount=0, positions=[], riskPerTradeIdea={"applicable": False})
+    old = ExtensionData(**raw)
+    assert old.extensionUpgradeRequired
+    assert old.balance is old.equity is old.openPositionCount is None
+    new = ExtensionData(**raw, accountSizeSource="reported", accountTypeSource="reported")
+    assert not new.extensionUpgradeRequired
+    assert new.balance == 99500 and new.openPositionCount == 0
+
+
+def test_restart_quarantines_predeployment_heartbeat(monkeypatch):
+    import asyncio
+    from app import main
+
+    async def rows(*args):
+        return {"qa": dict(received_at="2026-12-06T00:00:00Z", accountType="2step_eval",
+                           accountSize=100000, balance=99500, hasPositions=False, openPositionCount=0)}
+
+    monkeypatch.setattr(main.live_status, "load_active_heartbeats", rows)
+    monkeypatch.setattr(main, "account_data_store", {})
+    asyncio.run(main.sync_live_accounts(1, ["qa"]))
+    restored = main.account_data_store["qa"]
+    assert restored["extensionUpgradeRequired"]
+    assert restored["balance"] is restored["openPositionCount"] is None

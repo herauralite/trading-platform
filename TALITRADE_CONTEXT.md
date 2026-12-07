@@ -1,5 +1,5 @@
 # TaliTrade — Full Project Context & Handoff
-> Paste this file into the next chat as the first message. All code files are attached separately.
+> **Historical context — not current instructions.** Start every new session with [ROADMAP.md](ROADMAP.md), [AGENTS.md](AGENTS.md), and [the release verification runbook](docs/RELEASE_VERIFICATION.md). The material below preserves an older implementation snapshot; its database, auth, file locations, configuration and release assumptions may be obsolete. Production now uses Railway PostgreSQL. Do not use historical credential or authentication examples. Verify current code, provider state and owner authorization.
 
 ---
 

@@ -1,0 +1,184 @@
+// The dashboard payout card in a CONTINUOUSLY OPEN page follows the account through live -> stale -> recovery:
+// live figures, then "waiting for a fresh update" with every payout detail cleared and late responses dropped,
+// then the RECOVERED figure (a different value) without a reload. The whole served page runs in jsdom against a
+// scripted API; only the network is fake.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import jsdomPkg from 'jsdom'
+const { JSDOM, requestInterceptor } = jsdomPkg
+
+const html = fs.readFileSync(new URL('../public/app.html', import.meta.url), 'utf8')
+// The page's own scripts (/tali-*.js) are served from public/; every other subresource gets an empty 404, so
+// nothing leaves this process.
+const publicFiles = requestInterceptor((request) => {
+  const path = new URL(request.url).pathname
+  const file = new URL('../public' + path, import.meta.url)
+  if (/^\/tali-[\w-]+\.js$/.test(path) && fs.existsSync(file)) return new Response(fs.readFileSync(file), { headers: { 'Content-Type': 'application/javascript' } })
+  return new Response('', { status: 404 })
+})
+const ACCT = 'QA-LEGACY-0001'
+
+function fakeApi() {
+  const api = { live: true, balance: 9850, payoutCalls: 0, holdPayout: null }
+  const heartbeat = () => ({ accountId: ACCT, accountType: 'evaluation', accountSize: 10000, balance: api.balance, equity: api.balance,
+    profit: 0, hasPositions: false, openPositionCount: 0, last_updated: new Date().toISOString().slice(0, 19),
+    freshness: { age_seconds: api.age??(api.live ? 5 : 600), ttl_seconds: 120 } })
+  const payout = () => api.live
+    ? { inputs_available: true, is_master: false, label: '2-Step Phase 1', account_size: 10000, balance: api.balance,
+        profit_pct: Math.round((api.balance - 10000) / 100 * 100) / 100, profit_usd: api.balance - 10000, target_pct: 8, target_usd: 800,
+        profit_progress: 0, trading_days: 1, min_trading_days: 3, breached: false, all_passed: false, checks: {} }
+    : { inputs_available: false, is_master: false, label: '2-Step Phase 1', account_size: 10000, balance: 10000, profit_pct: 0, checks: {} }
+  const route = (url) => {
+    const u = new URL(url, 'http://api.test')
+    if (u.pathname === '/auth/me') return { user: { telegramUserId: '900000001', telegram_user_id: '900000001', firstName: 'QA' }, accounts: [{ accountId: ACCT, accountType: 'evaluation', accountSize: 10000, label: 'QA legacy 10K', is_primary: true, is_active: true }] }
+    if (u.pathname === '/extension/status') return api.live ? { accounts: { [ACCT]: heartbeat() }, count: 1, stale_accounts: {} } : { accounts: {}, count: 0, stale_accounts: { [ACCT]: heartbeat() } }
+    if (u.pathname === '/extension/payout') { api.payoutCalls++; return api.override ?? payout() }
+    if (u.pathname === '/extension/journal') return { trades: [], total: 0 }
+    return {}
+  }
+  api.calls = []
+  api.fetch = async (url) => {
+    api.calls.push(String(url).replace('http://api.test', ''))
+    if (api.disconnected && String(url).includes('/extension/status')) throw new Error('offline')
+    const body = route(String(url))
+    if (String(url).includes('/extension/payout') && api.holdPayout) await api.holdPayout
+    return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body), headers: { get: () => null } }
+  }
+  return api
+}
+
+test('fresh confirmed breach without balance clears figures and survives on both views until expiry', async () => {
+  const api = fakeApi()
+  const w = await boot(api)
+  const text = id => w.document.getElementById(id).textContent
+  try {
+    api.balance = null
+    api.override = { inputs_available: false, breached: true, breach_known: true }
+    await w.fetchStatus()
+    await w.fetchPayout()
+    await w.fetchChallenges()
+    assert.equal(text('payoutBadge'), 'Breached')
+    assert.equal(text('payoutHeroAmt'), '—')
+    assert.match(text('challengeStatusList'), /Breached/)
+    api.live = false
+    await w.fetchStatus()
+    assert.equal(text('payoutBadge'), 'Not current')
+    assert.doesNotMatch(text('challengeStatusList'), /Breached/)
+  } finally { w.close() }
+})
+
+async function boot(api) {
+  const dom = new JSDOM(html, {
+    url: 'https://www.talitrade.com/app', runScripts: 'dangerously', pretendToBeVisual: true, resources: { interceptors: [publicFiles] },
+    beforeParse(w) {
+      w.localStorage.setItem('tali_session_token_v1', 'synthetic-token')
+      w.localStorage.setItem('tali_user_v1', JSON.stringify({ telegramUserId: '900000001', firstName: 'QA' }))
+      w.sessionStorage.setItem('tali_tg_done', '1')
+      w.fetch = api.fetch
+      w.__TALI_CONFIG__ = { apiBase: 'http://api.test' }
+      w.matchMedia = w.matchMedia || (() => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
+      w.scrollTo = () => {}
+    },
+  })
+  await new Promise((r) => dom.window.addEventListener('load', r))
+  return dom.window
+}
+const tick = (ms) => new Promise((r) => setTimeout(r, ms))
+async function until(w, fn, ms = 4000) { for (let t = 0; t < ms; t += 25) { if (fn()) return true; await tick(25) } return false }
+const card = (w) => w.eval("(overviewState&&overviewState.payout)?overviewState.payout.progressVal+' | '+overviewState.payout.progressSub:''")
+
+test('payout card: live -> stale -> unavailable -> fresh heartbeat -> recovered value, in one open page', { timeout: 30000 }, async () => {
+  const api = fakeApi()
+  const w = await boot(api)
+  try {
+    assert.ok(await until(w, () => /Below starting balance \(-1\.50%\)/.test(card(w))), 'live figure shown: ' + card(w))
+
+    api.live = false                                                    // the heartbeat expires
+    await w.fetchStatus()
+    assert.match(card(w), /Waiting for a fresh account update/)
+    assert.equal(w.document.getElementById('payoutHeroSplit').textContent, 'Waiting for a fresh account update')
+    for (const id of ['rewardSplitsSection', 'phaseProgressSection', 'payoutRequestBtn']) assert.equal(w.document.getElementById(id).style.display, 'none', id)
+    assert.equal(w.document.getElementById('payoutCountdownCard').innerHTML, '')
+    assert.equal(w._lastPayoutEvent, null)
+
+    // Live again, then a payout request starts while live and its response arrives only after the next expiry:
+    // it must not repaint the old figures over "waiting for a fresh update".
+    api.live = true
+    await w.fetchStatus()
+    assert.ok(await until(w, () => /Below starting balance \(-1\.50%\)/.test(card(w))), 'live again: ' + card(w))
+    let release; api.holdPayout = new Promise((r) => { release = r })
+    const late = w.fetchPayout()
+    await tick(20)
+    api.live = false
+    await w.fetchStatus()
+    release(); api.holdPayout = null; await late
+    assert.match(card(w), /Waiting for a fresh account update/)
+
+    api.live = true; api.balance = 9775                                 // a fresh heartbeat with a DIFFERENT value
+    const before = api.payoutCalls
+    await w.fetchStatus()
+    assert.ok(await until(w, () => /Below starting balance \(-2\.25%\)/.test(card(w))), 'recovered figure shown: ' + card(w))
+    assert.ok(api.payoutCalls > before, 'payout refetched on recovery')
+  } finally { w.close() }
+})
+
+test('Challenges: a delayed response for the previous account never repaints the current one', { timeout: 30000 }, async () => {
+  const api = fakeApi()
+  const w = await boot(api)
+  try {
+    await until(w, () => /Below starting balance/.test(card(w)))
+    const host = w.document.getElementById('challengeStatusList')
+    let release; api.holdPayout = new Promise((r) => { release = r })
+    const late = w.fetchChallenges()                                   // account A, held
+    await tick(20)
+    api.holdPayout = null
+    w.eval("activeAcct='QA-OTHER-0002'")                                // the user switched to B
+    w.eval('renderChallengesAwaitingUpdate()')                          // B's card
+    const shownForB = host.innerHTML
+    release(); await late
+    assert.equal(host.innerHTML, shownForB, "A's late response must not replace B's card")
+  } finally { w.close() }
+})
+
+test('status outage expires the last heartbeat and drops a delayed payout without navigation', {timeout:15000}, async () => {
+  const api=fakeApi()
+  const w=await boot(api)
+  try {
+    assert.ok(await until(w,()=>/-1\.50%/.test(card(w))))
+    api.age=119
+    await w.fetchStatus()
+    let release
+    api.holdPayout=new Promise(resolve=>{release=resolve})
+    const delayed=w.fetchPayout()
+    api.disconnected=true
+    await w.fetchStatus()
+    assert.match(card(w),/-1\.50%/)
+    assert.ok(await until(w,()=>/Waiting for a fresh account update/.test(card(w))))
+    release(); api.holdPayout=null; await delayed
+    assert.match(card(w),/Waiting for a fresh account update/)
+    api.disconnected=false; api.age=0; api.balance=9775
+    await w.fetchStatus()
+    assert.ok(await until(w,()=>/-2\.25%/.test(card(w))))
+  } finally { w.close() }
+})
+
+
+test('a reachable payout endpoint cannot establish freshness for an account with no status', async () => {
+  const api=fakeApi()
+  const w=await boot(api)
+  try {
+    assert.ok(await until(w,()=>/-1\.50%/.test(card(w))))
+    api.disconnected=true
+    const host=w.document.getElementById('challengeStatusList')
+    host.textContent='Previous account private challenge'
+    w.eval("activeAcct='QA-DISCONNECTED'")
+    const before=api.payoutCalls
+    await w.fetchStatus()
+    await w.fetchPayout()
+    await w.fetchChallenges()
+    assert.equal(api.payoutCalls,before)
+    assert.doesNotMatch(host.textContent,/Previous account/)
+    assert.match(w.document.getElementById('challengeMeta').textContent,/QA-DISCONNECTED/)
+  } finally { w.close() }
+})

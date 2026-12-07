@@ -286,6 +286,11 @@ def test_flat_account_closes_all_positions_but_a_missing_list_does_not(ctx):
         del unknown["hasPositions"], unknown["openPositionCount"]
         assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=unknown)).status_code == 200
         assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
+        legacy = heartbeat(positions=[], hasPositions=False, openPositionCount=0,
+                           accountSize=10000, accountType="2step_master",
+                           riskPerTradeIdea={"applicable": False})
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=legacy)).status_code == 200
+        assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
         # The page says the account is flat: everything is closed.
         await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(positions=[], hasPositions=False, openPositionCount=0))
         assert await ctx.q("SELECT 1 FROM positions WHERE is_active") == []
@@ -729,6 +734,21 @@ def test_repeat_heartbeats_without_or_with_naive_timestamps_do_not_fail(ctx):
         assert codes == [200] * 5, codes
         rows = await ctx.q("SELECT snapshot_time FROM account_snapshots")
         assert rows and all(r["snapshot_time"].tzinfo is not None for r in rows)
+    run(ctx, scenario)
+
+
+def test_payout_says_when_it_has_no_live_inputs_instead_of_assuming_a_flat_account(ctx):
+    # Below the starting balance while live; after the feed stops, the evaluation would otherwise fall back to
+    # balance = account size ("0 %, not breached"). The response must say its inputs are unavailable.
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(balance=98500.0, equity=98400.0))
+        live = (await ctx.http.get("/extension/payout", params={"account_id": ACCT_A}, headers=session(ALICE))).json()
+        assert live["inputs_available"] is True and live["profit_pct"] == -1.5
+
+        await _age_heartbeat(ctx, ACCT_A, main.ACCOUNT_DATA_TTL_SECONDS + 600)
+        stale = (await ctx.http.get("/extension/payout", params={"account_id": ACCT_A}, headers=session(ALICE))).json()
+        assert stale["inputs_available"] is False
     run(ctx, scenario)
 
 
