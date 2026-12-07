@@ -1,0 +1,33 @@
+/* Notification drawer motion. Applies only once motion/notifications.js has enabled it (.tmn-on on the tab row).
+   Without the script, the drawer keeps its own styling. */
+
+/* One indicator for the tab row. It slides to the selected tab; the tabs keep their classes and aria-pressed. */
+.drawer-tabs.tmn-on { position: relative; }
+.tmn-ind {
+  position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; border-radius: 100px;
+  background: rgba(42, 171, 238, .16);   /* fill only: the clip would cut a border at the sides */
+  transition: background-color .2s ease-out;
+}
+.tmn-ind.tmn-red { background: rgba(224, 92, 92, .16); }
+
+/* Restored pill. In app.html the later `.btn-reset{border:0;padding:0}` overrides `.drawer-tab`'s padding and border,
+   so the tabs render as bare words. The indicator needs the pill, so it is restored here, scoped to this feature.
+   The root fix is the drawer owner's (see the PR); once it lands, this rule is redundant and harmless. */
+.tmn-on .drawer-tab { padding: 5px 14px; border: 1px solid var(--border); position: relative; z-index: 1; transition: color .2s ease-out, border-color .2s ease-out; }
+.tmn-on .drawer-tab.active, .tmn-on .drawer-tab.red-active { background: transparent; border-color: transparent; }
+
+/* Acknowledgement: a row that was unread when you looked keeps its tint and dot briefly, then settles. */
+.notif-item.tmn-ack { background: rgba(42, 171, 238, .07); }
+.notif-item.tmn-ack .notif-title { color: #fff; }
+.tmn-ackdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 2px rgba(42, 171, 238, .2); }
+
+/* Drag to dismiss: while a finger holds the drawer, it follows the finger with no transition. */
+#notif-drawer.tmn-drag, #notif-overlay.tmn-drag { transition: none; }
+
+@media (forced-colors: active) {
+  .tmn-ind { background: Highlight; forced-color-adjust: none; opacity: .35; }
+  .tmn-on .drawer-tab.active, .tmn-on .drawer-tab.red-active { border-color: CanvasText; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tmn-ind, .tmn-on .drawer-tab { transition: none; }
+}
