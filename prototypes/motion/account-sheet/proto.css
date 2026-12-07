@@ -1,0 +1,26 @@
+/* Prototype 1: account sheet selection feedback. Isolated prototype; not loaded by the product. */
+#acctSheetBody { position: relative; }
+
+/* One selection ring for the whole list. It glides from the old account to the new one. */
+.pa-ring {
+  position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none;
+  border-radius: 12px; border: 1.5px solid rgba(74, 158, 255, .78);
+  box-shadow: 0 0 0 3px rgba(74, 158, 255, .12), 0 6px 22px -8px rgba(74, 158, 255, .55);
+  transform-origin: 0 0; will-change: auto;
+}
+.pa-ring.pa-gliding { will-change: transform; }
+
+/* The ring carries the selection, so the row border steps back; the fill still marks the active row. */
+.pa-on .as-acct.active-acct { border-color: transparent; }
+.pa-on .as-acct { transition: border-color .2s, background-color .22s ease-out, transform .2s var(--spring); }
+
+/* Press feedback: the row gives a little under the finger or pointer. */
+.pa-on .as-acct:active { transform: scale(.985); transition-duration: .08s; }
+
+/* The check is drawn, not swapped in. */
+.pa-on .as-check polyline { stroke-dasharray: 24; stroke-dashoffset: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pa-ring { box-shadow: none; }
+  .pa-on .as-acct, .pa-on .as-acct:active { transition: none; transform: none; }
+}

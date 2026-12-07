@@ -1,0 +1,291 @@
+{
+  "prototype": "account-sheet",
+  "origin": "http://127.0.0.1:5400",
+  "at": "2026-12-07T15:57:24.801Z",
+  "checks": [
+    {
+      "name": "open: rows enter with a stagger and settle fully visible",
+      "pass": true,
+      "detail": {
+        "mid": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "end": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "rows": 4,
+        "ringTop": 4,
+        "activeTop": 4
+      }
+    },
+    {
+      "name": "open: ring sits on the active account",
+      "pass": true,
+      "detail": {
+        "ring": 4,
+        "active": 4
+      }
+    },
+    {
+      "name": "open sheet at rest: no frame loop from the prototype (the page’s own cursor loop is reported), nothing running",
+      "pass": true,
+      "detail": {
+        "prototype": {
+          "rafCallsIn1s": 55,
+          "protoRafCallsIn1s": 0,
+          "running": 0,
+          "runningPageWide": 0,
+          "infinite": []
+        },
+        "baseline": {
+          "rafCallsIn1s": 45,
+          "protoRafCallsIn1s": 0,
+          "running": 0,
+          "runningPageWide": 0,
+          "infinite": []
+        }
+      }
+    },
+    {
+      "name": "switch is immediate: active account and header change in the click task",
+      "pass": true,
+      "detail": {
+        "active": "mtapi:51",
+        "header": "FundingPips …0051 · demosynced 40s ago",
+        "sheetOpen": false,
+        "ms": 7.6
+      }
+    },
+    {
+      "name": "default exit: the sheet starts closing in the click task (as today)",
+      "pass": true,
+      "detail": {
+        "active": "mtapi:51",
+        "header": "FundingPips …0051 · demosynced 40s ago",
+        "sheetOpen": false,
+        "ms": 7.6
+      }
+    },
+    {
+      "name": "ring passes through positions between the rows and ends on the chosen account",
+      "pass": true,
+      "detail": {
+        "from": 4,
+        "to": 196,
+        "samples": 52,
+        "between": 7
+      }
+    },
+    {
+      "name": "balances are never tweened: each row only ever shows its own figure",
+      "pass": true,
+      "detail": {
+        "mtapi:7": [
+          "$103,252.90"
+        ],
+        "mtapi:12": [
+          "$51,325.40"
+        ],
+        "mtapi:51": [
+          "$50,000.00"
+        ],
+        "mtapi:52": [
+          "$50,000.00"
+        ]
+      }
+    },
+    {
+      "name": "the prototype’s own main-thread work (open + switch) stays under half a frame (8 ms) per call; it includes layout forced early that the frame would do anyway",
+      "pass": true,
+      "detail": {
+        "total": 20.6,
+        "worstCall": 4.2,
+        "longFramesMs": [
+          85,
+          138
+        ],
+        "baselineLongFramesMs": [
+          742,
+          195,
+          133
+        ]
+      }
+    },
+    {
+      "name": "focus returns to the account button after a switch",
+      "pass": true
+    },
+    {
+      "name": "after the switch: no frame loop from the prototype (the page’s own cursor loop is reported), nothing running",
+      "pass": true,
+      "detail": {
+        "prototype": {
+          "rafCallsIn1s": 55,
+          "protoRafCallsIn1s": 0,
+          "running": 0,
+          "runningPageWide": 0,
+          "infinite": []
+        },
+        "baseline": {
+          "rafCallsIn1s": 57,
+          "protoRafCallsIn1s": 0,
+          "running": 0,
+          "runningPageWide": 0,
+          "infinite": []
+        }
+      }
+    },
+    {
+      "name": "keyboard: Enter on the row button switches",
+      "pass": true,
+      "detail": {
+        "focused": true,
+        "active": "mtapi:12"
+      }
+    },
+    {
+      "name": "hold variant: switch still immediate, sheet stays for the glide",
+      "pass": true,
+      "detail": {
+        "active": "mtapi:52",
+        "header": "FundingPips …0052 · demosynced 40s ago",
+        "sheetOpen": true,
+        "ms": 6
+      }
+    },
+    {
+      "name": "hold variant: the sheet closes on its own (220 ms after the switch paints)",
+      "pass": true,
+      "detail": {
+        "closedAfterMs": 228,
+        "open": false
+      }
+    },
+    {
+      "name": "hold variant: an explicit close during the hold closes at once",
+      "pass": true
+    },
+    {
+      "name": "reduced motion: no row or ring animation on open",
+      "pass": true,
+      "detail": {
+        "anims": 0
+      }
+    },
+    {
+      "name": "reduced motion: no hold, the sheet closes in the click task",
+      "pass": true,
+      "detail": {
+        "active": "mtapi:12",
+        "header": "Northbridge Funded …4417 · realsynced 40s ago",
+        "sheetOpen": false,
+        "ms": 9
+      }
+    },
+    {
+      "name": "reduced motion: ring is at the chosen account at once",
+      "pass": true,
+      "detail": {
+        "to": 100,
+        "ys": [
+          100
+        ]
+      }
+    }
+  ],
+  "perf": {
+    "baseline": {
+      "idleOpen": {
+        "rafCallsIn1s": 45,
+        "protoRafCallsIn1s": 0,
+        "running": 0,
+        "runningPageWide": 0,
+        "infinite": []
+      },
+      "idleAfterSwitch": {
+        "rafCallsIn1s": 57,
+        "protoRafCallsIn1s": 0,
+        "running": 0,
+        "runningPageWide": 0,
+        "infinite": []
+      },
+      "loafMs": [
+        742,
+        195,
+        133
+      ]
+    },
+    "loafDuringSwitchMs": [
+      85,
+      138
+    ],
+    "clsAfterLoad": 0,
+    "protoOwnMs": {
+      "total": 20.6,
+      "worstCall": 4.2
+    },
+    "idleAfterSwitch": {
+      "rafCallsIn1s": 55,
+      "protoRafCallsIn1s": 0,
+      "running": 0,
+      "runningPageWide": 0,
+      "infinite": []
+    }
+  },
+  "recordings": [
+    {
+      "file": "account-sheet-desktop-hold.webm",
+      "viewport": "desktop",
+      "variant": "&exit=hold",
+      "frames": 171,
+      "seconds": 5.7,
+      "stills": [
+        {
+          "file": "still-desktop-switch-0ms.jpg",
+          "offsetMs": 1
+        },
+        {
+          "file": "still-desktop-switch-80ms.jpg",
+          "offsetMs": 67
+        },
+        {
+          "file": "still-desktop-switch-160ms.jpg",
+          "offsetMs": 156
+        },
+        {
+          "file": "still-desktop-switch-240ms.jpg",
+          "offsetMs": 222
+        },
+        {
+          "file": "still-desktop-switch-320ms.jpg",
+          "offsetMs": 315
+        },
+        {
+          "file": "still-desktop-switch-500ms.jpg",
+          "offsetMs": 502
+        }
+      ]
+    },
+    {
+      "file": "account-sheet-desktop-default.webm",
+      "viewport": "desktop",
+      "variant": "default exit",
+      "frames": 172,
+      "seconds": 5.7
+    },
+    {
+      "file": "account-sheet-mobile-hold.webm",
+      "viewport": "mobile",
+      "variant": "&exit=hold",
+      "frames": 171,
+      "seconds": 5.7
+    }
+  ],
+  "pass": true
+}
