@@ -13,7 +13,7 @@
     var state = freshState();
 
     function freshState() {
-      return { available: null, service: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null };
+      return { available: null, service: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null };
     }
     function now() { return deps.now ? deps.now() : Date.now(); }
     function controller() {
@@ -97,7 +97,9 @@
       if (id === null) return Promise.resolve();
       var last = state.lastFetch[accountKey] || 0;
       if (!options.force && now() - last < core.SNAPSHOT_MIN_INTERVAL_MS) {
-        if (state.snapshots[accountKey] && host && host.getActiveAccount() === accountKey) render(state.snapshots[accountKey]);   // keeps "updated Xs ago" ageing
+        // Keeps "updated Xs ago" ageing, but never while the last request failed: re-rendering the saved snapshot
+        // then would replace "connection error" with "synced Xs ago" during an outage.
+        if (state.snapshots[accountKey] && !state.fetchFailed[accountKey] && host && host.getActiveAccount() === accountKey) render(state.snapshots[accountKey]);
         return Promise.resolve();
       }
       state.lastFetch[accountKey] = now();
@@ -106,6 +108,7 @@
         if (!isCurrent(context)) return;
         if (!snapshot.connection || snapshot.connection.id !== id || snapshot.connection.account_key !== accountKey) return;   // identity check
         state.snapshots[accountKey] = snapshot;
+        delete state.fetchFailed[accountKey];
         render(snapshot);
         refreshProgress(accountKey, false);
       }, function (err) {
@@ -113,6 +116,7 @@
         if (err && err.status === 404) { loadConnections(); return; }
         // The backend rejected the session itself (expired or revoked): the page returns to sign-in.
         if (err && err.status === 401 && err.code !== 'no_session' && host && host.onSessionRejected) { host.onSessionRejected(); return; }
+        state.fetchFailed[accountKey] = true;
         var previous = state.snapshots[accountKey] ? core.deriveDisplayState(state.snapshots[accountKey], now()).overviewStatus : {};
         host.setTopStatus('connection error', 'var(--red)');
         host.applyApiState({ overviewStatus: Object.assign({}, previous, { syncVal: 'Error', syncSub: 'Could not load saved data from TaliTrade', syncTone: 'txt-red' }) });

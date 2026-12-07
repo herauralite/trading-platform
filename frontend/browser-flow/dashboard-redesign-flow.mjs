@@ -94,7 +94,7 @@ section('configured challenge, no open positions')
 section('open positions')
 {
   const p = await boot('positions')
-  check('separate equity tile while positions are open', !p.$('#ovEquityBox').hidden && p.text('ovEquity') === '$50,845.15' && /Balance plus open P&L \(−\$480\.25\)/.test(p.text('ovEquitySub')), p.text('ovEquity') + ' ' + p.text('ovEquitySub'))
+  check('equity shares the balance tile while positions are open', p.$('#ovBalance').parentElement.contains(p.$('#ovEquityBox')) && !p.$('#ovEquityBox').hidden && p.text('ovEquity') === '$50,845.15' && /Balance plus open P&L \(−\$480\.25\)/.test(p.text('ovEquitySub')), p.text('ovEquity') + ' ' + p.text('ovEquitySub'))
   check('positions listed once, as a table with signed P&L', p.w.document.querySelectorAll('#mtApiPositions tbody tr').length === 2 && /2 open/.test(p.text('mtApiPositions')) && p.$('#mtApiPositions .dt-neg'))
   check('pending orders shown and labelled broker-reported', /Broker-reported · 1/.test(p.text('mtApiPendingOrders')) && /Buy limit/.test(p.text('mtApiPendingOrders')))
   check('near-limit daily loss says so in words', /Close to limit/.test(p.text('challengeBody')) && /\$359\.75 left/.test(p.text('challengeBody')))
@@ -106,10 +106,12 @@ section('unconfirmed / incomplete setup')
 {
   const p = await boot('unconfirmed')
   const body = p.text('challengeBody')
-  check('unconfirmed target has a compact face and puts the explanation in details', /Unconfirmed/.test(body) &&
+  check('unconfirmed target has a compact face and says why in view', /Unconfirmed/.test(body) &&
     !p.$('#challengeBody .meter .meter-value') &&
-    /Deposit and withdrawal history is still importing/.test(p.$('#challengeBody .meter-help').textContent) &&
-    !p.$('#challengeBody .meter-help').open, body)
+    /Deposit and withdrawal history is still importing/.test(p.$('#challengeBody .meter .meter-explain .meter-why').textContent), body)
+  check('the calculation itself stays behind a collapsed "How it’s measured"', [...p.w.document.querySelectorAll('#challengeBody details.meter-help')].every((d) => !d.open))
+  check('every non-confirmed meter explains itself (never only a badge)', [...p.w.document.querySelectorAll('#challengeBody .meter:not(.is-ok)')].every((m) => m.querySelector('.meter-why')),
+    [...p.w.document.querySelectorAll('#challengeBody .meter:not(.is-ok)')].map((m) => m.textContent).join(' | '))
   check('a rule missing its reset time names the next step', /Needs the time your firm's trading day resets/.test(body) && /Add reset time/.test(body))
   check('a missing drawdown rule offers to add it', /No overall drawdown limit saved/.test(body) && /Add drawdown limit/.test(body))
   check('the resume prompt is a dismissible banner', /Resume firm rules/.test(p.text('dashBanners')) && p.$('#dashBanners [data-banner="dismissSetup"]'))
@@ -148,10 +150,10 @@ section('ledger: an unrecognised balance entry')
   const meters = [...p.w.document.querySelectorAll('#challengeBody .meter')]
   const [t, , o] = meters
   check('still three cards', meters.length === 3)
-  check('target and drawdown show the status and keep the explanation inside details', [t, o].every((m) =>
+  check('target and drawdown show the status, say why in view, and keep the arithmetic in collapsed details', [t, o].every((m) =>
     /Broker balance/.test(m.querySelector('.meter-status').textContent) &&
-    /A balance entry of a type TaliTrade doesn't recognise was found/.test(m.querySelector('details').textContent) &&
-    !m.querySelector('details').open), t.textContent)
+    /A balance entry of a type TaliTrade doesn't recognise was found/.test(m.querySelector('.meter-why').textContent) &&
+    m.querySelector('details.meter-help') && !m.querySelector('details.meter-help').open), t.textContent)
   check('no apparent breach', !/past the limit/.test(p.text('challengeBody')) && /\$9,235\.89/.test(o.querySelector('.meter-value').textContent) && /−\$764\.11/.test(t.querySelector('.meter-value').textContent), o.textContent + ' | ' + t.textContent)
   const visible = (m) => [...m.children].filter((c) => c.tagName !== 'DETAILS').map((c) => c.textContent).join(' ')
   check('all three cards show the preview bar and compact captions', meters.every((m) =>
@@ -206,7 +208,7 @@ section('confirm the opening figures: estimated → recorded → confirmed')
   check('starts Estimated on the main dashboard, which has no form', /Estimated/.test(daily().textContent) && !p.$('#challengeBody .firm-figs') && !p.$('#page-dash input#ffBalance'))
   p.$('#openRulesRow').click(); await until(() => p.$('#rulesBody .firm-figs'))
   const sec = () => p.$('#rulesBody .firm-figs')
-  check('Trading Rules shows the firm day, reset and current reference', /Firm day Nov 17, 2026 · reset 00:00 Europe\/Athens/.test(sec().textContent) && /Daily reference: Estimated · \$51,180\.00/.test(sec().textContent), sec().textContent)
+  check('Trading Rules shows the firm day, reset and current reference', /Firm day Nov 17, 2026 · reset 20:00 UTC/.test(sec().textContent) && /Daily reference: Estimated · \$51,180\.00/.test(sec().textContent), sec().textContent)
   await p.click('#rulesBody [data-ff="start"]')
   p.$('#ffBalance').value = '50000.123'; p.$('#ffEquity').value = '0'
   await p.click('#rulesBody [data-ff="review"]')
@@ -214,7 +216,7 @@ section('confirm the opening figures: estimated → recorded → confirmed')
   p.$('#ffBalance').value = '50,000.00'; p.$('#ffEquity').value = '51200'; p.$('#ffShown').value = '00:00'
   await p.click('#rulesBody [data-ff="review"]')
   const review = sec().querySelector('.ff-review').textContent
-  check('review lists date, reset, source and the values entered', /Firm dayNov 17, 2026/.test(review) && /Reset00:00 Europe\/Athens \(Nov 16, 22:00 UTC\)/.test(review) && /SourceFundingPips dashboard, entered by you \(shown 00:00\)/.test(review) &&
+  check('review lists date, reset, source and the values entered', /Firm dayNov 17, 2026/.test(review) && /Reset20:00 UTC \(Nov 16, 20:00 UTC\)/.test(review) && /SourceFundingPips dashboard, entered by you \(shown 00:00\)/.test(review) &&
     /Opening balance\$50,000\.00 · entered/.test(review) && /Opening equity\$51,200\.00 · entered/.test(review) && /floor \$49,664\.00/.test(review), review)
   check('nothing is saved at review', puts().length === 0)
   p.$('#rulesBody [data-ff="save"]').click(); p.$('#rulesBody [data-ff="save"]').click()       // a double tap

@@ -274,6 +274,9 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-h
 .as-check{display:none;color:var(--blue);margin-left:6px;flex-shrink:0;}
 .as-acct.active-acct .as-check{display:flex;}
 .as-add{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:12px;border:1px dashed var(--border);color:var(--t3);transition:border-color .2s,color .2s;margin-bottom:4px;}
+button.as-add{width:100%;background:none;font:inherit;text-align:left;cursor:pointer;}
+button.as-acct-switch{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;min-width:0;}
+button.as-acct-switch:focus-visible{outline:2px solid var(--blue);outline-offset:-2px;border-radius:6px;}
 .as-add:hover{border-color:var(--border2);color:var(--blue);}
 .as-add-ico{width:38px;height:38px;border-radius:50%;border:1.5px dashed currentColor;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
 
@@ -477,6 +480,8 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 /* mode switches: legacy-only widgets stay with legacy accounts */
 #page-dash[data-mode="api"] .legacy-only,#page-dash[data-mode="none"] .legacy-only{display:none!important}
 #page-dash[data-mode="none"] .dash-layout{display:none}
+.capability-note{margin:12px 0 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px;font-size:12px;line-height:1.5;color:var(--t2);background:rgba(255,255,255,0.02)}
+.capability-note strong{color:var(--text);font-weight:600}
 /* banners */
 .dash-banners{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
 .dash-banners:empty{display:none}
@@ -496,10 +501,14 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .dash-metrics .overview-grid{margin-bottom:0}
 .dash-metrics .stat-box{min-width:0}
 .dash-metrics .stat-box-val{overflow-wrap:anywhere}
+#ovEquityBox .stat-box-label,#ovEquityBox .stat-box-val{display:inline;font-size:13px}
+#ovEquityBox .stat-box-label{margin-right:.4em}
+#ovEquityBox .stat-box-sub{display:none}
+.stat-box:has(#ovEquityBox:not([hidden])) #ovBalanceSub{display:none}
 @media(min-width:1024px){
-  #page-dash{max-width:1240px;padding-left:24px;padding-right:24px}
-  .dash-layout{grid-template-columns:minmax(300px,360px) minmax(0,1fr);grid-template-areas:"challenge challenge" "summary metrics" "summary trades";align-items:start;gap:14px}
-  .dash-metrics .overview-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #page-dash{max-width:1440px;padding-inline:clamp(14px,2vw,28px)}
+  .dash-layout{grid-template-columns:minmax(250px,27%) minmax(0,1fr);grid-template-areas:"challenge challenge" "summary metrics" "summary trades";align-items:start;gap:14px}
+  .dash-metrics .overview-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
   .dash-summary{position:sticky;top:70px}
 }
 @media(min-width:1280px){ .dash-metrics .overview-grid{grid-template-columns:repeat(4,minmax(0,1fr))} }
@@ -512,6 +521,13 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 @media(min-width:760px){.meters{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .meter{background:var(--s2);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;min-width:0}
 .meter-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+@media(min-width:760px){
+  .meters>.meter{display:grid;grid-template-rows:subgrid;grid-row:span 8;row-gap:6px;align-content:start}
+  .meters>.meter>.meter-top{grid-row:1}.meters>.meter>.meter-value{grid-row:2}
+  .meters>.meter>.meter-note{grid-row:3}.meters>.meter>.meter-bar{grid-row:4}
+  .meters>.meter>.meter-foot{grid-row:5}.meters>.meter>.meter-explain{grid-row:6}
+  .meters>.meter>.meter-act{grid-row:7;justify-self:start}.meters>.meter>.meter-help{grid-row:8}
+}
 .meter-q{font-size:13px;font-weight:600;color:var(--t2);margin:0;letter-spacing:.2px}
 .meter-sub{font-size:12px;color:var(--t2);margin-top:2px}
 .meter-status{flex:none;font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
@@ -522,11 +538,13 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .meter-bar{height:8px;border-radius:999px;background:var(--s3);overflow:hidden;margin-top:4px}
 .meter-bar>span{display:block;height:100%;border-radius:inherit;background:var(--blue);min-width:0}
 .t-ok .meter-bar>span{background:var(--green)}.t-warn .meter-bar>span{background:var(--orange)}.t-bad .meter-bar>span{background:var(--red)}.t-dim .meter-bar>span{background:var(--t3)}
+.meter-awaiting{background:repeating-linear-gradient(135deg,var(--s3) 0 5px,var(--s2) 5px 9px)}
 .meter-bar.is-progress>span{background:var(--blue)}.t-ok .meter-bar.is-progress>span{background:var(--green)}
 .meter-foot{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--t2)}
 .is-unconfirmed .meter-value{color:var(--t2)}
 .meter-why{font-size:12.5px;color:var(--text);line-height:1.45;margin:2px 0 0}
 .meter-next{font-size:12px;color:var(--t2);line-height:1.45;margin:0}
+.meter-explain{display:flex;flex-direction:column;gap:2px}
 .meter-help summary{font-size:12px;color:var(--t3);cursor:pointer;list-style:none;display:inline-block;padding:3px 0;min-height:24px}.meter-help summary::-webkit-details-marker{display:none}.meter-help summary::after{content:" ›"}.meter-help[open] summary::after{content:" ‹"}.meter-help summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}.meter-help p{font-size:12px;color:var(--t2);line-height:1.5;margin:4px 0 0}
 .meter-act{align-self:flex-start;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--border2);background:var(--blue-dim);color:var(--blue);font:inherit;font-size:13px;font-weight:600;cursor:pointer;margin-top:4px}
 .meter-act:hover{border-color:var(--blue)}
@@ -1380,6 +1398,9 @@ function hydrateAccountsMap(linkedAccounts, keepActive=true) {
     showOnboardingCard(false);
     renderAcctSheet();
     refreshAccountSettingsSurface();
+    // Set the dashboard mode for the account just made active. API accounts also get this when their
+    // snapshot arrives, but a legacy-only user had no later call and kept mode "none": an empty dashboard.
+    renderDashboardLayout();
   } else {
     activeAcct = '';
     renderNoAccountState();
@@ -1627,13 +1648,16 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     <section id="challengeBlock" class="challenge card" aria-labelledby="challengeTitle" hidden>
       <div class="challenge-head"><h2 class="challenge-title" id="challengeTitle">Challenge progress</h2><span class="challenge-meta" id="challengeMeta"></span></div>
       <div class="challenge-body" id="challengeBody"></div>
+      <!-- Shown with the API meters (the legacy alert bar sits in #legacyRisk, which API accounts never see).
+           Monitoring and notification are different things: these figures are watched, but no limit alert is sent. -->
+      <p class="capability-note" id="apiAlertCapability" role="note"><strong>Limit alerts: not available for this account.</strong> TaliTrade shows these figures but does not send a warning when you approach your daily loss or drawdown limit. Keep an eye on them yourself.</p>
     </section>
     <!-- 2. Account metrics: a 3-4 column grid on desktop, two columns on phones. -->
     <section class="dash-metrics" aria-labelledby="metricsTitle">
       <h2 class="sr-only" id="metricsTitle">Account metrics</h2>
       <div class="overview-grid" id="overviewCards">
-        <div class="stat-box"><div class="stat-box-label" id="ovBalanceLabel">Balance</div><div class="stat-box-val txt-dim" id="ovBalance">$—</div><div class="stat-box-sub" id="ovBalanceSub">Active account</div></div>
-        <div class="stat-box" id="ovEquityBox" hidden><div class="stat-box-label">Equity</div><div class="stat-box-val txt-dim" id="ovEquity">$—</div><div class="stat-box-sub" id="ovEquitySub">Balance plus open P&amp;L</div></div>
+        <div class="stat-box"><div class="stat-box-label" id="ovBalanceLabel">Balance</div><div class="stat-box-val txt-dim" id="ovBalance">$—</div><div class="stat-box-sub" id="ovBalanceSub">Active account</div>
+        <div id="ovEquityBox" hidden><div class="stat-box-label">Equity</div><div class="stat-box-val txt-dim" id="ovEquity">$—</div><div class="stat-box-sub" id="ovEquitySub">Balance plus open P&amp;L</div></div></div>
         <div class="stat-box"><div class="stat-box-label">Today&rsquo;s P&amp;L</div><div class="stat-box-val txt-dim" id="ovDailyPnl">$—</div><div class="stat-box-sub" id="ovDailyPnlSub">Today</div></div>
         <div class="stat-box"><div class="stat-box-label">Net P&amp;L</div><div class="stat-box-val txt-dim" id="ovOverallPnl">$—</div><div class="stat-box-sub" id="ovOverallPnlSub">Closed trades, after fees</div></div>
         <div class="stat-box"><div class="stat-box-label">Win rate</div><div class="stat-box-val txt-dim" id="ovWinRate">—</div><div class="stat-box-sub" id="ovWinRateSub">Waiting for trade history</div></div>
@@ -2242,7 +2266,7 @@ function refreshAccountSettingsSurface(reason='state'){
         const isInactive=info?.isActive===false||info?.deactivated===true||String(info?.status||'').toLowerCase().includes('inactive');
         const sync=deriveSyncState(id);
         const pills=[isActive?'<span class="chip chip-blue" style="padding:2px 8px;font-size:9px">Active</span>':'',isPrimary?'<span class="chip chip-warn" style="padding:2px 8px;font-size:9px">Primary</span>':'',isInactive?'<span class="chip chip-red" style="padding:2px 8px;font-size:9px">Inactive</span>':''].join('');
-        return `<div class="account-row ${isInactive?'inactive':''}"><div style="min-width:0;flex:1"><div class="title">${id}</div><div class="meta">${info.label||'No label'} ${pills}</div><div class="meta">${sync.sub}</div></div><div class="actions"><button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" ${isActive?'disabled':''} onclick="switchAccount('${id}')">Switch</button><button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" ${isPrimary?'disabled':''} onclick="setPrimaryAccount('${id}')">Set primary</button><button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" ${isInactive?'disabled':''} onclick="deactivateAccount('${id}')">Remove account</button></div></div>`;
+        return `<div class="account-row ${isInactive?'inactive':''}"><div style="min-width:0;flex:1"><div class="title">${escapeHtml(id)}</div><div class="meta">${escapeHtml(info.label||'No label')} ${pills}</div><div class="meta">${sync.sub}</div></div><div class="actions"><button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" ${isActive?'disabled':''} onclick="switchAccount(${jsq(id)})">Switch</button><button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" ${isPrimary?'disabled':''} onclick="setPrimaryAccount(${jsq(id)})">Set primary</button><button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" ${isInactive?'disabled':''} onclick="deactivateAccount(${jsq(id)})">Remove account</button></div></div>`;
       }).join('');
     }
   }
@@ -2277,7 +2301,7 @@ function refreshAccountSettingsSurface(reason='state'){
         const disableSync=syncUiState.status==='syncing'||!isActive||!capability.supported;
         const helper=!capability.supported?capability.reason:(isActive?'':'Switch to this account to sync.');
         const helperHtml=helper?`<div class="meta">${helper}</div>`:'';
-        return `<div class="account-row"><div style="min-width:0;flex:1"><div class="title">${id}</div><div class="meta">${statusText}</div>${helperHtml}</div><div class="actions"><span class="sync-pill ${chip.cls}">${chip.label}</span><button class="btn btn-ghost rip" style="padding:4px 8px;font-size:10px" ${disableSync?'disabled':''} onclick="triggerManualSync('${id}')">${buttonText}</button></div></div>`;
+        return `<div class="account-row"><div style="min-width:0;flex:1"><div class="title">${escapeHtml(id)}</div><div class="meta">${statusText}</div>${helperHtml}</div><div class="actions"><span class="sync-pill ${chip.cls}">${chip.label}</span><button class="btn btn-ghost rip" style="padding:4px 8px;font-size:10px" ${disableSync?'disabled':''} onclick="triggerManualSync(${jsq(id)})">${buttonText}</button></div></div>`;
       }).join('');
     }
   }
@@ -2294,16 +2318,26 @@ function refreshAccountSettingsSurface(reason='state'){
   if(reason==='manual') showAccountActionStatus('Account settings refreshed.','info');
 }
 
+var acctSheetOpener=null;
 function openAcctSheet(){
+  acctSheetOpener=document.activeElement&&document.activeElement!==document.body?document.activeElement:null;
   renderAcctSheet();
   document.getElementById('acct-overlay').classList.add('open');
   document.getElementById('acct-sheet').classList.add('open');
   document.body.style.overflow='hidden';
 }
 function closeAcctSheet(){
+  const wasOpen=document.getElementById('acct-sheet').classList.contains('open');
   document.getElementById('acct-overlay').classList.remove('open');
   document.getElementById('acct-sheet').classList.remove('open');
   document.body.style.overflow='';
+  // Focus goes back to whatever opened the sheet (it is gone when, say, a switch re-rendered it: then the
+  // header account button), never to <body>.
+  if(wasOpen){
+    const back=acctSheetOpener&&acctSheetOpener.isConnected?acctSheetOpener:document.getElementById('btnAccounts');
+    acctSheetOpener=null;
+    if(back&&typeof back.focus==='function') try{back.focus({preventScroll:true});}catch(_){}
+  }
 }
 document.getElementById('acctSheetClose').addEventListener('click',closeAcctSheet);
 document.getElementById('acct-overlay').addEventListener('click',closeAcctSheet);
@@ -2339,29 +2373,46 @@ function renderAcctSheet(){
       subTxt='<span style="color:var(--t3)">Tap to switch</span>';
     }
     const check=isActive?'<div class="as-check"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>':'';
-    return`<div class="as-acct rip ${isActive?'active-acct':''}" onclick="switchAccount('${id}')">
+    // The switch target is a real button (keyboard and screen readers); a click anywhere else on the row still
+    // bubbles to the row's handler, as before.
+    return`<div class="as-acct rip ${isActive?'active-acct':''}" data-acct="${escapeHtml(id)}" onclick="switchAccount(${jsq(id)})">
       <div class="as-acct-avatar" style="background:${gradients[i]||gradients[0]}">${info.idx}</div>
-      <div class="as-acct-info">
+      <button type="button" class="as-acct-info as-acct-switch"${isActive?' aria-current="true"':''}>
         <div class="as-acct-id">${escapeHtml(info.displayId||id)}</div>
-        <div class="as-acct-label">${isApi?escapeHtml(info.label):info.label} ${primaryPill}</div>
+        <div class="as-acct-label">${escapeHtml(info.label)} ${primaryPill}</div>
         ${isApi&&window.TaliAccountSetup&&TaliAccountSetup.switcherLine(id)?'<div class="as-acct-label" style="color:'+(TaliAccountSetup.hasPendingInvite(id)?'var(--blue)':'var(--t2)')+'">'+escapeHtml(TaliAccountSetup.switcherLine(id))+'</div>':''}
-      </div>
+      </button>
       <div class="as-acct-right">
         <div class="as-acct-bal" style="color:${balColor}">${balStr}</div>
         <div class="as-acct-sub">${subTxt}</div>
         <div style="margin-top:6px;display:flex;gap:6px;justify-content:flex-end">
-          ${isApi?matchTraderSheetButtons(id):`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" onclick="event.stopPropagation();setPrimaryAccount('${id}')">Primary</button>
-          <button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" onclick="event.stopPropagation();deactivateAccount('${id}')">Remove account</button>`}
+          ${isApi?matchTraderSheetButtons(id):`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" onclick="event.stopPropagation();setPrimaryAccount(${jsq(id)})">Primary</button>
+          <button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" onclick="event.stopPropagation();deactivateAccount(${jsq(id)})">Remove account</button>`}
         </div>
       </div>
       ${check}
     </div>`;
   }).join('');
-  html+=`<div class="as-add rip" onclick="openAddAccountFlow()">
+  html+=`<button type="button" class="as-add rip" data-acct="__add" onclick="openAddAccountFlow()">
     <div class="as-add-ico"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></div>
     <div><div style="font-size:13px;font-weight:500">Add Account</div><div style="font-size:12px;color:var(--t2);margin-top:2px">Connect another supported account</div></div>
-  </div>`;
-  document.getElementById('acctSheetBody').innerHTML=html;
+  </button>`;
+  const body=document.getElementById('acctSheetBody');
+  // Polling re-renders the open sheet every few seconds. Rebuilding identical markup used to replace the
+  // element under the user's finger or keyboard focus (focus fell to <body>); skip it, and when the content
+  // did change, put focus back on the same control of the same account.
+  if(body.dataset.rendered===html) return;
+  const focused=body.contains(document.activeElement)?document.activeElement:null;
+  const row=focused&&focused.closest('[data-acct]');
+  const key=row?row.dataset.acct:null;
+  const slot=row?[row,...row.querySelectorAll('button')].indexOf(focused):-1;
+  body.innerHTML=html;
+  body.dataset.rendered=html;
+  if(key!=null){
+    const again=[...body.querySelectorAll('[data-acct]')].find(el=>el.dataset.acct===key);
+    const target=again&&[again,...again.querySelectorAll('button')][slot];
+    if(target) target.focus({preventScroll:true});
+  }
 }
 
 const ADD_ACCOUNT_PATHS={
@@ -2710,6 +2761,9 @@ function switchAccount(id){
   if(id===activeAcct){closeAcctSheet();return;}
   closeAcctSheet();
   activeAcct=id;
+  legacyFreshness=null; clearTimeout(legacyFreshnessTimer);
+  payoutLiveness={acct:id,live:null};
+  payoutFetchSeq++; challengesFetchSeq++;
   dashAttention=null;
   if(window.TaliMatchTrader) TaliMatchTrader.onContextChange();   // late responses for the previous account are dropped
   if(window.TaliAccountSetup) TaliAccountSetup.onContextChange(); // an open setup sheet is saved for later; a waiting invitation opens on its own account
@@ -2755,6 +2809,7 @@ function switchAccount(id){
   fetchStatus();
   fetchAnalytics();
   fetchPayout();
+  fetchChallenges();
   fetchNews();
   const curPage=document.querySelector('.page.active');
   if(curPage&&curPage.id==='page-analytics')fetchJournal();
@@ -2785,7 +2840,7 @@ async function fetchAllTrades(accountId, pageSize=200){
   const out=[];
   for(let page=0;page<100;page++){
     const offset=page*pageSize;
-    const res=await fetch(API+`/extension/journal?account_id=${accountId}&limit=${pageSize}&offset=${offset}&order=desc&source=scraper`,{headers:taliAuthHeaders()});
+    const res=await fetch(API+`/extension/journal?account_id=${encodeURIComponent(accountId)}&limit=${pageSize}&offset=${offset}&order=desc&source=scraper`,{headers:taliAuthHeaders()});
     if(!res.ok) throw new Error('Journal fetch failed: '+res.status);
     const data=await res.json();
     const chunk=data.trades||[];
@@ -2872,11 +2927,11 @@ function renderOverviewCards(){
   setOverviewStat('ovDailyPnl',a.dailyPnlText||(a.dailyPnl!=null?pnl(a.dailyPnl):'$—'),a.dailySub||'Today',a.dailyTone||'txt-dim');
   setOverviewStat('ovOverallPnl',a.overallPnlText||(a.overallPnl!=null?pnl(a.overallPnl):'$—'),a.overallSub||'Closed + inferred balance drift',a.overallTone||'txt-dim');
   setOverviewStat('ovWinRate',a.winRateText||(a.winRate!=null?(window.TaliMatchTraderCore?TaliMatchTraderCore.formatPercent(a.winRate):a.winRate+'%'):'—'),a.winRateSub||'Waiting for trade history',a.winRateTone||'txt-dim');
-  // Balance and equity share one tile; a separate equity tile appears only while positions are open.
+  // Show the secondary equity value inside the balance tile when it adds information.
   { const eq=document.getElementById('ovEquityBox'), lbl=document.getElementById('ovBalanceLabel'), api=dashIsApi();
     const open=api?s.openPositions:null;
-    if(eq) eq.hidden=api?!(open>0):false;
-    if(lbl) lbl.textContent=api&&open===0?'Balance · equity':'Balance'; }
+    if(eq) eq.hidden=api?open===0 && s.balanceText===s.equityText:false;
+    if(lbl) lbl.textContent=api&&eq?.hidden?'Balance · equity':'Balance'; }
   setOverviewStat('ovProgress',p.progressVal||'—',p.progressSub||'Waiting for eligibility data',p.progressTone||'txt-dim');
   setOverviewStat('ovSync',s.syncVal||'—',s.syncSub||'Monitoring connection',s.syncTone||'txt-dim');
   setOverviewStat('ovPositions',s.positionsVal||'—',s.positionsSub||'Live account exposure',s.positionsTone||'txt-dim');
@@ -2941,6 +2996,8 @@ function eventMinutesUntil(event){
 function escapeHtml(v){
   return String(v??'').replace(/[&<>"']/g,s=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[s]));
 }
+// A value as a JavaScript string literal inside a double-quoted HTML attribute (onclick="f(${jsq(id)})").
+function jsq(v){ return escapeHtml(JSON.stringify(String(v??''))); }
 function renderDashboardFocusCard(){
   const hasActive=!!(activeAcct&&hasLinkedAccounts());
   const meta=document.getElementById('dashHealthMeta');
@@ -3093,10 +3150,19 @@ function meterHtml(m,i){
       `<div class="meter-bar ${m.barKind==='usage'?'is-usage':'is-progress'}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-valuetext="${escapeHtml(m.barLabel||'')}" aria-labelledby="meterQ${i}"><span style="width:${pct}%"></span></div>`+
       `<div class="meter-foot"><span>${escapeHtml(m.barLabel||'')}</span>${m.detail?`<span>${escapeHtml(m.detail)}</span>`:''}</div>`;
   }
-  const details=[m.reason,m.next,...(m.help||[])].filter(Boolean);
+  if(!showsFigures && m.id==='daily' && m.state!=='missing'){
+    h+='<div class="meter-bar meter-awaiting" role="img" aria-label="Daily loss usage unavailable"></div>';
+  }
+  // A figure that is not a confirmed reading says why, and what (if anything) resolves it, in view.
+  const confirmed=st==='ok'&&m.statusLabel!=='Estimated';
+  const shown=confirmed?[]:[m.reason,m.next].filter(Boolean);
+  if(shown.length) h+=`<div class="meter-explain">${m.reason&&!confirmed?`<p class="meter-why">${escapeHtml(m.reason)}</p>`:''}${m.next&&!confirmed?`<p class="meter-next">${escapeHtml(m.next)}</p>`:''}</div>`;
   const action=m.action&&window.TaliAccountSetup&&TaliAccountSetup.isEnabled()
     ?`<button type="button" class="meter-act" data-meter-act="${i}">${escapeHtml(m.action.label)}</button>`:'';
-  if(details.length||action) h+=`<details class="meter-help" data-meter-help="${escapeHtml(m.id)}"><summary>How it’s measured</summary>${details.map(t=>`<p>${escapeHtml(t)}</p>`).join('')}${action}</details>`;
+  h+=action;
+  // The calculation, reference and sources stay one tap away (collapsed by default).
+  const details=[...(confirmed?[m.reason,m.next]:[]),...(m.help||[])].filter(Boolean);
+  if(details.length) h+=`<details class="meter-help" data-meter-help="${escapeHtml(m.id)}"><summary>How it’s measured</summary>${details.map(t=>`<p>${escapeHtml(t)}</p>`).join('')}</details>`;
   return h+'</div>';
 }
 var dashChallenge=null;
@@ -3122,12 +3188,9 @@ function renderChallengeBlock(){
   }
   const html=(view.error?`<div class="challenge-stale" role="status">Showing the last figures: ${escapeHtml(view.error)} <button type="button" class="dash-link" data-challenge-retry>Retry</button></div>`:'')+
     '<div class="meters">'+view.meters.map(meterHtml).join('')+'</div>';
-  // Routine refreshes with the same figures leave the DOM alone, so focus and an open "How it’s measured" stay put.
-  // Compared with what was last written, not with innerHTML, which the browser re-serialises (escaped quotes, open="").
+  // Preserve focus during routine refreshes when the figures match.
   if(body.dataset.rendered===html&&body.firstChild) return;
-  const openHelp=new Set([...body.querySelectorAll('details.meter-help[open]')].map(d=>d.getAttribute('data-meter-help')));
   body.innerHTML=html; body.dataset.rendered=html;
-  openHelp.forEach(id=>{ const d=body.querySelector(`details.meter-help[data-meter-help="${CSS.escape(id)}"]`); if(d) d.open=true; });
 }
 document.getElementById('challengeBody')?.addEventListener('click',(ev)=>{
   const retry=ev.target.closest('[data-challenge-retry]');
@@ -3135,7 +3198,8 @@ document.getElementById('challengeBody')?.addEventListener('click',(ev)=>{
   const act=ev.target.closest('[data-meter-act]');
   if(act&&dashChallenge&&dashChallenge.meters&&window.TaliAccountSetup){
     const m=dashChallenge.meters[Number(act.getAttribute('data-meter-act'))];
-    if(m&&m.action) TaliAccountSetup.runAction(activeAcct,m.action);
+    if(m?.action?.id==='opening-equity'){openRules();firmFormAct('start');}
+    else if(m&&m.action) TaliAccountSetup.runAction(activeAcct,m.action);
   }
 });
 // Banners: a quiet setup prompt (dismissible; answers are kept) and sync problems that need attention.
@@ -3230,8 +3294,8 @@ function firmFiguresHtml(data,cur){
   if(f.step==='saved'&&f.result) h+=`<p class="ff-ok" role="status">${escapeHtml(f.result)}</p>`;
   if(f.step==='edit'||f.step==='error'){
     const err=(k)=>f.errors[k]?`<span class="ff-err" id="ffErr-${k}">${escapeHtml(f.errors[k])}</span>`:'';
-    h+=`<p class="ff-hint">Copy the day’s opening balance and equity exactly as FundingPips shows them.</p>`+
-      `<label class="ff-field">Opening balance (${escapeHtml(cur)})<input id="ffBalance" inputmode="decimal" autocomplete="off" value="${escapeHtml(f.balance)}"${f.errors.balance?' aria-invalid="true" aria-describedby="ffErr-balance"':''}>${err('balance')}</label>`+
+    h+=`<p class="ff-hint">${row.counted_from==='sod_equity'?'Copy today’s starting equity from FundingPips Trading Objectives.':'Copy the day’s opening balance and equity exactly as FundingPips shows them.'}</p>`+
+      `<label class="ff-field" ${row.counted_from==='sod_equity'?'hidden':''}>Opening balance (${escapeHtml(cur)})<input id="ffBalance" inputmode="decimal" autocomplete="off" value="${escapeHtml(f.balance)}"${f.errors.balance?' aria-invalid="true" aria-describedby="ffErr-balance"':''}>${err('balance')}</label>`+
       `<label class="ff-field">Opening equity (${escapeHtml(cur)})<input id="ffEquity" inputmode="decimal" autocomplete="off" value="${escapeHtml(f.equity)}"${f.errors.equity?' aria-invalid="true" aria-describedby="ffErr-equity"':''}>${err('equity')}</label>`+
       `<label class="ff-field">Time shown on FundingPips (optional)<input id="ffShown" maxlength="64" autocomplete="off" value="${escapeHtml(f.shown)}"></label>`+
       (f.errors.form?`<p class="ff-err" role="alert">${escapeHtml(f.errors.form)}</p>`:'')+
@@ -3288,9 +3352,9 @@ function renderRulesSheetState(){
 
 // ── MATCH-TRADER API ACCOUNTS ────────────────────────────────────────────────
 function matchTraderSheetButtons(id){
-  const reconnect=TaliMatchTrader.needsReconnect(id)?`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--blue)" onclick="event.stopPropagation();closeAcctSheet();TaliMatchTrader.openReconnect('${id}')">Reconnect</button>`:'';
+  const reconnect=TaliMatchTrader.needsReconnect(id)?`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--blue)" onclick="event.stopPropagation();closeAcctSheet();TaliMatchTrader.openReconnect(${jsq(id)})">Reconnect</button>`:'';
   const label=TaliMatchTrader.isDisconnectPending(id)?'Confirm removal':'Remove account';
-  return reconnect+`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" onclick="event.stopPropagation();TaliMatchTrader.disconnect('${id}')">${label}</button>`;
+  return reconnect+`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" onclick="event.stopPropagation();TaliMatchTrader.disconnect(${jsq(id)})">${label}</button>`;
 }
 
 // The Challenge / payout tile opens the setup step that would let it measure something.
@@ -3422,8 +3486,9 @@ if(window.TaliMatchTrader){
       if(riskMeta)riskMeta.textContent='Not available for API accounts yet';
       // No risk rules run for API accounts, so the alert card must not claim limits are safe or monitored.
       const aTitle=document.getElementById('alertTitle'),aSub=document.getElementById('alertSub'),aPill=document.getElementById('alertPill'),aIco=document.getElementById('alertIco'),aBar=document.getElementById('alertBar');
-      if(aTitle)aTitle.textContent='Risk alerts not available';
-      if(aSub)aSub.textContent='Risk limits are not monitored for API accounts yet';
+      if(aTitle)aTitle.textContent='Limit alerts not available';
+      // Daily loss and drawdown ARE calculated for API accounts (account card); what is missing is any alert.
+      if(aSub)aSub.textContent='Daily loss and drawdown are shown on the account card, but TaliTrade does not send limit alerts for API accounts yet';
       if(aPill){aPill.textContent='Not set up';aPill.style.cssText='color:var(--t3);background:transparent;border:1px solid var(--border)';}
       if(aIco){aIco.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';aIco.style.background='transparent';aIco.style.border='1px solid var(--border)';aIco.style.color='var(--t3)';}
       if(aBar)aBar.style.borderColor='';
@@ -3581,19 +3646,25 @@ function getRiskStatus(pct){
 }
 
 function setBar(idx,pct,used,limit,remaining,chips){
-  const c=Math.min(100,Math.max(0,pct||0)),st=getRiskStatus(c);
+  // Legacy (extension) meters. A missing reading or a limit the source did not report is shown as
+  // "not confirmed", never as 0 % / Safe; a breach above 100 % keeps its real figure (only the bar is capped).
+  const known=Number.isFinite(Number(pct))&&pct!==null&&pct!==''&&Number(limit)>0;
+  const real=known?Math.max(0,Number(pct)):null,c=known?Math.min(100,real):0;
+  const st=known?getRiskStatus(real):{cls:'safe-c',tagCls:'tag-blue',tagTxt:'Not confirmed',pctCls:'txt-dim',barCls:'bar-blue'};
   const card=document.getElementById('rcard'+idx),bar=document.getElementById('rb'+idx);
   const pctEl=document.getElementById('rp'+idx),tag=document.getElementById('r'+idx+'tag');
   card.className='rcard rip '+st.cls;
   bar.className='bar-fill '+st.barCls;bar.style.width=c+'%';
-  pctEl.textContent=Math.round(c);pctEl.parentElement.className='rpct '+st.pctCls;
+  pctEl.textContent=known?Math.round(real):'—';pctEl.parentElement.className='rpct '+st.pctCls;
   tag.className='tag '+st.tagCls;tag.textContent=st.tagTxt;
-  const sub=document.getElementById('r'+idx+'sub');if(sub)sub.textContent='Max '+usd(limit);
+  const sub=document.getElementById('r'+idx+'sub');if(sub)sub.textContent=Number(limit)>0?'Max '+usd(limit):'Limit not confirmed';
   const ul=document.getElementById('r'+idx+'usedLbl'),ll=document.getElementById('r'+idx+'leftLbl');
   const uv=document.getElementById('r'+idx+'usedVal'),rv=document.getElementById('r'+idx+'remVal');
-  if(ul)ul.textContent=usd(used)+' used';if(ll)ll.textContent=usd(remaining)+' left';
-  if(uv)uv.textContent=usd(used);if(rv)rv.textContent=usd(remaining);
+  const usedTxt=Number.isFinite(Number(used))&&used!==null?usd(used):'—',remTxt=known&&Number.isFinite(Number(remaining))&&remaining!==null?usd(remaining):'—';
+  if(ul)ul.textContent=usedTxt+' used';if(ll)ll.textContent=remTxt+' left';
+  if(uv)uv.textContent=usedTxt;if(rv)rv.textContent=remTxt;
   const ch=document.getElementById('r'+idx+'chips');
+  if(ch&&!known){ch.innerHTML='';return;}
   if(ch&&chips)ch.innerHTML=chips.map(c=>`<div class="chip chip-${c.cls} rip">${c.label}</div>`).join('');
 }
 
@@ -3602,10 +3673,13 @@ async function fetchStatus(){
   if(!taliSessionAccepted) return;   // nothing to show before sign-in or while the stored session is being checked
   const requestSeq=++statusFetchSeq;
   const requestedAcct=activeAcct;
+  const started=performance.now();
   if(window.TaliMatchTrader && TaliMatchTrader.isApiAccount(activeAcct)) return TaliMatchTrader.refreshSnapshot(activeAcct);
   try{
     const res=await fetch(API+'/extension/status',{headers:taliAuthHeaders()});
+    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
     if(res.status===401){ handleSessionRejected(); return; }   // the session expired or was revoked while the page was open
+    if(!res.ok) throw new Error('status '+res.status);
     const data=await res.json();
     if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
     // A stale account (feed stopped) is listed separately with its last known values and age; show them,
@@ -3614,6 +3688,19 @@ async function fetchStatus(){
     const staleAcct=!liveAcct&&data.stale_accounts?data.stale_accounts[activeAcct]:null;
     const acct=liveAcct||staleAcct;
     const isStale=!!staleAcct;
+    // The payout card was waiting for a fresh update and one has arrived: refresh it once (it is otherwise
+    // fetched only on load, on account switch, and on the payout page).
+    // Payout and Challenges follow the account's liveness on every accepted poll (the payout card is otherwise
+    // fetched only on load, on account switch and on the payout page). Live -> stale/missing: cancel in-flight
+    // payout/Challenges requests and show "waiting for a fresh update". Back to live: refetch both.
+    const nowLive=!!liveAcct;
+    armLegacyFreshness(requestedAcct, liveAcct?.freshness, started);
+    if(payoutLiveness.acct!==activeAcct||payoutLiveness.live!==nowLive){
+      payoutLiveness={acct:activeAcct,live:nowLive};
+      if(!nowLive){ payoutFetchSeq++; challengesFetchSeq++; renderPayoutAwaitingUpdate(); renderChallengesAwaitingUpdate(); }
+      else{ fetchPayout(); fetchChallenges(); }
+    }
+    if(liveAcct&&payoutAwaitingUpdate===activeAcct){ payoutAwaitingUpdate=null; fetchPayout(); }
     const feedAge=taliFeedAgeLabel(acct&&acct.freshness);
     // Track all accounts received (live ones) for sheet display
     if(data.accounts) Object.assign(liveAccountsCache, data.accounts);
@@ -3775,18 +3862,19 @@ async function fetchStatus(){
     refreshAccountSettingsSurface();
   }catch(e){
     if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
+    expireLegacyFreshness();
     document.getElementById('tb-status').textContent='connection error';
     document.getElementById('tb-status').style.color='var(--red)';
     overviewState.status={
       ...(overviewState.status||{}),
       syncVal:'Error',
-      syncSub:'Could not refresh status',
+      syncSub:'Could not refresh status · last known values',
       syncTone:'txt-red'
     };
     renderOverviewCards();
     dashboardState.status={
       ...(dashboardState.status||{}),
-      syncSub:'Could not refresh status',
+      syncSub:'Could not refresh status · last known values',
       syncTone:'txt-red',
       lastSyncLabel:'Status unavailable'
     };
@@ -3876,14 +3964,17 @@ async function fetchPayout(){
     renderNoAccountState('payout');
     return;
   }
+  if(!hasCurrentLegacyFreshness()) return;
   try{
-    const res=await fetch(API+'/extension/payout?account_id='+activeAcct,{headers:taliAuthHeaders()});
+    const res=await fetch(API+'/extension/payout?account_id='+encodeURIComponent(requestedAcct),{headers:taliAuthHeaders()});
     if(!res.ok)throw new Error('status '+res.status);
     const payload=await res.json();
-    if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct||!hasCurrentLegacyFreshness()) return;
+    if(payload&&payload.inputs_available===false){ renderPayoutAwaitingUpdate(); return; }
+    payoutAwaitingUpdate=null;
     renderPayout(payload);
   }catch(e){
-    if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct||!hasCurrentLegacyFreshness()) return;
     overviewState.payout={progressVal:'Offline',progressSub:'Could not load payout/challenge status',progressTone:'txt-red'};
     renderOverviewCards();
     dashboardState.payout={...overviewState.payout};
@@ -3911,6 +4002,82 @@ async function fetchPayout(){
       fetchPayout();
     };
   }
+}
+
+// No recent account update: the server has no live balance, so progress, breach and payout figures would be
+// computed from a placeholder. Show that plainly instead of numbers (the balance card keeps the last known
+// value, marked stale).
+var payoutAwaitingUpdate=null;   // account id whose payout card shows "waiting for a fresh update"
+var payoutLiveness={acct:null,live:null};   // the active account's liveness at the last accepted status poll
+var challengesFetchSeq=0;
+var legacyFreshness=null, legacyFreshnessTimer;
+function armLegacyFreshness(account, freshness, started){
+  clearTimeout(legacyFreshnessTimer);
+  legacyFreshness=null;
+  if(!Number.isFinite(freshness?.age_seconds)||!Number.isFinite(freshness?.ttl_seconds)) return;
+  const until=started+Math.max(0,freshness.ttl_seconds-freshness.age_seconds)*1000;
+  legacyFreshness={account,until};
+  legacyFreshnessTimer=setTimeout(checkLegacyFreshnessTimer,Math.max(0,Math.ceil(until-performance.now())));
+}
+function checkLegacyFreshnessTimer(){
+  if(!legacyFreshness) return;
+  const remaining=legacyFreshness.until-performance.now();
+  if(remaining>0){
+    legacyFreshnessTimer=setTimeout(checkLegacyFreshnessTimer,Math.ceil(remaining));
+    return;
+  }
+  expireLegacyFreshness();
+}
+function hasCurrentLegacyFreshness(){
+  return payoutLiveness.acct===activeAcct&&payoutLiveness.live===true&&
+    legacyFreshness?.account===activeAcct&&!expireLegacyFreshness();
+}
+function expireLegacyFreshness(){
+  if(!legacyFreshness||legacyFreshness.account!==activeAcct||performance.now()<legacyFreshness.until) return false;
+  if(payoutLiveness.live===false) return true;
+  payoutLiveness={acct:activeAcct,live:false};
+  payoutFetchSeq++; challengesFetchSeq++;
+  if(overviewState.status){
+    overviewState.status.syncVal='Stale';
+    overviewState.status.syncSub='Last known values · waiting for a fresh update';
+    overviewState.status.syncTone='txt-orange';
+  }
+  if(dashboardState.status){
+    dashboardState.status.syncSub='Last known values · waiting for a fresh update';
+    dashboardState.status.syncTone='txt-orange';
+    dashboardState.status.lastSyncLabel='Stale · last known values';
+  }
+  renderPayoutAwaitingUpdate(); renderChallengesAwaitingUpdate();
+  return true;
+}
+
+function renderPayoutAwaitingUpdate(){
+  payoutAwaitingUpdate=activeAcct;
+  // Nothing from the last evaluation may stay on screen: phase progress, reward splits, the request button and
+  // the countdown are cleared with the headline.
+  window._lastPayoutEvent=null;
+  const hide=(id)=>{const el=document.getElementById(id); if(el) el.style.display='none';};
+  const empty=(id)=>{const el=document.getElementById(id); if(el) el.innerHTML='';};
+  hide('rewardSplitsSection'); hide('phaseProgressSection'); hide('payoutRequestBtn');
+  empty('rewardSplitsGrid'); empty('phaseProgressGrid'); empty('payoutCountdownCard');
+  overviewState.payout={progressVal:'—',progressSub:'Waiting for a fresh account update',progressTone:'txt-dim'};
+  renderOverviewCards();
+  dashboardState.payout={...overviewState.payout};
+  renderDashboardCards();
+  const sp=document.getElementById('skelPayout'),rp=document.getElementById('payoutHero');
+  if(sp){sp.classList.remove('sk-in');sp.classList.add('sk-out');}
+  if(rp){rp.classList.remove('sk-out');rp.classList.add('sk-in');rp.className=rp.className.replace(/\bbreached\b/,'');}
+  document.getElementById('payoutHeroLabel').textContent='Payout Status';
+  document.getElementById('payoutHeroAmt').textContent='—';
+  document.getElementById('payoutHeroAmt').className='ph-hero-amount txt-dim';
+  document.getElementById('payoutHeroSplit').textContent='Waiting for a fresh account update';
+  document.getElementById('payoutBadge').textContent='Not current';
+  document.getElementById('payoutBadge').className='ph-badge not-yet';
+  document.getElementById('payoutChecks').onclick=null;
+  document.getElementById('payoutChecks').innerHTML=`
+      <div style="padding:12px 14px;background:var(--s2);border:1px solid var(--border);border-radius:var(--rs);font-size:12px;color:var(--t3)">
+        Progress and payout checks need a recent update from this account. Open your trading platform with the TaliTrade extension active; they refresh automatically.
+      </div>`;
 }
 
 function renderPayout(ev){
@@ -4035,26 +4202,30 @@ function renderPayout(ev){
     // Evaluation phase
     const profitPct=ev.profit_pct||0;
     const profitUsd=ev.profit_usd||0;
-    const targetPct=ev.target_pct||8;
-    const targetUsd=ev.target_usd||0;
-    const progress=Math.min(100,ev.profit_progress||0);
+    const targetPct=Number(ev.target_pct)>0?Number(ev.target_pct):null;   // no assumed 8 %: unknown stays unknown
+    const targetUsd=Number(ev.target_usd)>0?Number(ev.target_usd):null;
+    // Progress toward the profit target runs from 0 to 100. Below the starting balance it is 0 (as the firm's
+    // own dashboard shows), and the loss is stated as such: a negative "progress" read like progress, and as a
+    // CSS width it was invalid, so the bar kept the previous account's width.
+    const progress=Math.max(0,Math.min(100,Number(ev.profit_progress)||0));
+    const belowStart=profitPct<0;
     const tradingDays=ev.trading_days||0;
-    const minDays=ev.min_trading_days||3;
+    const minDays=Number(ev.min_trading_days)>0?Number(ev.min_trading_days):null;   // no assumed minimum
     const nextPhase=(ev.next_phase||'master').replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
 
     hero.className='payout-hero rip'+(breached?' breached':'');
     labelEl.textContent='Phase Progress';
     amtEl.textContent=profitPct.toFixed(2)+'%';
     amtEl.className='ph-hero-amount '+(profitPct>0?'txt-green':profitPct<0?'txt-red':'txt-dim');
-    splitEl.textContent='Target: '+targetPct+'%  ('+usd(targetUsd)+')';
+    splitEl.textContent=targetPct!==null?'Target: '+targetPct+'%'+(targetUsd!==null?'  ('+usd(targetUsd)+')':''):'Target: not confirmed';
 
     if(allPassed){badge.textContent='Pass!';badge.className='ph-badge eligible';}
     else if(breached){badge.textContent='Breached';badge.className='ph-badge breached';}
     else{badge.textContent='In Progress';badge.className='ph-badge phase';}
     overviewState.payout={
       progressVal:(Math.round(progress)||0)+'%',
-      progressSub:'Target '+targetPct+'% · '+tradingDays+'/'+minDays+' trading days',
-      progressTone:allPassed?'txt-green':breached?'txt-red':'txt-blue'
+      progressSub:(belowStart?'Below starting balance ('+profitPct.toFixed(2)+'%) · ':'')+(targetPct!==null?'Target '+targetPct+'%':'Target not confirmed')+' · '+tradingDays+(minDays!==null?'/'+minDays:'')+' trading days',
+      progressTone:allPassed?'txt-green':breached?'txt-red':belowStart?'txt-dim':'txt-blue'
     };
     renderOverviewCards();
 
@@ -4067,11 +4238,11 @@ function renderPayout(ev){
     document.getElementById('ppNext').textContent='→ '+nextPhase;
     document.getElementById('ppProfit').textContent=(profitUsd>=0?'+':'')+usd(profitUsd);
     document.getElementById('ppProfit').className='phase-stat-v '+(profitUsd>0?'txt-green':profitUsd<0?'txt-red':'');
-    document.getElementById('ppTarget').textContent=usd(targetUsd);
+    document.getElementById('ppTarget').textContent=targetUsd!==null?usd(targetUsd):'Not confirmed';
     document.getElementById('ppBar').style.width=progress+'%';
     document.getElementById('ppBar').className='bar-fill '+(progress>=100?'bar-green':'bar-blue');
     document.getElementById('ppPct').textContent=Math.round(progress)+'%';
-    document.getElementById('ppDays').textContent=tradingDays+'/'+minDays+' days';
+    document.getElementById('ppDays').textContent=tradingDays+(minDays!==null?'/'+minDays:'')+' days';
   }
   dashboardState.payout={...(overviewState.payout||{})};
   renderDashboardCards();
@@ -4656,7 +4827,7 @@ async function loadHistoryPage(reset=false){
   const rid=++historyState.reqId;
   renderHistoryPanel();
   try{
-    const res=await fetch(API+`/extension/journal?account_id=${activeAcct}&limit=${HISTORY_PAGE_SIZE}&offset=${historyState.offset}&order=desc&source=scraper`,{headers:taliAuthHeaders()});
+    const res=await fetch(API+`/extension/journal?account_id=${encodeURIComponent(activeAcct)}&limit=${HISTORY_PAGE_SIZE}&offset=${historyState.offset}&order=desc&source=scraper`,{headers:taliAuthHeaders()});
     if(!res.ok)throw new Error('status '+res.status);
     const data=await res.json();
     if(rid!==historyState.reqId||historyState.accountId!==activeAcct)return;
@@ -4982,25 +5153,42 @@ async function fetchNews(){
 
 
 
+function renderChallengesAwaitingUpdate(){
+  const host=document.getElementById('challengeStatusList');
+  if(!host||!activeAcct||(window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct)))return;
+  const meta=document.getElementById('challengeMeta');
+  if(meta) meta.textContent='Account '+activeAcct;
+  host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Challenge checks need a recent update from this account. They refresh when your trading platform is open with the TaliTrade extension active.</div>';
+}
 async function fetchChallenges(){
   const host=document.getElementById('challengeStatusList');
   const meta=document.getElementById('challengeMeta');
   if(!host||!meta)return;
+  // A late response for another account, or one overtaken by a newer request or a liveness change, is dropped.
+  const seq=++challengesFetchSeq, requestedAcct=activeAcct;
+  const current=()=>seq===challengesFetchSeq&&requestedAcct===activeAcct&&hasCurrentLegacyFreshness();
   if((window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct))){ meta.textContent='Not available for API accounts yet'; host.innerHTML='<div style="text-align:center;padding:24px;color:var(--t3);font-size:12px">Challenge and stage rules are not set up for Match-Trader API accounts yet.</div>'; return; }
   if(!activeAcct){
     meta.textContent='No active account';
     host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Connect an account to see challenge progress.</div>';
     return;
   }
+  if(!hasCurrentLegacyFreshness()){ renderChallengesAwaitingUpdate(); return; }
   meta.textContent='Account '+activeAcct;
   host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Loading challenge and payout checks…</div>';
   try{
-    const res=await fetch(API+'/extension/payout?account_id='+encodeURIComponent(activeAcct),{headers:taliAuthHeaders()});
+    const res=await fetch(API+'/extension/payout?account_id='+encodeURIComponent(requestedAcct),{headers:taliAuthHeaders()});
     if(!res.ok) throw new Error('payout failed');
     const ev=await res.json();
+    if(!current()) return;
+    if(ev&&ev.inputs_available===false){
+      host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Challenge checks need a recent update from this account. They refresh when your trading platform is open with the TaliTrade extension active.</div>';
+      return;
+    }
     const checks=Object.values(ev.checks||{});
     host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${ev.label||'Challenge'}</div></div><div><div class="cc-price">${ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${ev.account_type||'fundingpips'}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed?'txt-green':'txt-red'}">${c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><div class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip">${ev.breached?'Breached — review rules':'Track payout in Dashboard'}</div></div></div>`;
   }catch(_){
+    if(!current()) return;
     host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--red);font-size:12px">Could not load challenge state.</div>';
   }
 }
@@ -5246,5 +5434,6 @@ function pushNewsToDrawer(events){
 
 </script>
 
+<script defer src="/tali-challenges.js"></script>
 </body>
 </html>

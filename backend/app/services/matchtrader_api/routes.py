@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, SecretStr
 
-from app.core import ingest_auth
+from app.core import auth_rate_limit, ingest_auth
 from app.core.ingest_auth import Principal
 from app.services.matchtrader_api import history_import, market, worker, client as api, config, crypto, engine, ratelimit, read_models, reconcile, reference
 from app.services.matchtrader_api.store import IdentityConflict, SqlStore, StaleWriter
@@ -177,6 +177,7 @@ def _encryptor(token: str, user_id: str, identity: dict):
 
 @router.post("/connections")
 async def connect(body: TokenBody, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.PROVIDER_CONNECT)
     token = _submitted_token(body)
     if not crypto.is_configured():
         raise HTTPException(status_code=503, detail="Token storage is not configured on this server")
@@ -267,6 +268,7 @@ async def get_trades(connection_id: int, response: Response, limit: int = 50, cu
 
 @router.post("/connections/{connection_id}/rotate")
 async def rotate(connection_id: int, body: TokenBody, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.PROVIDER_CONNECT)
     store = get_store()
     connection = await _owned(store, connection_id, principal)
     token = _submitted_token(body)
@@ -474,7 +476,15 @@ async def put_firm_day_reference(connection_id: int, body: FirmDayBody, response
     store = get_store()
     connection = await _owned(store, connection_id, principal)          # someone else's connection: 404, same as a missing one
     if not config.firm_reset_enabled(connection_id, connection["user_id"]):
-        raise HTTPException(status_code=403, detail="Opening figures aren't turned on for this account.")
+        from app.services.account_setup import config as setup_config
+        if not setup_config.enabled():
+            raise HTTPException(status_code=403, detail="Account setup is disabled")
+        progress = await get_read_models().read_owned_progress(connection_id, principal.user_id, tz="UTC", setup_enabled=True)
+        row = next((r for r in progress["rows"] if r["id"] == "daily_loss"), {})
+        if row.get("counted_from") != "sod_equity" or (row.get("reference") or {}).get("firm_day") != body.firm_day:
+            raise HTTPException(status_code=403, detail="Opening figures aren't turned on for this account.")
+        if body.opening_equity is None:
+            raise HTTPException(status_code=422, detail="Opening equity is required")
     if not await store.save_firm_entry(connection_id, principal.user_id, firm_day=body.firm_day, opening_balance=body.opening_balance,
                                        opening_equity=body.opening_equity, firm_shown_at=body.firm_shown_at):
         raise HTTPException(status_code=404, detail="Connection not found")

@@ -58,6 +58,16 @@ SAMPLE_LOOKBACK = timedelta(hours=24)     # readings further back than this are 
 # reset instant is uncertain, and nothing measured from it is verified.
 FUNDINGPIPS_RESET_CANDIDATES = (("00:00", "Europe/Athens"), ("17:00", "America/New_York"))
 FUNDINGPIPS_SCHEDULE_SOURCE = "https://help.fundingpips.com/hc/en-us/articles/34501809112081-2-Step-Standard#violations"
+# The firm's own dashboard ("Resets In" countdown) contradicts that page: on Match-Trader 2-Step Standard
+# (read 2026-11-30) and 2-Step Pro Phase 1 and Phase 2 accounts (read 2026-12-03 13:10 UTC) the next reset
+# was 20:00:00 UTC, two hours before 00:00 UTC+2. Which instant the firm's daily-loss figures actually use
+# is unconfirmed, so a FundingPips account whose saved reset falls anywhere else on such a day is not
+# verified. Only winter readings exist: the check applies only while both the EU and US clocks are on
+# standard time, and must be re-read after the March 2027 switches before it is extended.
+FUNDINGPIPS_DASHBOARD_RESET_UTC = "20:00"
+FUNDINGPIPS_DASHBOARD_READ_ON = ("2026-11-30", "2026-12-03")
+# Only 2-phase evaluations (2-Step Standard, 2-Step Pro) on Match-Trader were observed. Any other FundingPips
+# program in winter has no observation at all: no saved reset can be verified for it, 20:00 UTC included.
 
 DEFINITIONS = {
     "daily_pnl": "Sum of the broker's net result (commission and swap already included, never subtracted again) of every closing entry whose close time falls on the current calendar day in the dashboard time zone. A position closed in parts counts each part once; entries are stored once per broker uid, so a re-sent trade is not counted twice. Open positions and deposits/withdrawals are not included.",
@@ -315,6 +325,15 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
     uses_opening_equity = daily_base == "sod_equity" or (daily_base == "starting" and fr.get("dailyFrom") == "sod_equity")
     if f0 and (uses_opening_equity or (daily_base == "sod_higher" and f.firm_reset_enabled)):
         f.reset = await reset_facts(conn, params, f0, cut, firm_day(f0, rz))
+        if uses_opening_equity:
+            # The historical cash list is capped. Read this session directly, including
+            # the short pre-reset window used to adjust a nearby equity observation.
+            moves = (await conn.execute(text("""SELECT entry_type, amount, entry_time FROM mtapi_ledgers
+                WHERE connection_id=:id AND entry_time BETWEEN :lo AND :cut
+                AND COALESCE(UPPER(entry_type), '') <> 'CLOSE_POSITION'
+                ORDER BY entry_time"""), {**params, "lo": f0 - ESTIMATE_WINDOW, "cut": cut})).mappings()
+            f.reset["session_moves"] = [{"type": (r["entry_type"] or "").upper(), "amount": D(r["amount"]),
+                                         "at": r["entry_time"]} for r in moves]
         if uses_opening_equity and fresh["positions"].get("is_stale"):
             f.reset["open_unknown"] = True
 
@@ -977,13 +996,53 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     sod = None
     if ledg == "verified" and not f.cash_truncated and not unknown_today:
         sod = f.balance - fd["net"] - flow_sum(cash_today)
-    if counted_from == "sod_equity" and (
-        sod is None or f.reset is None or f.positions is None
-        or f.reset["open_unknown"] or f.reset["open_across"] or reset_uncertain(f, fr)
-    ):
-        return unavailable(row, "Start-of-day equity needs complete history and a confirmed flat account at the reset.")
+    opening = sod
+    estimate = None
+    if counted_from == "sod_equity":
+        if not f.reset or reset_uncertain(f, fr) or reset_conflict(f, fr):
+            return unavailable(row, "The firm's daily reset could not be confirmed.", label="Check reset")
+        rs = f.reset
+        unknown = cash.unknown
+        if "session_moves" in rs:
+            moves = rs["session_moves"]
+            known = [c for c in moves if _kind(c) != "other"]
+            cash_today = [c for c in known if fd["start"] <= c["at"] <= cut]
+            # Charges already affect observed broker equity. They are not transfers.
+            unknown = [c for c in moves if _kind(c) == "other" and c["type"] not in ("SWAP", "COMMISSION")]
+            unknown_today = [c for c in unknown if fd["start"] <= c["at"] <= cut]
+            if ledg == "verified" and not any(_kind(c) == "other" for c in moves if c["at"] >= fd["start"]):
+                sod = f.balance - fd["net"] - flow_sum(cash_today)
+                opening = sod
+        if ledg != "verified" or unknown_today or ("session_moves" not in rs and f.cash_truncated):
+            return unavailable(row, "Transfers since the reset aren't confirmed.", label="Check cash history")
+        firm = rs.get("firm") or {}
+        firm_equity = firm.get("equity")
+        if firm_equity is not None:
+            opening = firm_equity
+        elif sod is None or f.positions is None or rs["open_unknown"] or rs["open_across"]:
+            reset = fd["start"]
+            samples = [sample for key in ("before", "after") if (sample := f.reset.get(key))
+                       and sample["equity"] is not None and abs(sample["at"] - reset) <= ESTIMATE_WINDOW]
+            if not samples:
+                day = rs.get("firm_day")
+                act = None
+                if day:
+                    row["reference"] = {"kind": "sod_equity", "firm_day": day.isoformat(), "status": "missing",
+                                        "reset_at": iso(reset), "opening_balance": money(sod)}
+                    act = {"id": "opening-equity", "label": "Enter starting equity"}
+                return unavailable(row, "Use today’s starting equity from Trading Objectives.", act, label="Needs opening equity")
+            sample = min(samples, key=lambda sample: abs(sample["at"] - reset))
+            lo, hi = sorted((sample["at"], reset))
+            if any(lo < c["at"] <= hi for c in unknown) or f.ledgers.covers(lo, hi) != "verified":
+                return unavailable(row, "Cash movements around the reset need to be confirmed.")
+            transfers = flow_sum([c for c in known if lo < c["at"] <= hi])
+            opening = sample["equity"] + (transfers if sample["at"] < reset else -transfers)
+            estimate = sample["at"] if sample["at"] != reset else None
+        current_equity = f.equity if f.equity is not None else f.balance + f.floating
+        room_delta = current_equity - flow_sum(cash_today) - opening
+        used = max(-room_delta, Decimal(0))
 
-    limit, limit_pct, missing = resolve(e, {"starting": size, "sod_balance": sod, "sod_equity": sod})
+    limit, limit_pct, missing = resolve(e, {"starting": size, "sod_balance": sod, "sod_equity": opening})
     if limit is None:
         if missing == "starting":
             return unavailable(row, "This limit is a percent of your starting size, which is not saved.", ACT_SIZE())
@@ -991,15 +1050,27 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
             return unavailable(row, "A balance entry TaliTrade doesn't recognise was booked since the reset, so today's start-of-day balance can't be confirmed.")
         return unavailable(row, "This limit is a percent of today's start-of-day balance, which needs today's deposits and withdrawals imported.",
                            ACT_IMPORT() if ledg == "not_imported" else None)
+    remaining = limit + room_delta if counted_from == "sod_equity" else limit - used
     status, label, tone = _status_limit(used, limit)
     frac, ratio = _fraction(used, limit)
     row.update({"measurable": True, "status": status, "status_label": label, "tone": tone, "limit": money(limit), "limit_percent": pct(limit_pct),
-                "used": money(used), "remaining": money(limit - used), "fraction": frac, "ratio_percent": ratio,
-                "reference": {"kind": counted_from, "amount": money(sod)} if sod is not None else None,
-                "floor": money(sod - limit) if sod is not None else None, "measured_on": "equity",
+                "used": money(used), "remaining": money(remaining), "fraction": frac, "ratio_percent": ratio,
+                "reference": {"kind": counted_from, "amount": money(opening)} if opening is not None else None,
+                "floor": money(opening - limit) if opening is not None else None, "measured_on": "equity",
                 "realized_since_reset": money(fd["net"]), "open_pnl": money(f.floating),
                 "cash_since_reset": money(flow_sum(cash_today)) if cash_today else None,
                 "closed_entries": fd["entries"], "trades_synced_at": iso(f.closed.synced_at), "stale": f.summary_stale or f.closed.stale})
+    if counted_from == "sod_equity" and firm_equity is not None:
+        row["reference"].update(source="firm_record", status="verified", firm_day=rs["firm_day"].isoformat(),
+                                reset_at=iso(fd["start"]), opening_equity=money(opening), opening_balance=money(sod),
+                                firm_entered={"equity": money(opening), "balance": money(firm.get("balance")),
+                                              "shown_at": firm.get("shown_at")})
+    if estimate is not None:
+        if rs.get("firm_day"):
+            row["reference"].update(status="estimated", source="near_reset_equity", firm_day=rs["firm_day"].isoformat(),
+                                    reset_at=iso(fd["start"]), opening_equity=money(opening), opening_balance=money(sod))
+        row.update(status="estimated", status_label="Estimated", tone="neutral", alert_eligible=False,
+                   sample_at=iso(estimate), estimate_reason="near_reset_equity")
     if unknown_today:
         # The loss itself is trade results only, but the entry may be a fee charged against today's limit.
         unconfirm(row, "unknown_type")
@@ -1024,6 +1095,34 @@ def reset_uncertain(f: Facts, fr: dict) -> bool:
     return len({last_reset(cut, zone(z), h)[0] for h, z in FUNDINGPIPS_RESET_CANDIDATES}) > 1
 
 
+def _observed_program(f: Facts) -> bool:
+    p = f.profile or {}
+    ev = p.get("evaluation") or {}
+    return p.get("type") == "evaluation" and ev.get("phaseCount") == 2
+
+
+def reset_conflict(f: Facts, fr: dict) -> str | None:
+    """For a FundingPips account, why today's reset cannot be verified: "season_not_observed" while either
+    the EU or US clocks are on summer time (only winter was observed), "program_not_observed" in winter for
+    anything but a 2-phase evaluation, "differs_from_dashboard" in winter when a 2-phase evaluation's saved
+    reset is not the instant the firm's dashboard counts down to. None when it matches what was observed."""
+    if not re.search(r"funding\s*pips", f.broker_name or "", re.I) or not fr.get("dailyReset"):
+        return None
+    tz = zone(fr.get("dailyResetZone")) or timezone.utc
+    cut = f.summary_at or f.now
+    if any(cut.astimezone(ZoneInfo(z)).dst() for z in ("Europe/Athens", "America/New_York")):
+        # Summer was never observed, and the help page it would otherwise rest on is the source the winter
+        # dashboard contradicts: unconfirmed until someone reads the countdown after the March switches.
+        return "season_not_observed"
+    if not _observed_program(f):
+        return "program_not_observed"
+    try:
+        saved = last_reset(cut, tz, fr["dailyReset"])[0]
+    except (TypeError, ValueError):
+        return "differs_from_dashboard"
+    return "differs_from_dashboard" if saved != last_reset(cut, timezone.utc, FUNDINGPIPS_DASHBOARD_RESET_UTC)[0] else None
+
+
 REF_RANK = {"missing": 0, "stale": 1, "estimated": 2, "verified": 3}
 
 
@@ -1041,6 +1140,9 @@ def opening_reference(f: Facts, fr: dict, opening_balance: Decimal, cash_list: l
     if ref["reset_uncertain"] and ref["status"] == "verified":
         # The firm's reset instant itself is uncertain today: whatever the reference rests on, it's an estimate.
         ref.update(status="estimated", estimate_reason="reset_uncertain")
+    elif ref.get("reset_conflict") and ref["status"] == "verified":
+        # The saved reset disagrees with the firm's own dashboard: measured from a different instant.
+        ref.update(status="estimated", estimate_reason="reset_conflict")
     return ref
 
 
@@ -1052,7 +1154,10 @@ def compute_reference(f: Facts, fr: dict, opening_balance: Decimal, cash_list: l
     ref = {"kind": "sod_higher", "firm_day": rs["firm_day"].isoformat(), "reset_at": iso(reset_at), "opening_balance": money(opening_balance),
            "opening_equity": None, "amount": None, "status": "missing", "source": None, "at": None, "gap_seconds": None,
            "positions_open_at_reset": None if (rs["open_unknown"] or f.positions is None) else rs["open_across"],
-           "reset_uncertain": reset_uncertain(f, fr), "schedule_source": FUNDINGPIPS_SCHEDULE_SOURCE if re.search(r"funding\s*pips", f.broker_name or "", re.I) else None}
+           "reset_uncertain": reset_uncertain(f, fr), "reset_conflict": bool(reset_conflict(f, fr)),
+           "reset_conflict_reason": reset_conflict(f, fr),
+           "dashboard_reset_utc": FUNDINGPIPS_DASHBOARD_RESET_UTC if re.search(r"funding\s*pips", f.broker_name or "", re.I) else None,
+           "schedule_source": FUNDINGPIPS_SCHEDULE_SOURCE if re.search(r"funding\s*pips", f.broker_name or "", re.I) else None}
     firm = rs.get("firm")
     if firm and (firm["balance"] is not None or firm["equity"] is not None):
         # The firm's own figures for the day, copied by the trader: the reference itself.

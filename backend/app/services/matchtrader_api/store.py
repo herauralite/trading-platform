@@ -379,7 +379,11 @@ class FastOps:
         """Take the lease and return everything a pass needs: the connection row, the stored
         credential, when live data is next due, and (optionally) the claimed refresh request. None if the
         connection is missing, not active, or leased by someone else."""
-        rows = await self._one("""
+        from app.services.account_setup import config as setup_config
+        rules = """(SELECT p.data->'firmRules' FROM account_setup_profiles p
+                   WHERE p.user_id=c.user_id AND p.provider='matchtrader_api'
+                     AND p.platform_host=c.platform_host AND p.external_login=c.external_login)""" if setup_config.enabled() else "NULL"
+        rows = await self._one(f"""
             WITH c AS (
                 UPDATE mtapi_connections
                 SET lease_owner = :o, lease_expires_at = NOW() + make_interval(secs => CAST(:ttl AS double precision))
@@ -390,7 +394,7 @@ class FastOps:
                 SET state = 'running', started_at = COALESCE(q.started_at, NOW()), attempts = q.attempts + 1
                 FROM c WHERE q.connection_id = c.id AND CAST(:claim AS boolean) AND q.state IN ('queued', 'running')
                 RETURNING q.request_id, q.attempts)
-            SELECT c.*, cr.ciphertext, cr.generation AS credential_generation,
+            SELECT c.*, {rules} AS daily_rules, cr.ciphertext, cr.generation AS credential_generation,
                    (SELECT request_id FROM r) AS request_id, (SELECT attempts FROM r) AS request_attempts,
                    EXTRACT(EPOCH FROM c.next_live_sync_at - NOW()) AS live_due_in     -- on the database clock: no app/database clock skew
             FROM c LEFT JOIN mtapi_credentials cr ON cr.connection_id = c.id

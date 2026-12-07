@@ -335,6 +335,71 @@ def test_daily_opening_equity_rebuilds_flat_reset_and_counts_current_open_profit
     assert not row(pg.build(f, "UTC"), "daily_loss")["measurable"]
 
 
+def test_daily_equity_uses_near_reset_reading_for_overnight_position():
+    f = firm_day(facts(daily_profile(dailyLoss=money(3, "percent", "sod_equity")),
+                       balance=Decimal("99235.89"), equity=Decimal("99223.21"), floating=Decimal("-12.50")))
+    start = f.firm_day["start"]
+    f.reset = {"open_across": 1, "open_unknown": 0,
+               "before": {"at": start - timedelta(minutes=1), "equity": Decimal("99230.00")}}
+    r = row(pg.build(f, "UTC"), "daily_loss")
+    assert (r["status"], r["used"], r["remaining"]) == ("estimated", "6.79", "2970.11")
+    assert r["fraction"] > 0 and r["alert_eligible"] is False
+    f.reset["before"]["at"] = start - timedelta(hours=1)
+    assert not row(pg.build(f, "UTC"), "daily_loss")["measurable"]
+
+
+def test_firm_day_equity_replaces_an_overnight_estimate_after_trade_closes():
+    f = firm_day(facts(daily_profile(dailyLoss=money(3, "percent", "sod_equity")),
+                       balance=Decimal("100085.03"), equity=Decimal("100085.03"), floating=Decimal("0")))
+    start = f.firm_day["start"]
+    f.reset = {"open_across": 1, "open_unknown": 0, "firm_day": start.date(),
+               "before": {"at": start - timedelta(minutes=1), "equity": Decimal("99045.71")}}
+    daily = row(pg.build(f, "UTC"), "daily_loss")
+    assert daily["remaining"] == "4010.69"
+    assert daily["reference"]["firm_day"] == start.date().isoformat()
+    assert daily["reference"]["status"] == "estimated"
+    f.reset["firm"] = {"equity": Decimal("99235.71")}
+    daily = row(pg.build(f, "UTC"), "daily_loss")
+    assert (daily["limit"], daily["floor"], daily["remaining"]) == ("2977.07", "96258.64", "3826.39")
+    assert daily["reference"]["source"] == "firm_record"
+
+
+def test_firm_opening_equity_with_overnight_swap_and_old_truncated_history():
+    f = firm_day(facts(daily_profile(dailyLoss=money(3, "percent", "sod_equity")),
+                       balance=Decimal("99500"), equity=Decimal("99400"), floating=Decimal("-100")))
+    start = f.firm_day["start"]
+    f.cash_truncated = True
+    f.reset = {"open_across": 1, "open_unknown": 0, "firm_day": start.date(),
+               "session_moves": [{"type": "SWAP", "amount": Decimal("-2"), "at": start + timedelta(hours=1)}]}
+    r = row(pg.build(f, "UTC"), "daily_loss")
+    assert r["status_label"] == "Needs opening equity" and r["action"]["id"] == "opening-equity"
+    f.reset["firm"] = {"equity": Decimal("99000")}
+    r = row(pg.build(f, "UTC"), "daily_loss")
+    assert (r["reference"]["amount"], r["limit"], r["remaining"]) == ("99000.00", "2970.00", "3370.00")
+    f.reset["session_moves"].append({"type": "WITHDRAWAL", "amount": Decimal("-100"), "at": start})
+    assert row(pg.build(f, "UTC"), "daily_loss")["remaining"] == "3470.00"
+
+
+def test_equity_poll_lands_on_configured_reset_then_resumes_normal_cadence():
+    from app.services.matchtrader_api.engine import next_equity_poll_delay
+    rule = {"dailyLoss": {"base": "sod_equity"}, "dailyReset": "14:00", "dailyResetZone": "America/Chicago"}
+    for reset in (datetime(2026, 12, 2, 20, tzinfo=UTC), datetime(2026, 6, 2, 19, tzinfo=UTC)):
+        assert next_equity_poll_delay(rule, reset - timedelta(seconds=9), 30) == 9
+        assert next_equity_poll_delay(rule, reset - timedelta(minutes=5), 30) == 30
+        assert next_equity_poll_delay(rule, reset, 30) == 30
+        assert next_equity_poll_delay({}, reset - timedelta(seconds=9), 30) == 30
+
+
+def test_nonpilot_equity_rule_keeps_only_readings_near_its_configured_reset():
+    from app.services.matchtrader_api.engine import needs_equity_sample
+    rule = {"dailyLoss": {"base": "sod_equity"}, "dailyReset": "15:00", "dailyResetZone": "America/Chicago"}
+    reset = datetime(2026, 12, 1, 21, tzinfo=UTC)
+    assert needs_equity_sample(rule, reset - timedelta(minutes=5))
+    assert needs_equity_sample(rule, reset + timedelta(minutes=5))
+    assert not needs_equity_sample(rule, reset + timedelta(hours=1))
+    assert not needs_equity_sample({**rule, "dailyLoss": {"base": "sod_higher"}}, reset)
+
+
 def test_daily_loss_waits_for_trade_history_covering_the_day():
     start, _ = pg.last_reset(NOW, NY, "17:00")
     f = firm_day(facts(daily_profile(), closed=cov(queued=[(ms(start) - 5, ms(start) + 5)])))

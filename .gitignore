@@ -14,3 +14,10 @@ build/
 *.key
 *.p12
 *.pfx
+
+# Local databases and editor/tool scratch output
+*.db
+*.sqlite3
+
+# Local QA stack output (session tokens for synthetic QA identities)
+qa/.local/

@@ -25,6 +25,17 @@ const html = rawHtml
 const pageErrors = []
 process.on('unhandledRejection', (e) => pageErrors.push('unhandled rejection: ' + String((e && e.message) || e).slice(0, 160)))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// Rendered = in the document, not [hidden], and no ancestor computes to display:none / visibility:hidden.
+// jsdom applies the page's stylesheet rules (e.g. #page-dash[data-mode="api"] .legacy-only) to getComputedStyle.
+function rendered(w, el) {
+  if (!el || !el.isConnected) return false
+  for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+    if (n.hidden) return false
+    const cs = w.getComputedStyle(n)
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false
+  }
+  return true
+}
 const results = []
 function check(name, cond, detail = '') {
   results.push(!!cond)
@@ -387,11 +398,17 @@ section('existing accounts with the simplified picker')
   check('the API account card shows the broker name detected from the provider', sheet.includes('Fake Broker · API · DEMO') && sheet.includes('…0001') && sheet.includes('Legacy 100K'), sheet.slice(0, 260))
   p.w.eval("switchAccount('mtapi:7')"); await sleep(700)
   check('switching to the API account shows its data', p.w.eval('activeAcct') === 'mtapi:7' && p.text('ovBalance') === '$50,123.45', p.w.eval('activeAcct') + ' ' + p.text('ovBalance'))
-  check('an API account does not claim its risk limits are safe or monitored', p.text('alertTitle') === 'Risk alerts not available' && p.text('alertSub') === 'Risk limits are not monitored for API accounts yet' && !/monitoring active/.test(p.text('alertSub')), p.text('alertTitle') + ' | ' + p.text('alertSub'))
+  check('an API account says limit alerts are not sent and never claims monitoring', p.text('alertTitle') === 'Limit alerts not available' && /does not send limit alerts for API accounts yet/.test(p.text('alertSub')) && !/monitoring active/.test(p.text('alertSub')), p.text('alertTitle') + ' | ' + p.text('alertSub'))
+  // Visibility, not presence: the alert bar lives in #legacyRisk, which API mode hides, so the API disclosure must be its own visible note.
+  check('the legacy alert bar is not rendered for an API account (so it cannot be the disclosure)', !rendered(p.w, p.$('#alertBar')))
+  const capNote = p.$('#apiAlertCapability')
+  check('an API account SEES the limit-alert disclosure beside its risk meters', rendered(p.w, capNote) && capNote.closest('#challengeBlock') && /Limit alerts: not available/.test(capNote.textContent) && /does not send a warning/.test(capNote.textContent), capNote ? capNote.textContent : 'missing')
+  check('the disclosure never claims protection', !/(alerts? (are )?(on|active|enabled)|you will be (warned|notified)|protected)/i.test(capNote.textContent))
   check('Overall P&L separates the first closed trade from where the import starts', /^Net of fees · closed trades from Nov 10 · history imported from /.test(p.text('ovOverallSub') || p.w.document.body.textContent.match(/Net of fees · closed trades from[^\n]*/)?.[0] || ''), (p.w.document.body.textContent.match(/(Net of fees|Imported period)[^·]*·[^·]*/) || [''])[0])
   const before = backend.db.requests.length
   p.w.eval("switchAccount('900100')"); await sleep(700)
   const afterLegacy = backend.db.requests.slice(before)
+  check('a legacy account does not show the API-only disclosure', !rendered(p.w, p.$('#apiAlertCapability')))
   check('switching to the older account uses its own routes and hides the API panel', p.w.eval('activeAcct') === '900100' && afterLegacy.some((r) => r.path.startsWith('/extension/')) && !afterLegacy.some((r) => /\/7\/(snapshot|trades)/.test(r.path)) && (p.w.document.getElementById('mtApiPanel') || { style: { display: 'none' } }).style.display === 'none', afterLegacy.map((r) => r.path).join(' ').slice(0, 300))
   p.w.eval("switchAccount('mtapi:7')"); await sleep(700)
   check('switching back restores the API account without reconnecting', p.w.eval('activeAcct') === 'mtapi:7' && p.text('ovBalance') === '$50,123.45' && !backend.db.requests.some((r) => r.method === 'POST' || r.method === 'DELETE'))
@@ -411,6 +428,18 @@ section('signing in with an older account already linked')
   const backend = makeBackend({ connected: false, synced: true, legacyAccounts: [legacy] })
   const p = await boot(backend, { wait: 1500 })
   check('before sign-in only the older account is known', !JSON.parse(p.w.eval('JSON.stringify(Object.keys(ACCOUNTS))')).includes('mtapi:7'))
+  // A user whose only account is a legacy (extension) account must see that account's dashboard on load,
+  // not an empty page: the mode used to stay "none" until an API snapshot or a manual account switch.
+  check('a legacy-only user gets the legacy dashboard on load', p.$('#page-dash').getAttribute('data-mode') === 'legacy' && rendered(p.w, p.$('#legacyRisk')) && rendered(p.w, p.$('#overviewCards')), p.$('#page-dash').getAttribute('data-mode'))
+  check('and no API-only disclosure or challenge block', !rendered(p.w, p.$('#challengeBlock')) && !rendered(p.w, p.$('#apiAlertCapability')))
+  // Legacy evaluation progress toward the target: 0-100, never negative, and the bar never keeps a stale width.
+  const evaluation = (pct, prog) => JSON.stringify({ is_master: false, breached: false, all_passed: false, checks: {}, label: 'Legacy 100K', profit_pct: pct, profit_usd: pct * 1000,
+    target_pct: 8, target_usd: 8000, profit_progress: prog, trading_days: 0, min_trading_days: 3 })
+  p.w.eval('renderPayout(' + evaluation(4, 50) + ')')
+  check('in profit: progress toward the target is shown', p.text('ovProgress') === '50%' && p.$('#ppBar').style.width === '50%', p.text('ovProgress') + ' ' + p.$('#ppBar').style.width)
+  p.w.eval('renderPayout(' + evaluation(-1.5, -18.8) + ')')
+  check('below the starting balance: 0% progress, the loss stated, the bar reset', p.text('ovProgress') === '0%' && /Below starting balance \(-1\.50%\)/.test(p.text('ovProgressSub')) && p.$('#ppBar').style.width === '0%' && p.text('ppPct') === '0%',
+    [p.text('ovProgress'), p.text('ovProgressSub'), p.$('#ppBar').style.width, p.text('ppPct')].join(' | '))
   backend.db.connected = true            // the API account exists on the server for this user
   const reads = backend.db.requests.length
   await p.w.eval("finishTelegramLogin({ ok: true, access_token: 'fake-session', user: { telegramUserId: '1001', firstName: 'Tali' }, accounts: [" + JSON.stringify(legacy) + "] })")

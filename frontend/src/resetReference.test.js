@@ -19,7 +19,7 @@ test('verified reference: room left, a limit status, and the reference behind Ho
   assert.equal(d.state, 'ok'); assert.equal(d.statusLabel, 'Within limit'); assert.equal(d.headline, '$1,236.00 left')
   assert.equal(d.barLabel, '$300.00 used of $1,536.00 (19.5%)')
   assert.ok(d.help.some((s) => /^Room = equity now − \(opening reference − limit\)/.test(s)), d.help)
-  assert.ok(d.help.some((s) => /Opening reference \$51,200\.00: balance \$50,000\.00, equity \$51,200\.00 at the 00:00 Europe\/Athens reset/.test(s)), d.help)
+  assert.ok(d.help.some((s) => /Opening reference \$51,200\.00: balance \$50,000\.00, equity \$51,200\.00 at the 20:00 UTC reset/.test(s)), d.help)
   assert.ok(d.help.some((s) => /Verified from the opening figures you entered/.test(s)), d.help)
   assert.ok(d.help.some((s) => /Limit \$1,536\.00 \(3% of the reference\); floor \$49,664\.00\./.test(s)), d.help)
 })
@@ -27,7 +27,9 @@ test('verified reference: room left, a limit status, and the reference behind Ho
 test('estimated reference: room shown as an estimate, no percentage, not for alerts', () => {
   const d = dailyMeter(cases.estimated)
   assert.equal(d.state, 'unconfirmed'); assert.equal(d.statusLabel, 'Estimated'); assert.equal(d.headline, '$1,255.40 left')
-  assert.equal(d.fraction, 0); assert.equal(d.barLabel, 'Estimate · not used for alerts'); assert.equal(d.reason, undefined)
+  assert.equal(d.fraction, 0); assert.equal(d.barLabel, 'Estimate · not used for alerts')
+  // An estimate always explains itself in view (never just a badge) and says what happens next.
+  assert.match(d.reason, /could not verify your opening equity/); assert.match(d.next, /Not used for alerts/)
   assert.doesNotMatch(d.headline + d.barLabel + d.headlineNote, /%|past the limit/)
   assert.ok(d.help.some((s) => /Estimated from a balance reading taken after the reset\. Reference time .*, 2 min from the reset\./.test(s)), d.help)
   assert.ok(d.help.some((s) => /never used for alerts/.test(s)))
@@ -38,7 +40,7 @@ test('missing reference: a short status, a reason and no figure', () => {
   assert.equal(d.state, 'unavailable'); assert.equal(d.statusLabel, 'No opening reference'); assert.equal(d.headline, undefined)
   assert.equal(d.reason, 'TaliTrade has no balance or equity reading from around today\'s reset.')
   assert.equal(d.next, 'Measured again from the next reset.')
-  assert.ok(d.help.some((s) => /Opening balance \$50,000\.00 at the 00:00 Europe\/Athens reset .*; opening equity unknown\./.test(s)), d.help)
+  assert.ok(d.help.some((s) => /Opening balance \$50,000\.00 at the 20:00 UTC reset .*; opening equity unknown\./.test(s)), d.help)
   assert.ok(d.help.some((s) => /A position was open at the reset and there is no balance reading near it\./.test(s)), d.help)
 })
 
@@ -58,4 +60,25 @@ test('an uncertain reset time reads as an estimate in How it’s measured, whate
   assert.ok(d.help.some((s) => /^Estimated from the opening figures you entered/.test(s)), d.help)
   assert.ok(!d.help.some((s) => /^Verified/.test(s)), d.help)
   assert.ok(d.help.some((s) => /doesn’t say on which dates its platform time moves/.test(s)), d.help)
+})
+
+test('a saved reset that disagrees with the firm dashboard reads as an estimate and says why', () => {
+  const p = JSON.parse(JSON.stringify(cases.verified))
+  const row = p.rows.find((r) => r.id === 'daily_loss')
+  Object.assign(row, { status: 'estimated', status_label: 'Estimated', tone: 'neutral', fraction: null, ratio_percent: null, alert_eligible: false, estimate_reason: 'reset_conflict' })
+  Object.assign(row.reference, { status: 'estimated', reset_conflict: true, dashboard_reset_utc: '20:00', estimate_reason: 'reset_conflict' })
+  const d = dailyMeter(p)
+  assert.equal(d.statusLabel, 'Estimated')
+  assert.ok(!d.help.some((s) => /^Verified/.test(s)), d.help)
+  assert.ok(d.help.some((s) => /dashboard counted down to 20:00 UTC/.test(s)), d.help)
+})
+
+test('an account type the reset was never observed for says so', () => {
+  const p = JSON.parse(JSON.stringify(cases.verified))
+  const row = p.rows.find((r) => r.id === 'daily_loss')
+  Object.assign(row, { status: 'estimated', status_label: 'Estimated', tone: 'neutral', fraction: null, ratio_percent: null, alert_eligible: false, estimate_reason: 'reset_conflict' })
+  Object.assign(row.reference, { status: 'estimated', reset_conflict: true, reset_conflict_reason: 'program_not_observed', estimate_reason: 'reset_conflict' })
+  const d = dailyMeter(p)
+  assert.ok(d.help.some((s) => /only seen FundingPips’ reset time for 2-phase evaluations/.test(s)), d.help)
+  assert.ok(!d.help.some((s) => /^Verified/.test(s)), d.help)
 })

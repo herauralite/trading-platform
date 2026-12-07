@@ -1,0 +1,36 @@
+<!doctype html>
+<!--
+  TEMPLATE — NOT PUBLISHED. Kept in docs/legal/ on purpose: anything in frontend/public/ is served by Vercel.
+  To publish after legal approval (see docs/legal/TERMS_OWNER_QUESTIONNAIRE.md, "Publishing"):
+    1. Copy to frontend/public/terms.html and replace every {{…}} and the body sections with the approved text.
+    2. frontend/vercel.json rewrites: add { "source": "/terms", "destination": "/terms.html" } next to /privacy.
+    3. Add <a href="/terms">Terms</a> beside the existing href="/privacy" links in landing.html and app.html.
+    4. curl -s -o /dev/null -w "%{http_code}" https://www.talitrade.com/terms  → 200; check on a phone.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terms of Service | TaliTrade</title>
+  <link rel="canonical" href="https://www.talitrade.com/terms">
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0a1016; color: #eaf2f8; }
+    main { max-width: 42rem; margin: 3rem auto; padding: 0 1.25rem; line-height: 1.65; }
+    a { color: #57c5ff; }
+    h2 { margin-top: 2rem; }
+    .meta { color: #9fb3c4; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="/">TaliTrade home</a> · <a href="/privacy">Privacy</a>
+    <h1>Terms of Service</h1>
+    <p class="meta">Version {{VERSION}} · Effective {{EFFECTIVE_DATE}}</p>
+    <!-- One <h2> + <p>/<ul> block per approved section, in the order of docs/legal/TERMS_OF_SERVICE_DRAFT.md. -->
+    <h2>{{SECTION_TITLE}}</h2>
+    <p>{{SECTION_TEXT}}</p>
+    <h2>Contact</h2>
+    <p>Email <a href="mailto:support@talitrade.com">support@talitrade.com</a>.</p>
+  </main>
+</body>
+</html>

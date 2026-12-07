@@ -527,6 +527,15 @@
     Object.assign(m, { state: unconfirmed ? 'unconfirmed' : 'ok', statusLabel: estimated ? 'Estimated' : unconfirmed ? 'Unconfirmed' : row.stale ? row.status_label + ' · balance delayed' : row.status_label,
       tone: tone, fraction: uncertain ? 0 : Math.max(0, Math.min(1, Number(row.fraction) || 0)), action: row.action || null });
     if (unconfirmed && !estimated) { m.reason = row.unconfirmed_reason || 'Part of the history behind this figure is missing.'; m.next = row.action ? null : unconfirmedNext(m.reason); }
+    if (estimated) {
+      // An estimate always says why it is one; it is never presented as a confirmed reading.
+      m.reason = row.estimate_reason === 'reset_uncertain'
+        ? 'Your firm’s reset time can’t be confirmed today (its clock-change date is not published), so this is an estimate.'
+        : row.estimate_reason === 'reset_conflict'
+          ? 'Your saved reset time differs from the one FundingPips’ dashboard counts down to, so today is measured from a different moment and this is an estimate.'
+          : 'TaliTrade could not verify your opening equity at today’s reset, so this is an estimate.';
+      m.next = row.action ? null : 'Not used for alerts. It is measured again from the next reset.';
+    }
     if (kind === 'target') {
       var current = toNumber(row.current);
       m.headline = formatMoney(row.current, cur, { signed: true });
@@ -547,6 +556,12 @@
       m.barLabel = estimated ? 'Estimate \u00b7 not used for alerts' : unsure || row.ratio_percent == null ? 'Usage not confirmed' : formatMoney(row.used, cur) + ' used of ' + formatMoney(row.limit, cur) + ' (' + formatPercent(row.ratio_percent) + ')';
       m.detail = kind === 'overall' && row.floor ? 'Floor ' + formatMoney(row.floor, cur) + (row.mode === 'trailing' ? ', trails your highest balance' : ', fixed') : kind === 'daily' && row.reset ? 'Resets at ' + row.reset + ' ' + (row.reset_zone || '') : '';
       m.barKind = 'usage';
+    }
+    if (kind === 'daily' && estimated && row.estimate_reason === 'near_reset_equity') {
+      m.headline = formatMoney(Math.abs(Number(row.remaining)), cur) + (Number(row.remaining) < 0 ? ' past limit (est.)' : ' left');
+      m.fraction = Math.max(0, Math.min(1, Number(row.fraction) || 0));
+      m.barLabel = formatMoney(row.used, cur) + ' used of ' + formatMoney(row.limit, cur) + ' (est.)';
+      m.reason = 'Based on broker equity near the reset at ' + utcText(row.sample_at) + '.';
     }
     m.help = ledgerHelp(row, cur).concat(referenceHelp(row, cur));
     return m;
@@ -575,6 +590,9 @@
     if (r.status === 'estimated') out.push('Estimates are never used for alerts.');
     if (r.status === 'stale') out.push('The nearest balance reading was ' + gapText(r.gap_seconds) + ' from the reset (' + utcText(r.at) + '), too far to stand in for it.');
     if (r.status === 'missing') out.push(r.positions_open_at_reset == null ? 'TaliTrade can\u2019t tell whether a position was open at the reset, and has no balance reading near it.' : 'A position was open at the reset and there is no balance reading near it.');
+    if (r.reset_conflict && r.reset_conflict_reason === 'season_not_observed') out.push('FundingPips’ reset time has only been observed in winter (20:00 UTC on its dashboard, against 00:00 platform time on its help page). In summer it is unconfirmed, so today is an estimate.');
+    else if (r.reset_conflict && r.reset_conflict_reason === 'program_not_observed') out.push('TaliTrade has only seen FundingPips’ reset time for 2-phase evaluations (its dashboard counted down to 20:00 UTC; its help page says 00:00 platform time). For this account type it is unconfirmed, so today is an estimate.');
+    else if (r.reset_conflict) out.push('FundingPips’ own dashboard counted down to ' + (r.dashboard_reset_utc || '20:00') + ' UTC (read 30 Nov and 3 Dec 2026); this account is saved with a different reset (' + utcText(r.reset_at) + '). Its help page says 00:00 platform time (22:00 UTC in winter). Until the firm confirms which one its daily loss uses, today is an estimate. You can change the reset in Trading Rules.');
     if (r.reset_uncertain) out.push('FundingPips doesn\u2019t say on which dates its platform time moves between UTC+2 and UTC+3; today the two possible reset times differ, so this is an estimate.');
     if (row.limit) out.push('Limit ' + formatMoney(row.limit, cur) + (row.limit_percent ? ' (' + formatPercent(row.limit_percent) + ' of the reference)' : '') + '; floor ' + formatMoney(row.floor, cur) + '.');
     return out;
@@ -626,7 +644,7 @@
   function firmFormRow(progress) {
     var rows = progress && Array.isArray(progress.rows) ? progress.rows : [];
     var row = rows.filter(function (r) { return r.id === 'daily_loss'; })[0];
-    return row && row.counted_from === 'sod_higher' && row.reference && row.reference.firm_day ? row : null;
+    return row && ['sod_higher','sod_equity'].includes(row.counted_from) && row.reference && row.reference.firm_day ? row : null;
   }
   // Validates the inputs and builds what the review step shows, before anything is saved.
   function firmFigureReview(row, input, cur) {
@@ -634,11 +652,13 @@
     if (b.error) errors.balance = b.error;
     if (e.error) errors.equity = e.error;
     if (b.empty && e.empty) errors.form = 'Enter the opening balance, the opening equity, or both, as FundingPips shows them.';
+    if(row.counted_from==='sod_equity' && e.empty) errors.equity='Enter the starting equity shown by the firm.';
     var shown = String(input.shown || '').trim().slice(0, 64);
     if (Object.keys(errors).length) return { ok: false, errors: errors };
     var r = row.reference, entered = row.entered || {};
     var ob = b.value || r.opening_balance, oe = e.value || ob;
-    var base = Math.max(Number(ob), Number(oe));
+    var equityRule = row.counted_from === 'sod_equity';
+    var base = equityRule ? Number(oe) : Math.max(Number(ob), Number(oe));
     var limit = entered.unit === 'amount' ? Number(entered.value) : Number(entered.value) * base / 100;
     var lines = [
       ['Firm day', formatDate(r.firm_day + 'T12:00:00Z')],
@@ -646,9 +666,10 @@
       ['Source', 'FundingPips dashboard, entered by you' + (shown ? ' (shown ' + shown + ')' : '')],
       ['Opening balance', b.value ? formatMoney(b.value, cur) + ' \u00b7 entered' : formatMoney(r.opening_balance, cur) + ' \u00b7 not entered, TaliTrade\u2019s figure'],
       ['Opening equity', e.value ? formatMoney(e.value, cur) + ' \u00b7 entered' : 'not entered, taken as the opening balance'],
-      ['Reference', formatMoney(base.toFixed(2), cur) + ' (the higher of the two)'],
+      ['Reference', formatMoney(base.toFixed(2), cur) + (equityRule ? ' (starting equity)' : ' (the higher of the two)')],
       ['Limit and floor', formatMoney(limit.toFixed(2), cur) + ' \u00b7 floor ' + formatMoney((base - limit).toFixed(2), cur)]
     ];
+    if(equityRule) lines = lines.filter(function(line){return line[0] !== "Opening balance";});
     var body = { firm_day: r.firm_day };
     if (b.value) body.opening_balance = b.value;
     if (e.value) body.opening_equity = e.value;
