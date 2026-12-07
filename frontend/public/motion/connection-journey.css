@@ -1,0 +1,72 @@
+/* Connection journey rail. Shown only by motion/connection-journey.js. */
+#tcjJourney {
+  color: var(--text); font: 12px/1.4 Inter, system-ui, sans-serif;
+  background: var(--s2, #1e2c3a); border: 1px solid var(--border2); border-radius: 14px; padding: 8px 12px 6px;
+}
+#tcjJourney[hidden] { display: none; }
+/* Inside an open sheet, above its form. */
+#tcjJourney.tcj-docked { margin: 4px 16px 6px; }
+/* On the dashboard: a compact strip under the header. Fixed, so it never pushes the page (no layout shift). */
+#tcjJourney.tcj-strip {
+  position: fixed; z-index: 250; top: 62px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 20px));
+  background: var(--s1, #17212b); box-shadow: 0 14px 34px -18px rgba(0, 0, 0, .7); padding: 6px 12px 4px;
+}
+#tcjJourney.tcj-strip .tcj-rail { max-height: 58px; }
+/* The strip stays compact: the sentence stays available to assistive technology but is not drawn. */
+#tcjJourney.tcj-strip .tcj-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+#tcjJourney.tcj-strip .tcj-title { font-size: 12px; }
+#tcjJourney.tcj-strip .tcj-hide { min-height: 28px; padding: 4px 10px; }
+#tcjJourney.is-failed { border-color: rgba(224, 92, 92, .45); }
+.tcj-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tcj-title { font-weight: 700; font-size: 13px; }
+.tcj-hide { background: none; border: 1px solid var(--border); color: var(--t2); border-radius: 999px; padding: 6px 12px; min-height: 32px; font: inherit; font-size: 11px; cursor: pointer; }
+.tcj-hide:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.tcj-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.tcj-rail { display: block; width: 100%; height: auto; margin: 2px 0; overflow: visible; }
+.tcj-track { stroke: var(--s3); stroke-width: 2; fill: none; }
+.tcj-fill { stroke: var(--blue); stroke-width: 2; fill: none; stroke-dasharray: 1; stroke-dashoffset: 1; }
+.tcj-fill.on { stroke-dashoffset: 0; }
+.tcj-st .tcj-ring { fill: var(--s1); stroke: var(--s3); stroke-width: 2; }
+.tcj-st .tcj-prog { fill: none; stroke: var(--blue); stroke-width: 2.5; stroke-dasharray: 0 1; }
+.tcj-st .tcj-spin { fill: none; stroke: var(--blue); stroke-width: 2.5; stroke-linecap: round; opacity: 0; }
+.tcj-st .tcj-check, .tcj-st .tcj-x { fill: none; stroke: #fff; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; }
+.tcj-st .tcj-dash { stroke: transparent; stroke-width: 2.5; stroke-linecap: round; }
+.tcj-label { fill: var(--t2); font-size: 12px; font-weight: 600; }
+.tcj-sub { fill: var(--t3); font: 600 10px 'JetBrains Mono', monospace; }
+/* In progress: a spinner only while the app is waiting. Queued spins slower. */
+.tcj-st.is-active .tcj-ring, .tcj-st.is-queued .tcj-ring { stroke: rgba(42, 171, 238, .35); }
+.tcj-st .tcj-spin { transform-box: view-box; }
+.tcj-st.is-active .tcj-spin { opacity: 1; animation: tcj-spin 1s linear infinite; }
+.tcj-st.is-queued .tcj-spin { opacity: .55; animation: tcj-spin 2.4s linear infinite; }
+.tcj-st.is-active .tcj-label, .tcj-st.is-queued .tcj-label, .tcj-st.is-done .tcj-label, .tcj-st.is-partial .tcj-label { fill: var(--text); }
+/* Done: filled, with a check. */
+.tcj-st.is-done .tcj-ring { fill: var(--blue); stroke: var(--blue); }
+.tcj-st.is-done .tcj-check { stroke-dashoffset: 0; }
+/* Finished, but not a full success (history limited, empty or interrupted): an outlined ring and a dash, never a check. */
+.tcj-st.is-partial .tcj-ring { stroke: var(--orange, #e8924a); }
+.tcj-st.is-partial .tcj-dash { stroke: var(--orange, #e8924a); }
+.tcj-st.is-partial .tcj-sub { fill: var(--orange, #e8924a); }
+/* Failed: red, with an ✕. */
+.tcj-st.is-failed .tcj-ring { fill: var(--red); stroke: var(--red); }
+.tcj-st.is-failed .tcj-x { stroke-dashoffset: 0; }
+.tcj-st.is-failed .tcj-label, .tcj-st.is-failed .tcj-sub { fill: var(--red); }
+/* Setup fills by the real step index, not by time, and never spins. */
+.tcj-st.is-active[data-st="setup"] .tcj-spin { opacity: 0; animation: none; }
+.tcj-st[data-st="setup"] .tcj-ring { stroke-dasharray: 4 3; }
+.tcj-st.is-done[data-st="setup"] .tcj-ring { stroke-dasharray: none; }
+.tcj-status { margin: 0; color: var(--t2); min-height: 1.4em; }
+/* Docked, the sentence keeps two lines reserved, so a longer state never pushes the form below it. */
+#tcjJourney.tcj-docked .tcj-status { min-height: 2.8em; }
+#tcjJourney.is-failed .tcj-status { color: var(--red); }
+@keyframes tcj-spin { to { transform: rotate(360deg); } }
+.tm-hidden .tcj-spin { animation-play-state: paused !important; }
+@media (max-width: 560px) { #tcjJourney.tcj-strip { top: 58px; } .tcj-label { font-size: 15px; } .tcj-sub { font-size: 13px; } #tcjJourney.tcj-strip .tcj-rail { max-height: 62px; } }
+@media (forced-colors: active) {
+  .tcj-st.is-done .tcj-ring, .tcj-st.is-failed .tcj-ring { fill: CanvasText; stroke: CanvasText; }
+  .tcj-st .tcj-check, .tcj-st .tcj-x { stroke: Canvas; }
+}
+/* Reduced motion: no spinning or drawing. In progress is a dashed ring, shown at once. */
+@media (prefers-reduced-motion: reduce) {
+  .tcj-st .tcj-spin { animation: none !important; opacity: 0 !important; }
+  .tcj-st.is-active .tcj-ring, .tcj-st.is-queued .tcj-ring { stroke: var(--blue); stroke-dasharray: 3 3; }
+}

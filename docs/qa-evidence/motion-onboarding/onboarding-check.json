@@ -1,0 +1,526 @@
+{
+ "origin": "http://127.0.0.1:5366",
+ "at": "2026-12-07T18:02:53.192Z",
+ "chromium": "chromium-1255",
+ "checks": [
+  {
+   "name": "verify: in progress while the app waits on the server, docked in the add-account sheet",
+   "pass": true,
+   "detail": {
+    "n": 12,
+    "where": [
+     "add"
+    ]
+   }
+  },
+  {
+   "name": "connected: only once the app has activated the new mtapi account (authentication confirmed)",
+   "pass": true,
+   "detail": {
+    "at": 12,
+    "active": "mtapi:7"
+   }
+  },
+  {
+   "name": "first sync: the station always equals the app’s own sync state",
+   "pass": true,
+   "detail": {
+    "sequence": [
+     "idle",
+     "queued",
+     "active",
+     "done"
+    ],
+    "mismatches": 0
+   }
+  },
+  {
+   "name": "after connecting, the rail is a strip on the dashboard (the sheet closed)",
+   "pass": true
+  },
+  {
+   "name": "the setup sheet opens on the first snapshot and the rail docks inside it",
+   "pass": true,
+   "detail": [
+    "add",
+    "strip",
+    "setup"
+   ]
+  },
+  {
+   "name": "history: importing (with the app’s count), then complete, from the app’s adopted import status",
+   "pass": true,
+   "detail": {
+    "hseq": [
+     "active:12",
+     "done:46"
+    ],
+    "enabled": 1
+   }
+  },
+  {
+   "name": "history: never shown complete while the app’s import screen still says importing",
+   "pass": true,
+   "detail": [
+    "Connected: FundingPips · …1842. First sync completed. Importing history: 12 closed trades so far. Setup is optional.",
+    "Connected: FundingPips · …1842. First sync completed. History imported. Setup is optional."
+   ]
+  },
+  {
+   "name": "setup: the real step index (1 of n) drives the station; it is marked optional",
+   "pass": true,
+   "detail": {
+    "step": 1,
+    "steps": 3,
+    "status": "Connected: FundingPips · …1842. First sync completed. History imported. Setup (optional): step 1 of 3."
+   }
+  },
+  {
+   "name": "setup: skipping a step does not complete the optional station",
+   "pass": true,
+   "detail": {
+    "setup": "active",
+    "cls": "active",
+    "sub": "2 of 3"
+   }
+  },
+  {
+   "name": "nothing in the rail is a live region: the app’s own announcements are not repeated",
+   "pass": true
+  },
+  {
+   "name": "no spinner runs once nothing is in progress",
+   "pass": true,
+   "detail": {
+    "running": 0
+   }
+  },
+  {
+   "name": "setup: done only after the server saved it; never before",
+   "pass": true,
+   "detail": {
+    "seen": [
+     "active",
+     "active",
+     "active",
+     "active"
+    ],
+    "after": "done",
+    "cls": "tcj-st is-done"
+   }
+  },
+  {
+   "name": "refused: Verify fails in red; nothing after it moves; no account added",
+   "pass": true,
+   "detail": {
+    "classes": [
+     "failed",
+     "idle",
+     "idle",
+     "idle",
+     "idle"
+    ],
+    "active": ""
+   }
+  },
+  {
+   "name": "refused: the form shows the app’s own message; the rail does not repeat it",
+   "pass": true,
+   "detail": {
+    "status": "Not connected. The reason is shown in the form."
+   }
+  },
+  {
+   "name": "refused: no spinner keeps running",
+   "pass": true,
+   "detail": {
+    "running": 0
+   }
+  },
+  {
+   "name": "retry after a refusal starts again and connects only when the app activates the account",
+   "pass": true
+  },
+  {
+   "name": "pending review: Verify fails; Connected is never shown",
+   "pass": true,
+   "detail": {
+    "verify": "failed",
+    "error": "The account was saved but the broker platform could not be verified, so it will not sync yet."
+   }
+  },
+  {
+   "name": "history limited: shown as limited, never as a plain complete check",
+   "pass": true,
+   "detail": {
+    "history": "limited",
+    "cls": "partial",
+    "sub": "limited"
+   }
+  },
+  {
+   "name": "history empty: shown as empty, never as a plain complete check",
+   "pass": true,
+   "detail": {
+    "history": "empty",
+    "cls": "partial",
+    "sub": "no trades"
+   }
+  },
+  {
+   "name": "history interrupted: shown as interrupted, never as a plain complete check",
+   "pass": true,
+   "detail": {
+    "history": "interrupted",
+    "cls": "partial",
+    "sub": "interrupted"
+   }
+  },
+  {
+   "name": "history unavailable: shown as failed, never as a plain complete check",
+   "pass": true,
+   "detail": {
+    "history": "failed",
+    "cls": "failed",
+    "sub": "failed"
+   }
+  },
+  {
+   "name": "the five history outcomes are all distinguishable",
+   "pass": true,
+   "detail": {
+    "limited": {
+     "history": "limited",
+     "cls": "partial",
+     "sub": "limited"
+    },
+    "empty": {
+     "history": "empty",
+     "cls": "partial",
+     "sub": "no trades"
+    },
+    "interrupted": {
+     "history": "interrupted",
+     "cls": "partial",
+     "sub": "interrupted"
+    },
+    "unavailable": {
+     "history": "failed",
+     "cls": "failed",
+     "sub": "failed"
+    }
+   }
+  },
+  {
+   "name": "a failed first sync is shown failed, as the app reports it",
+   "pass": true,
+   "detail": {
+    "sync": {
+     "status": "failed",
+     "label": "failed"
+    },
+    "cls": "failed"
+   }
+  },
+  {
+   "name": "Hide dismisses the rail, moves focus out of it, and it stays hidden as the journey continues",
+   "pass": true,
+   "detail": {
+    "hidden": true,
+    "focusInRail": false
+   }
+  },
+  {
+   "name": "reduced motion: nothing animates at any sample; the states still change",
+   "pass": true,
+   "detail": {
+    "maxRunning": 0,
+    "what": [
+     "stroke:0.01",
+     "fill:0.01"
+    ],
+    "syncSeq": [
+     "idle",
+     "queued",
+     "active",
+     "done"
+    ]
+   }
+  },
+  {
+   "name": "blocked /motion/connection-journey.js: the account connects; no rail",
+   "pass": true,
+   "detail": {
+    "rail": false,
+    "active": "mtapi:7"
+   }
+  },
+  {
+   "name": "blocked /tali-motion.js: the account connects; no rail",
+   "pass": true,
+   "detail": {
+    "rail": false,
+    "active": "mtapi:7"
+   }
+  },
+  {
+   "name": "phone: docked during verify, then a fixed strip that fits the screen",
+   "pass": true,
+   "detail": {
+    "where": [
+     "add",
+     "strip"
+    ],
+    "strip": {
+     "w": 370,
+     "fixed": "fixed"
+    }
+   }
+  },
+  {
+   "name": "the rail causes no post-load layout shift: no shifted element is the rail, inside it, or after it in its container",
+   "pass": true,
+   "detail": {
+    "phone": {
+     "load": 0,
+     "postLoad": 1.3687,
+     "fromRail": 0,
+     "top": [
+      {
+       "v": 0.8601,
+       "t": 5550,
+       "src": [
+        "dashLayout",
+        "dash-metrics",
+        "mtApiPanel",
+        "dash-summary"
+       ]
+      },
+      {
+       "v": 0.3639,
+       "t": 4251,
+       "src": [
+        "add-acct-sheet"
+       ]
+      },
+      {
+       "v": 0.1447,
+       "t": 5527,
+       "src": [
+        "add-acct-sheet",
+        "addAcctFooter",
+        "tb-status"
+       ]
+      }
+     ]
+    },
+    "desktop": {
+     "load": 0,
+     "postLoad": 0.387,
+     "fromRail": 0,
+     "top": [
+      {
+       "v": 0.1736,
+       "t": 5807,
+       "src": [
+        "dashLayout",
+        "tb-actions",
+        "[object SVGAnimatedString]"
+       ]
+      },
+      {
+       "v": 0.1277,
+       "t": 4443,
+       "src": [
+        "add-acct-sheet"
+       ]
+      },
+      {
+       "v": 0.0413,
+       "t": 5718,
+       "src": [
+        "addAcctFlowBody",
+        "btn btn-ghost rip",
+        "btn btn-blue rip",
+        "tb-status"
+       ]
+      },
+      {
+       "v": 0.0412,
+       "t": 5750,
+       "src": [
+        "dashLayout"
+       ]
+      },
+      {
+       "v": 0.0025,
+       "t": 25371,
+       "src": [
+        "RAIL:setupFooter"
+       ]
+      }
+     ]
+    },
+    "phoneWithout": {
+     "load": 0,
+     "postLoad": 1.1691,
+     "fromRail": 0,
+     "top": [
+      {
+       "v": 0.8601,
+       "t": 5533,
+       "src": [
+        "dashLayout",
+        "dash-metrics",
+        "mtApiPanel",
+        "dash-summary"
+       ]
+      },
+      {
+       "v": 0.1789,
+       "t": 4232,
+       "src": [
+        "add-acct-sheet"
+       ]
+      },
+      {
+       "v": 0.1293,
+       "t": 5519,
+       "src": [
+        "dashLayout"
+       ]
+      },
+      {
+       "v": 0.0008,
+       "t": 5478,
+       "src": [
+        "tb-status"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "perf": {
+  "clsDesktop": {
+   "load": 0,
+   "postLoad": 0.387,
+   "fromRail": 0,
+   "top": [
+    {
+     "v": 0.1736,
+     "t": 5807,
+     "src": [
+      "dashLayout",
+      "tb-actions",
+      "[object SVGAnimatedString]"
+     ]
+    },
+    {
+     "v": 0.1277,
+     "t": 4443,
+     "src": [
+      "add-acct-sheet"
+     ]
+    },
+    {
+     "v": 0.0413,
+     "t": 5718,
+     "src": [
+      "addAcctFlowBody",
+      "btn btn-ghost rip",
+      "btn btn-blue rip",
+      "tb-status"
+     ]
+    },
+    {
+     "v": 0.0412,
+     "t": 5750,
+     "src": [
+      "dashLayout"
+     ]
+    },
+    {
+     "v": 0.0025,
+     "t": 25371,
+     "src": [
+      "RAIL:setupFooter"
+     ]
+    }
+   ]
+  },
+  "clsPhone": {
+   "load": 0,
+   "postLoad": 1.3687,
+   "fromRail": 0,
+   "top": [
+    {
+     "v": 0.8601,
+     "t": 5550,
+     "src": [
+      "dashLayout",
+      "dash-metrics",
+      "mtApiPanel",
+      "dash-summary"
+     ]
+    },
+    {
+     "v": 0.3639,
+     "t": 4251,
+     "src": [
+      "add-acct-sheet"
+     ]
+    },
+    {
+     "v": 0.1447,
+     "t": 5527,
+     "src": [
+      "add-acct-sheet",
+      "addAcctFooter",
+      "tb-status"
+     ]
+    }
+   ]
+  },
+  "clsPhoneWithout": {
+   "load": 0,
+   "postLoad": 1.1691,
+   "fromRail": 0,
+   "top": [
+    {
+     "v": 0.8601,
+     "t": 5533,
+     "src": [
+      "dashLayout",
+      "dash-metrics",
+      "mtApiPanel",
+      "dash-summary"
+     ]
+    },
+    {
+     "v": 0.1789,
+     "t": 4232,
+     "src": [
+      "add-acct-sheet"
+     ]
+    },
+    {
+     "v": 0.1293,
+     "t": 5519,
+     "src": [
+      "dashLayout"
+     ]
+    },
+    {
+     "v": 0.0008,
+     "t": 5478,
+     "src": [
+      "tb-status"
+     ]
+    }
+   ]
+  }
+ },
+ "pass": true
+}

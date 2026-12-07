@@ -1558,6 +1558,8 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <div class="aaf-body" id="addAcctFlowBody"></div>
   <div class="aaf-footer" id="addAcctFooter"></div>
 </div>
+<link rel="stylesheet" href="/motion/connection-journey.css">
+<script src="/motion/connection-journey.js"></script>
 
 <div id="notif-overlay"></div>
 <div id="notif-drawer" role="dialog" aria-modal="true" aria-label="Notifications">
@@ -2087,6 +2089,7 @@ function setManualSyncState(acctId,next){
   refreshAccountSettingsSurface();
   // The header is the one sync indicator: a refresh in flight shows there, the snapshot replaces it after.
   if(acctId===activeAcct&&next&&next.status==='syncing'){ const tb=document.getElementById('tb-status'); if(tb){ tb.textContent=next.label==='queued'?'sync queued…':'syncing…'; tb.setAttribute('data-tone','dim'); } }
+  if(window.TaliConnectionJourney) TaliConnectionJourney.report('sync',{key:acctId,state:manualSyncStateByAccount[acctId]});
 }
 
 function clearManualSyncState(acctId){
@@ -2471,6 +2474,7 @@ function closeAddAccountFlow(){
   document.getElementById('add-acct-overlay').classList.remove('open');
   document.getElementById('add-acct-sheet').classList.remove('open');
   document.body.style.overflow='';
+  if(window.TaliConnectionJourney) TaliConnectionJourney.report('flowClosed');
 }
 
 const SUPPORTED_ADD_PATHS=['matchtraderApi'];
@@ -2496,6 +2500,7 @@ function backAddAccountStep(){
 }
 
 function renderAddAccountFlow(){
+  if(window.TaliConnectionJourney) TaliConnectionJourney.report('flow',{path:addAcctFlowState.path,step:addAcctFlowState.step,loading:!!addAcctFlowState.loading,error:addAcctFlowState.error||'',rotating:!!addAcctFlowState.rotateAccountKey});
   const body=document.getElementById('addAcctFlowBody');
   const footer=document.getElementById('addAcctFooter');
   const stepEl=document.getElementById('addAcctStepLabel');
@@ -3423,7 +3428,7 @@ if(window.TaliMatchTrader){
     getApiBase:()=>TaliApiBase.resolveApiBase(),
     onSessionRejected:()=>handleSessionRejected(),
     getProgress:(key)=>TaliMatchTrader.progressFor(key),
-    onProfileSaved:(key)=>{ if(key===activeAcct) TaliMatchTrader.refreshProgress(key,true); },
+    onProfileSaved:(key)=>{ if(key===activeAcct) TaliMatchTrader.refreshProgress(key,true); if(window.TaliConnectionJourney) TaliConnectionJourney.report('setupSaved',{key,status:(TaliAccountSetup.profile(key)||{}).status}); },
     // The challenge block above shows the main target, daily loss and drawdown; the card's circles keep the rest.
     ringsShownElsewhere:(key)=>{ const p=TaliMatchTrader.progressFor(key); return ['daily_loss','overall_drawdown'].concat(p&&p.overview&&p.overview.row?[p.overview.row]:[]); },
     cardHeading:()=>'Account setup',
@@ -3453,6 +3458,7 @@ if(window.TaliMatchTrader){
     setTopStatus:(text,color)=>{const el=document.getElementById('tb-status');if(el){el.textContent=text;el.style.color=color;}},
     activateAccount:(key)=>{
       if(!ACCOUNTS[key]) return;
+      if(window.TaliConnectionJourney) TaliConnectionJourney.report('activated',{key,name:ACCOUNTS[key].displayName||''});
       if(activeAcct===key){ fetchStatus(); fetchJournal(); loadHistoryPage(true); return; }
       switchAccount(key);
       loadHistoryPage(true);
