@@ -78,3 +78,9 @@ Every harness is labelled "Synthetic harness" on screen. None is part of the pro
   - `motion_check.mjs`: PASS;
   - `npm test`: 185/185.
 - **No app code changed.**
+
+### Follow-up: cold-load readiness (same day)
+
+- **Symptom.** While the stacked PRs were synchronised, a second cold-start weakness appeared in this harness. On a freshly started server, `open()` waited a fixed 4.5 s, so the harness setup could run before the legacy card (`#rb1`) existed. The run then crashed with 0 checks.
+- **Fix.** `open()` now waits for the app itself: the page has loaded, `setBar`, `showPage` and `#rb1` exist, both preview accounts are hydrated and an account is active. It then waits 1.5 s for the first render to settle. If the app is not ready within 20 s, the run fails loudly.
+- **Results.** One cold run, started immediately after the server came up: 55/55 (`browser-check-cold-start.json` refreshed). Three warm runs: 55/55 each.
