@@ -1,0 +1,27 @@
+/* Prototype 2: notification drawer. Isolated prototype; not loaded by the product. */
+
+/* One indicator for the tab row; it slides to the selected tab. The tabs keep their classes and aria-pressed. */
+.drawer-tabs { position: relative; }
+.pn-ind {
+  position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; border-radius: 100px;
+  background: rgba(42, 171, 238, .16);   /* fill only: a border would be cut by the clip at the sides */
+  transition: background-color .2s ease-out;
+}
+.pn-ind.pn-red { background: rgba(224, 92, 92, .16); }
+/* main defect, restored here only: app.html's later `.btn-reset{border:0;padding:0}` (line 445) strips the tabs' pill
+   padding and border (`.drawer-tab`, line 325), so on main the tabs render as bare words. The indicator needs the pill. */
+.pn-on .drawer-tab { padding: 5px 14px; border: 1px solid var(--border); position: relative; z-index: 1; transition: color .2s ease-out, border-color .2s ease-out; }
+.pn-on .drawer-tab.active, .pn-on .drawer-tab.red-active { background: transparent; border-color: transparent; }
+
+/* Acknowledgement: a row that was unread when you looked keeps its tint and dot for a moment, then settles. */
+.notif-item.pn-ack { background: rgba(42, 171, 238, .07); }
+.notif-item.pn-ack .notif-title { color: #fff; }
+.pn-ackdot { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 2px rgba(42, 171, 238, .2); }
+
+/* Drag to dismiss: while a finger holds the drawer it follows the finger with no transition. */
+#notif-drawer.pn-drag { transition: none; }
+#notif-overlay.pn-drag { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pn-ind, .pn-on .drawer-tab { transition: none; }
+}

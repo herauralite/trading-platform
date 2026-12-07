@@ -1,0 +1,352 @@
+{
+  "prototype": "notifications",
+  "origin": "http://127.0.0.1:5400",
+  "at": "2026-12-07T15:45:39.641Z",
+  "checks": [
+    {
+      "name": "baseline (main): rows that were unread are shown as read the moment the drawer opens",
+      "pass": true,
+      "detail": {
+        "rowsUnreadAfterOpen": 0,
+        "idle": {
+          "rafCallsIn1s": 55,
+          "protoRafCallsIn1s": 0,
+          "running": 0,
+          "runningPageWide": 27,
+          "infinite": []
+        },
+        "clsInDrawerSameSteps": 0.151
+      }
+    },
+    {
+      "name": "open: every risk alert row is fully visible in the first frame, with nothing animating it",
+      "pass": true,
+      "detail": [
+        {
+          "alert": true,
+          "o": 1,
+          "anim": 0,
+          "ack": true
+        },
+        {
+          "alert": true,
+          "o": 1,
+          "anim": 0,
+          "ack": true
+        },
+        {
+          "alert": true,
+          "o": 1,
+          "anim": 0,
+          "ack": true
+        }
+      ]
+    },
+    {
+      "name": "open: risk alert rows never animate in any sampled frame",
+      "pass": true
+    },
+    {
+      "name": "open: news rows settle in (below full opacity early, fully visible at the end)",
+      "pass": true,
+      "detail": {
+        "early": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "end": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "name": "acknowledgement: rows that were unread keep a visible \"new\" state after the drawer opens",
+      "pass": true,
+      "detail": {
+        "acknowledged": 7,
+        "rows": 7
+      }
+    },
+    {
+      "name": "acknowledgement: settles within ~1.9 s; read state itself is unchanged (no row is left unread)",
+      "pass": true,
+      "detail": {
+        "left": 0,
+        "dots": 0,
+        "unreadClass": 0
+      }
+    },
+    {
+      "name": "tab → Risk alerts: indicator moves through intermediate positions and ends on the tab, red",
+      "pass": true,
+      "detail": {
+        "distinctClipFrames": 5,
+        "red": true,
+        "final": "inset(0px 79px 0px 55px round 100px)"
+      }
+    },
+    {
+      "name": "tab → Risk alerts: alert rows are fully visible in the click task",
+      "pass": true,
+      "detail": [
+        {
+          "alert": true,
+          "o": 1
+        },
+        {
+          "alert": true,
+          "o": 1
+        },
+        {
+          "alert": true,
+          "o": 1
+        }
+      ]
+    },
+    {
+      "name": "tab → News: indicator moves, back to blue; news rows settle in",
+      "pass": true,
+      "detail": {
+        "distinctClipFrames": 18,
+        "red": false
+      }
+    },
+    {
+      "name": "tab → All: alert rows fully visible in the click task",
+      "pass": true,
+      "detail": [
+        {
+          "alert": true,
+          "o": 1
+        },
+        {
+          "alert": true,
+          "o": 1
+        },
+        {
+          "alert": false,
+          "o": 0
+        },
+        {
+          "alert": false,
+          "o": 0
+        },
+        {
+          "alert": false,
+          "o": 0
+        },
+        {
+          "alert": true,
+          "o": 1
+        },
+        {
+          "alert": false,
+          "o": 0
+        }
+      ]
+    },
+    {
+      "name": "live critical alert: shown at full opacity, unanimated, at the top, as soon as it is rendered",
+      "pass": true,
+      "detail": {
+        "found": true,
+        "opacity": 1,
+        "animations": 0,
+        "topOfList": true,
+        "ms": 8
+      }
+    },
+    {
+      "name": "keyboard: Enter on a tab switches it; focus stays on the tab; indicator follows",
+      "pass": true,
+      "detail": {
+        "pressed": "true",
+        "clip": "inset(0px 0px 0px 191px round 100px)",
+        "focus": "dtabNews"
+      }
+    },
+    {
+      "name": "drawer at rest: no frame loop from the prototype, nothing running in the drawer (the page’s own loops are reported)",
+      "pass": true,
+      "detail": {
+        "prototype": {
+          "rafCallsIn1s": 55,
+          "protoRafCallsIn1s": 0,
+          "running": 0,
+          "runningPageWide": 27,
+          "infinite": []
+        },
+        "baselinePage": {
+          "rafCallsIn1s": 55,
+          "protoRafCallsIn1s": 0,
+          "running": 0,
+          "runningPageWide": 27,
+          "infinite": []
+        }
+      }
+    },
+    {
+      "name": "the prototype’s own main-thread work stays under half a frame (8 ms) per call",
+      "pass": true,
+      "detail": {
+        "total": 12.9,
+        "worstCall": 2.5
+      }
+    },
+    {
+      "name": "layout shift inside the drawer: none beyond main’s for the same steps",
+      "pass": true,
+      "detail": {
+        "prototype": 0.1435,
+        "main": 0.151,
+        "byStep": {
+          "open": 0,
+          "acknowledged": 0,
+          "tab-alerts": 0.0712,
+          "tab-news": 0.0999,
+          "tab-all": 0.1366,
+          "live-critical": 0.1366,
+          "keyboard": 0.1435
+        }
+      }
+    },
+    {
+      "name": "reduced motion: no row animates on open; every row fully visible in the first frame",
+      "pass": true,
+      "detail": 7
+    },
+    {
+      "name": "reduced motion: indicator jumps to the tab (one position)",
+      "pass": true,
+      "detail": {
+        "distinctClipFrames": 1
+      }
+    },
+    {
+      "name": "reduced motion: acknowledgement still shown, then changes once without a fade (a keyframe-less timer animation is allowed)",
+      "pass": true,
+      "detail": {
+        "during": 3,
+        "anims": 0,
+        "after": 0
+      }
+    },
+    {
+      "name": "drag: the drawer follows the finger (40 px) and the backdrop lightens",
+      "pass": true,
+      "detail": {
+        "t": 40,
+        "ov": 0.942197
+      }
+    },
+    {
+      "name": "drag: released under the threshold, it returns open",
+      "pass": true,
+      "detail": {
+        "open": true,
+        "t": 0
+      }
+    },
+    {
+      "name": "drag: released past the threshold, it closes from where the finger left it",
+      "pass": true,
+      "detail": {
+        "closed": true,
+        "startY": 160,
+        "endY": 692,
+        "height": 692
+      }
+    }
+  ],
+  "perf": {
+    "clsInDrawerByStep": {
+      "open": 0,
+      "acknowledged": 0,
+      "tab-alerts": 0.0712,
+      "tab-news": 0.0999,
+      "tab-all": 0.1366,
+      "live-critical": 0.1366,
+      "keyboard": 0.1435
+    },
+    "baseline": {
+      "rowsUnreadAfterOpen": 0,
+      "idle": {
+        "rafCallsIn1s": 55,
+        "protoRafCallsIn1s": 0,
+        "running": 0,
+        "runningPageWide": 27,
+        "infinite": []
+      },
+      "clsInDrawerSameSteps": 0.151
+    },
+    "protoOwnMs": {
+      "total": 12.9,
+      "worstCall": 2.5
+    },
+    "longFramesMs": [
+      169,
+      312
+    ],
+    "clsAfterLoad": 0.1435,
+    "clsInDrawer": 0.1435
+  },
+  "recordings": [
+    {
+      "file": "notifications-desktop.webm",
+      "viewport": "desktop",
+      "frames": 240,
+      "seconds": 8,
+      "stills": [
+        {
+          "file": "still-desktop-open-60ms.jpg",
+          "offsetMs": -2
+        },
+        {
+          "file": "still-desktop-open-acknowledged.jpg",
+          "offsetMs": 829
+        },
+        {
+          "file": "still-desktop-open-settled.jpg",
+          "offsetMs": 2146
+        },
+        {
+          "file": "still-desktop-tab-100ms.jpg",
+          "offsetMs": 2438
+        }
+      ]
+    },
+    {
+      "file": "notifications-mobile.webm",
+      "viewport": "mobile",
+      "frames": 287,
+      "seconds": 9.6,
+      "stills": [
+        {
+          "file": "still-mobile-open-60ms.jpg",
+          "offsetMs": -4
+        },
+        {
+          "file": "still-mobile-open-acknowledged.jpg",
+          "offsetMs": 843
+        },
+        {
+          "file": "still-mobile-open-settled.jpg",
+          "offsetMs": 2136
+        },
+        {
+          "file": "still-mobile-tab-100ms.jpg",
+          "offsetMs": 2450
+        }
+      ]
+    }
+  ],
+  "pass": true
+}
