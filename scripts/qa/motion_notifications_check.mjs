@@ -71,20 +71,36 @@ const SEED = `(()=>{const iso=(m)=>new Date(Date.now()-m*60000).toISOString(),so
     {type:'alert',id:'qa-info',level:'info',title:'Open position into a high-impact release',sub:'XAUUSD is open into US CPI',tag:'Info',updated_at:iso(9)}],
    news:[{type:'news',id:'qa-n1',title:'US CPI',time:'13:30',start_at:soon(40),impact:'High'},{type:'news',id:'qa-n2',title:'FOMC minutes',time:'19:00',start_at:soon(300),impact:'High'}]};
   updateBellDot();window.__cls.mark=true;return getFilteredItems().length})()`
+// Wait for the app, not the clock: a fixed sleep could start a check before the motion layer and its reduced-motion
+// rules had applied, so the base drawer transition ran under reduced motion (seen once). Fails loudly after 20 s.
+async function appReady(block = []) {
+  const t0 = Date.now(); let parts = null
+  // A file the scenario blocks on purpose is not waited for.
+  const want = (f) => !block.some((b) => b.endsWith(f))
+  for (;;) {
+    await sleep(250)
+    try { parts = await ev(`({loaded:document.readyState==='complete',motion:${want('/tali-motion.js')}?!!window.TaliMotion:true,css:${want('/tali-motion.css')}?[...document.styleSheets].some(s=>(s.href||'').includes('tali-motion.css')):true,tabs:!!document.getElementById('dtabAlerts'),accounts:typeof ACCOUNTS==='object'&&Object.keys(ACCOUNTS).length>=1,active:!!activeAcct})`) } catch { parts = null }
+    if (parts && Object.values(parts).every(Boolean)) break
+    if (Date.now() - t0 > 20000) throw new Error('the dashboard preview was not ready within 20 s: ' + JSON.stringify(parts))
+  }
+  await sleep(1200)   // let the first render's own entrance motion finish
+}
 async function load({ width = 1280, height = 800, touch = false, reduce = false, block = [] } = {}) {
   blocked = block
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: touch })
   await send('Emulation.setTouchEmulationEnabled', { enabled: touch })
   await media(reduce)
-  await send('Page.navigate', { url: `${origin}/app?preview=challenge` }); await sleep(4000)
+  await send('Page.navigate', { url: `${origin}/app?preview=challenge` }); await appReady(block)
   return ev(SEED)
 }
 // Each row: kind, opacity now, and whether an opacity animation is attached to it.
 const ROWS = `[...document.querySelectorAll('#drawerBody .notif-item')].map(r=>({key:r.dataset.readKey.split('|').slice(0,2).join('|'),
   opacity:+getComputedStyle(r).opacity,fading:r.getAnimations().some(a=>a.effect.getKeyframes().some(k=>'opacity' in k)),
   unread:r.classList.contains('unread'),ack:r.classList.contains('tmn-ack')}))`
-const RUNNING_WHAT = `[...document.querySelectorAll('#notif-drawer, #notif-drawer *')].flatMap(e=>e.getAnimations().filter(a=>a.playState==='running').map(a=>(e.id||e.className)+':'+(a.animationName||a.transitionProperty||'waapi')))`
-const RUNNING = `[...document.querySelectorAll('#notif-drawer, #notif-drawer *')].reduce((n,e)=>n+e.getAnimations().filter(a=>a.playState==='running'&&a.effect&&a.effect.getKeyframes().length).length,0)`
+const RUNNING_WHAT = `[...document.querySelectorAll('#notif-drawer, #notif-drawer *')].flatMap(e=>e.getAnimations().filter(a=>a.playState==='running').map(a=>(e.id||e.className)+':'+(a.animationName||a.transitionProperty||'waapi')+':'+a.effect.getTiming().duration+'ms'))`
+// Counts animations that can be seen. Under reduced motion tali-motion.css makes every transition 0.01 ms; such an
+// instant change can still be caught in the one frame before it completes, so effects of 1 ms or less are not motion.
+const RUNNING = `[...document.querySelectorAll('#notif-drawer, #notif-drawer *')].reduce((n,e)=>n+e.getAnimations().filter(a=>a.playState==='running'&&a.effect&&a.effect.getKeyframes().length&&Number(a.effect.getTiming().duration)>1).length,0)`
 const frame = `await new Promise(r=>requestAnimationFrame(()=>r()))`
 const rectOf = (sel) => ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return null;const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2,top:r.top}})()`)
 const alerts = (rows) => rows.filter((r) => r.key.startsWith('alert|'))
