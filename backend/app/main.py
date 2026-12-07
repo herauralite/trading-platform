@@ -1669,6 +1669,8 @@ class TelegramAuthData(BaseModel):
 class TelegramOidcAuthData(BaseModel):
     id_token: str
     nonce: str | None = None
+    # Secret returned by /auth/telegram/oidc/start; binds the callback to the browser that started it.
+    attempt: str | None = None
     redirect_uri: str | None = None
 
 
@@ -1686,6 +1688,15 @@ async def telegram_login(data: TelegramAuthData):
     return build_auth_success_payload(str(data.id), data.username, data.first_name, data.last_name, data.photo_url, accounts)
 
 
+@app.post("/auth/telegram/oidc/start", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.AUTH_OIDC_START))])
+async def telegram_login_oidc_start():
+    """Issue a nonce and an attempt secret for one Telegram OIDC sign-in (see app/core/oidc_replay.py)."""
+    if not telegram_oidc_enabled():
+        return JSONResponse(status_code=400, content={"detail": "Telegram OIDC not enabled", "reason": "oidc_not_enabled"})
+    issued = await oidc_replay.issue_attempt()
+    return JSONResponse(content={"ok": True, **issued}, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/auth/telegram/oidc", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.AUTH_LOGIN))])
 async def telegram_login_oidc(data: TelegramOidcAuthData):
     if not telegram_oidc_enabled():
@@ -1693,7 +1704,8 @@ async def telegram_login_oidc(data: TelegramOidcAuthData):
     try:
         claims = verify_telegram_oidc_id_token(data.id_token, data.nonce)
         tg_profile = _coerce_telegram_profile_from_claims(claims)
-        await oidc_replay.consume_nonce(claims, data.nonce)
+        # Server-bound, single use: the nonce must be one this server issued for this attempt.
+        await oidc_replay.consume_attempt(data.attempt, data.nonce)
     except ValueError as exc:
         return JSONResponse(status_code=401, content={"detail": "Invalid Telegram OIDC token", "reason": str(exc)})
     await db_upsert_user(tg_profile)

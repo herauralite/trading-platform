@@ -1,15 +1,19 @@
-"""Telegram OIDC: strict nonce, replay protection, and the standard token checks (signature, exp, aud, iss).
+"""Telegram OIDC: server-issued nonce bound to one attempt, single use, and the standard token checks
+(signature, exp, aud, iss).
 
 Tokens are signed with a throwaway RSA key; the JWKS client is replaced so nothing leaves the machine.
-Replay protection runs against a real (SQLite) database through the same SQL used in production."""
+Attempts are stored in a real (SQLite) database through the same SQL used in production; the PostgreSQL
+behaviour (concurrency, TIMESTAMPTZ) is covered by test_oidc_replay_db.py."""
 import asyncio
 import os
 import time
+from datetime import timedelta
 
 import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test_db")
@@ -72,12 +76,29 @@ def oidc(monkeypatch, tmp_path):
     asyncio.run(engine.dispose())
 
 
-def post(body):
+def _client_call(method, path, body=None):
     async def _run():
         transport = httpx.ASGITransport(app=main.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            return await client.post("/auth/telegram/oidc", json=body)
+            return await client.request(method, path, json=body)
     return asyncio.run(_run())
+
+
+def post(body):
+    return _client_call("POST", "/auth/telegram/oidc", body)
+
+
+def start():
+    response = _client_call("POST", "/auth/telegram/oidc/start")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert response.headers.get("cache-control") == "no-store"
+    return data["nonce"], data["attempt"]
+
+
+def sign_in(**token_overrides):
+    nonce, attempt = start()
+    return post({"id_token": make_token(nonce=nonce, **token_overrides), "nonce": nonce, "attempt": attempt})
 
 
 def reason(response):
@@ -107,84 +128,150 @@ def test_matching_nonce_passes():
     oidc_replay.validate_nonce_claim(NONCE, {"nonce": NONCE})
 
 
+# ── start ─────────────────────────────────────────────────────────────────────
+
+def test_start_issues_distinct_nonces_and_stores_only_hashes(oidc):
+    first, second = start(), start()
+    assert first[0] != second[0] and first[1] != second[1] and first[0] != first[1]
+    assert oidc_replay.NONCE_PATTERN.fullmatch(first[0]) and oidc_replay.ATTEMPT_PATTERN.fullmatch(first[1])
+
+    async def stored():
+        async with database.engine.connect() as conn:
+            return (await conn.execute(text("SELECT attempt_hash, nonce_hash FROM oidc_auth_attempts"))).all()
+    rows = asyncio.run(stored())
+    assert len(rows) == 2
+    flat = " ".join(" ".join(r) for r in rows)
+    assert all(secret not in flat for secret in (*first, *second))
+
+
+def test_start_is_refused_when_oidc_is_disabled(oidc, monkeypatch):
+    monkeypatch.setattr(main, "telegram_oidc_enabled", lambda: False)
+    response = _client_call("POST", "/auth/telegram/oidc/start")
+    assert response.status_code == 400 and reason(response) == "oidc_not_enabled"
+
+
 # ── endpoint ──────────────────────────────────────────────────────────────────
 
-def test_valid_token_with_matching_nonce_logs_in(oidc):
-    response = post({"id_token": make_token(), "nonce": NONCE})
+def test_valid_token_with_issued_nonce_and_attempt_logs_in(oidc):
+    response = sign_in()
     assert response.status_code == 200, response.text
     assert response.json()["ok"] is True and oidc == ["424242"]
 
 
-def test_missing_nonce_claim_is_rejected_when_nonce_expected(oidc):
-    response = post({"id_token": make_token(nonce=...), "nonce": NONCE})
+def test_missing_nonce_claim_is_rejected(oidc):
+    nonce, attempt = start()
+    response = post({"id_token": make_token(nonce=...), "nonce": nonce, "attempt": attempt})
     assert response.status_code == 401 and reason(response) == "oidc_nonce_missing"
     assert oidc == []
 
 
 def test_request_without_nonce_is_rejected(oidc):
-    response = post({"id_token": make_token()})
+    nonce, attempt = start()
+    response = post({"id_token": make_token(nonce=nonce), "attempt": attempt})
     assert response.status_code == 401 and reason(response) == "oidc_nonce_required"
-    response = post({"id_token": make_token(nonce=...)})
+    response = post({"id_token": make_token(nonce=...), "attempt": attempt})
     assert response.status_code == 401 and reason(response) == "oidc_nonce_required"
     assert oidc == []
 
 
 def test_incorrect_nonce_is_rejected(oidc):
-    response = post({"id_token": make_token(nonce="other-nonce-0123456789"), "nonce": NONCE})
+    nonce, attempt = start()
+    response = post({"id_token": make_token(nonce="other-nonce-0123456789"), "nonce": nonce, "attempt": attempt})
     assert response.status_code == 401 and reason(response) == "oidc_nonce_mismatch"
 
 
 def test_malformed_nonce_is_rejected(oidc):
-    response = post({"id_token": make_token(nonce="x y"), "nonce": "x y"})
+    _, attempt = start()
+    response = post({"id_token": make_token(nonce="x y"), "nonce": "x y", "attempt": attempt})
     assert response.status_code == 401 and reason(response) == "oidc_nonce_malformed"
 
 
-def test_replayed_token_is_rejected(oidc):
-    token = make_token()
-    assert post({"id_token": token, "nonce": NONCE}).status_code == 200
-    replay = post({"id_token": token, "nonce": NONCE})
-    assert replay.status_code == 401 and reason(replay) == "oidc_nonce_replayed"
+def test_client_chosen_nonce_is_rejected_without_an_issued_attempt(oidc):
+    # The pre-fix flow: the browser picks the nonce. A valid token for it no longer signs anyone in.
+    response = post({"id_token": make_token(), "nonce": NONCE})
+    assert response.status_code == 401 and reason(response) == "oidc_attempt_required"
+    response = post({"id_token": make_token(), "nonce": NONCE, "attempt": "A" * 43})
+    assert response.status_code == 401 and reason(response) == "oidc_attempt_unknown"
+    assert oidc == []
+
+
+def test_stolen_token_without_the_attempt_secret_cannot_sign_in(oidc):
+    nonce, attempt = start()
+    token = make_token(nonce=nonce)
+    # Whoever holds the token also sees the nonce inside it, but not the browser's attempt secret.
+    _, other_attempt = start()
+    response = post({"id_token": token, "nonce": nonce, "attempt": other_attempt})
+    assert response.status_code == 401 and reason(response) == "oidc_attempt_nonce_mismatch"
+    assert oidc == []
+    # The rightful browser still signs in with its own attempt.
+    assert post({"id_token": token, "nonce": nonce, "attempt": attempt}).status_code == 200
     assert oidc == ["424242"]
 
 
-def test_same_nonce_for_a_different_subject_is_independent(oidc):
-    assert post({"id_token": make_token(), "nonce": NONCE}).status_code == 200
-    assert post({"id_token": make_token(sub="777"), "nonce": NONCE}).status_code == 200
+def test_malformed_attempt_is_rejected(oidc):
+    nonce, _ = start()
+    response = post({"id_token": make_token(nonce=nonce), "nonce": nonce, "attempt": "not a secret!"})
+    assert response.status_code == 401 and reason(response) == "oidc_attempt_malformed"
+
+
+def test_replayed_token_is_rejected(oidc):
+    nonce, attempt = start()
+    body = {"id_token": make_token(nonce=nonce), "nonce": nonce, "attempt": attempt}
+    assert post(body).status_code == 200
+    replay = post(body)
+    assert replay.status_code == 401 and reason(replay) == "oidc_attempt_used"
+    assert oidc == ["424242"]
+
+
+def test_expired_attempt_is_rejected(oidc, monkeypatch):
+    nonce, attempt = start()
+    real_now = oidc_replay._now
+    monkeypatch.setattr(oidc_replay, "_now", lambda: real_now() + oidc_replay.ATTEMPT_TTL + timedelta(seconds=1))
+    response = post({"id_token": make_token(nonce=nonce), "nonce": nonce, "attempt": attempt})
+    assert response.status_code == 401 and reason(response) == "oidc_attempt_expired"
+    assert oidc == []
+
+
+def test_invalid_token_does_not_burn_the_attempt(oidc):
+    nonce, attempt = start()
+    bad = post({"id_token": make_token(key=OTHER_KEY, nonce=nonce), "nonce": nonce, "attempt": attempt})
+    assert bad.status_code == 401 and reason(bad) == "oidc_invalid_token"
+    assert post({"id_token": make_token(nonce=nonce), "nonce": nonce, "attempt": attempt}).status_code == 200
+
+
+def test_two_concurrent_sign_ins_each_use_their_own_attempt(oidc):
+    a, b = start(), start()
+    ra = post({"id_token": make_token(nonce=a[0]), "nonce": a[0], "attempt": a[1]})
+    rb = post({"id_token": make_token(nonce=b[0], sub="777"), "nonce": b[0], "attempt": b[1]})
+    assert ra.status_code == 200 and rb.status_code == 200
+    assert oidc == ["424242", "777"]
 
 
 def test_expired_token_is_rejected(oidc):
     now = int(time.time())
-    response = post({"id_token": make_token(iat=now - 3600, exp=now - 60), "nonce": NONCE})
+    response = sign_in(iat=now - 3600, exp=now - 60)
     assert response.status_code == 401 and reason(response) == "oidc_invalid_token"
 
 
 def test_invalid_signature_is_rejected(oidc):
-    response = post({"id_token": make_token(key=OTHER_KEY), "nonce": NONCE})
+    response = sign_in(key=OTHER_KEY)
     assert response.status_code == 401 and reason(response) == "oidc_invalid_token"
 
 
 def test_wrong_audience_is_rejected(oidc):
-    response = post({"id_token": make_token(aud="someone-else"), "nonce": NONCE})
+    response = sign_in(aud="someone-else")
     assert response.status_code == 401 and reason(response) == "oidc_invalid_token"
 
 
 def test_wrong_issuer_is_rejected(oidc):
-    response = post({"id_token": make_token(iss="https://evil.example"), "nonce": NONCE})
+    response = sign_in(iss="https://evil.example")
     assert response.status_code == 401 and reason(response) == "oidc_invalid_token"
 
 
 def test_unsigned_token_is_rejected(oidc):
+    nonce, attempt = start()
     now = int(time.time())
-    unsigned = jwt.encode({"iss": ISSUER, "aud": AUDIENCE, "sub": "1", "iat": now, "exp": now + 300, "nonce": NONCE},
+    unsigned = jwt.encode({"iss": ISSUER, "aud": AUDIENCE, "sub": "1", "iat": now, "exp": now + 300, "nonce": nonce},
                           None, algorithm="none")
-    response = post({"id_token": unsigned, "nonce": NONCE})
+    response = post({"id_token": unsigned, "nonce": nonce, "attempt": attempt})
     assert response.status_code == 401 and reason(response) == "oidc_invalid_token"
-
-
-def test_replay_record_window_is_bounded():
-    from datetime import datetime, timezone
-    now = datetime(2026, 11, 23, tzinfo=timezone.utc)
-    short = oidc_replay.replay_expiry({"exp": int(now.timestamp()) + 5}, now)
-    assert short == now + oidc_replay.MIN_REPLAY_WINDOW
-    long = oidc_replay.replay_expiry({"exp": int(now.timestamp()) + 10 ** 7}, now)
-    assert long == now + oidc_replay.MAX_REPLAY_WINDOW
