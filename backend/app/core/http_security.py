@@ -31,6 +31,11 @@ SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
     # API responses are JSON; nothing should be framed, scripted or embedded from them.
     (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'"),
     (b"strict-transport-security", b"max-age=31536000; includeSubDomains"),
+    # Every API answer is per-user or live; none may be stored by a browser, proxy or CDN. Handlers that set
+    # their own Cache-Control keep it. This does not depend on the edge: Cloudflare in front of
+    # api.talitrade.com marks API responses cache-eligible (CF-Cache-Status MISS/EXPIRED, Dec 2026) and is
+    # kept from serving them only by a rule outside this repository.
+    (b"cache-control", b"no-store, private"),
 )
 
 
