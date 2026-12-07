@@ -171,7 +171,7 @@ def fee_trade(uid, t, net, swap):
     return closed(uid, f"Q{uid}", t, net=net, commission=0.0, swap=float(swap), profit=float(D(net) - D(swap)))
 
 
-async def fee_progress(ctx, monkeypatch, *, trades, ledgers, balance, extra_sql=None):
+async def fee_progress(ctx, monkeypatch, *, trades, ledgers, balance, extra_sql=None, profile=None):
     from tests.test_history_import import until_settled
     monkeypatch.setenv("TALITRADE_MT_API_INITIAL_BACKFILL_DAYS", "7")
     monkeypatch.setenv("TALITRADE_ACCOUNT_SETUP_ENABLED", "true")
@@ -191,7 +191,7 @@ async def fee_progress(ctx, monkeypatch, *, trades, ledgers, balance, extra_sql=
     if extra_sql:
         async with ctx.db.begin() as conn:
             await conn.execute(text(extra_sql), {"cid": cid, "t0": created + DAY_MS})
-    put = await ctx.http.put(f"/account-setup/connections/{cid}", headers=auth(ALICE), json={"base_version": 0, "save_id": "save-fee-0001", "profile": FEE_EVAL})
+    put = await ctx.http.put(f"/account-setup/connections/{cid}", headers=auth(ALICE), json={"base_version": 0, "save_id": "save-fee-0001", "profile": profile or FEE_EVAL})
     assert put.status_code == 200, put.text
     body = (await ctx.http.get(f"{P}/{cid}/progress", params={"tz": "UTC"}, headers=auth(ALICE))).json()
     return body, {x["id"]: x for x in body["rows"]}
@@ -405,4 +405,53 @@ def test_fractional_fee_amounts_match_only_when_net_charges_and_credits_all_agre
             assert "unexplained" not in r["phase_target"]
         else:
             assert rec["status"] == "reconciled" and rec["gaps"] == [], rec
+    run_db(ctx, scenario)
+
+
+# ───────── unresolved fee rows and the figures rebuilt from history ─────────
+def _trailing_eval():
+    return {**FEE_EVAL, "firmRules": {"overall": {"value": "10", "unit": "percent", "base": "high_water"}, "overallMode": "trailing", "overallRef": "balance"}}
+
+
+@pytest.mark.parametrize("trade_swaps, ledger, matched", [
+    (("-2.00", "2.00"), (-7, 7), False),     # equal net 0.00, ledger charges and credits 5.00 more than the trades carry
+    (("-2.00", "4.00"), (-7, 9), False),     # equal net +2.00, same split mismatch
+    (("-2.00", "2.00"), (-2, 2), True),      # the rows restate the trades' fees exactly: legitimate match
+], ids=["equal net zero", "equal net nonzero", "matched fees"])
+def test_unresolved_fee_rows_never_confirm_a_rebuilt_peak(ctx, monkeypatch, trade_swaps, ledger, matched):
+    """The reconstructed balance adds back to the funding deposit to the cent either way (100,000 + the trades'
+    nets = the broker balance), so the totals alone pass every other guard. With the fee rows unresolved, the
+    balance between trades can't be rebuilt, so the trailing drawdown's highest balance stays unavailable.
+    Figures measured from the broker's own balance (the phase target and a static drawdown) don't use the rebuilt
+    path and keep their values; a matched fee case keeps its trailing drawdown."""
+    async def scenario():
+        nets = ("300.00", "-120.00")                                         # peak 100,300 after the first trade
+        trades = lambda now: [fee_trade(f"u{i}", now - (20 - 10 * i) * DAY_MS, n, s) for i, (n, s) in enumerate(zip(nets, trade_swaps))]
+        body, r = await fee_progress(ctx, monkeypatch, trades=trades, balance=100180.00, ledgers=lambda now: _swaps(now, *ledger),
+                                     profile=_trailing_eval())
+        rec = body["reconciliation"]
+        assert rec["difference"] == "0.00" and rec["unknown"]["count"] == 0, rec          # an otherwise matching balance
+        dd = r["overall_drawdown"]
+        pt = r["phase_target"]
+        assert pt["measurable"] and pt["current"] == "180.00" and pt["status"] != "unconfirmed", pt      # broker balance - starting size
+        if matched:
+            assert rec["fee_entries"]["status"] == "in_trade_results" and rec["status"] == "reconciled", rec
+            assert dd["measurable"] and dd["reference"]["amount"] == "100300.00" and dd["used"] == "120.00", dd
+        else:
+            assert rec["fee_entries"]["status"] == "unresolved" and "fee_entries_unresolved" in rec["gaps"], rec
+            assert not dd["measurable"] and "reference" not in dd and "fee and swap entries" in dd["reason"], dd
+            assert dd.get("status") not in ("within", "near", "breached", "limit_reached"), dd
+    run_db(ctx, scenario)
+
+
+def test_unresolved_fee_rows_leave_a_static_drawdown_measured_from_the_broker_balance(ctx, monkeypatch):
+    """Static drawdown: starting size against the broker's balance, no rebuilt path. Unresolved fee rows
+    don't change it; the reconciliation still reports the gap."""
+    async def scenario():
+        nets = ("300.00", "-120.00")
+        trades = lambda now: [fee_trade(f"s{i}", now - (20 - 10 * i) * DAY_MS, n, s) for i, (n, s) in enumerate(zip(nets, ("-2.00", "2.00")))]
+        body, r = await fee_progress(ctx, monkeypatch, trades=trades, balance=100180.00, ledgers=lambda now: _swaps(now, -7, 7))
+        assert body["reconciliation"]["fee_entries"]["status"] == "unresolved"
+        dd = r["overall_drawdown"]
+        assert dd["measurable"] and dd["reference"] == {"kind": "starting_size", "amount": "100000.00", "at": None} and dd["used"] == "0.00", dd
     run_db(ctx, scenario)

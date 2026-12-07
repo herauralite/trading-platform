@@ -1326,6 +1326,12 @@ def reconstructed_peak(f: Facts, size: Decimal | None, cash: Cash) -> tuple[Deci
     pk = f.peak
     if not pk or pk["nulls"] or cash.truncated or cash.unknown:
         return None, ("Some history entries have no amount or an unrecognised type, so the highest balance can't be rebuilt.", None)
+    if cash.fees and cash.fees.get("status") == "unresolved":
+        # The ledger's COMMISSION/SWAP rows and the closed trades' own fees disagree (by amount, or by charges and credits
+        # with equal nets). The rebuilt path walks the trades only, so it can't show when the balance actually rose or fell
+        # between them: the history adding back to the funding amount proves the total, not the highest point.
+        return None, ("The broker's fee and swap entries don't match the fees inside the closed trades, so the balance between "
+                      "trades can't be rebuilt and the highest balance can't be confirmed.", None)
     start = f.balance - flow_sum(cash.flows) - pk["total"]            # balance before the first trade, cash taken out
     expected = D(cash.funding["amount"]) if cash.funding else size
     if expected is None or abs(start - expected) > TOLERANCE:
