@@ -1,0 +1,252 @@
+{
+ "origin": "http://127.0.0.1:5364",
+ "at": "2026-12-07T17:04:25.222Z",
+ "chromium": "chromium-1255",
+ "checks": [
+  {
+   "name": "five synthetic items: three risk alerts (critical, warning, info) and two news events",
+   "pass": true,
+   "detail": {
+    "n": 5
+   }
+  },
+  {
+   "name": "open: every risk alert is fully visible in the first frame, with no fade attached",
+   "pass": true,
+   "detail": [
+    {
+     "key": "alert|qa-crit",
+     "opacity": 1,
+     "fading": false,
+     "unread": false,
+     "ack": true
+    },
+    {
+     "key": "alert|qa-warn",
+     "opacity": 1,
+     "fading": false,
+     "unread": false,
+     "ack": true
+    },
+    {
+     "key": "alert|qa-info",
+     "opacity": 1,
+     "fading": false,
+     "unread": false,
+     "ack": true
+    }
+   ]
+  },
+  {
+   "name": "open: news rows enter (an opacity entrance is attached)",
+   "pass": true,
+   "detail": [
+    {
+     "key": "news|qa-n1",
+     "opacity": 0,
+     "fading": true,
+     "unread": false,
+     "ack": true
+    },
+    {
+     "key": "news|qa-n2",
+     "opacity": 0,
+     "fading": true,
+     "unread": false,
+     "ack": true
+    }
+   ]
+  },
+  {
+   "name": "order is the app’s, identical to the drawer without the feature",
+   "pass": true,
+   "detail": [
+    "alert|qa-crit",
+    "alert|qa-warn",
+    "news|qa-n1",
+    "alert|qa-info",
+    "news|qa-n2"
+   ]
+  },
+  {
+   "name": "read state is the app’s: everything visible is marked read at once, as without the feature",
+   "pass": true,
+   "detail": {
+    "motion": [
+     false,
+     false,
+     false,
+     false,
+     false
+    ],
+    "base": [
+     false,
+     false,
+     false,
+     false,
+     false
+    ]
+   }
+  },
+  {
+   "name": "acknowledgement: the rows that were unread keep their tint and dot",
+   "pass": true
+  },
+  {
+   "name": "bell label matches the build without the feature",
+   "pass": true,
+   "detail": {
+    "baseBell": "Notifications, all clear"
+   }
+  },
+  {
+   "name": "restored pill: the tabs have their padding back (main renders them as bare words)",
+   "pass": true,
+   "detail": {
+    "withFeature": "14px?",
+    "withoutFeature": "0px"
+   }
+  },
+  {
+   "name": "after the hold the acknowledgement settles; nothing keeps running",
+   "pass": true,
+   "detail": {
+    "running": 0,
+    "dots": 0
+   }
+  },
+  {
+   "name": "Risk alerts tab: alerts visible in the first frame; indicator slides and turns red; aria-pressed set by the app",
+   "pass": true,
+   "detail": {
+    "rows": [
+     {
+      "key": "alert|qa-crit",
+      "opacity": 1,
+      "fading": false,
+      "unread": false,
+      "ack": false
+     },
+     {
+      "key": "alert|qa-warn",
+      "opacity": 1,
+      "fading": false,
+      "unread": false,
+      "ack": false
+     },
+     {
+      "key": "alert|qa-info",
+      "opacity": 1,
+      "fading": false,
+      "unread": false,
+      "ack": false
+     }
+    ],
+    "pressed": "true",
+    "red": true,
+    "sliding": 1,
+    "clip0": "inset(0px 193px 0px 0px round 100px)"
+   }
+  },
+  {
+   "name": "the indicator ends under the selected tab",
+   "pass": true,
+   "detail": {
+    "clipA": "inset(0px 79px 0px 55px round 100px)",
+    "clipN": "inset(0px 0px 0px 169px round 100px)"
+   }
+  },
+  {
+   "name": "a critical alert arriving while open is first and fully visible in the next frame",
+   "pass": true,
+   "detail": {
+    "key": "alert|qa-live",
+    "opacity": 1,
+    "fading": false,
+    "unread": true,
+    "ack": false
+   }
+  },
+  {
+   "name": "keyboard: Enter on a tab selects it",
+   "pass": true
+  },
+  {
+   "name": "reduced motion: nothing animates; rows are all visible; the acknowledgement is shown",
+   "pass": true,
+   "detail": {
+    "running": 0,
+    "what": []
+   }
+  },
+  {
+   "name": "reduced motion: the acknowledgement clears as one change after the hold",
+   "pass": true
+  },
+  {
+   "name": "blocked /motion/notifications.js: the drawer opens with every row visible and no indicator",
+   "pass": true,
+   "detail": {
+    "open": true,
+    "n": 5,
+    "ind": false
+   }
+  },
+  {
+   "name": "blocked /tali-motion.js: the drawer opens with every row visible and no indicator",
+   "pass": true,
+   "detail": {
+    "open": true,
+    "n": 5,
+    "ind": false
+   }
+  },
+  {
+   "name": "blocked /motion/notifications.js + /motion/notifications.css + /tali-motion.js + /tali-motion.css: the drawer opens with every row visible and no indicator",
+   "pass": true,
+   "detail": {
+    "open": true,
+    "n": 5,
+    "ind": false
+   }
+  },
+  {
+   "name": "phone: the drawer follows the finger and returns below the app’s 60 px rule",
+   "pass": true,
+   "detail": {
+    "held": {
+     "t": "translateY(40px)",
+     "o": "0.937792"
+    },
+    "back": {
+     "open": true,
+     "t": ""
+    }
+   }
+  },
+  {
+   "name": "phone: past 60 px the app closes it and the drawer carries on from the finger to closed",
+   "pass": true,
+   "detail": {
+    "open": false,
+    "t": "",
+    "ty": 643.406
+   }
+  },
+  {
+   "name": "phone: a drag inside a scrolled list scrolls; it does not move the drawer",
+   "pass": true,
+   "detail": {
+    "scrolled": 40,
+    "scrolling": ""
+   }
+  }
+ ],
+ "perf": {
+  "cls": {
+   "load": 0,
+   "postLoad": 0
+  }
+ },
+ "pass": true
+}
