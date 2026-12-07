@@ -1,0 +1,85 @@
+/* TaliTrade Motion System: tokens, shared primitives and the reduced-motion contract.
+ *
+ * Loaded by /app after the page's own <style>, so it refines existing rules without editing them; see
+ * docs/motion/MOTION_SYSTEM.md. Every animation must explain a state change, keep spatial continuity,
+ * acknowledge an action, or reinforce identity. Financial figures are never animated: only the graphics
+ * that represent them, only for a confirmed change on the same account, and never past the true value.
+ */
+:root{
+  /* Durations (spec section 2). Exits are a little quicker than entrances. */
+  --m-press:120ms;        /* button and tap feedback            100-150 */
+  --m-nav:180ms;          /* tab and selection changes          150-200 */
+  --m-menu:220ms;         /* dropdowns, popovers                180-250 */
+  --m-sheet:300ms;        /* bottom sheets and drawers          250-350 */
+  --m-sheet-exit:240ms;
+  --m-page:240ms;         /* page entrance                      200-300 */
+  --m-progress:450ms;     /* bar and ring fills                 300-500 (JS scales 300-500 by distance) */
+  --m-celebrate:900ms;    /* confirmed achievements only        600-1200 */
+  --m-stagger:40ms;       /* step between items in a sequence */
+
+  /* Easing. Only the Discipline curve settles past its end, and never on data. */
+  --m-ease-out:cubic-bezier(.2,.7,.25,1);          /* decelerate; y stays within [0,1], so it never overshoots */
+  --m-ease-in-out:cubic-bezier(.45,0,.25,1);
+  --m-ease-exit:cubic-bezier(.4,0,1,1);
+  --m-ease-guardian:var(--m-ease-out);              /* precise, calm: figures, limits, sync, risk */
+  --m-ease-discipline:cubic-bezier(.3,1.25,.5,1);   /* encouraging: a soft settle for acknowledgements */
+  --m-ease-intelligence:cubic-bezier(.65,0,.35,1);  /* fluid, analytical: chart and insight reveals */
+}
+
+/* ── Guardian: progress graphics never move on their own ──────────────────────────────────────────────
+ * The page gave every bar a 1.4 s overshooting spring (inline 1.2 s in some templates). A meter near its limit
+ * drew past the end of its track, a new account's bar slid from the previous account's figure, and the
+ * transition outranked the reduced-motion rule below. Bars now change at once; TaliMotion.progress() moves one
+ * only between two confirmed, current readings of the same rule on the same account (no overshoot, 300-500 ms,
+ * never with reduced motion). */
+.bar-fill,.meter-bar>span{transition:none!important}
+
+/* ── Navigation ─────────────────────────────────────────────────────────────────────────────────────── */
+.page{animation-duration:var(--m-page)}
+.bnav-icon,.bnav-label{transition-duration:var(--m-nav)}
+
+/* ── Sheets and drawers: one duration for every modal surface ───────────────────────────────────────── */
+#acct-sheet,#add-acct-sheet,#notif-drawer,html #setup-sheet{transition-duration:var(--m-sheet)}
+#rulesSheet{transition-duration:320ms}
+#acct-sheet:not(.open),#add-acct-sheet:not(.open),#notif-drawer:not(.open){transition-duration:var(--m-sheet-exit);transition-timing-function:var(--m-ease-exit)}
+
+/* ── Touch: no sticky hover lifts. A tap on iOS/Android leaves :hover applied, so lifted cards stayed
+ * raised after the finger left. Lifts are for pointers that can hover. */
+@media (hover:none){
+  .btn:hover,.bnav-item:hover,.rcard:hover,.mbox:hover,.stat-box:hover,.tb-profile-btn:hover,.tb-brand:hover .tb-avatar,
+  .as-acct:hover,.aaf-option:hover,.rs-cell:hover,.alert-bar:hover,.journal-entry:hover,.challenge-card:hover,.news-item:hover{transform:none}
+}
+
+/* ── Press feedback (after the hover rules so a press wins) ─────────────────────────────────────────── */
+.btn:active,.as-acct:active,.aaf-option:active,.meter-act:active,.dash-link:active{transform:scale(.97);transition-duration:var(--m-press)}
+.bnav-item:active .bnav-icon{transform:scale(.9);transition-duration:var(--m-press)}
+.as-close:active,.aaf-close:active,.drawer-close:active,.tb-btn:active{transform:scale(.92);transition:transform var(--m-press) var(--m-ease-out)}
+
+/* ── Decorative loops ───────────────────────────────────────────────────────────────────────────────────
+ * The target/limit dials floated forever (about 60 style recalculations a second at idle). Limits are not
+ * decorative; they stay still. The halo that marks a genuinely changed figure is kept. */
+html .su-ring-space .pg-dial{animation:none}
+/* Skeletons that have faded out (data shown) kept shimmering, invisibly, for the life of the page. */
+.skel.sk-out,.sk-out .skel{animation:none}
+
+/* ── Custom cursor: only for a precise pointer that can hover, with motion allowed and no forced colours, and only
+ * while it is drawn (tm-cursor-live: after a real mouse move, until the pointer leaves or the window blurs).
+ * Everyone else, and everyone before that first move, keeps the system cursor. */
+html:not(.tm-cursor-live) *{cursor:auto!important}   /* native cursor unless the branded one is being drawn right now */
+html:not(.tm-cursor-live) :is(a[href],button:not(:disabled),[role=button],[role=tab],summary,select,label[for],.rip,.bnav-item,[onclick]),
+html:not(.tm-cursor-live) :is(a[href],button:not(:disabled),[role=button],[role=tab],summary,.rip,.bnav-item,[onclick]) *{cursor:pointer!important}
+html:not(.tm-cursor-live) button:disabled{cursor:not-allowed!important}
+html:not(.tm-cursor) #cur,html:not(.tm-cursor) #cur-ring{display:none}
+#cur,#cur-ring{left:0;top:0;will-change:transform}
+html:not(.tm-cursor-live) #cur,html:not(.tm-cursor-live) #cur-ring{opacity:0}   /* hidden until there is a pointer position */
+
+/* ── Hidden tab: suspend every running animation until the page is visible again ────────────────────── */
+html.tm-hidden *,html.tm-hidden *::before,html.tm-hidden *::after{animation-play-state:paused!important}
+
+/* ── Reduced motion: state changes happen instantly; nothing loops, slides, scales or scrolls smoothly.
+ * Durations collapse instead of being removed, so end states and animationend handlers still apply. */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;animation-iteration-count:1!important;
+    transition-duration:.01ms!important;transition-delay:0s!important;scroll-behavior:auto!important}
+  html{scroll-behavior:auto!important}
+}
