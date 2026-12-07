@@ -117,13 +117,22 @@ check('reduced motion turned on mid-move: the move stops and the bar shows the f
 await ev('__q.set(45)'); check('under reduced motion, a confirmed change is drawn at once', (await ev('__q.anims()')) === 0 && Math.abs((await ev('__q.pct()')) - 45) < 0.5)
 
 // ── 4. showPage() scroll-to-top ──
+// Each iteration first waits until scrolling has settled (scrollY unchanged for 5 frames). Without this the
+// reduced-motion iteration could start while the previous iteration's smooth scroll was still running, so its
+// precondition scroll to 3000 was overtaken (observed: start 759 on a cold first run, 2985 on warm runs).
+// The precondition is asserted exactly, not loosely, so a harness race fails instead of passing by luck.
+const SETTLE = `async(limit=600)=>{let last=-1,same=0,n=0;for(;n<limit&&same<5;n++){await new Promise(r=>requestAnimationFrame(r));if(scrollY===last)same++;else{same=0;last=scrollY}}return same>=5}`
 for (const reduce of [false, true]) {
   await media(reduce)
-  const y = await ev(`(async()=>{if(!document.getElementById('__spacer')){const d=document.createElement('div');d.id='__spacer';d.style.height='6000px';document.querySelector('.page.active').appendChild(d)}
-    window.scrollTo({top:3000,behavior:'instant'});await new Promise(r=>requestAnimationFrame(r));const start=scrollY;showPage('dash');const sync=scrollY;
-    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return{start,sync,twoFrames:scrollY}})()`)
-  if (reduce) check('showPage under reduced motion jumps to the top at once', y.start >= 2000 && y.sync === 0, y)
-  else check('showPage with motion allowed scrolls smoothly (not at the top after one frame)', y.start >= 2000 && y.twoFrames > 0, y)
+  const y = await ev(`(async()=>{const settle=${SETTLE};if(!document.getElementById('__spacer')){const d=document.createElement('div');d.id='__spacer';d.style.height='6000px';document.querySelector('.page.active').appendChild(d)}
+    const settledBefore=await settle();window.scrollTo({top:3000,behavior:'instant'});const settledAt3000=await settle();const start=scrollY;showPage('dash');const sync=scrollY;
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const twoFrames=scrollY;const arrived=await settle();return{settledBefore,settledAt3000,start,sync,twoFrames,arrived,end:scrollY}})()`)
+  const ready = y.settledBefore && y.settledAt3000 && y.start === 3000
+  if (reduce) check('showPage under reduced motion jumps to the top at once', ready && y.sync === 0 && y.twoFrames === 0, y)
+  else {
+    check('showPage with motion allowed scrolls smoothly (not at the top after one frame)', ready && y.twoFrames > 0 && y.twoFrames < 3000, y)
+    check('showPage with motion allowed: the smooth scroll arrives at the top', y.arrived && y.end === 0, y)
+  }
 }
 await media(false)
 

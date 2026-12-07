@@ -64,3 +64,17 @@ cd frontend && node --test src/motionSystem.test.js
 ```
 
 Every harness is labelled "Synthetic harness" on screen. None is part of the product.
+
+## 2026-12-07: first-run `showPage` reduced-motion flake, fixed in the harness
+
+- **Symptom.** On a cold first run, "showPage under reduced motion jumps to the top at once" failed with `start: 759`. Its behaviour assertion (`sync: 0`) passed in the same run; reruns passed.
+- **Root cause (harness, not product).** Section 4 runs the motion-allowed iteration first. That iteration starts a smooth scroll to the top and returns after two frames. The reduced-motion iteration then began while that smooth scroll was still running, and the running scroll overtook the precondition `scrollTo(3000, instant)`. The race showed even on passing runs: they started at `2985`, not `3000`. The old precondition (`start >= 2000`) hid it, unless the page was slow enough to drift below 2000.
+- **Fix.** Each iteration waits until `scrollY` is unchanged for 5 frames before and after the precondition scroll. The motion-allowed iteration also waits for the smooth scroll to finish, and a new check asserts it **arrives at the top** (`end: 0`). The precondition is now exact (`start === 3000`), and the reduced-motion check additionally requires `twoFrames === 0`.
+- **Assertion strength.** It is raised, not lowered: there are 55 checks instead of 54, and no retry was added and no failure is skipped.
+- **Mutation check.** With all three waits removed, the harness now fails deterministically: `start: 2992 ≠ 3000`, and the smooth scroll is caught mid-flight at `end: 2998`. The old harness passed that same state.
+- **Runs** against a fresh `frontend/preview/server.mjs`:
+  - one cold first run after a server start: 55/55 (`browser-check-cold-start.json`);
+  - five consecutive warm runs: 55/55 each;
+  - `motion_check.mjs`: PASS;
+  - `npm test`: 185/185.
+- **No app code changed.**
