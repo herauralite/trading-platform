@@ -15,7 +15,7 @@ and is independent of the Motion System foundation (#217): the landing page does
 
 ## Results (head of this PR)
 
-* `node scripts/qa/motion_landing_check.mjs` → **22/22** ([landing-check.json](landing-check.json)).
+* `node scripts/qa/motion_landing_check.mjs` → **31/31** ([landing-check.json](landing-check.json)); 22 original checks plus 9 for reduced motion switched on mid-way (below).
 * `npm test` → 165/165. `npm run test:flow` → 118/118, 98/98, 106/106. `vite build` copies only `motion/landing.{css,js}` into `dist/motion`.
 
 | Measure | main | this branch |
@@ -32,6 +32,45 @@ Load-time and post-load layout shift are measured separately (post-load starts 2
 shifts excluded). Every new animation uses opacity, transform, stroke-dashoffset, background-position or SMIL motion,
 none of which moves layout. The figure is in the markup at its final size, so it reserves its space with or without
 the script.
+
+## Reduced motion switched on mid-way (independent HOLD, 2026-12-07)
+
+The review asked for these fixes:
+- cancel active WAAPI animations;
+- stop the SMIL flow;
+- cancel a pending pointer frame and reset depth;
+- keep a complete static final state;
+- test toggles during the entrance, the sweep and the flow, including re-entry.
+
+**Fix.** `landing.js` now keeps every WAAPI animation it starts and listens for `prefers-reduced-motion` changes. Switching reduced motion on does the following:
+- every running animation is cancelled, so each element returns to its final CSS state;
+- the headline sweep class is removed;
+- a pending pointer frame is cancelled and `--px/--py` are reset to 0;
+- the data flow ends for good, and the SVG timeline is paused. `flow()` also refuses to unpause under reduced motion.
+
+Switching it off again does not replay anything that was cut short. It only lets what has not happened yet run: the figure's first appearance and pointer depth. The Earth loop in `landing.html` already followed the change, and a check now proves it.
+
+**Second defect, found by the new checks.** A pass that ends early keeps its last sampled SMIL opacity when the timeline is paused in the same task. One packet (opacity 0.46) stayed visible once reduced motion was off again. An early or normal stop now adds `.tl-done`, which hides the packets by CSS.
+
+**Checks (section 5 of the script).** State is captured inside the `change` event itself, right after `landing.js`'s own listener has run. This proves the cancellation happens together with the preference change. The browser's delivery delay is reported separately: 68 ms during a busy load.
+
+| Toggle point | Result |
+|---|---|
+| Hero entrance (10 animations running) | all stop, final state |
+| Headline sweep | cancelled, plain blue |
+| Pointer depth with a frame pending | rest (0, 0), stage transform none |
+| Figure reveal (11 running) | complete at once; flow never starts (re-checked 2 s later) |
+| Mid-flow | packets gone, SMIL time frozen |
+| Off again after mid-flow | no replay, still complete |
+| On → off before the figure is seen | plays once, normally |
+| Earth | 0 frames under reduced motion, resumes after |
+| Hidden tab mid-flow | figure time frozen; finishes and stops when visible |
+
+**Mutation checks.**
+- With `reduceNow()` disabled, the 6 mid-way checks fail (25/31).
+- Without `.tl-done`, the "off again" check fails (30/31).
+
+**Asset fallbacks.** With `landing.js` blocked, or with `landing.css` blocked, the figure is complete and still, and nothing is added (unchanged checks). The figure's caption still says "Illustrative" and names only Match-Trader.
 
 ## The Connected Ecosystem figure
 

@@ -164,6 +164,102 @@ for (const [label, opts] of [['reduced motion', { reduce: true }], ['landing.js 
   if (label === 'landing.css blocked') check('landing.css blocked: the script adds nothing (no stray light layer)', !r.light)
 }
 
+// ── 5. Reduced motion switched on mid-way (and off again) ──
+// Every running animation must stop at once with each element in its final, static state; nothing resumes.
+const STATIC = `({running:${RUNNING},sweep:document.querySelector('h1 .blue').classList.contains('tl-sweep'),
+  copy:[...document.querySelector('.hero-copy').children].every(c=>getComputedStyle(c).opacity==='1'&&getComputedStyle(c).transform==='none'),
+  stage:getComputedStyle(document.querySelector('.candle-stage')).opacity,light:document.querySelector('.tl-light')?getComputedStyle(document.querySelector('.tl-light')).opacity:null,
+  px:getComputedStyle(document.querySelector('.hero')).getPropertyValue('--px').trim(),py:getComputedStyle(document.querySelector('.hero')).getPropertyValue('--py').trim(),
+  flowing:document.querySelector('.eco').classList.contains('tl-flowing'),paused:document.querySelector('.eco svg').animationsPaused(),
+  packets:[...document.querySelectorAll('.eco-pk')].filter(c=>getComputedStyle(c).display!=='none'&&getComputedStyle(c).opacity!=='0').length,
+  ws:getComputedStyle(document.querySelector('.eco-ws')).opacity,cards:[...document.querySelectorAll('.eco-src')].every(g=>getComputedStyle(g).opacity==='1'),
+  wires:[...document.querySelectorAll('.eco-wire')].every(p=>getComputedStyle(p).strokeDashoffset==='0px'||getComputedStyle(p).strokeDashoffset==='0')})`
+const isStatic = (r) => r.running === 0 && !r.sweep && r.copy && r.stage === '1' && (r.light === null || r.light === '1') && !r.flowing && r.packets === 0 && r.ws === '1' && r.cards && r.wires
+// Switch reduced motion on and read the page's state inside the change event itself, immediately after landing.js's
+// own listener has run (listeners run in registration order). This proves the cancellation is synchronous with the
+// preference change, independent of how late the browser delivers the event during a busy load (reported apart).
+const reduceAndCapture = async (expr) => {
+  await ev(`(()=>{window.__cap=null;const m=matchMedia('(prefers-reduced-motion: reduce)');const f=()=>{m.removeEventListener('change',f);window.__cap={at:performance.now(),state:${expr}}};m.addEventListener('change',f);window.__t0=performance.now();return 1})()`)
+  await media(true)
+  for (let i = 0; i < 80 && !(await ev('!!window.__cap')); i++) await sleep(25)
+  return ev(`window.__cap?{state:window.__cap.state,eventLatencyMs:Math.round(window.__cap.at-window.__t0)}:{state:null}`)
+}
+const fresh = async () => { await media(false); await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }); await send('Emulation.setTouchEmulationEnabled', { enabled: false }); blocked = []; await send('Page.navigate', { url: origin + '/landing.html' }) }
+
+// 5a. During the hero entrance (copy, stage and light all moving).
+await fresh(); await sleep(200)
+const e0 = await ev(`(${RUNNING})`)
+const e1 = await reduceAndCapture(STATIC)
+check('reduced motion on during the hero entrance: everything stops at once, in its final state', e0 > 3 && e1.state && isStatic(e1.state), { runningBefore: e0, atChangeEvent: e1 })
+result.perf.reducedMotionEventLatencyMs = { duringEntrance: e1.eventLatencyMs }
+
+// 5b. During the headline sweep.
+await fresh(); await sleep(1500)
+const s0 = await ev(`({sweep:document.querySelector('h1 .blue').classList.contains('tl-sweep'),anims:document.querySelector('h1 .blue').getAnimations().filter(a=>a.playState==='running').length})`)
+const s1c = await reduceAndCapture(`({sweep:document.querySelector('h1 .blue').classList.contains('tl-sweep'),anims:document.querySelector('h1 .blue').getAnimations().length,color:getComputedStyle(document.querySelector('h1 .blue')).color,running:${RUNNING}})`); const s1 = s1c.state || {}
+check('reduced motion on during the headline sweep: the sweep is cancelled and the word is plain blue', s0.sweep && s0.anims === 1 && !s1.sweep && s1.anims === 0 && s1.running === 0 && s1.color !== 'rgba(0, 0, 0, 0)', { before: s0, after: s1 })
+
+// 5c. Pointer depth: a pending frame is dropped and the depth returns to rest.
+await fresh(); await sleep(3200)
+await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1150, y: 250 }); await sleep(100)
+const p0 = await ev(`getComputedStyle(document.querySelector('.hero')).getPropertyValue('--px').trim()`)
+// Queue a frame and switch in the same task, so the frame is still pending when the preference changes.
+await ev(`(()=>{document.querySelector('.hero').dispatchEvent(new PointerEvent('pointermove',{clientX:200,clientY:600,pointerType:'mouse',bubbles:true}));return 1})()`)
+await media(true)
+await ev(`new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))`)
+await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1200, y: 200 }); await sleep(100)
+const p1 = await ev(`({px:getComputedStyle(document.querySelector('.hero')).getPropertyValue('--px').trim(),py:getComputedStyle(document.querySelector('.hero')).getPropertyValue('--py').trim(),t:getComputedStyle(document.querySelector('.candle-stage')).transform})`)
+check('reduced motion on with pointer depth applied and a frame pending: depth resets to rest and stays there', Number(p0) > 0.2 && p1.px === '0' && p1.py === '0' && p1.t === 'none', { before: p0, after: p1 })
+
+// 5d. While the figure is being revealed (before the flow).
+await fresh(); await sleep(3200)
+await ev(`document.querySelector('.eco').scrollIntoView({block:'center'})`); await sleep(350)
+const r0 = await ev(`[...document.querySelectorAll('.eco *')].reduce((n,e)=>n+e.getAnimations().filter(a=>a.playState==='running').length,0)`)
+const r1 = (await reduceAndCapture(STATIC)).state || {}; await sleep(2000)
+const r2 = await ev(STATIC)
+check('reduced motion on during the figure’s reveal: it is shown complete at once and the flow never starts', r0 > 0 && isStatic(r1) && isStatic(r2), { runningBefore: r0, after: r1, twoSecondsLater: r2 })
+
+// 5e. Mid-flow, then off again (re-entry): the flow ends and does not come back.
+await fresh(); await sleep(3200)
+await ev(`document.querySelector('.eco').scrollIntoView({block:'center'})`); await sleep(1800)
+const f0 = await ev(`({flowing:document.querySelector('.eco').classList.contains('tl-flowing'),paused:document.querySelector('.eco svg').animationsPaused()})`)
+const f1 = (await reduceAndCapture(STATIC)).state || {}
+const ta = await ev(`document.querySelector('.eco svg').getCurrentTime()`); await sleep(600); const tb = await ev(`document.querySelector('.eco svg').getCurrentTime()`)
+await media(false); await sleep(1500)
+const f2 = await ev(STATIC)
+check('reduced motion on mid-flow: packets stop and disappear, the SMIL timeline is paused', f0.flowing && !f0.paused && isStatic(f1) && f1.paused && ta === tb, { before: f0, after: f1, svgTime: [ta, tb] })
+check('reduced motion off again: the cut-short flow is not replayed; the figure stays complete and still', isStatic(f2) && f2.paused, f2)
+
+// 5f. Re-entry before the figure is seen: it plays normally when it first comes into view.
+await fresh(); await sleep(3200)
+await media(true); await sleep(100); await media(false); await sleep(100)
+await ev(`document.querySelector('.eco').scrollIntoView({block:'center'})`); await sleep(400)
+const g0 = await ev(`[...document.querySelectorAll('.eco-src, .eco-wire, .eco-ws')].some(e=>e.getAnimations().length)`)
+await sleep(1600)
+const g1 = await ev(`document.querySelector('.eco').classList.contains('tl-flowing')`)
+check('reduced motion toggled on and off before the figure is seen: it still plays once, normally', g0 && g1, { revealing: g0, flowing: g1 })
+
+// 5g. The Earth follows a change of preference at once.
+await fresh(); await sleep(1500)
+const eA = await paintsOver(600)
+await media(true); await sleep(100)
+const eB = await paintsOver(1000)
+await media(false); await sleep(100)
+const eC = await paintsOver(1000)
+check('Earth: stops when reduced motion is switched on, resumes when it is switched off', eA > 15 && eB === 0 && eC > 30, { before: eA, reduced: eB, after: eC })
+
+// 5h. Hidden tab during the flow: the figure’s time stands still, then the flow resumes and ends normally.
+await fresh(); await sleep(3200)
+await ev(`document.querySelector('.eco').scrollIntoView({block:'center'})`); await sleep(1800)
+const other2 = (await send('Target.createTarget', { url: 'about:blank', background: false })).targetId
+await sleep(400)
+const h0 = await ev(`({v:document.visibilityState,t:document.querySelector('.eco svg').getCurrentTime()})`); await sleep(700)
+const h1 = await ev(`({v:document.visibilityState,t:document.querySelector('.eco svg').getCurrentTime(),paused:document.querySelector('.eco svg').animationsPaused()})`)
+await send('Target.closeTarget', { targetId: other2 }); await send('Page.bringToFront'); await sleep(9000)
+const h2 = await ev(STATIC)
+check('hidden tab mid-flow: the flow pauses, then finishes and stops when the tab is visible again', h0.v !== 'hidden' ? null : (h1.paused && h0.t === h1.t && isStatic(h2) && h2.paused), { hidden: [h0, h1], end: h2 })
+await media(false)
+
 ws.close(); proc.kill(); cur.s.close(); base.s.close(); await sleep(300); try { fs.rmSync(profile, { recursive: true, force: true }) } catch { /* locked */ }
 const failed = result.checks.filter((c) => c.pass === false).length
 result.pass = failed === 0

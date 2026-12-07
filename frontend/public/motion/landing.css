@@ -40,6 +40,7 @@
 .eco-b { fill: var(--muted); font: 500 11px var(--font); }
 .eco-wire { fill: none; stroke: rgba(66, 186, 255, .38); stroke-width: 1.4; stroke-dasharray: 1; stroke-dashoffset: 0; }
 .eco-pk { fill: #bfeaff; }   /* shown only by its own SMIL opacity, while it travels */
+.eco.tl-done .eco-pk { display: none; }   /* the flow has ended (or was cut short): no packet stays behind */
 .eco-row rect { fill: #0c141c; stroke: #1a2631; }
 .eco-row circle { fill: var(--green); }
 .eco-row text { fill: #c9d6df; font: 550 12px var(--font); }
