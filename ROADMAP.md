@@ -76,6 +76,16 @@ Vercel production READY on the main SHA above at baseline; Railway API and Postg
 - Hosted staging is deferred pending actual budget/allowance verification and explicit approval. If approved, use separate API/database/frontend and restricted ingress, separate secrets and test bot, no production data or authentication bypasses. A protected frontend preview alone is not an isolated staging system.
 - Exit: reviewed, reproducible isolated QA and evidence; no path for synthetic users or secrets into production; tests distinguish fixture, real local backend, staging, and live production.
 
+### Milestone B.1 — Motion & Craft (founder-approved direction, isolated; does not gate or outrank Milestone A)
+- Founder decisions, 2026-12-07: account sheet uses the **immediate exit** (no held close; the switch runs first and in full); landing uses the **Cinematic + Connected Ecosystem hybrid**; onboarding uses the **state-driven progress rail** (Verify → Connected → First sync → History → Setup); **every risk alert stays immediately visible** (no delayed or animated risk warning). These decisions authorize scoped implementation and isolated QA only, not merges, deployments, spending or changes to release restrictions.
+- Foundation #217 (`feat/motion-foundation`, `8dd8e53`): Motion System runtime, tokens, reduced-motion and a11y rules; independent source re-review PASS for prior findings; all hosted checks green; synchronization with #185/#198/#211 rehearsed with both test lists kept. Ready for integration review, not authorized to merge.
+- Stacked on #217, one narrow PR per surface: #218 account sheet (`6ca0650`), #219 notifications (`a0fa354`), #220 onboarding rail (`bb4cde1`). Independent of #217 and based on main: #221 landing (`8b0a20e`). Each carries `docs/qa-evidence/motion-*/` with before/after recordings, desktop/tablet/mobile screenshots, synthetic acceptance, regression, reduced-motion, performance, failure/recovery, rollback and untested environments. No prototype branch, prototype server, synthetic handler or fixture ships in deployed assets.
+- Principles: no idle loops; no animated financial numbers and no interpolation between accounts; no delayed risk warnings; reduced motion, keyboard and fallbacks for every effect; load-time and post-load layout shift reported separately.
+- Ownership: Claude Code implements and maintains #217–#221 and their evidence; Codex is integration lead and independent reviewer; the founder authorizes any merge or deployment. Sequencing after authorization: #217 first, then #218/#219/#220 rebased onto main in that order; #221 independently.
+- Open findings for other owners (not fixed in these PRs): `formatMoney` builds an `Intl.NumberFormat` per call (account-switch long frames occur with and without motion); drawer `.btn-reset` specificity removes the tab pill styling; notification drawer height changes by tab (447 → 269 px); post-load layout shift from the app's dashboard rebuild and sheets (onboarding rail contributes 0); first-run `motion_browser_check` showPage reduced-motion flake.
+- Not tested anywhere in this milestone: Safari/WebKit, Firefox, Telegram WebView, physical devices and screen readers.
+- Exit: founder authorization per PR, exact-head CI, independent review, and post-merge production smoke with rollback by revert.
+
 ### Milestone C — Discipline Phase 1 owner-only private beta (blocked)
 - Preserve Phase 1 scope: morning preparation, personal plan or observation/no-trade/rest day, existing Challenges learning, evening reflection, private self-reported calendar and Pace/turtle routine cue. No account or actual trade is required; no new XP currency or reward for an incorrect answer; learning participation counts independently of score.
 - Keep draft #186 unmerged and production `TALITRADE_DISCIPLINE` unset until mandatory gates pass and owner explicitly authorizes the gated production release. Do not start Phase 2.
@@ -147,6 +157,11 @@ At the start of each session read this roadmap, AGENTS.md, current main and rele
 Keep this document concise and current; detailed test evidence lives in the corresponding PR/runbook, not private chat-only state. Do not publish credentials, user identifiers, sensitive account data or screenshots containing personal information.
 
 ## 6. Progress log
+
+### 2026-12-07, Motion & Craft founder approval and implementation handoff (Claude Code)
+
+- Founder approved the four motion directions recorded in Milestone B.1. Implemented as draft PRs #218 (account sheet), #219 (notifications), #220 (onboarding rail) on #217, and #221 (landing) on main. No merge, deployment or production change. Guardian stabilization remains the primary release objective; production Discipline stays disabled; #186 stays restricted; Pace stays documentation-only; no Discipline Phase 2, Intelligence, trading execution, production writes or paid dependencies. The January 1, 2027 target does not override any gate.
+- Evidence highlights: account sheet 19/19 Chromium checks, switch click median 9.3 ms vs 11.1 ms without motion; notifications 21/21, risk alerts never animated or delayed; onboarding rail 29/29, rail layout shift 0; landing 22/22, Earth renders 0 frames off screen, in a hidden tab and under reduced motion (main renders continuously), load-time and post-load CLS 0. Full unit suites and the three browser flows pass on each branch.
 
 ### 2026-12-06, independent production operations review
 
