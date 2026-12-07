@@ -636,6 +636,8 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 #gate.unlocking { animation: gateOut .45s cubic-bezier(.23,1,.32,1) forwards; }
 #gate-step2.visible { animation: stepIn .3s cubic-bezier(.23,1,.32,1) both; }
 </style>
+<link rel="stylesheet" href="/tali-motion.css">
+<script src="/tali-motion.js"></script>
 
 <script src="/tali-api-base.js"></script>
 <script src="/tali-matchtrader-api.js"></script>
@@ -1950,17 +1952,31 @@ const ACCOUNTS={};
 let activeAcct='';
 let liveBalance=10000;
 
-// CURSOR
+// CURSOR: a decorative trailing ring, only where TaliMotion enables it (precise hover pointer, motion allowed,
+// no forced colours). Composited transforms; the follow loop runs only while the ring is catching up.
 const cur=document.getElementById('cur'),ring=document.getElementById('cur-ring');
-let mx=0,my=0,rx=0,ry=0;
-document.addEventListener('mousemove',e=>{mx=e.clientX;my=e.clientY;cur.style.left=mx+'px';cur.style.top=my+'px';});
+let mx=0,my=0,rx=0,ry=0,curFrame=0;
+cur.style.left=cur.style.top=ring.style.left=ring.style.top='0';   // positioned by transform
+const cursorOn=()=>!window.TaliMotion||TaliMotion.cursorEnabled();
+function curFollow(){
+  curFrame=0;
+  rx+=(mx-rx)*.14;ry+=(my-ry)*.14;
+  if(Math.abs(mx-rx)<.25&&Math.abs(my-ry)<.25){rx=mx;ry=my;}
+  ring.style.transform=`translate(${rx}px,${ry}px) translate(-50%,-50%)`;
+  if((rx!==mx||ry!==my)&&cursorOn())curFrame=requestAnimationFrame(curFollow);
+}
+document.addEventListener('mousemove',e=>{
+  mx=e.clientX;my=e.clientY;
+  if(!cursorOn())return;
+  document.documentElement.classList.add('tm-cursor-live');
+  cur.style.transform=`translate(${mx}px,${my}px) translate(-50%,-50%)`;
+  if(!curFrame)curFrame=requestAnimationFrame(curFollow);
+},{passive:true});
 document.addEventListener('mousedown',()=>ring.classList.add('c'));
 document.addEventListener('mouseup',()=>ring.classList.remove('c'));
-(function loop(){rx+=(mx-rx)*.14;ry+=(my-ry)*.14;ring.style.left=rx+'px';ring.style.top=ry+'px';requestAnimationFrame(loop);})();
-document.querySelectorAll('.rcard,.mbox,.btn,.bnav-item,.challenge-card,.journal-entry,.trade-row,.of-btn,.order-tab,.exec-btn,.inst-btn,.tf-btn,.news-item,.sg-item,.pcheck,.rs-cell').forEach(el=>{
-  el.addEventListener('mouseenter',()=>ring.classList.add('h'));
-  el.addEventListener('mouseleave',()=>ring.classList.remove('h'));
-});
+// Delegated, so cards rendered after load get the hover ring too.
+const CURSOR_HOVER='.rcard,.mbox,.btn,.bnav-item,.challenge-card,.journal-entry,.trade-row,.of-btn,.order-tab,.exec-btn,.inst-btn,.tf-btn,.news-item,.sg-item,.pcheck,.rs-cell,.meter,.as-acct,button,a[href]';
+document.addEventListener('pointerover',e=>{ if(e.target.closest&&e.target.closest(CURSOR_HOVER)) ring.classList.add('h'); else ring.classList.remove('h'); },{passive:true});
 
 // RIPPLE
 document.querySelectorAll('.rip').forEach(el=>{
@@ -2793,6 +2809,7 @@ function switchAccount(id){
   const sp=document.getElementById('skelPayout'),rp=document.getElementById('payoutHero');
   if(sp){sp.classList.remove('sk-out');sp.classList.add('sk-in');}
   if(rp){rp.classList.remove('sk-in');rp.classList.add('sk-out');}
+  if(window.TaliMotion) TaliMotion.accountSwap();   // no graphic carries over from the previous account
 
   // Invalidate cached trades for new account so fetchAnalytics gets fresh data
   delete tradesCache[id];
@@ -3191,6 +3208,8 @@ function renderChallengeBlock(){
   // Preserve focus during routine refreshes when the figures match.
   if(body.dataset.rendered===html&&body.firstChild) return;
   body.innerHTML=html; body.dataset.rendered=html;
+  // Bars move only for a confirmed change on this account; last-known figures shown during an error stay still.
+  if(window.TaliMotion) TaliMotion.meters(body,{scope:activeAcct,fresh:!view.error});
 }
 document.getElementById('challengeBody')?.addEventListener('click',(ev)=>{
   const retry=ev.target.closest('[data-challenge-retry]');

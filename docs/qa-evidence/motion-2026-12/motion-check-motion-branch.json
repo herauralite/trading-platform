@@ -1,0 +1,124 @@
+{
+ "label": "motion-branch",
+ "origin": "http://127.0.0.1:5362",
+ "at": "2026-12-07T05:28:04.206Z",
+ "chromium": "chromium-1255",
+ "runs": {
+  "desktop": {
+   "cursor": {
+    "systemHidden": true,
+    "custom": true
+   },
+   "idle": {
+    "rafPerSec": 0,
+    "styleRecalcs": 1,
+    "layouts": 1,
+    "taskMs": 188,
+    "scriptMs": 9,
+    "animations": {
+     "running": 0,
+     "infinite": 0,
+     "names": []
+    }
+   },
+   "navigation": {
+    "styleRecalcs": 148,
+    "layouts": 27,
+    "taskMs": 867,
+    "scriptMs": 34,
+    "pageAnimation": "pageIn 0.24s"
+   },
+   "cls": 0,
+   "longAnimationFrames": 13
+  },
+  "desktop-reduced": {
+   "cursor": {
+    "systemHidden": false,
+    "custom": false
+   },
+   "idle": {
+    "rafPerSec": 0,
+    "styleRecalcs": 1,
+    "layouts": 1,
+    "taskMs": 136,
+    "scriptMs": 125,
+    "animations": {
+     "running": 0,
+     "infinite": 0,
+     "names": []
+    }
+   },
+   "navigation": {
+    "styleRecalcs": 27,
+    "layouts": 27,
+    "taskMs": 334,
+    "scriptMs": 24,
+    "pageAnimation": "pageIn 1e-05s"
+   },
+   "cls": 0.0002,
+   "longAnimationFrames": 5
+  },
+  "mobile": {
+   "cursor": {
+    "systemHidden": false,
+    "custom": false
+   },
+   "idle": {
+    "rafPerSec": 0,
+    "styleRecalcs": 1,
+    "layouts": 1,
+    "taskMs": 18,
+    "scriptMs": 7,
+    "animations": {
+     "running": 0,
+     "infinite": 0,
+     "names": []
+    }
+   },
+   "navigation": {
+    "styleRecalcs": 163,
+    "layouts": 28,
+    "taskMs": 356,
+    "scriptMs": 23,
+    "pageAnimation": "pageIn 0.24s"
+   },
+   "cls": 0,
+   "longAnimationFrames": 8
+  },
+  "mobile-reduced": {
+   "cursor": {
+    "systemHidden": false,
+    "custom": false
+   },
+   "idle": {
+    "rafPerSec": 0,
+    "styleRecalcs": 1,
+    "layouts": 1,
+    "taskMs": 16,
+    "scriptMs": 6,
+    "animations": {
+     "running": 0,
+     "infinite": 0,
+     "names": []
+    }
+   },
+   "navigation": {
+    "styleRecalcs": 26,
+    "layouts": 26,
+    "taskMs": 225,
+    "scriptMs": 27,
+    "pageAnimation": "pageIn 1e-05s"
+   },
+   "cls": 0,
+   "longAnimationFrames": 4
+  }
+ },
+ "failures": [],
+ "meter": {
+  "from": 60,
+  "to": 97,
+  "peakRenderedPercent": 97,
+  "settledMs": 360,
+  "frames": 97
+ }
+}
