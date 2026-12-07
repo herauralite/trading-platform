@@ -59,7 +59,18 @@ Severity: **H** = misrepresents data or blocks a user group; **M** = measurable 
 | R6 | First-view legacy meters could fill from 0 | No memory → no motion | jsdom + Chromium |
 | R7 | `showPage()` smooth scroll under reduced motion | see A15 | Chromium: `scrollY` 0 synchronously under reduced motion |
 | R8 | Cursor fallback unverified | The page hides the system cursor only under `html.tm-cursor`; the drawn cursor needs the module and a real mouse move, hides when the pointer leaves | Chromium: script blocked, stylesheet blocked, both, touch, reduced motion, capability change, pointer leaving |
-| R9 | Rollback conflated disabling and reverting | Separate sections, with measured disabled-layer behaviour | `MOTION_SYSTEM.md` §7 |
+| R9 | Rollback conflated disabling and reverting | Separate sections, with measured disabled-layer behaviour | `MOTION_SYSTEM.md` §8 |
+
+### Second independent review (HOLD at 8281548, comment 7482188468)
+
+| # | Finding | Fix | Evidence |
+|---|---|---|---|
+| S1 | Legacy memory survived freshness expiry, missing telemetry and absent rule readings when no `setBar()` ran | `forgetLegacyMeters()` on timer expiry, not-live (stale or missing), connection error, and per rule when its reading is absent | jsdom: real `fetchStatus()` with synthetic `/extension/status` responses and the real freshness timer; mutation-checked per call |
+| S2 | Status compared by CSS colour: Caution and Warning share orange, so 55 → 85 glided across a boundary | `status` (semantic) compared besides tone; legacy passes the `getRiskStatus()` label, Match-Trader the row status | 74 → 75, 75 → 74 drawn at once; 55 → 70 glides (jsdom and Chromium) |
+| S3 | Legacy daily meter had no period identity | Uses a period id from the feed if present (`period_id`/`reset_at`); none is sent today, so the daily legacy meter is always drawn at once. Never inferred | jsdom |
+| S4 | Native cursor hidden from load until the first move, and after leave/blur/re-enable | Hidden only under `tm-cursor.tm-cursor-live`; live cleared on leave, blur, hidden tab and setting changes | Chromium: 10 cursor lifecycle checks, plus every partial-load state before a move; mutation fails 6 |
+| S5 | Base CSS kept the overshooting spring if the optional motion files fail | `.bar-fill` base transition removed in `app.html` | Chromium: all partial-load states draw at once |
+| S6 | Load-time CLS acceptance | Recorded separately and not judged; a probe PASS is not a whole-page CLS verdict | `motion_check.mjs` `notJudged` |
 
 **What was already good and stays as is:**
 - The onboarding scenes in `tali-account-setup.js` play only for the real state. The "detect" scene appears in invite mode, after the account was detected, and a scene-identity guard prevents replays.
@@ -80,8 +91,9 @@ Full JSON: `docs/qa-evidence/motion-2026-12/motion-check-*.json`. Earlier repeat
 | Page entrance under reduced motion | 350 ms | instant |
 | System cursor on touch / reduced motion | hidden | shown |
 | Meter 60 → 97 %: peak drawn / settled | **100.6 % / ~1.35 s** | **97 %, drawn at once** (97 % is Critical: never interpolated) |
-| Confirmed same-status move, 55 → 85 % (real `setBar()` path) | n/a | peak 85 %, 360 ms Guardian curve |
-| Cumulative layout shift | 0–0.0004 | 0–0.0005 (single runs of 0.031 under desktop reduced motion, below the 0.1 threshold) |
+| Confirmed same-status move, Caution 55 → 70 % (real `setBar()` path) | n/a | peak 70 %, 330 ms Guardian curve |
+| Layout shift after load (judged) | 0–0.0004 | 0–0.002 |
+| Layout shift during load (reported, **not judged**) | masked by the page fade | up to 0.18 under reduced motion, timing-dependent; same with the motion layer blocked. Open with the dashboard layout owner |
 | Rules failed by the check | 12 | 0 |
 
 Cold-start runs (the first view after Chromium launches) vary by a few hundred ms of task time on both sides. Only

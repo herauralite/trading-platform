@@ -568,6 +568,7 @@
     // rule, and never into a breach. Estimates, unconfirmed figures and delayed balances are drawn at once.
     var remainingNow = toNumber(row.remaining);
     m.motion = { rule: [row.id, row.target, row.limit, row.mode, row.measured_on, row.counted_from, row.reference && row.reference.kind, row.reference && row.reference.reset_at].join('|'),
+      status: String(row.status || ''),   // semantic status (within / near / breached ...): a change is drawn at once
       confirmed: m.state === 'ok' && !estimated && !row.stale,
       critical: m.tone === 'bad' || (kind !== 'target' && remainingNow !== null && remainingNow <= 0) };
     return m;
@@ -712,7 +713,7 @@
     Object.assign(meter, { state: 'balance-comparison', statusLabel: display.statusLabel, tone: display.tone,
       headline: display.headline, headlineTone: display.headlineTone, headlineNote: display.headlineNote,
       fraction: display.fraction, barLabel: display.barLabel, detail: display.detail });
-    meter.motion = { rule: 'balance-comparison|' + meter.id, confirmed: false, critical: display.tone === 'bad' };   // a comparison, not a reading
+    meter.motion = { rule: 'balance-comparison|' + meter.id, status: 'balance_comparison', confirmed: false, critical: display.tone === 'bad' };   // a comparison, not a reading
     meter.help = ['These figures compare the current broker balance with your saved rules. Cash adjustments can affect firm progress.'].concat(meter.help || []);
   }
 

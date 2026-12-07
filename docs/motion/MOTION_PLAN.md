@@ -33,9 +33,11 @@ the motion-foundation draft PR (not merged, not deployed).
 3. **First views and account switches do not animate meters.** Only same-account changes do. The setup sheet's rings keep their existing first-view fill, because they explain a setup step.
 4. **Equity curve segments stay straight.** A smoothed curve would draw invented values between closed trades, so "smooth curve rendering" was declined for data lines.
 5. **No new dependencies.** CSS, SVG and the Web Animations API cover everything shipped. GSAP, Motion, Lottie and Rive were not needed; Rive is evaluated only in the Pace proposal.
-6. **A status change is drawn at once.** When a reading crosses into another status (Safe → Caution, anything → Critical), the bar does not glide: colour and figure arrive together. Gliding is kept for changes within one status.
-7. **The daily period is part of a meter's identity.** A new reset reference or reset time means a new daily meter, so the first reading after a reset is drawn at once, never glided down from yesterday's figure.
+6. **A status change is drawn at once.** When a reading crosses into another semantic status (Safe → Caution, Caution ↔ Warning, anything → Critical), the bar does not glide, even when the colour stays the same. Gliding is kept for changes within one status.
+7. **The daily period is part of a meter's identity.** The legacy feed sends no period today, so its daily meter is always drawn at once (no inference from figures or clocks). For Match-Trader, a new reset reference or reset time means a new daily meter, so the first reading after a reset is drawn at once, never glided down from yesterday's figure.
 8. **The branded cursor needs the motion script.** If it fails to load, the system cursor is used everywhere (the old page hid it on every device).
+   The native cursor stays visible until the branded one is actually drawn (first mouse move).
+   **Instant risk bars are the base page behaviour** (one CSS declaration in `app.html`), so a failed optional asset never brings back the overshooting spring.
 9. **Overrides instead of edits.** `tali-motion.css` loads after the page's styles, so eight open readiness PRs that edit the same `<style>` block don't conflict. Item 10 consolidates later. One exception after review: the page's `*{cursor:none}` rule is scoped to `html.tm-cursor` (one line; rehearsed against the readiness PRs).
 
 ## Verification limits

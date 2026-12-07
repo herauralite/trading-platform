@@ -28,7 +28,7 @@
   --out:cubic-bezier(0.23,1,0.32,1);
 }
 body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-height:100vh;-webkit-font-smoothing:antialiased;overflow-x:hidden;}
-html.tm-cursor *{cursor:none!important;}   /* only while the motion layer draws its cursor */
+html.tm-cursor.tm-cursor-live *{cursor:none!important;}   /* only while the branded cursor is actually drawn */
 #cur{position:fixed;width:8px;height:8px;background:var(--blue);border-radius:50%;pointer-events:none;z-index:9999;transform:translate(-50%,-50%);will-change:left,top;}
 #cur-ring{position:fixed;width:28px;height:28px;border:1.5px solid rgba(42,171,238,0.4);border-radius:50%;pointer-events:none;z-index:9998;transform:translate(-50%,-50%);transition:width .3s var(--spring),height .3s var(--spring);will-change:left,top;}
 #cur-ring.h{width:42px;height:42px;border-color:rgba(42,171,238,0.6);}
@@ -93,7 +93,7 @@ html.tm-cursor *{cursor:none!important;}   /* only while the motion layer draws 
 .btn-green{background:var(--green);color:#17212b;font-weight:700;}
 .btn-full{width:100%;}
 .bar-bg{height:5px;background:var(--s3);border-radius:100px;overflow:visible;position:relative;}
-.bar-fill{height:100%;border-radius:100px;transition:width 1.4s var(--spring);position:relative;}
+.bar-fill{height:100%;border-radius:100px;transition:none;position:relative;}   /* figures are drawn at once; motion (if any) comes from tali-motion.js */
 .bar-fill::after{content:'';position:absolute;right:-2px;top:50%;transform:translateY(-50%);width:9px;height:9px;border-radius:50%;background:inherit;border:2px solid var(--bg);}
 .bar-red{background:var(--red);box-shadow:0 0 10px rgba(224,92,92,0.35);}
 .bar-orange{background:var(--orange);}
@@ -1957,7 +1957,9 @@ let liveBalance=10000;
 const cur=document.getElementById('cur'),ring=document.getElementById('cur-ring');
 let mx=0,my=0,rx=0,ry=0,curFrame=0;
 cur.style.left=cur.style.top=ring.style.left=ring.style.top='0';   // positioned by transform
-const curShow=on=>{cur.style.visibility=ring.style.visibility=on?'':'hidden';};   // drawn only after a real mouse move, even if the motion files fail to load
+// The native cursor is hidden only while the branded one is drawn (tm-cursor-live); until a real mouse move, after the
+// pointer leaves, on blur or when the capability/setting changes, the native cursor is back.
+const curShow=on=>{cur.style.visibility=ring.style.visibility=on?'':'hidden';document.documentElement.classList.toggle('tm-cursor-live',!!on);if(!on&&curFrame){cancelAnimationFrame(curFrame);curFrame=0;}};
 curShow(false);
 const cursorOn=()=>!!window.TaliMotion&&TaliMotion.cursorEnabled();   // module missing: the system cursor stays
 function curFollow(){
@@ -1970,13 +1972,16 @@ function curFollow(){
 document.addEventListener('mousemove',e=>{
   mx=e.clientX;my=e.clientY;
   if(!cursorOn()){curShow(false);return;}
+  if(!document.documentElement.classList.contains('tm-cursor-live')){rx=mx;ry=my;}   // (re-)entry: the ring starts at the pointer
   curShow(true);
-  document.documentElement.classList.add('tm-cursor-live');
   cur.style.transform=`translate(${mx}px,${my}px) translate(-50%,-50%)`;
   if(!curFrame)curFrame=requestAnimationFrame(curFollow);
 },{passive:true});
 // The pointer left the window: hide the drawn cursor instead of leaving it stranded at the edge.
-document.addEventListener('mouseout',e=>{ if(!e.relatedTarget){ document.documentElement.classList.remove('tm-cursor-live'); curShow(false); } },{passive:true});
+document.addEventListener('mouseout',e=>{ if(!e.relatedTarget) curShow(false); },{passive:true});
+window.addEventListener('blur',()=>curShow(false));
+document.addEventListener('visibilitychange',()=>{ if(document.hidden) curShow(false); });
+document.addEventListener('tali-motion-settings',()=>{ if(!cursorOn()) curShow(false); });   // capability or reduced motion changed
 document.addEventListener('mousedown',()=>ring.classList.add('c'));
 document.addEventListener('mouseup',()=>ring.classList.remove('c'));
 // Delegated, so cards rendered after load get the hover ring too.
@@ -3664,6 +3669,9 @@ function revealDash(){
 }
 
 
+// The feed's own trading-period id for the daily limit, if it sends one (none does today). Never inferred.
+var legacyDailyPeriodNow='';   // set by fetchStatus() for the poll being drawn
+function legacyDailyPeriod(dl){ const p=dl&&(dl.period_id??dl.reset_at??dl.resetAt); return (typeof p==='string'&&p.trim())?p.trim():''; }
 function getRiskStatus(pct){
   if(pct>=90)return{cls:'breach',tagCls:'tag-red',tagTxt:'Critical',pctCls:'txt-red',barCls:'bar-red'};
   if(pct>=75)return{cls:'warn-c',tagCls:'tag-orange',tagTxt:'Warning',pctCls:'txt-orange',barCls:'bar-orange'};
@@ -3682,8 +3690,11 @@ function setBar(idx,pct,used,limit,remaining,chips){
   card.className='rcard rip '+st.cls;
   bar.className='bar-fill '+st.barCls;bar.style.width=c+'%';
   // Motion only between two live, current readings of the same limit on this account, and never into Critical.
-  if(typeof TaliMotion!=='undefined') TaliMotion.progress(bar,{scope:activeAcct,key:'legacy:'+idx,value:c,rule:String(limit),tone:st.barCls,critical:st.cls==='breach',
-    confirmed:known&&payoutLiveness.acct===activeAcct&&payoutLiveness.live===true&&legacyFreshness?.account===activeAcct&&performance.now()<legacyFreshness.until});
+  // `status` is the semantic status (Caution and Warning share a colour). The daily meter (idx 2) moves only when the
+  // feed names its trading period; without one a reset can't be told from a change, so it is drawn at once.
+  const period=idx===2&&typeof legacyDailyPeriodNow==='string'?legacyDailyPeriodNow:'';
+  if(typeof TaliMotion!=='undefined') TaliMotion.progress(bar,{scope:activeAcct,key:'legacy:'+idx,value:c,rule:String(limit)+'|'+period,tone:st.barCls,status:st.tagTxt,critical:st.cls==='breach',
+    confirmed:known&&(idx!==2||!!period)&&payoutLiveness.acct===activeAcct&&payoutLiveness.live===true&&legacyFreshness?.account===activeAcct&&performance.now()<legacyFreshness.until});
   pctEl.textContent=known?Math.round(real):'—';pctEl.parentElement.className='rpct '+st.pctCls;
   tag.className='tag '+st.tagCls;tag.textContent=st.tagTxt;
   const sub=document.getElementById('r'+idx+'sub');if(sub)sub.textContent=Number(limit)>0?'Max '+usd(limit):'Limit not confirmed';
@@ -3723,6 +3734,7 @@ async function fetchStatus(){
     // fetched only on load, on account switch and on the payout page). Live -> stale/missing: cancel in-flight
     // payout/Challenges requests and show "waiting for a fresh update". Back to live: refetch both.
     const nowLive=!!liveAcct;
+    if(!nowLive) forgetLegacyMeters();   // stale or missing from telemetry: nothing to move from next time
     armLegacyFreshness(requestedAcct, liveAcct?.freshness, started);
     if(payoutLiveness.acct!==activeAcct||payoutLiveness.live!==nowLive){
       payoutLiveness={acct:activeAcct,live:nowLive};
@@ -3821,6 +3833,12 @@ async function fetchStatus(){
     document.getElementById('sgRulesSub').textContent=fullLabel;
     if(isStale){ statusEl.textContent='stale · last update '+feedAge; statusEl.style.color='var(--orange)'; }
     else { statusEl.textContent='live · '+typeStr; statusEl.style.color='var(--blue)'; }
+    // Motion bookkeeping only (no figures): a rule this poll did not send forgets its remembered reading, and the
+    // daily meter's trading period is taken from the feed when it names one.
+    if(!(ri&&ri.applicable)) forgetLegacyMeters(1);
+    if(!dl) forgetLegacyMeters(2);
+    if(!ol) forgetLegacyMeters(3);
+    legacyDailyPeriodNow=legacyDailyPeriod(dl);
 
     // ── Account ID fields ──────────────────────────────────────────────────────
     const resolvedId=liveAcctId||activeAcct;
@@ -3892,6 +3910,7 @@ async function fetchStatus(){
   }catch(e){
     if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
     expireLegacyFreshness();
+    forgetLegacyMeters();   // connection lost: the next figures are a first view
     document.getElementById('tb-status').textContent='connection error';
     document.getElementById('tb-status').style.color='var(--red)';
     overviewState.status={
@@ -4061,8 +4080,10 @@ function hasCurrentLegacyFreshness(){
   return payoutLiveness.acct===activeAcct&&payoutLiveness.live===true&&
     legacyFreshness?.account===activeAcct&&!expireLegacyFreshness();
 }
+function forgetLegacyMeters(idx){ if(typeof TaliMotion!=='undefined') TaliMotion.forget(idx?'legacy:'+idx:'legacy:'); }   // the next reading is drawn, not moved
 function expireLegacyFreshness(){
   if(!legacyFreshness||legacyFreshness.account!==activeAcct||performance.now()<legacyFreshness.until) return false;
+  forgetLegacyMeters();
   if(payoutLiveness.live===false) return true;
   payoutLiveness={acct:activeAcct,live:false};
   payoutFetchSeq++; challengesFetchSeq++;

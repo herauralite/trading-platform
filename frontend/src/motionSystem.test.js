@@ -224,6 +224,18 @@ test('meters: bars are matched by meter id, so a missing or reordered meter neve
   w.close()
 })
 
+test('meters: a semantic status change is drawn at once even when the colour stays the same', () => {
+  const { w, anims, doc } = moduleDom('<div id="m"></div>', mediaWorld())
+  const M = w.TaliMotion, box = doc.getElementById('m')
+  const at = (status) => mt('daily', { tone: 'warn', motion: { rule: 'daily-rule', status, confirmed: true } })
+  meterBars(doc, [['daily', 50]]); M.meters(box, { scope: 'A', meters: [at('within')] })
+  meterBars(doc, [['daily', 60]]); assert.equal(M.meters(box, { scope: 'A', meters: [at('within')] }), 1, 'same status moves')
+  anims.at(-1).playState = 'finished'
+  meterBars(doc, [['daily', 80]]); assert.equal(M.meters(box, { scope: 'A', meters: [at('near')] }), 0, 'within -> near: drawn at once')
+  meterBars(doc, [['daily', 70]]); assert.equal(M.meters(box, { scope: 'A', meters: [at('within')] }), 0, 'near -> within: drawn at once')
+  w.close()
+})
+
 test('meters: only confirmed readings move; last-known figures, missing motion data and a non-ready block do not', () => {
   const { w, anims, doc } = moduleDom('<div id="m"></div>', mediaWorld())
   const M = w.TaliMotion, box = doc.getElementById('m')
@@ -265,6 +277,10 @@ test('model: confirmed only for a current, measured reading; never for estimates
 
 test('model: breaches are critical; the rule identity follows target, limit and the daily period', () => {
   const C = core()
+  const within = view(C, [targetRow(), dailyRow({ status: 'within', tone: 'amber' })]).meters[1]
+  const near = view(C, [targetRow(), dailyRow({ status: 'near', tone: 'amber' })]).meters[1]
+  assert.equal(within.tone, near.tone, 'same colour')
+  assert.notEqual(within.motion.status, near.motion.status, 'but a different semantic status')
   const breach = view(C, [targetRow(), dailyRow({ status: 'breached', tone: 'red', used: '2100.00', remaining: '-100.00', fraction: 1 })]).meters[1]
   assert.equal(breach.motion.critical, true)
   const atLimit = view(C, [targetRow(), dailyRow({ tone: 'amber', used: '2000.00', remaining: '0.00', fraction: 1 })]).meters[1]
@@ -299,13 +315,14 @@ const publicFiles = requestInterceptor((request) => {
   if (/^\/tali-[\w-]+\.js$/.test(path) && fs.existsSync(file)) return new Response(fs.readFileSync(file), { headers: { 'Content-Type': 'application/javascript' } })
   return new Response('', { status: 404 })
 })
-async function bootPage({ fine, anims = null }) {
+async function bootPage({ fine, anims = null, status = null }) {
   const accounts = [{ accountId: 'QA-A', accountType: 'evaluation', accountSize: 10000, label: 'QA A', is_primary: true, is_active: true },
     { accountId: 'QA-B', accountType: 'evaluation', accountSize: 25000, label: 'QA B', is_primary: false, is_active: true }]
   const fetch = async (url) => {
     const u = new URL(String(url), 'http://api.test')
     const body = u.pathname === '/auth/me' ? { user: { telegramUserId: '900000001', firstName: 'QA' }, accounts }
-      : u.pathname === '/extension/status' ? { accounts: {}, count: 0, stale_accounts: {} } : {}
+      : u.pathname === '/extension/status' ? (status ? status() : { accounts: {}, count: 0, stale_accounts: {} }) : {}
+    if (body && body.__networkError) throw new TypeError('Failed to fetch')
     return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body), headers: { get: () => null } }
   }
   const counter = { raf: 0 }
@@ -370,32 +387,93 @@ test('page: switching account empties the hidden legacy meters instead of slidin
   } finally { w.close() }
 })
 
-test('page: legacy meters move only between confirmed same-account readings; first view, critical, stale, recovery and A -> B -> A snap', { timeout: 30000 }, async () => {
+test('page: legacy meters move only within one semantic status; first view, critical, status boundaries, limit and A -> B -> A snap', { timeout: 30000 }, async () => {
   const anims = []
   const { w } = await bootPage({ fine: false, anims })
   try {
     const live = () => w.eval('payoutLiveness={acct:activeAcct,live:true}; legacyFreshness={account:activeAcct,until:performance.now()+60000}')
-    const set = (p) => w.eval(`setBar(1,${p},${p * 10},1000,${1000 - p * 10},[])`)
-    const moves = () => anims.filter((a) => a.el.id === 'rb1')
+    const set = (p, limit = 1000) => w.eval(`setBar(1,${p},${p * limit / 100},${limit},${limit - p * limit / 100},[])`)
+    const moves = () => anims.filter((a) => a.el.id === 'rb1').length
     const done = () => anims.forEach((a) => { a.playState = 'finished' })
     const A = w.eval('activeAcct'), B = Object.keys(w.eval('ACCOUNTS')).find((k) => k !== A)
     live(); w.TaliMotion.forget()
-    set(20); assert.equal(moves().length, 0, 'first view is drawn, not animated from zero')
-    set(20); assert.equal(moves().length, 0, 'identical poll')
-    set(30); assert.equal(moves().length, 1); assert.equal(JSON.stringify(moves()[0].keyframes), JSON.stringify([{ width: '20%' }, { width: '30%' }])); done()
-    set(95); assert.equal(moves().length, 1, 'critical appears at once'); assert.equal(w.document.getElementById('rb1').style.width, '95%')
-    set(97); assert.equal(moves().length, 1, 'a deeper breach (same red tone) is never interpolated')
-    set(60); assert.equal(moves().length, 1, 'leaving critical is a status change: drawn at once')
-    set(70); assert.equal(moves().length, 2, 'a confirmed change within one status moves'); done()
-    w.eval('legacyFreshness=null')
-    set(72); assert.equal(moves().length, 2, 'a stale reading is drawn at once')
-    live(); set(74); assert.equal(moves().length, 2, 'recovery after stale is a first view')
-    w.eval("payoutLiveness={acct:activeAcct,live:false}"); set(76); assert.equal(moves().length, 2, 'not live: drawn at once')
-    live(); set(77); set(78); assert.equal(moves().length, 3); done()
+    set(20); assert.equal(moves(), 0, 'first view is drawn, not animated from zero')
+    set(20); assert.equal(moves(), 0, 'identical poll')
+    set(55); assert.equal(moves(), 0, 'Safe -> Caution is a status change')
+    set(70); assert.equal(moves(), 1, 'a confirmed same-status change (Caution 55 -> 70) moves'); done()
+    set(74); assert.equal(moves(), 2, 'still Caution'); done()
+    set(75); assert.equal(moves(), 2, 'Caution -> Warning (same orange) is drawn at once')
+    set(74); assert.equal(moves(), 2, 'Warning -> Caution is drawn at once')
+    set(75); set(80); assert.equal(moves(), 3, 'Warning 75 -> 80 moves'); done()
+    set(95); assert.equal(moves(), 3, 'critical appears at once'); assert.equal(w.document.getElementById('rb1').style.width, '95%')
+    set(97); assert.equal(moves(), 3, 'a deeper breach is never interpolated')
+    set(60); set(70); assert.equal(moves(), 4); done()
+    set(72, 2000); assert.equal(moves(), 4, 'a changed limit is a new rule')
     w.switchAccount(B); w.switchAccount(A)                                    // A -> B -> A before B ever rendered
-    live(); set(79); assert.equal(moves().length, 3, 'back on A: nothing remembered from before the switch')
-    set(66); assert.equal(moves().length, 4)
-    w.eval('setBar(1,66,660,2000,1340,[])'); assert.equal(moves().length, 4, 'a changed limit is a new rule')
+    live(); set(60); assert.equal(moves(), 4, 'back on A: nothing remembered from before the switch')
+    set(65); assert.equal(moves(), 5)
+  } finally { w.close() }
+})
+
+// The real polling path: /extension/status responses drive fetchStatus(), the freshness timer and setBar().
+function legacyStatus(acct, { ri = 55, dl = 30, ol = 20, ttl = 120, age = 1, period, drop = [] } = {}) {
+  const row = (pct, limit) => ({ pct, used: pct * limit / 100, combined: pct * limit / 100, limit, remaining: limit - pct * limit / 100, applicable: true })
+  const a = { accountId: acct, accountType: 'evaluation', accountSize: 10000, balance: 10000, freshness: { age_seconds: age, ttl_seconds: ttl }, alerts: [],
+    riskPerTradeIdea: row(ri, 100), dailyLoss: { ...row(dl, 500), ...(period ? { period_id: period } : {}) }, overallLoss: row(ol, 1000) }
+  drop.forEach((k) => delete a[k])
+  return { accounts: { [acct]: a }, count: 1, stale_accounts: {} }
+}
+test('page: polling lifecycle forgets legacy readings on expiry, missing telemetry, connection loss, stale feed and absent rules', { timeout: 60000 }, async () => {
+  const anims = []; let next = { accounts: {}, count: 0, stale_accounts: {} }
+  const { w } = await bootPage({ fine: false, anims, status: () => next })
+  try {
+    const A = w.eval('activeAcct')
+    const moved = (id) => anims.filter((a) => a.el.id === id).length
+    const done = () => anims.forEach((a) => { a.playState = 'finished' })
+    const poll = async (body) => { next = body; await w.fetchStatus(); done() }
+    const baseline = async () => { await poll(legacyStatus(A, { ri: 55, ol: 20 })); await poll(legacyStatus(A, { ri: 60, ol: 22 })) }
+    w.TaliMotion.forget()
+    await poll(legacyStatus(A, { ri: 55, ol: 20 })); assert.equal(moved('rb1'), 0, 'first poll: drawn')
+    await poll(legacyStatus(A, { ri: 60, ol: 22 })); assert.equal(moved('rb1'), 1, 'live, fresh, same status: the real poll path moves'); assert.equal(moved('rb3'), 1)
+
+    // 1. freshness expires with no poll in between (the timer fires; nothing calls setBar)
+    await poll(legacyStatus(A, { ri: 62, ol: 23, ttl: 1, age: 0.95 })); assert.equal(moved('rb1'), 2)
+    await new Promise((r) => setTimeout(r, 150))
+    assert.equal(w.eval('payoutLiveness.live'), false, 'expired by the timer')
+    await poll(legacyStatus(A, { ri: 66, ol: 24 })); assert.equal(moved('rb1'), 2, 'after expiry: drawn at once, not moved from pre-expiry memory')
+    assert.equal(w.document.getElementById('rb1').style.width, '66%')
+
+    // 2. the account disappears from telemetry
+    await baseline(); const m2 = moved('rb1')
+    await poll({ accounts: {}, count: 0, stale_accounts: {} })
+    await poll(legacyStatus(A, { ri: 66, ol: 24 })); assert.equal(moved('rb1'), m2, 'back after missing: drawn at once')
+
+    // 3. stale feed (last-known figures)
+    await baseline(); const m3 = moved('rb1')
+    await poll({ accounts: {}, count: 0, stale_accounts: legacyStatus(A, { ri: 61 }).accounts })
+    await poll(legacyStatus(A, { ri: 66, ol: 24 })); assert.equal(moved('rb1'), m3, 'after stale: drawn at once')
+
+    // 4. connection lost (network error)
+    await baseline(); const m4 = moved('rb1')
+    await poll({ __networkError: true })
+    assert.match(w.document.getElementById('tb-status').textContent, /connection error/)
+    await poll(legacyStatus(A, { ri: 66, ol: 24 })); assert.equal(moved('rb1'), m4, 'after a connection error: drawn at once')
+
+    // 5. one rule's reading absent; the others keep their continuity
+    await baseline(); const r1 = moved('rb1'), r3 = moved('rb3')
+    await poll(legacyStatus(A, { ri: 61, ol: 23, drop: ['riskPerTradeIdea'] }))
+    await poll(legacyStatus(A, { ri: 66, ol: 24 }))
+    assert.equal(moved('rb1'), r1, 'risk per trade was absent: its return is drawn at once')
+    assert.ok(moved('rb3') > r3, 'overall loss stayed present and confirmed: it still moves')
+
+    // 6. daily meter: moves only with a period id from the feed; a new period is drawn at once
+    const d0 = moved('rb2')
+    await poll(legacyStatus(A, { dl: 30 })); await poll(legacyStatus(A, { dl: 35 }))
+    assert.equal(moved('rb2'), d0, 'no period id: a reset cannot be told from a change, so never moved')
+    await poll(legacyStatus(A, { dl: 30, period: '2026-12-07' })); await poll(legacyStatus(A, { dl: 35, period: '2026-12-07' }))
+    assert.equal(moved('rb2'), d0 + 1, 'same named period: moves')
+    await poll(legacyStatus(A, { dl: 10, period: '2026-12-08' }))
+    assert.equal(moved('rb2'), d0 + 1, 'new period: drawn at once')
   } finally { w.close() }
 })
 

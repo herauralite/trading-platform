@@ -95,7 +95,11 @@ await ev('__q.set(95)'); const crit = await ev('({anims:__q.anims(),pct:__q.pct(
 check('critical reading appears immediately (no animation, full figure in the same frame)', crit.anims === 0 && Math.abs(crit.pct - 95) < 0.5, crit)
 await ev('__q.set(97)'); check('a deeper breach is not interpolated', (await ev('__q.anims()')) === 0 && Math.abs((await ev('__q.pct()')) - 97) < 0.5)
 await ev('__q.set(60)'); check('leaving critical (status change) is drawn at once', (await ev('__q.anims()')) === 0)
-await ev('__q.set(70)'); check('confirmed change within one status moves', (await ev('__q.anims()')) === 1); await sleep(700)
+await ev('__q.set(55)'); await sleep(50); await ev('__q.set(70)'); check('confirmed change within one status moves (Caution 55 -> 70)', (await ev('__q.anims()')) === 1); await sleep(700)
+await ev('__q.set(74)'); await sleep(700)
+await ev('__q.set(75)'); check('Caution 74 -> Warning 75 (same orange) is drawn at once', (await ev('__q.anims()')) === 0 && Math.abs((await ev('__q.pct()')) - 75) < 0.5)
+await ev('__q.set(74)'); check('Warning 75 -> Caution 74 is drawn at once', (await ev('__q.anims()')) === 0 && Math.abs((await ev('__q.pct()')) - 74) < 0.5)
+await ev('__q.set(70)'); await sleep(700)
 await ev('legacyFreshness=null; __q.set(72)'); check('stale reading is drawn at once', (await ev('__q.anims()')) === 0 && Math.abs((await ev('__q.pct()')) - 72) < 0.5)
 await ev('__q.live(); __q.set(74)'); check('recovery after stale is drawn at once', (await ev('__q.anims()')) === 0)
 await ev('__q.set(76, 2000)'); check('a changed limit is a new rule, drawn at once', (await ev('__q.anims()')) === 0)
@@ -125,41 +129,55 @@ await media(false)
 
 // ── 5. Cursor: capability, leaving the window, module failures ──
 const cursorState = () => ev(`(()=>{const c=document.getElementById('cur'),s=getComputedStyle(c),r=c.getBoundingClientRect(),h=document.documentElement.classList;
-  return{tmCursor:h.contains('tm-cursor'),live:h.contains('tm-cursor-live'),system:getComputedStyle(document.querySelector('.bnav-item')).cursor,
+  return{tmCursor:h.contains('tm-cursor'),live:h.contains('tm-cursor-live'),system:getComputedStyle(document.querySelector('.bnav-item')).cursor,plain:getComputedStyle(document.querySelector('.page.active')||document.body).cursor,
   drawn:s.display!=='none'&&s.visibility!=='hidden'&&+s.opacity>0,x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2),motion:!!window.TaliMotion}})()`)
-await mouse(290, 190); await sleep(50); await mouse(300, 200); await sleep(100)
+const nativeShown = (st) => !st.drawn && st.system !== 'none' && st.plain !== 'none'
+await open()                                                             // fresh load, no pointer move yet
 let c = await cursorState()
-check('desktop mouse: branded cursor drawn at the pointer, system cursor hidden', c.tmCursor && c.drawn && c.system === 'none' && Math.abs(c.x - 300) <= 1 && Math.abs(c.y - 200) <= 1, c)
+check('initial load, desktop mouse, before any move: native cursor shown, nothing drawn', c.tmCursor && !c.live && nativeShown(c), c)
+await mouse(290, 190); await sleep(50); await mouse(300, 200); await sleep(100)
+c = await cursorState()
+check('after a real mouse move: branded cursor drawn at the pointer, native hidden', c.tmCursor && c.live && c.drawn && c.system === 'none' && c.plain === 'none' && Math.abs(c.x - 300) <= 1 && Math.abs(c.y - 200) <= 1, c)
 await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1400, y: 900 }); await sleep(100)   // outside the 1280x800 viewport
 let left = await cursorState(); let how = 'CDP mouse move outside the viewport'
 if (left.drawn) { await ev(`document.documentElement.dispatchEvent(new MouseEvent('mouseout',{bubbles:true,relatedTarget:null}))`); left = await cursorState(); how = 'synthetic mouseout with no related target (CDP move did not leave the window)' }
-check('pointer leaves the window: the drawn cursor is hidden', !left.drawn && !left.live, { ...left, how })
-await mouse(310, 210); await sleep(50)
+check('pointer leaves the window: native cursor back, drawn cursor hidden', nativeShown(left) && !left.live, { ...left, how })
+await mouse(500, 400); await sleep(100); c = await cursorState()
+check('re-entry: branded cursor drawn again at the pointer (ring starts there)', c.drawn && c.system === 'none' && c.plain === 'none' && Math.abs(c.x - 500) <= 1 && Math.abs(c.y - 400) <= 1, c)
+await ev(`window.dispatchEvent(new Event('blur'))`); c = await cursorState()
+check('window blur: native cursor back, drawn cursor hidden', nativeShown(c) && !c.live, { ...c, how: 'blur event dispatched to window (headless has no OS focus change)' })
+await mouse(510, 410); await sleep(50)
 await send('Emulation.setTouchEmulationEnabled', { enabled: true }); await frames()   // setEmulatedMedia does not emulate pointer/hover; touch emulation does
 const fine = await ev(`matchMedia('(hover: hover) and (pointer: fine)').matches`)
 c = await cursorState()
-check('pointer capability changes to touch while open: system cursor back, drawn cursor gone', !fine && !c.tmCursor && !c.drawn && c.system !== 'none', { emulatedFine: fine, ...c })
-await send('Emulation.setTouchEmulationEnabled', { enabled: false }); await frames(); await mouse(320, 220); await sleep(50)
-c = await cursorState(); check('capability back to mouse: branded cursor resumes', c.tmCursor && c.drawn && c.system === 'none', c)
+check('capability changes to touch while drawn: native cursor back at once, nothing drawn', !fine && !c.tmCursor && !c.live && nativeShown(c), { emulatedFine: fine, ...c })
+await send('Emulation.setTouchEmulationEnabled', { enabled: false }); await frames(); c = await cursorState()
+check('capability back to mouse, before any move: native cursor still shown', c.tmCursor && !c.live && nativeShown(c), c)
+await mouse(320, 220); await sleep(50); c = await cursorState()
+check('then a mouse move: branded cursor resumes', c.drawn && c.system === 'none' && c.plain === 'none', c)
 await media(true); await frames(); c = await cursorState()
-check('reduced motion while open: system cursor back, drawn cursor gone', !c.tmCursor && !c.drawn && c.system !== 'none', c)
-await media(false)
+check('reduced motion turned on while drawn: native cursor back at once, nothing drawn', !c.tmCursor && !c.live && nativeShown(c), c)
+await media(false); await frames(); c = await cursorState()
+check('reduced motion turned off, before any move: native cursor still shown', c.tmCursor && !c.live && nativeShown(c), c)
+await mouse(330, 230); await sleep(50); c = await cursorState()
+check('then a mouse move: branded cursor resumes', c.drawn && c.system === 'none' && c.plain === 'none', c)
 
 for (const [block, label] of [[['/tali-motion.js'], 'motion script fails to load'], [['/tali-motion.css'], 'motion stylesheet fails to load'], [['/tali-motion.js', '/tali-motion.css'], 'both fail to load']]) {
   for (const env of [{ touch: false, reduce: false }, { touch: false, reduce: true }, { touch: true, reduce: false }]) {
     await open({ ...env, block })
+    const c0 = await cursorState()
+    check(`${label} (${env.touch ? 'touch' : 'mouse'}${env.reduce ? ', reduced motion' : ''}): before any move the native cursor is shown`, nativeShown(c0), c0)
     const r0 = await ev('window.__raf'); await mouse(200, 150); await sleep(1500); const r1 = await ev('window.__raf'); await sleep(1000); const r2 = await ev('window.__raf')
     c = await cursorState()
     const wantDrawn = !block.includes('/tali-motion.js') && !env.touch && !env.reduce
     const name = `${label} (${env.touch ? 'touch' : 'mouse'}${env.reduce ? ', reduced motion' : ''})`
-    check(`${name}: ${wantDrawn ? 'branded cursor drawn, system cursor hidden' : 'system cursor visible, nothing drawn'}; no idle frame loop`,
-      (wantDrawn ? c.drawn && c.system === 'none' : !c.drawn && c.system !== 'none') && r2 - r1 <= 2,
+    check(`${name}: ${wantDrawn ? 'after a move, branded cursor drawn and native hidden' : 'native cursor visible, nothing drawn'}; no idle frame loop`,
+      (wantDrawn ? c.drawn && c.system === 'none' && c.plain === 'none' : !c.drawn && c.system !== 'none') && r2 - r1 <= 2,
       { ...c, framesAfterSettle: r2 - r1, framesDuringMove: r1 - r0 })
-    if (block.includes('/tali-motion.js') && !env.touch && !env.reduce) {
+    if (!env.touch && !env.reduce) {
       const bars = await ev(`(async()=>{__q.live();__q.set(20);await new Promise(r=>setTimeout(r,1600));__q.set(60);const anims=__q.anims(),f=await __q.sample(1800);return{anims,peak:Math.max(...f),last:f.at(-1)}})()`)
-      if (block.includes('/tali-motion.css')) // layer fully off: the page's own 1.2 s spring transition returns (main's behaviour, documented as rollback state)
-        check(`${label}: meters reach their figure through the page's own transition (pre-motion behaviour)`, Math.abs(bars.last - 60) < 0.5, bars)
-      else check(`${label}: meters are drawn at their figure at once`, bars.anims === 0 && Math.abs(bars.last - 60) < 0.5 && bars.peak <= 60.05, bars)
+      // The page's own .bar-fill no longer transitions, so meters stay honest without the optional motion files.
+      check(`${label}: meters are drawn at their figure at once (base page CSS)`, bars.anims === 0 && Math.abs(bars.last - 60) < 0.5 && bars.peak <= 60.05, bars)
     }
   }
 }

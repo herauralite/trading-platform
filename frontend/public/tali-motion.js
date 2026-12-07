@@ -74,8 +74,11 @@
   function sync() {
     var r = reduced();
     root.setAttribute('data-motion', r ? 'reduced' : 'full');
-    root.classList.toggle('tm-cursor', matches(fineMq) && !r && !matches(forcedMq));
+    var cursor = matches(fineMq) && !r && !matches(forcedMq);
+    root.classList.toggle('tm-cursor', cursor);
+    if (!cursor) root.classList.remove('tm-cursor-live');   // the native cursor returns at once, before any pointer move
     if (r) cancelAll();
+    try { doc.dispatchEvent(new CustomEvent('tali-motion-settings', { detail: { reduced: r, cursor: cursor } })); } catch { /* old engines */ }
   }
   function listen(mq) {
     if (!mq) return;
@@ -105,25 +108,26 @@
     }
     return rec.value;
   }
-  // o: { scope, key, value (0-100, the width already written to el), rule, confirmed, critical, tone }
+  // o: { scope, key, value (0-100, the width already written to el), rule, confirmed, critical, status, tone }
+  // status is the semantic status (e.g. Caution / Warning, which share a colour); tone is the colour class.
   function progress(el, o) {
     o = o || {};
     var scope = String(o.scope == null ? '' : o.scope);
     if (scope !== progressScope) { forget(); progressScope = scope; }
     var key = String(o.key), to = o.value == null ? widthOf(el) : clamp(o.value);
-    var rule = String(o.rule == null ? '' : o.rule), tone = String(o.tone == null ? '' : o.tone);
+    var rule = String(o.rule == null ? '' : o.rule), tone = String(o.tone == null ? '' : o.tone), status = String(o.status == null ? '' : o.status);
     var prev = progressMemory.get(key), from = shownValue(prev);
     cancel('progress:' + key);
     if (!el || to == null || !o.confirmed) { progressMemory.delete(key); return false; }
-    var rec = { value: to, rule: rule, tone: tone };
+    var rec = { value: to, rule: rule, tone: tone, status: status };
     progressMemory.set(key, rec);
-    if (!prev || from == null || prev.rule !== rule || prev.tone !== tone || o.critical || Math.abs(to - from) < 0.05) return false;
+    if (!prev || from == null || prev.rule !== rule || prev.tone !== tone || prev.status !== status || o.critical || Math.abs(to - from) < 0.05) return false;
     var anim = play('progress:' + key, el, [{ width: from + '%' }, { width: to + '%' }], { duration: progressDuration((to - from) / 100), easing: TOKENS.guardian });
     if (anim) { rec.from = from; rec.to = to; rec.anim = anim; }
     return !!anim;
   }
   // Match-Trader challenge meters: call after re-rendering, with the view's meters. Each bar is found by its
-  // data-meter-id; m.motion = { rule, confirmed, critical } comes from the meter model.
+  // data-meter-id; m.motion = { rule, status, confirmed, critical } comes from the meter model.
   function meters(container, o) {
     o = o || {};
     if (!container) return 0;
@@ -134,7 +138,7 @@
       seen[key] = true;
       if (!bar) { forgetKey(key); return; }
       var mo = m.motion || {};
-      if (progress(bar, { scope: o.scope, key: key, rule: mo.rule, tone: m.tone, critical: !!mo.critical,
+      if (progress(bar, { scope: o.scope, key: key, rule: mo.rule, tone: m.tone, status: mo.status, critical: !!mo.critical,
         confirmed: o.fresh !== false && mo.confirmed === true })) moved++;
     });
     if (String(o.scope == null ? '' : o.scope) === progressScope)

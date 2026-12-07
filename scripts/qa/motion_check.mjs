@@ -89,11 +89,14 @@ const peak = Math.max(...series.map((x) => x[1]))
 const settled = (series.find(([, v], i) => series.slice(i).every(([, w]) => Math.abs(w - 97) < 0.3)) || [null])[0]
 result.meter = { from: 60, to: 97, peakRenderedPercent: peak, settledMs: settled, frames: series.length }
 if (peak > 97.1) fail(`meter drew to ${peak}% for a 97% figure`)
+// Not a whole-page layout verdict: shift during the first 1.5 s is recorded here and left to the dashboard layout owner.
+result.notJudged = { loadLayoutShift: Object.fromEntries(Object.entries(result.runs).map(([k, r]) => [k, r.clsDuringLoad])),
+  note: 'Load-time layout shift (data arriving) is reported, not judged. A PASS covers motion rules only, not whole-page CLS.' }
 
 ws.close(); proc.kill()
 if (outDir) { fs.mkdirSync(outDir, { recursive: true }); fs.writeFileSync(path.join(outDir, `motion-check-${label}.json`), JSON.stringify(result, null, 1) + '\n') }
 for (const [k, r] of Object.entries(result.runs))
   console.log(`${k.padEnd(15)} idle rAF/s ${String(r.idle.rafPerSec).padStart(4)} recalcs ${String(r.idle.styleRecalcs).padStart(4)} task ${String(r.idle.taskMs).padStart(4)}ms | nav recalcs ${String(r.navigation.styleRecalcs).padStart(4)} task ${String(r.navigation.taskMs).padStart(4)}ms ${r.navigation.pageAnimation} | cursor hidden ${r.cursor.systemHidden} | CLS ${r.cls} (load ${r.clsDuringLoad})`)
 console.log(`meter 60%->97%: peak ${peak}% settled ${settled} ms`)
-console.log(result.failures.length ? 'FAIL\n- ' + result.failures.join('\n- ') : 'PASS: all motion rules hold')
+console.log(result.failures.length ? 'FAIL\n- ' + result.failures.join('\n- ') : 'PASS: all motion rules hold (load-time layout shift is reported, not judged: not a whole-page CLS verdict)')
 process.exit(result.failures.length ? 1 : 0)

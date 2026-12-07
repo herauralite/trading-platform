@@ -62,12 +62,13 @@ html .su-ring-space .pg-dial{animation:none}
 /* Skeletons that have faded out (data shown) kept shimmering, invisibly, for the life of the page. */
 .skel.sk-out,.sk-out .skel{animation:none}
 
-/* ── Custom cursor: only for a precise pointer that can hover, with motion allowed and no forced colours.
- * Everyone else keeps the system cursor (touch, reduced motion, high contrast, keyboard-only setups). */
-html:not(.tm-cursor) *{cursor:auto!important}
-html:not(.tm-cursor) :is(a[href],button:not(:disabled),[role=button],[role=tab],summary,select,label[for],.rip,.bnav-item,[onclick]),
-html:not(.tm-cursor) :is(a[href],button:not(:disabled),[role=button],[role=tab],summary,.rip,.bnav-item,[onclick]) *{cursor:pointer!important}
-html:not(.tm-cursor) button:disabled{cursor:not-allowed!important}
+/* ── Custom cursor: only for a precise pointer that can hover, with motion allowed and no forced colours, and only
+ * while it is drawn (tm-cursor-live: after a real mouse move, until the pointer leaves or the window blurs).
+ * Everyone else, and everyone before that first move, keeps the system cursor. */
+html:not(.tm-cursor-live) *{cursor:auto!important}   /* native cursor unless the branded one is being drawn right now */
+html:not(.tm-cursor-live) :is(a[href],button:not(:disabled),[role=button],[role=tab],summary,select,label[for],.rip,.bnav-item,[onclick]),
+html:not(.tm-cursor-live) :is(a[href],button:not(:disabled),[role=button],[role=tab],summary,.rip,.bnav-item,[onclick]) *{cursor:pointer!important}
+html:not(.tm-cursor-live) button:disabled{cursor:not-allowed!important}
 html:not(.tm-cursor) #cur,html:not(.tm-cursor) #cur-ring{display:none}
 #cur,#cur-ring{left:0;top:0;will-change:transform}
 html:not(.tm-cursor-live) #cur,html:not(.tm-cursor-live) #cur-ring{opacity:0}   /* hidden until there is a pointer position */
