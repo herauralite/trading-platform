@@ -1,0 +1,228 @@
+"""Ledger classification and broker reconciliation (synthetic facts, no database).
+
+Regression: a Match-Trader account whose opening balance is booked under a ledger type that is not
+DEPOSIT. The opening credit was treated as a later cash flow and subtracted from the balance a
+second time, so a 100,000 account at 99,235.89 showed a target figure of -100,763.91 and a
+drawdown 90,763.91 past the limit. Every number below is synthetic; the ledger type names are
+placeholders, not the broker's real type names (those are still to be confirmed from the account).
+"""
+from datetime import timedelta
+from decimal import Decimal
+
+import pytest
+
+from app.services.matchtrader_api import progress as pg
+from app.services.matchtrader_api.schemas import LedgerEntry
+from app.services.matchtrader_api.store import SqlStore
+from tests.test_overview_progress_unit import CREATED, NOW, cov, facts, ms, row
+
+D = Decimal
+OPENING_TYPE = "SYNTHETIC_OPENING"        # stands in for a non-DEPOSIT opening-balance type
+FEE_TYPE = "SYNTHETIC_FEE"                # stands in for an entry whose meaning is unknown
+
+
+def challenge(target_pct="10", dd_pct="10", daily=None):
+    p = {"status": "saved", "type": "evaluation", "size": {"amount": "100000", "currency": "USD"},
+         "evaluation": {"phaseCount": 2, "currentPhase": 1, "phaseTarget": {"value": target_pct, "unit": "percent", "base": "starting"}},
+         "firmRules": {"overall": {"value": dd_pct, "unit": "percent", "base": "starting"}, "overallMode": "static", "overallRef": "balance"}}
+    if daily:
+        p["firmRules"].update(dailyLoss={"value": daily, "unit": "percent", "base": "starting"}, dailyReset="00:00",
+                              dailyResetZone="UTC", dailyFrom="sod_balance")
+    return p
+
+
+def account(cash, balance="99235.89", trades_net="-764.11", entries=12, **kw):
+    profile = kw.pop("profile") if "profile" in kw else challenge(**kw.pop("rules", {}))
+    bal = None if balance is None else D(balance)
+    f = facts(profile, balance=bal, equity=bal, cash=cash, **kw)
+    f.all_trades = {"net": D(trades_net), "entries": entries, "positions": entries, "unvalued": 0, "last": None}
+    return f
+
+
+def entry(eid, typ, amount, at):
+    return {"id": eid, "type": typ, "amount": D(amount), "at": at}
+
+
+OPEN = entry("L-open", OPENING_TYPE, "100000", CREATED + timedelta(minutes=1))
+
+
+@pytest.fixture
+def opening_match(monkeypatch):
+    """The opening-credit inference (an undocumented-type opening entry equal to the saved starting size).
+    It is OFF in this rollout until the broker ledger evidence is in; these tests cover it switched on."""
+    monkeypatch.setenv("TALITRADE_LEDGER_OPENING_MATCH", "on")
+
+
+# ───────── the reported case ─────────
+def test_regression_opening_credit_is_not_subtracted_a_second_time(opening_match):
+    """Before: flows = 100,000 (opening, unknown type) + -0.20 (unknown) = 99,999.80, so
+         target  = 99,235.89 - 100,000 - 99,999.80        = -100,763.91
+         used    = 100,000 - (99,235.89 - 99,999.80)        = 100,763.91 -> 90,763.91 past a 10,000 limit.
+    After: the opening entry is the earliest ledger row, positive, at the opening, exactly the
+    saved 100,000 starting size, with the ledger imported back to the opening: it is the opening
+    credit, counted once. The -0.20 entry stays unknown and stays in the balance:
+         target  = 99,235.89 - 100,000                      = -764.11   (Unconfirmed, no percent)
+         used    = 100,000 - 99,235.89                      = 764.11    -> 9,235.89 left (Unconfirmed, no status)"""
+    fee = entry("L-fee", FEE_TYPE, "-0.20", NOW - timedelta(days=3))
+    out = pg.build(account([OPEN, fee], trades_net="-763.91"), "UTC")
+    t, dd = row(out, "phase_target"), row(out, "overall_drawdown")
+
+    assert t["current"] == "-764.11" and t["current"] != "-100763.91"
+    assert t["opening"] == {"amount": "100000.00", "at": pg.iso(OPEN["at"]), "basis": "starting_size_match"}
+    assert "cash_excluded" not in t                                     # nothing was taken out as cash
+    assert t["status"] == "unconfirmed" and t["ratio_percent"] is None and t["fraction"] is None and t["current_percent"] is None
+    assert t["unexplained"]["amount"] == "-0.20" and t["unexplained"]["if_cash"] == {"current": "-763.91"}
+
+    assert dd["used"] == "764.11" and dd["remaining"] == "9235.89" and dd["limit"] == "10000.00"
+    assert dd["status"] == "unconfirmed" and dd["status_label"] == "Unconfirmed" and dd["ratio_percent"] is None
+    assert dd["unexplained"]["if_cash"] == {"remaining": "9236.09", "used": "763.91"}
+
+    rec = out["reconciliation"]
+    # 100,000 + 0 deposits + 0 withdrawals + (-0.20 unknown) + (-763.91 trades) = 99,235.89
+    assert rec["reconstructed_balance"] == "99235.89" and rec["difference"] == "0.00" and rec["adds_up"] is True
+    assert rec["status"] == "incomplete" and rec["gaps"] == ["unknown_entries"]
+    assert rec["unknown"] == {"count": 1, "amount": "-0.20", "types": [FEE_TYPE]}
+
+
+def test_reported_case_without_the_unknown_entry_is_fully_reconciled(opening_match):
+    """Opening credit only: target -764.11 (Below starting point, -0.8 % of 100,000), drawdown
+    764.11 used of 10,000 (7.6 %), and the broker balance rebuilds to the cent."""
+    out = pg.build(account([OPEN]), "UTC")
+    t, dd, rec = row(out, "phase_target"), row(out, "overall_drawdown"), out["reconciliation"]
+    assert t["current"] == "-764.11" and t["status"] == "below_start" and t["current_percent"] == "-0.8" and "unexplained" not in t
+    assert dd["used"] == "764.11" and dd["status"] == "within" and dd["ratio_percent"] == "7.6"
+    assert rec["status"] == "reconciled" and rec["gaps"] == [] and rec["difference"] == "0.00"
+    assert rec["opening_credit"]["basis"] == "starting_size_match"
+    assert rec["trade_count"] == {"closed_entries": 12, "positions": 12, "without_result": 0, "broker_reported": None, "check": "not_available"}
+
+
+def test_this_rollout_does_not_infer_the_opening_credit_and_still_withholds_the_breach():
+    """Inference off (the default): the undocumented opening entry stays unknown, so it is neither
+    subtracted nor taken as the opening credit. The reported account then reads
+         target = 99,235.89 - 100,000 = -764.11 and drawdown used 764.11 (9,235.89 left),
+    both Unconfirmed with no percentage and no breach. The details name the entry booked at the opening
+    as a possible opening balance and offer no "if it were cash" figure: that figure would be exactly
+    the misleading -100,763.91 the bug showed."""
+    fee = entry("L-fee", FEE_TYPE, "-0.20", NOW - timedelta(days=3))
+    out = pg.build(account([OPEN, fee], trades_net="-763.91"), "UTC")
+    t, dd, rec = row(out, "phase_target"), row(out, "overall_drawdown"), out["reconciliation"]
+    assert "opening" not in t and rec["opening_credit"] is None and "opening_credit_unverified" in rec["gaps"]
+    assert t["current"] == "-764.11" and t["status"] == "unconfirmed" and t["ratio_percent"] is None
+    assert t["unexplained"]["amount"] == "99999.80" and "if_cash" not in t["unexplained"] and "if_cash" not in dd["unexplained"]
+    assert t["unexplained"]["possible_opening"] == {"amount": "100000.00", "at": pg.iso(OPEN["at"])}        # named, never subtracted
+    assert dd["used"] == "764.11" and dd["remaining"] == "9235.89" and dd["status"] == "unconfirmed" and dd["ratio_percent"] is None
+    assert rec["reconstructed_balance"] == "99235.89" and rec["adds_up"] is True and rec["status"] == "incomplete"
+
+
+# ───────── when the opening entry's meaning is NOT verified ─────────
+def test_an_unknown_opening_entry_that_is_not_the_saved_size_stays_unknown_and_never_reads_as_a_breach(opening_match):
+    """99,000 opening, 100,000 saved: the amount doesn't match, so the entry isn't taken as the
+    opening credit. It stays in the balance (not subtracted again): target 99,235.89 - 100,000."""
+    out = pg.build(account([entry("L-open", OPENING_TYPE, "99000", CREATED)], trades_net="235.89"), "UTC")
+    t, dd, rec = row(out, "phase_target"), row(out, "overall_drawdown"), out["reconciliation"]
+    assert t["current"] == "-764.11" and t["status"] == "unconfirmed" and t["ratio_percent"] is None and "opening" not in t
+    assert dd["status"] == "unconfirmed" and dd["ratio_percent"] is None
+    assert dd["unexplained"]["possible_opening"]["amount"] == "99000.00" and "if_cash" not in dd["unexplained"]   # never offered as a breach figure
+    assert "opening_credit_unverified" in rec["gaps"] and "unknown_entries" in rec["gaps"] and rec["status"] == "incomplete"
+
+
+def test_an_unknown_opening_entry_is_not_verified_without_ledger_history_back_to_the_opening(opening_match):
+    out = pg.build(account([OPEN], ledgers=cov(earliest_ms=ms(NOW - timedelta(days=30)))), "UTC")
+    t, rec = row(out, "phase_target"), out["reconciliation"]
+    assert "opening" not in t and t["status"] == "unconfirmed" and t["current"] == "-764.11"
+    assert "ledger_not_imported" in rec["gaps"] and "opening_credit_unverified" in rec["gaps"]
+
+
+def test_an_unknown_entry_that_is_not_the_earliest_is_never_the_opening_credit(opening_match):
+    early = entry("L-tiny", FEE_TYPE, "5", CREATED)
+    out = pg.build(account([early, OPEN], balance="99240.89"), "UTC")
+    assert "opening" not in row(out, "phase_target") and out["reconciliation"]["unknown"]["count"] == 2
+
+
+# ───────── documented deposits, withdrawals and adjustments keep their handling ─────────
+def test_documented_opening_deposit_later_deposit_and_withdrawal_reconcile():
+    """DEPOSIT 100,000 at opening, DEPOSIT 2,000 and WITHDRAWAL -1,500 later, trades +700:
+         balance = 100,000 + 2,000 - 1,500 + 700 = 101,200
+         target  = 101,200 - 100,000 - (2,000 - 1,500) = 700  (7 % of a 10,000 target)
+         used    = 0 (above the start), cash taken out = 500."""
+    cash = [entry("D0", "DEPOSIT", "100000", CREATED), entry("D1", "DEPOSIT", "2000", NOW - timedelta(days=9)),
+            entry("W1", "WITHDRAWAL", "-1500", NOW - timedelta(days=4))]
+    out = pg.build(account(cash, balance="101200", trades_net="700"), "UTC")
+    t, dd, rec = row(out, "phase_target"), row(out, "overall_drawdown"), out["reconciliation"]
+    assert t["current"] == "700.00" and t["ratio_percent"] == "7.0" and t["cash_excluded"] == "500.00" and t["status"] == "in_progress"
+    assert t["opening"]["basis"] == "deposit_type"
+    assert dd["used"] == "0.00" and dd["cash_excluded"] == "500.00" and dd["status"] == "within"
+    assert rec["status"] == "reconciled" and rec["deposits"] == {"count": 1, "amount": "2000.00"} and rec["withdrawals"] == {"count": 1, "amount": "-1500.00"}
+
+
+def test_a_later_unknown_adjustment_keeps_both_cards_unconfirmed_with_no_percent_or_breach(opening_match):
+    """A -12,000 adjustment of unknown meaning: left in the balance it makes the drawdown 12,764.11,
+    over the 10,000 limit. It must not read as a breach while its meaning is unknown."""
+    adj = entry("A1", FEE_TYPE, "-12000", NOW - timedelta(days=2))
+    out = pg.build(account([OPEN, adj], balance="87235.89"), "UTC")
+    t, dd = row(out, "phase_target"), row(out, "overall_drawdown")
+    for r in (t, dd):
+        assert r["status"] == "unconfirmed" and r["tone"] == "neutral" and r["ratio_percent"] is None and r["fraction"] is None
+        assert r["unconfirmed_reason"] == pg.UNCONFIRMED_WHY["unknown_type"] and r["unexplained"]["amount"] == "-12000.00"
+    assert dd["used"] == "12764.11" and dd["unexplained"]["if_cash"]["used"] == "764.11"
+    tile = out["overview"]
+    assert tile["state"] == "unconfirmed" and tile["ratio_percent"] is None
+
+
+def test_an_unknown_entry_since_the_reset_leaves_the_daily_limit_unconfirmed():
+    f = account([OPEN, entry("A1", FEE_TYPE, "-3", NOW - timedelta(hours=1))], balance="99232.89", rules={"daily": "5"})
+    f.firm_day = {"net": D("0"), "entries": 0, "positions": 0, "unvalued": 0, "start": NOW.replace(hour=0, minute=0), "cut": NOW}
+    d = row(pg.build(f, "UTC"), "daily_loss")
+    assert d["status"] == "unconfirmed" and d["reference"] is None and d["unexplained"]["amount"] == "-3.00"
+
+
+def test_duplicate_ledger_ids_count_once():
+    """The same withdrawal delivered twice (same broker id): taken out once, and reported."""
+    w = entry("W1", "WITHDRAWAL", "-1500", NOW - timedelta(days=4))
+    out = pg.build(account([entry("D0", "DEPOSIT", "100000", CREATED), w, dict(w)], balance="98500", trades_net="0"), "UTC")
+    t, rec = row(out, "phase_target"), out["reconciliation"]
+    assert t["cash_excluded"] == "-1500.00" and t["current"] == "0.00"
+    assert rec["duplicates_ignored"] == 1 and rec["withdrawals"]["count"] == 1 and rec["status"] == "reconciled"
+
+
+def test_the_store_keeps_one_row_per_broker_ledger_id():
+    a = LedgerEntry(id="W1", amount=D("-1500"), timestamp=ms(NOW), type="WITHDRAWAL")
+    b = LedgerEntry(id="W1", amount=D("-1500"), timestamp=ms(NOW), type="WITHDRAWAL", comment="re-sent")
+    rows = SqlStore._ledger_rows([a, b])
+    assert len(rows) == 1 and rows[0]["comment"] == "re-sent"          # last delivery wins, as the upsert does
+
+
+# ───────── reconciliation gaps are explicit ─────────
+def test_reconciliation_mismatch_and_gaps_are_named(opening_match):
+    mism = pg.build(account([OPEN], balance="99185.89"), "UTC")["reconciliation"]      # 50.00 the history doesn't explain
+    assert mism["status"] == "mismatch" and mism["difference"] == "-50.00" and mism["adds_up"] is False
+
+    gaps = pg.build(account([OPEN], closed=cov(earliest_ms=ms(NOW - timedelta(days=7)))), "UTC")["reconciliation"]
+    assert gaps["status"] == "incomplete" and gaps["gaps"] == ["trades_not_imported"]
+
+    f = account([OPEN])
+    f.all_trades["unvalued"] = 2
+    assert "trades_without_result" in pg.build(f, "UTC")["reconciliation"]["gaps"]
+
+    f = account([OPEN], cash_truncated=True)
+    assert "ledger_truncated" in pg.build(f, "UTC")["reconciliation"]["gaps"]
+
+    f = account([OPEN], account_created_at=None)
+    assert pg.build(f, "UTC")["reconciliation"]["gaps"][:1] == ["opening_unknown"]
+
+    f = account([OPEN], balance=None)
+    rec = pg.build(f, "UTC")["reconciliation"]
+    assert rec["status"] == "incomplete" and rec["difference"] is None and "no_balance" in rec["gaps"]
+
+
+def test_reconciliation_is_returned_without_account_setup():
+    out = pg.build(account([entry("D0", "DEPOSIT", "100000", CREATED)], setup_enabled=False, profile=None), "UTC")
+    assert out["rows"] == [] and out["reconciliation"]["status"] == "reconciled"
+
+
+def test_ledger_preview_cases_are_current():
+    """frontend/preview/ledger-cases.json is what this backend returns (regenerate: python -m tests.ledger_preview_cases)."""
+    import json
+
+    from tests.ledger_preview_cases import OUT, cases
+    assert json.loads(OUT.read_text(encoding="utf-8")) == cases()

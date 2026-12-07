@@ -111,10 +111,10 @@ function load({ session = 'session-1' } = {}) {
 test('money formatting keeps sign, currency and zero; unknown stays unknown', () => {
   const { core } = load()
   assert.equal(core.formatMoney('12345.67', 'USD'), '$12,345.67')
-  assert.equal(core.formatMoney('-10.25', 'USD'), '-$10.25')
+  assert.equal(core.formatMoney('-10.25', 'USD'), '−$10.25')
   assert.equal(core.formatMoney('0', 'USD'), '$0.00')
   assert.equal(core.formatMoney('12.5', 'USD', { signed: true }), '+$12.50')
-  assert.equal(core.formatMoney('-12.5', 'USD', { signed: true }), '-$12.50')
+  assert.equal(core.formatMoney('-12.5', 'USD', { signed: true }), '−$12.50')
   assert.equal(core.formatMoney('0', 'USD', { signed: true }), '$0.00')
   assert.equal(core.formatMoney('1500', 'EUR'), '€1,500.00')
   for (const unknown of [null, undefined, '', 'abc']) assert.equal(core.formatMoney(unknown, 'USD'), '—')
@@ -125,17 +125,17 @@ test('a synced snapshot maps to the dashboard cards without invented values', ()
   const view = core.deriveDisplayState(snapshot(7), NOW)
   assert.equal(view.overviewStatus.balanceText, '$98,000.50')
   assert.equal(view.overviewStatus.equityText, '$97,990.25')
-  assert.match(view.overviewStatus.equitySub, /floating -\$10\.25/)
+  assert.match(view.overviewStatus.equitySub, /Balance plus open P&L \(−\$10\.25\)/)
   assert.equal(view.overviewStatus.positionsVal, '0 open')          // fetched and empty
   assert.equal(view.overviewStatus.syncVal, 'Synced')
   assert.match(view.overviewStatus.syncSub, /Updated 30s ago · Broker One API/)   // age from the server timestamp, not the browser fetch
-  assert.equal(view.analytics.overallPnlText, '-$12.50')
+  assert.equal(view.analytics.overallPnlText, '−$12.50')
   assert.match(view.analytics.overallSub, /^Net of fees · closed trades from Nov 8 · history imported from Nov 7$/)   // first close vs. where the import starts
   assert.equal(view.analytics.winRate, 25)
-  assert.equal(view.analytics.winRateSub, '1 of 4 closed entries')
+  assert.equal(view.analytics.winRateSub, '1 of 4 closed trades won')
   assert.equal(view.analytics.dailyPnl, null)
   assert.equal(view.payout.progressVal, '—')
-  assert.deepEqual({ ...view.tiles }, { wr: '25%', netpl: '-$12.50', totalTrades: '4', pf: '—' })
+  assert.deepEqual({ ...view.tiles }, { wr: '25%', netpl: '−$12.50', totalTrades: '4', pf: '—' })
   assert.ok(!JSON.stringify(view).includes('10000') && !JSON.stringify(view).includes('10,000'))   // no default account size anywhere
 })
 
@@ -171,7 +171,7 @@ test('unknown, stale, failed and reconnect states are shown as such', () => {
   assert.match(gaps.analytics.overallSub, /incomplete/)
 
   const negative = core.deriveDisplayState(snapshot(7, { summary: { ...snapshot(7).summary, balance: '-250.75', equity: '0' } }), NOW)
-  assert.equal(negative.overviewStatus.balanceText, '-$250.75')
+  assert.equal(negative.overviewStatus.balanceText, '−$250.75')
   assert.equal(negative.overviewStatus.equityText, '$0.00')
   const off = core.deriveDisplayState(snapshot(7, { background_refresh: { enabled: false } }), NOW)
   assert.match(off.overviewStatus.syncSub, /background refresh is off/)
@@ -203,7 +203,7 @@ test('imported trades map to history rows without fabricated legacy fields', () 
   const row = core.tradeToHistoryRow(trade('u1', { side: null, net_profit: '-3' }), 'USD')
   assert.equal(row.direction, '—')
   assert.equal(row.pnl, -3)
-  assert.equal(row.pnlText, '-$3.00')
+  assert.equal(row.pnlText, '−$3.00')
   assert.equal(row.entryKey, 'mtapi:7:u1')
   assert.equal(row.readOnly, true)
   for (const absent of ['balanceAfter', 'accountSize', 'dailyPct', 'id']) assert.ok(!(absent in row), absent)
@@ -505,8 +505,8 @@ test('provider text is written as text, positions distinguish unknown from empty
   await t.bridge.refreshSnapshot('mtapi:7', { force: true })               // the fake DOM throws if innerHTML is assigned
   const panelText = t.document.getElementById('mtApiPanel').textContent
   assert.ok(panelText.includes(evil))                                      // shown literally, as text
-  assert.ok(panelText.includes('side n/a') && panelText.includes('-$2.50 net'))
-  assert.ok(panelText.includes('Pending orders unavailable'))              // never fetched: not "No pending orders"
+  assert.ok(panelText.includes('−$2.50'))                                  // open P&L, signed with a true minus
+  assert.ok(!panelText.includes('Pending orders'))                          // nothing broker-reported: the section is hidden, never "No pending orders"
   await t.bridge.disconnect('mtapi:7')
   assert.equal(t.calls.filter((c) => c.method === 'DELETE').length, 0)     // first tap only arms it
   assert.equal(t.bridge.isDisconnectPending('mtapi:7'), true)
@@ -552,19 +552,21 @@ test('analytics view: stated counting, undefined profit factor, coverage that sa
       breakeven_entries: 1, entry_win_rate_percent: '25.0', profit_factor: '0.41', average_win: '480.12', average_loss: '-407.33' },
     best_symbol: { symbol: 'XAUUSD', net_profit: '812.5' }, cumulative_realized: [{ cumulative_net: '100' }, { cumulative_net: '-3301.3' }],
     coverage: { status: 'in_progress', requested_from: '2026-08-17T00:00:00Z' } })
-  assert.equal(v.wr, '25.0%'); assert.equal(v.wrTone, 'txt-red')
-  assert.equal(v.wrSub, '5 of 20 closed entries (1 breakeven)')
-  assert.equal(v.netpl, '-$3,301.30'); assert.equal(v.netTone, 'txt-red')
-  assert.equal(v.wlSub, 'W:5 L:14 BE:1 · 18 positions')
-  assert.equal(v.pf, '0.41'); assert.equal(v.avgLoss, '-$407.33'); assert.equal(v.bestSymPnl, '+$812.50 net')
-  assert.match(v.coverage, /^Importing older history since Aug 1[67], 2026 · figures may change as it arrives · 1 entry without a reported result not counted$/)
+  assert.equal(v.wr, '25%'); assert.equal(v.wrTone, 'txt-white')   // win rate is not P&L: no red/green
+  assert.equal(v.wrSub, '5 of 20 closed trades won · 1 broke even')
+  assert.equal(v.netpl, '−$3,301.30'); assert.equal(v.netTone, 'txt-red')
+  assert.equal(v.wlSub, '5 won · 14 lost · 1 broke even · 18 positions')
+  assert.match(v.pfSub, /^You made \$0\.41 for every \$1\.00 lost\. Below 1 means losses outweigh wins\.$/)
+  assert.deepEqual({ ...v.counts }, { total: 21, wins: 5, losses: 14 })
+  assert.equal(v.pf, '0.41'); assert.equal(v.avgLoss, '−$407.33'); assert.equal(v.bestSymPnl, '+$812.50 net')
+  assert.match(v.coverage, /^Importing older history since Aug 1[67], 2026 · figures may change as it arrives · 1 trade without a result from the broker not counted · Each full or partial close counts as one trade\.$/)
   assert.match(v.curveLabel, /Cumulative realized P&L .*not account equity/)
   assert.deepEqual(Array.from(v.curve), [100, -3301.3])
-  assert.equal(v.meta, 'Imported closed entries · America/Los_Angeles days')
+  assert.equal(v.meta, 'All imported closed trades · days in America/Los_Angeles')
   const wins = t.core.analyticsView({ summary: { entries_with_result: 2, winning_entries: 2, closed_entries: 2, profit_factor: null, profit_factor_undefined_reason: 'no_losses', net_profit: '5' }, coverage: { status: 'complete_for_requested_range' } })
-  assert.equal(wins.pf, 'No losses'); assert.match(wins.coverage, /complete for the requested range$/)
+  assert.equal(wins.pf, 'No losses'); assert.match(wins.coverage, /complete for the requested range · /); assert.match(wins.pfSub, /No losing trades yet/)
   const empty = t.core.analyticsView({ summary: { closed_entries: 0, entries_with_result: 0 }, coverage: { status: 'not_requested' } })
-  assert.equal(empty.wr, '—'); assert.equal(empty.wrSub, 'No closed entries in this range'); assert.equal(empty.pf, '—'); assert.equal(empty.avgWin, '—')
+  assert.equal(empty.wr, '—'); assert.equal(empty.wrSub, 'No closed trades in this range'); assert.equal(empty.pf, '—'); assert.equal(empty.avgWin, '—')
   assert.match(empty.coverage, /import range is not known/)
 })
 
@@ -576,4 +578,48 @@ test('the dashboard replaces custom history controls with Recent trades', async 
   t.env.active = 'mtapi:7'
   await t.bridge.refreshSnapshot('mtapi:7', {force:true})
   assert.equal(t.document.querySelectorAll('[data-history-range]').length, 0)
+})
+
+test('progress: first-load failure has no figures; a failed refresh keeps the last ones; each account keeps its own', async () => {
+  const t = load()
+  t.on('GET', '/connections', (c, r) => r(200, { service: { ...READY, account_setup: true }, connections: [{ id: 7, card: card(7) }, { id: 8, card: card(8, { account_key: 'mtapi:8', id: 8 }) }] }))
+  let fail7 = false
+  t.on('GET', '/connections/7/progress', (c, r) => fail7 ? r(504, { detail: 'Timed out.' }) : r(200, { connection_id: 7, currency: 'USD', server_time: '2026-11-14T22:00:00Z', rows: [], overview: null }))
+  t.on('GET', '/connections/8/progress', (c, r) => r(503, { detail: 'Unavailable.' }))
+  await t.bridge.loadConnections()
+  t.env.active = 'mtapi:8'
+  await t.bridge.refreshProgress('mtapi:8')
+  assert.equal(t.bridge.progressFor('mtapi:8'), null)                          // first load failed: nothing to show
+  assert.equal(t.bridge.progressErrorFor('mtapi:8'), 'Unavailable.')
+  t.env.active = 'mtapi:7'
+  await t.bridge.refreshProgress('mtapi:7')
+  assert.equal(t.bridge.progressFor('mtapi:7').server_time, '2026-11-14T22:00:00Z')
+  assert.equal(t.bridge.progressErrorFor('mtapi:7'), null)
+  fail7 = true
+  await t.bridge.refreshProgress('mtapi:7')
+  assert.equal(t.bridge.progressFor('mtapi:7').server_time, '2026-11-14T22:00:00Z')   // last result kept with its original time
+  assert.equal(t.bridge.progressErrorFor('mtapi:7'), 'Timed out.')
+  assert.equal(t.bridge.progressFor('mtapi:8'), null)                          // never borrows another account's figures
+})
+
+test('during an outage the status stays an error between polls and recovers on the next good read', async () => {
+  const t = load()
+  let offline = false
+  t.on('GET', '/connections', (c, r) => r(200, { service: READY, connections: [{ id: 7, card: card(7) }] }))
+  t.on('GET', '/connections/7/snapshot', (c, r) => { if (offline) throw new TypeError('Failed to fetch'); return r(200, snapshot(7)) })
+  await t.bridge.loadConnections()
+  t.env.active = 'mtapi:7'
+  await t.bridge.refreshSnapshot('mtapi:7', { force: true })
+  assert.match(t.env.top, /^synced/)
+  offline = true
+  await t.bridge.refreshSnapshot('mtapi:7', { force: true })                 // the poll that hits the outage
+  assert.equal(t.env.top, 'connection error')
+  for (let i = 0; i < 3; i++) await t.bridge.refreshSnapshot('mtapi:7')     // throttled polls in between: no request
+  assert.equal(t.env.top, 'connection error')                                // not "synced Xs ago" while the network is down
+  assert.equal(t.applied[t.applied.length - 1].overviewStatus.syncVal, 'Error')
+  offline = false
+  await t.bridge.refreshSnapshot('mtapi:7', { force: true })                 // the next real read succeeds
+  assert.match(t.env.top, /^synced/)
+  await t.bridge.refreshSnapshot('mtapi:7')                                  // and ageing re-renders resume
+  assert.match(t.env.top, /^synced/)
 })

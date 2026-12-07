@@ -10,15 +10,16 @@ import asyncio
 import logging
 import time
 from collections import defaultdict, deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field, SecretStr
 
-from app.core import ingest_auth
+from app.core import auth_rate_limit, ingest_auth
 from app.core.ingest_auth import Principal
-from app.services.matchtrader_api import history_import, market, worker, client as api, config, crypto, engine, ratelimit, read_models, reconcile
+from app.services.matchtrader_api import history_import, market, worker, client as api, config, crypto, engine, ratelimit, read_models, reconcile, reference
 from app.services.matchtrader_api.store import IdentityConflict, SqlStore, StaleWriter
 
 logger = logging.getLogger("app.matchtrader_api")
@@ -176,6 +177,7 @@ def _encryptor(token: str, user_id: str, identity: dict):
 
 @router.post("/connections")
 async def connect(body: TokenBody, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.PROVIDER_CONNECT)
     token = _submitted_token(body)
     if not crypto.is_configured():
         raise HTTPException(status_code=503, detail="Token storage is not configured on this server")
@@ -266,6 +268,7 @@ async def get_trades(connection_id: int, response: Response, limit: int = 50, cu
 
 @router.post("/connections/{connection_id}/rotate")
 async def rotate(connection_id: int, body: TokenBody, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.PROVIDER_CONNECT)
     store = get_store()
     connection = await _owned(store, connection_id, principal)
     token = _submitted_token(body)
@@ -442,6 +445,65 @@ async def progress(connection_id: int, response: Response, tz: str = "UTC",
     return result
 
 
+FIRM_DAY_MAX_AGE_DAYS = 35          # matches how long balance readings are kept
+
+
+class FirmDayBody(BaseModel):
+    """The firm's own opening figures for one firm day, copied from the firm's dashboard."""
+    firm_day: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    opening_balance: Decimal | None = Field(default=None, gt=0, le=Decimal("1000000000000"), decimal_places=2)
+    opening_equity: Decimal | None = Field(default=None, gt=0, le=Decimal("1000000000000"), decimal_places=2)
+    firm_shown_at: str | None = Field(default=None, max_length=64)
+
+
+@router.put("/connections/{connection_id}/firm-day-reference")
+async def put_firm_day_reference(connection_id: int, body: FirmDayBody, response: Response,
+                                 principal: Principal = Depends(ingest_auth.require_session_principal)):
+    """Record the opening balance/equity the firm shows for one of its trading days, so the daily
+    loss reference for that day can be verified. Stored in TaliTrade only; nothing is sent to the
+    broker or the firm. Owner from the session only; another user's connection answers 404."""
+    if body.opening_balance is None and body.opening_equity is None:
+        raise HTTPException(status_code=422, detail="Enter the opening balance, the opening equity, or both")
+    try:
+        day = datetime.strptime(body.firm_day, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="firm_day must be a date (YYYY-MM-DD)") from None
+    today = datetime.now(timezone.utc).date()
+    if day > today + timedelta(days=1):
+        raise HTTPException(status_code=422, detail="firm_day is in the future")
+    if day < today - timedelta(days=FIRM_DAY_MAX_AGE_DAYS):
+        raise HTTPException(status_code=422, detail=f"firm_day is more than {FIRM_DAY_MAX_AGE_DAYS} days ago")
+    store = get_store()
+    connection = await _owned(store, connection_id, principal)          # someone else's connection: 404, same as a missing one
+    if not config.firm_reset_enabled(connection_id, connection["user_id"]):
+        from app.services.account_setup import config as setup_config
+        if not setup_config.enabled():
+            raise HTTPException(status_code=403, detail="Account setup is disabled")
+        progress = await get_read_models().read_owned_progress(connection_id, principal.user_id, tz="UTC", setup_enabled=True)
+        row = next((r for r in progress["rows"] if r["id"] == "daily_loss"), {})
+        if row.get("counted_from") != "sod_equity" or (row.get("reference") or {}).get("firm_day") != body.firm_day:
+            raise HTTPException(status_code=403, detail="Opening figures aren't turned on for this account.")
+        if body.opening_equity is None:
+            raise HTTPException(status_code=422, detail="Opening equity is required")
+    if not await store.save_firm_entry(connection_id, principal.user_id, firm_day=body.firm_day, opening_balance=body.opening_balance,
+                                       opening_equity=body.opening_equity, firm_shown_at=body.firm_shown_at):
+        raise HTTPException(status_code=404, detail="Connection not found")
+    # Re-record the day's reference now, so the stored record and the page agree straight away.
+    try:
+        await reference.record_after_pass(store, connection_id, force=True)
+    except Exception:
+        logger.warning("firm day reference not re-recorded connection=%s", connection_id, exc_info=True)
+    ref = None
+    from app.services.account_setup import config as setup_config
+    if setup_config.enabled():
+        progress = await get_read_models().read_owned_progress(connection_id, principal.user_id, tz="UTC", setup_enabled=True)
+        row = next((r for r in progress["rows"] if r["id"] == "daily_loss"), None)
+        if row and (row.get("reference") or {}).get("firm_day") == body.firm_day:
+            ref = row["reference"]
+    _private(response)
+    return {"connection_id": connection_id, "firm_day": body.firm_day, "saved": True, "reference": ref}
+
+
 @router.get("/connections/{connection_id}/reconciliation")
 async def reconciliation(connection_id: int, principal: Principal = Depends(ingest_auth.require_session_principal)):
     store = get_store()
@@ -483,6 +545,24 @@ async def market_ticker(connection_id: int, response: Response, principal: Princ
     """Bid/ask snapshots for a small watchlist of instruments this account really offers."""
     try:
         return _market_response(await market.read_ticker(get_store(), connection_id, principal.user_id), response)
+    except market.NotFound:
+        raise HTTPException(status_code=404, detail="Connection not found") from None
+
+
+def require_market_live() -> None:
+    if not config.market_live_enabled():
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+@router.get("/connections/{connection_id}/market/live", dependencies=[Depends(require_market), Depends(require_market_live)])
+async def market_live(connection_id: int, response: Response, instrument: str = "US30",
+                      principal: Principal = Depends(ingest_auth.require_session_principal)):
+    """Latest cached quote for a live instrument (US30 only, for now), the broker symbol it was
+    resolved to, and the verified candle price side. Polled from TaliTrade's cache, never the broker."""
+    if instrument not in market.LIVE_INSTRUMENTS:
+        raise HTTPException(status_code=422, detail="Unsupported instrument")
+    try:
+        return _market_response(await market.read_live(get_store(), connection_id, principal.user_id, instrument=instrument), response)
     except market.NotFound:
         raise HTTPException(status_code=404, detail="Connection not found") from None
 

@@ -112,3 +112,91 @@ chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => 
   sendResponse?.({ ok: false, error: 'unsupported_message_type' });
   return false;
 });
+
+// ─── API relay for the content script ────────────────────────────────────────
+// The content script runs inside the FundingPips page, so its own fetch() carries that page's origin and
+// is refused by the API's CORS policy. It asks this worker instead: requests made here are covered by
+// host_permissions. The worker is NOT a general proxy: only the three operations below, each with a fixed
+// method, URL and credential, from this extension's own content script on the FundingPips platform.
+// Credentials never leave the worker and are never sent to the page.
+const TALI_API_BASE = 'https://api.talitrade.com';
+const TALI_CONTENT_ORIGIN = 'https://mtr-platform.fundingpips.com';
+const TALI_MAX_BODY_BYTES = 512 * 1024;           // the API refuses larger ingest bodies anyway
+const TALI_API_TIMEOUT_MS = 20000;
+const TALI_LINK_FIELDS = ['account_id', 'account_type', 'account_size', 'label'];
+
+function taliSenderAllowed(sender) {
+  if (!sender || sender.id !== chrome.runtime.id || !sender.tab) return false;
+  try {
+    return new URL(sender.url || '').origin === TALI_CONTENT_ORIGIN;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function taliStoredCredential(kind) {
+  const result = await chrome.storage.local.get([TALI_INGEST_TOKEN_KEY, TALI_SESSION_TOKEN_KEY]);
+  const clean = (v) => (v == null ? '' : String(v).trim());
+  // Ingest operations prefer the ingest-only token; account linking needs the session.
+  if (kind === 'ingest') return clean(result[TALI_INGEST_TOKEN_KEY]) || clean(result[TALI_SESSION_TOKEN_KEY]);
+  return clean(result[TALI_SESSION_TOKEN_KEY]);
+}
+
+function taliBuildRequest(op, payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  if (op === 'data' || op === 'trade') {
+    const body = JSON.stringify(payload);
+    if (body.length > TALI_MAX_BODY_BYTES) return null;
+    return { credential: 'ingest', url: TALI_API_BASE + (op === 'data' ? '/extension/data' : '/extension/trade'),
+             init: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body } };
+  }
+  if (op === 'link') {
+    const params = new URLSearchParams();
+    for (const key of TALI_LINK_FIELDS) {
+      const value = payload[key];
+      if (value == null) continue;
+      const text = String(value);
+      if (text.length > 128) return null;
+      params.set(key, text);
+    }
+    if (!params.get('account_id')) return null;
+    params.set('broker', 'fundingpips');
+    return { credential: 'session', url: TALI_API_BASE + '/auth/link-account?' + params.toString(), init: { method: 'POST', headers: {} } };
+  }
+  return null;
+}
+
+async function taliRelay(message) {
+  const request = taliBuildRequest(message.op, message.payload);
+  if (!request) return { ok: false, status: 0, error: 'rejected_request' };
+  const credential = await taliStoredCredential(request.credential);
+  if (!credential) return { ok: false, status: 0, error: 'not_signed_in' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TALI_API_TIMEOUT_MS);
+  try {
+    const res = await fetch(request.url, {
+      ...request.init,
+      headers: { ...request.init.headers, Authorization: 'Bearer ' + credential },
+      credentials: 'omit',
+      redirect: 'error',               // never follow a redirect with the bearer token attached
+      signal: controller.signal,
+    });
+    let body = null;
+    try { body = await res.json(); } catch (e) { body = null; }
+    return { ok: res.ok, status: res.status, body };
+  } catch (e) {
+    return { ok: false, status: 0, error: e && e.name === 'AbortError' ? 'timeout' : 'network' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || message.type !== 'TALI_API') return false;
+  if (!taliSenderAllowed(sender)) {
+    sendResponse({ ok: false, status: 0, error: 'sender_not_allowed' });
+    return false;
+  }
+  taliRelay(message).then(sendResponse, () => sendResponse({ ok: false, status: 0, error: 'relay_failed' }));
+  return true;   // async response
+});

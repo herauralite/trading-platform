@@ -21,6 +21,15 @@ let pass = 0, fail = 0
 function check(name, cond, detail = '') { if (cond) pass++; else fail++; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  [' + String(detail).slice(0, 300) + ']')) }
 function section(t) { console.log('\n== ' + t + ' ==') }
 const until = async (fn, ms = 12000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (fn()) return true } catch { /* not yet */ } await sleep(100) } return false }
+// The setup sheet opens only after the first sync completes (about 4 s of the product's own polling).
+// If it never opens, say THAT, with the time waited, instead of letting the next check fail on an empty sheet:
+// a very slow/overloaded machine is then distinguishable from a broken flow (seen once locally, 2026-12-03).
+async function sheetOpens (p) {
+  const t = Date.now()
+  if (await until(() => p.open())) return true
+  check('precondition: the setup sheet opened', false, `not open after ${Date.now() - t} ms (first sync normally ~4 s; the budget is 12 s)`)
+  return false
+}
 
 async function boot(server, sessionToken = 'session-alice', { wait = 1500, lang = null, storage = null } = {}) {
   const errors = []
@@ -115,7 +124,7 @@ let evalId
   const t0 = Date.now(); await p.link(TOKENS.eu)
   check('token sheet closes promptly', !p.$('#add-acct-sheet.open') && Date.now() - t0 < 1500, Date.now() - t0)
   check('no invitation while syncing', !p.open())
-  await until(() => p.open())
+  await sheetOpens(p)
   check('Account detected appears on the first successful sync', p.title() === 'Account detected', p.title())
   const facts = p.body()
   check('invitation: broker, masked account, balance, currency, time', /Sample Broker/.test(facts) && /···· 7730/.test(facts) && /€10,214\.50/.test(facts) && /EUR/.test(facts) && /As of/.test(facts), facts)
@@ -155,7 +164,7 @@ section('Master: payout goal, amount/percent, resume across reload and devices')
 {
   const server = createServer()
   const p = await boot(server)
-  await p.link(TOKENS.fp); await until(() => p.open())
+  await p.link(TOKENS.fp); await sheetOpens(p)
   await importThenSetup(p); p.pick('type', 'master'); await p.next()
   check('$49,820 balance does not preselect 50K', !p.$('#setup-sheet .su-opt.on'))
   p.pick('sizePreset', '50000'); await p.next()
@@ -203,7 +212,7 @@ section('Master: payout goal, amount/percent, resume across reload and devices')
   device2.pick('overallRef', 'equity'); await device2.next(); await until(() => !device2.open())
   const fr = device2.profileOnServer('1001', '1842').firmRules
   check('daily limit saved as entered with its reference', fr.dailyLoss.value === '4' && fr.dailyLoss.unit === 'percent' && fr.dailyLoss.base === 'sod_equity', JSON.stringify(fr))
-  check('card shows both firm rules', /Firm daily loss · 4% of start-of-day equity · needs each day’s reference/.test(device2.card()) && /Firm overall drawdown · \$2,500 \(5% of starting size\) · static on equity/.test(device2.card()), device2.card())
+  check('card shows both firm rules', /Firm daily loss · 4% of start-of-day equity · needs each day’s reference/.test(device2.card()) && /Firm overall drawdown · \$2,500 \(5% of starting size\) · fixed floor, measured on equity/.test(device2.card()), device2.card())
   check('no page errors (master)', device2.errors.length === 0, device2.errors.join(' | '))
   device2.w.close()
 }
@@ -246,7 +255,7 @@ section('switching accounts during sync and during a save')
   p.w.eval('openAcctSheet()'); await sleep(100)
   check('switcher marks the synced account Ready to personalize', /Ready to personalize/.test(p.$('#acct-sheet').textContent))
   p.w.eval('closeAcctSheet()')
-  await p.switchTo('mtapi:' + second.id); await until(() => p.open())
+  await p.switchTo('mtapi:' + second.id); await sheetOpens(p)
   check('invitation waits for the trader to return to that account', p.title() === 'Account detected' && /···· 7730/.test(p.body()))
   p.act('dashboard'); await sleep(100)
   // a save that is slow to answer, then a switch to the other account while it is in flight
@@ -255,7 +264,7 @@ section('switching accounts during sync and during a save')
   await p.next()
   await p.switchTo('mtapi:' + first.id)
   release(); server.holdPut = null; await sleep(300)
-  check("the other account's card never shows this save", !/Master/.test(p.card()) && /FundingPips/.test(p.card()) && /Set up account/.test(p.cardAction()), p.card())
+  check("the other account's card never shows this save", !/Master/.test(p.card()) && /FundingPips/.test(p.$('#tbAcctName').textContent) && /Set up account/.test(p.cardAction()), p.card())
   check('the save landed on its own account', (p.profileOnServer('1001', '7730') || {}).type === 'master' && !p.profileOnServer('1001', '1842'))
   await p.switchTo('mtapi:' + second.id); await until(() => /Resume setup/.test(p.cardAction()))
   check('back on the saving account: its own progress', /Resume setup/.test(p.cardAction()) && /Master \/ funded/.test(p.card()), p.card())
@@ -272,7 +281,7 @@ section('first sync failure and retry')
   const bad = server.accounts.find((x) => x.login === '5567')
   check('failed first sync: no invitation, nothing pending', !p.open() && !p.w.TaliAccountSetup.hasPendingInvite('mtapi:' + bad.id))
   p.w.eval(`TaliMatchTrader.manualSync('mtapi:${bad.id}')`)
-  await until(() => p.open())
+  await sheetOpens(p)
   check('invitation after the retry succeeds', p.title() === 'Account detected' && /···· 5567/.test(p.body()))
   p.w.close()
 }
@@ -343,7 +352,7 @@ section('one-tap trade-history import')
 {
   const server = createServer()
   const p = await boot(server)
-  await p.link(TOKENS.fp); await until(() => p.open())
+  await p.link(TOKENS.fp); await sheetOpens(p)
   check('Account detected shows broker, masked account and balance', p.title() === 'Account detected' && /FundingPips/.test(p.body()) && /···· 1842/.test(p.body()) && /\$49,820/.test(p.body()), p.body())
   p.$('#setupPrimary').click(); p.$('#setupPrimary') && p.$('#setupPrimary').click()       // double tap
   check('Importing appears at once, before any number is known', p.title() === 'Importing trade history…', p.title())
@@ -371,13 +380,13 @@ section('Later, leave, reload and switch during an import')
   server.importSteps = 6
   const other = server.addLinked('1001', 'eu')
   const p = await boot(server)
-  await p.link(TOKENS.fp); await until(() => p.open())
+  await p.link(TOKENS.fp); await sheetOpens(p)
   const fp = server.accounts.find((a) => a.login === '1842')
   p.act('import'); await until(() => /Importing/.test(p.title()))
   p.act('later'); await sleep(200)
   check('dashboard shows recent trades instead of import controls', !p.$('#importHistoryAction') && !p.$('#mtApiHistoryControls') && /Recent trades/.test(p.$('#mtApiPanelContent').textContent))
   await p.switchTo('mtapi:' + other.id); await sleep(400)
-  check("the other account's card never shows this import", !/Importing/.test(p.card()) && /Sample Broker/.test(p.card()), p.card())
+  check("the other account's card never shows this import", !/Importing/.test(p.card()) && /Sample Broker/.test(p.$('#tbAcctName').textContent), p.card())
   const stored = {}; for (let i = 0; i < p.w.localStorage.length; i++) { const k = p.w.localStorage.key(i); stored[k] = p.w.localStorage.getItem(k) }
   p.w.close()
   stored.tali_pref_active_acct = 'mtapi:' + fp.id
@@ -393,7 +402,7 @@ section('paused import and retry; empty account')
 {
   const server = createServer()
   const p = await boot(server)
-  await p.link(TOKENS.fp); await until(() => p.open())
+  await p.link(TOKENS.fp); await sheetOpens(p)
   const fp = server.accounts.find((a) => a.login === '1842')
   server.failImport[fp.id] = 1
   p.act('import'); await until(() => p.title() === 'Import paused')

@@ -15,9 +15,21 @@ digits() { python3 -c "import secrets,sys; print(''.join(secrets.choice('0123456
 declare -A FIXTURES
 FIXTURES[telegram_bot_token]="TELEGRAM_BOT_TOKEN=$(digits 10):AA$(rand 33)"
 FIXTURES[telegram_bot_token_in_code]="bot = Bot(\"$(digits 9):AA$(rand 33)\")"
-FIXTURES[neon_database_url]="DATABASE_URL=postgresql://neondb_owner:npg_$(rand 12)@ep-$(rand 8 | tr 'A-Z' 'a-z')-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require"
+# Keep the short synthetic password above the scanner entropy floor by sampling without replacement.
+FIXTURES[neon_database_url]="DATABASE_URL=postgresql://neondb_owner:npg_$(python3 -c 'import random,string; print("".join(random.SystemRandom().sample(string.ascii_letters+string.digits, 12)))')@ep-$(rand 8 | tr 'A-Z' 'a-z')-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require"
 FIXTURES[asyncpg_database_url]="DATABASE_URL=postgresql+asyncpg://app:$(rand 24)@db.internal:5432/app"
 FIXTURES[secret_key]="SECRET_KEY=$(rand 48)"
+# Derive a deterministic synthetic key at runtime so its source contains no credential-like literal.
+regression_key=$(python3 - <<'PY_FIXTURE'
+from hashlib import sha256
+
+digest = sha256(b"TaliTrade scanner regression fixture").hexdigest()
+print(digest[:21] + "admin" + digest[21:43])
+PY_FIXTURE
+)
+FIXTURES[secret_key_stopword]="SECRET_KEY=${regression_key}"
+FIXTURES[previous_secret_key_stopword]="SECRET_KEY_PREVIOUS=${regression_key}"
+FIXTURES[control_application_placeholder]="SECRET_KEY=replace-with-a-long-random-value"
 FIXTURES[github_token]="GH_TOKEN=ghp_$(rand 36)"
 FIXTURES[control_test_canary]="LEAK_CANARY_DSN=postgresql://user:CANARY-$(rand 12)@db-host.internal/db"
 FIXTURES[control_ci_placeholder]="DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/talitrade_test"

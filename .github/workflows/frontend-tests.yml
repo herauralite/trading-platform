@@ -11,7 +11,7 @@ permissions:
 jobs:
   node-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
@@ -24,5 +24,11 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm test
-      - name: Extension queue behavior (content.js)
-        run: node --test ../extension/content.queue.test.mjs
+      - name: Build and browser flows (jsdom against the built dist)
+        run: npm run test:flow
+      - name: Loopback QA fixture server
+        run: node --test preview/server.test.mjs
+      - name: Local live QA page server (loopback only, synthetic identities)
+        run: node --test preview/qa-live.test.mjs
+      - name: Extension queue behavior (content.js) and service-worker relay (background.js)
+        run: node --test ../extension/content.queue.test.mjs ../extension/background.relay.test.mjs

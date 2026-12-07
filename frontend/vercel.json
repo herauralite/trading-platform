@@ -1,6 +1,13 @@
 {
+  "headers": [
+    {
+      "source": "/talitrade-app-version.json",
+      "headers": [{ "key": "Cache-Control", "value": "no-store" }]
+    }
+  ],
   "rewrites": [
     { "source": "/", "destination": "/landing.html" },
+    { "source": "/privacy", "destination": "/privacy.html" },
     { "source": "/app", "destination": "/app.html" },
     { "source": "/app/:path*", "destination": "/app.html" }
   ]

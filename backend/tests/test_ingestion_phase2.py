@@ -1572,3 +1572,12 @@ def test_auth_me_hydrates_legacy_accounts_before_listing(monkeypatch):
     assert response.status_code == 200
     assert calls == [("123", "auth_me")]
     assert response.json()["accounts"][0]["source_model"] == "trading_accounts"
+
+
+def test_parse_dt_is_always_timezone_aware():
+    from datetime import datetime, timezone
+    from app.services.connector_ingest import _parse_dt
+    for value in ("2026-12-04T07:00:00", "2026-12-04T07:00:00Z", "2026-12-04T09:00:00+02:00", datetime(2026, 12, 4, 7), datetime(2026, 12, 4, 7, tzinfo=timezone.utc)):
+        parsed = _parse_dt(value)
+        assert parsed.tzinfo is not None and parsed.astimezone(timezone.utc) == datetime(2026, 12, 4, 7, tzinfo=timezone.utc), value
+    assert _parse_dt(None) is None and _parse_dt("not a date") is None

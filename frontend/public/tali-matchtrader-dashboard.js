@@ -13,7 +13,7 @@
     var state = freshState();
 
     function freshState() {
-      return { available: null, service: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, rolloverTimer: null };
+      return { available: null, service: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null };
     }
     function now() { return deps.now ? deps.now() : Date.now(); }
     function controller() {
@@ -97,7 +97,9 @@
       if (id === null) return Promise.resolve();
       var last = state.lastFetch[accountKey] || 0;
       if (!options.force && now() - last < core.SNAPSHOT_MIN_INTERVAL_MS) {
-        if (state.snapshots[accountKey] && host && host.getActiveAccount() === accountKey) render(state.snapshots[accountKey]);   // keeps "updated Xs ago" ageing
+        // Keeps "updated Xs ago" ageing, but never while the last request failed: re-rendering the saved snapshot
+        // then would replace "connection error" with "synced Xs ago" during an outage.
+        if (state.snapshots[accountKey] && !state.fetchFailed[accountKey] && host && host.getActiveAccount() === accountKey) render(state.snapshots[accountKey]);
         return Promise.resolve();
       }
       state.lastFetch[accountKey] = now();
@@ -106,6 +108,7 @@
         if (!isCurrent(context)) return;
         if (!snapshot.connection || snapshot.connection.id !== id || snapshot.connection.account_key !== accountKey) return;   // identity check
         state.snapshots[accountKey] = snapshot;
+        delete state.fetchFailed[accountKey];
         render(snapshot);
         refreshProgress(accountKey, false);
       }, function (err) {
@@ -113,6 +116,7 @@
         if (err && err.status === 404) { loadConnections(); return; }
         // The backend rejected the session itself (expired or revoked): the page returns to sign-in.
         if (err && err.status === 401 && err.code !== 'no_session' && host && host.onSessionRejected) { host.onSessionRejected(); return; }
+        state.fetchFailed[accountKey] = true;
         var previous = state.snapshots[accountKey] ? core.deriveDisplayState(state.snapshots[accountKey], now()).overviewStatus : {};
         host.setTopStatus('connection error', 'var(--red)');
         host.applyApiState({ overviewStatus: Object.assign({}, previous, { syncVal: 'Error', syncSub: 'Could not load saved data from TaliTrade', syncTone: 'txt-red' }) });
@@ -124,7 +128,8 @@
       overlayProgress(view, snapshot.connection.account_key);
       host.setTopStatus(view.topStatus.text, view.topStatus.color);
       host.applyApiState({ overviewStatus: view.overviewStatus, analytics: view.analytics, payout: view.payout, tiles: view.tiles,
-                           balanceText: view.balanceText, accountKey: snapshot.connection.account_key, label: snapshot.connection.display_label });
+                           balanceText: view.balanceText, accountKey: snapshot.connection.account_key, label: snapshot.connection.display_label,
+                           attention: view.attention, topTone: view.topStatus.tone, connection: snapshot.connection });
       renderPanel(snapshot);
     }
 
@@ -172,39 +177,67 @@
       panel = content;
       var currency = (snapshot.connection && snapshot.connection.currency) || 'USD';
       var nowMs = now();
-      var head = el('div', null, 'display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px');
-      head.appendChild(el('div', snapshot.connection.display_label, 'font-size:12px;font-weight:700'));
-      head.appendChild(el('div', 'Read-only · ' + (snapshot.connection.provider_account_type || 'account'), 'font-size:10px;color:var(--t3)'));
-      panel.appendChild(head);
-
-      function section(title, rows, fresh, emptyText, describe) {
-        panel.appendChild(el('div', title, 'font-size:10px;color:var(--t3);text-transform:uppercase;letter-spacing:.6px;margin:10px 0 4px'));
-        if (fresh && fresh.status === 'not_permitted') { panel.appendChild(el('div', 'Not permitted by this token.', 'font-size:12px;color:var(--t3)')); return; }
-        if (!Array.isArray(rows)) { panel.appendChild(el('div', title + ' unavailable — not synced yet.', 'font-size:12px;color:var(--t3)')); return; }
-        if (fresh && fresh.is_stale) panel.appendChild(el('div', 'Delayed · as of ' + (relativeTime(fresh.last_success_at, nowMs) || 'earlier'), 'font-size:11px;color:var(--orange);margin-bottom:4px'));
-        if (!rows.length) { panel.appendChild(el('div', emptyText, 'font-size:12px;color:var(--t2)')); return; }
+      // Tables: real <table> markup so desktop reads in columns; on narrow screens CSS drops the
+      // optional columns (class "opt") instead of scrolling the page sideways.
+      function pnlClass(v) { var n = toNumber(v); return n === null ? 'dt-num dt-dim' : n > 0 ? 'dt-num dt-pos' : n < 0 ? 'dt-num dt-neg' : 'dt-num'; }
+      function table(caption, cols, rows, cells) {
+        var t = el('table'); t.className = 'dash-table';
+        var cap = el('caption', caption); cap.className = 'sr-only'; t.appendChild(cap);
+        var thead = el('thead'), hr = el('tr');
+        cols.forEach(function (c) { var th = el('th', c[0]); th.scope = 'col'; if (c[1]) th.className = c[1]; hr.appendChild(th); });
+        thead.appendChild(hr); t.appendChild(thead);
+        var tbody = el('tbody');
         rows.forEach(function (row) {
-          var line = el('div', null, 'display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--border);font-size:12px');
-          var parts = describe(row);
-          line.appendChild(el('div', parts[0]));
-          line.appendChild(el('div', parts[1], parts[2] || ''));
-          panel.appendChild(line);
+          var tr = el('tr');
+          cells(row).forEach(function (c, i) { var td = el('td', c[0]); td.className = [cols[i][1], c[1]].filter(Boolean).join(' '); tr.appendChild(td); });
+          tbody.appendChild(tr);
         });
+        t.appendChild(tbody);
+        return t;
       }
+      function heading(title, meta) {
+        var hd = el('div'); hd.className = 'dash-sec-head';
+        var h3 = el('h3', title); h3.className = 'dash-sec-title'; hd.appendChild(h3);
+        if (meta) { var m = el('span', meta); m.className = 'dash-sec-meta'; hd.appendChild(m); }
+        return hd;
+      }
+      function note(text, tone) { var n = el('div', text); n.className = 'dash-note' + (tone ? ' dash-note-' + tone : ''); return n; }
+      function side(s) { var t = String(s || '').toUpperCase(); return t === 'BUY' ? 'Buy' : t === 'SELL' ? 'Sell' : (s || '—'); }
       var fresh = snapshot.freshness || {};
-      section('Open positions', snapshot.positions, fresh.positions, 'No open positions.', function (p) {
-        var net = toNumber(p.net_profit);
-        return [(p.symbol || '—') + ' · ' + (p.side || 'side n/a') + ' · ' + (p.volume || '—') + ' lots @ ' + (p.open_price || '—'),
-                net === null ? '—' : formatMoney(p.net_profit, currency, { signed: true }) + ' net',
-                'font-family:JetBrains Mono,monospace;color:' + (net === null ? 'var(--t3)' : net >= 0 ? 'var(--green)' : 'var(--red)')];
-      });
-      section('Pending orders', snapshot.pending_orders, fresh.pending_orders, 'No pending orders.', function (o) {
-        return [(o.symbol || '—') + ' · ' + (o.side || 'side n/a') + ' ' + (o.type || '') + ' · ' + (o.volume || '—') + ' lots', '@ ' + (o.activation_price || '—'), 'font-family:JetBrains Mono,monospace;color:var(--t2)'];
-      });
+      // Open positions: one table, the only place they are listed (no duplicate summary tile).
+      var positions = snapshot.positions;
+      var posBox = el('section'); posBox.className = 'dash-sec'; posBox.id = 'mtApiPositions';
+      var posCount = Array.isArray(positions) ? positions.length : null;
+      posBox.appendChild(heading('Open positions', posCount === null ? '' : posCount + ' open'));
+      if (fresh.positions && fresh.positions.status === 'not_permitted') posBox.appendChild(note('This token can’t read open positions.'));
+      else if (!Array.isArray(positions)) posBox.appendChild(note('Open positions appear after the first sync.'));
+      else {
+        if (fresh.positions && fresh.positions.is_stale) posBox.appendChild(note('Delayed · as of ' + (relativeTime(fresh.positions.last_success_at, nowMs) || 'earlier'), 'warn'));
+        if (!positions.length) posBox.appendChild(note('No open positions. Equity equals balance.'));
+        else posBox.appendChild(table('Open positions', [['Symbol'], ['Side'], ['Lots', 'dt-num opt'], ['Open price', 'dt-num opt'], ['Opened', 'opt2'], ['Open P&L', 'dt-num']], positions, function (p) {
+          return [[p.symbol || p.alias || '—'], [side(p.side)], [p.volume || '—'], [p.open_price || '—'], [p.open_time ? core.formatDateTime(p.open_time) : '—'],
+                  [toNumber(p.net_profit) === null ? '—' : formatMoney(p.net_profit, currency, { signed: true }), pnlClass(p.net_profit)]];
+        }));
+      }
+      panel.appendChild(posBox);
+      // Pending orders: hidden when there are none; when there are, labelled as the broker's own list.
+      var orders = snapshot.pending_orders;
+      if (Array.isArray(orders) && orders.length) {
+        var ordBox = el('section'); ordBox.className = 'dash-sec'; ordBox.id = 'mtApiPendingOrders';
+        ordBox.appendChild(heading('Pending orders', 'Broker-reported · ' + orders.length));
+        if (fresh.pending_orders && fresh.pending_orders.is_stale) ordBox.appendChild(note('Delayed · as of ' + (relativeTime(fresh.pending_orders.last_success_at, nowMs) || 'earlier'), 'warn'));
+        ordBox.appendChild(table('Pending orders reported by the broker', [['Symbol'], ['Order'], ['Lots', 'dt-num opt'], ['Price', 'dt-num']], orders, function (o) {
+          return [[o.symbol || o.alias || '—'], [[side(o.side), o.type ? String(o.type).toLowerCase() : ''].filter(Boolean).join(' ')], [o.volume || '—'], [o.activation_price || '—']];
+        }));
+        panel.appendChild(ordBox);
+      }
       var h = snapshot.history || {};
-      panel.appendChild(el('div', 'Recent trades', 'font-size:13px;font-weight:700;margin:14px 0 6px'));
-      var recent = el('div', 'Loading recent trades…', 'font-size:12px;color:var(--t2)');
-      panel.appendChild(recent);
+      var trBox = el('section'); trBox.className = 'dash-sec'; trBox.id = 'mtApiRecentTrades';
+      var trHead = heading('Recent trades', '5 most recent');
+      trBox.appendChild(trHead);
+      var recent = el('div', 'Loading recent trades…'); recent.className = 'dash-note';
+      trBox.appendChild(recent);
+      panel.appendChild(trBox);
       var ctx = captureContext(snapshot.connection.account_key);
       if (!recentPages.has(snapshot)) {
         recentPages.set(snapshot, api.listTrades(snapshot.connection.id, {limit: 5, signal: ctx.signal}));
@@ -212,22 +245,19 @@
       recentPages.get(snapshot).then(function (page) {
         if (!isCurrent(ctx) || !recent.isConnected) return;
         clear(recent);
-        if (!page.trades.length) recent.textContent = 'No closed trades yet.';
-        page.trades.forEach(function (trade) {
-          var line = el('div', null, 'display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid var(--border)');
-          line.appendChild(el('span', [trade.symbol, trade.side, trade.close_time && new Date(trade.close_time).toLocaleDateString()].filter(Boolean).join(' · ')));
-          line.appendChild(el('span', formatMoney(trade.net_profit, currency, {signed:true})));
-          recent.appendChild(line);
-        });
+        if (!page.trades.length) { recent.textContent = 'No closed trades yet.'; return; }
+        recent.className = '';
+        recent.appendChild(table('Recent closed trades', [['Symbol'], ['Side'], ['Lots', 'dt-num opt'], ['Closed'], ['Net P&L', 'dt-num']], page.trades, function (t) {
+          return [[t.symbol || t.alias || '—'], [side(t.side)], [t.volume || '—'], [t.close_time ? core.formatDateTime(t.close_time) : '—'],
+                  [formatMoney(t.net_profit, currency, { signed: true }), pnlClass(t.net_profit)]];
+        }));
+        var all = el('button', 'All trades in Analytics'); all.type = 'button'; all.className = 'dash-link'; all.setAttribute('data-goto', 'analytics');
+        recent.appendChild(all);
       }, function () {
         recentPages.delete(snapshot);
-        if (isCurrent(ctx)) recent.textContent = 'Recent trades are unavailable.';
+        if (isCurrent(ctx)) recent.textContent = 'Recent trades are unavailable. They load again on the next refresh.';
       });
-      var pending = snapshot.sync_request && snapshot.sync_request.pending ? core.interpretSyncRequest(snapshot.sync_request) : null;
-      if (pending) panel.appendChild(el('div', 'Refresh ' + pending.label + '…', 'font-size:11px;color:var(--blue);margin-top:4px'));
-      if (snapshot.background_refresh && snapshot.background_refresh.enabled === false) {
-        panel.appendChild(el('div', 'Background refresh is turned off on this server. Saved data is shown and cannot be refreshed until it is turned on.', 'font-size:11px;color:var(--orange);margin-top:4px'));
-      }
+      // Sync state (queued refresh, background refresh off) is shown once, in the header and its banner.
       var controls = doc.getElementById('mtApiHistoryControls');
       if (controls) controls.style.display = snapshot.connection && snapshot.connection.status === 'active' && h.coverage_status !== 'not_permitted' ? '' : 'none';
       outer.setAttribute('data-coverage', h.coverage_status || '');
@@ -384,12 +414,16 @@
       var request = api.getProgress(id, { tz: timeZone(), signal: context.signal }).then(function (body) {
         if (!isCurrent(context) || !body || body.connection_id !== id) return;          // late answer for another account or session
         state.progress[accountKey] = { data: body, at: now(), sig: sig, dayEnd: Date.parse(body.daily_pnl && body.daily_pnl.day_end) || null };
+        delete state.progressError[accountKey];
         scheduleRollover(accountKey);
         applyTiles(accountKey);
         if (host.onProgress) host.onProgress(accountKey, body);
       }, function (err) {
         if (!isCurrent(context) || (err && err.name === 'AbortError')) return;
         if (state.progress[accountKey]) state.progress[accountKey].at = 0;                // keep the last figures; the next snapshot retries
+        // Every loading state ends: the page shows this with a Retry instead of "Checking…" forever.
+        state.progressError[accountKey] = (err && err.message) || 'TaliTrade could not be reached.';
+        if (host.onProgress) host.onProgress(accountKey, null, state.progressError[accountKey]);
       }).then(function () { if (state.progressInFlight[accountKey] === request) delete state.progressInFlight[accountKey]; });
       state.progressInFlight[accountKey] = request;
       return request;
@@ -658,7 +692,17 @@
       cardFor: card,
       snapshotFor: function (accountKey) { return state.snapshots[accountKey] || null; },
       progressFor: function (accountKey) { var e = state.progress[accountKey]; return e ? e.data : null; },
-      refreshProgress: function (accountKey, force) { return refreshProgress(accountKey, force !== false); }
+      progressErrorFor: function (accountKey) { return state.progressError[accountKey] || null; },
+      viewFor: function (accountKey) { var s = state.snapshots[accountKey]; return s ? core.deriveDisplayState(s, now()) : null; },
+      refreshProgress: function (accountKey, force) { return refreshProgress(accountKey, force !== false); },
+      saveFirmDay: function (accountKey, body) {
+        var cid = connectionIdForAccount(accountKey);
+        if (cid === null) return Promise.reject(new Error('This account is not connected through the Match-Trader API.'));
+        return api.putFirmDayReference(cid, { body: body }).then(function (res) {
+          if (host && host.getActiveAccount() === accountKey) refreshProgress(accountKey, true);
+          return res;
+        });
+      }
     };
   }
 

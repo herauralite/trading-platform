@@ -170,11 +170,27 @@ def test_cash_after_funding_never_counts_as_progress():
     assert r["current"] == "-1500.00" and r["status_label"] == "Below starting point" and r["fraction"] == 0.0
 
 
-def test_the_funding_deposit_is_the_opening_balance_not_a_later_deposit():
+def test_a_first_deposit_outside_the_funding_window_is_counted_neither_way():
+    """The account's first ledger entry is a 100,000 DEPOSIT dated 5 days after the broker's reported
+    opening. It may be the opening credit booked late, or the opening time may be off: type and timing
+    don't settle it. It used to be subtracted as later cash (balance 104,000 - 100,000 start - 100,000
+    = -96,000, shown as settled). Now it is neither subtracted nor taken as the opening: progress is the
+    broker balance against the starting size (+4,000), Unconfirmed, with no percentage."""
     f = facts(evaluation(target=money(10000)), balance=Decimal("104000"))
-    f.cash = [{"id": "L0", "type": "DEPOSIT", "amount": Decimal("100000"), "at": CREATED + timedelta(days=5)}]   # too late to be the funding
+    f.cash = [{"id": "L0", "type": "DEPOSIT", "amount": Decimal("100000"), "at": CREATED + timedelta(days=5)}]
+    out = pg.build(f, "UTC")
+    r = row(out, "phase_target")
+    assert r["current"] == "4000.00" and "cash_excluded" not in r and r["status"] == "unconfirmed" and r["ratio_percent"] is None
+    assert r["unconfirmed_reason"] == pg.UNCONFIRMED_WHY["opening_unidentified"]
+    assert r["unexplained"]["possible_opening"] == {"amount": "100000.00", "at": pg.iso(CREATED + timedelta(days=5))}
+    assert "opening_credit_unverified" in out["reconciliation"]["gaps"] and out["reconciliation"]["unknown"]["count"] == 0
+
+
+def test_a_later_deposit_after_an_identified_opening_is_still_cash():
+    f = facts(evaluation(target=money(10000)), balance=Decimal("106000"))
+    f.cash.append({"id": "L1", "type": "DEPOSIT", "amount": Decimal("2000"), "at": CREATED + timedelta(days=5)})
     r = row(pg.build(f, "UTC"), "phase_target")
-    assert r["cash_excluded"] == "100000.00"
+    assert r["current"] == "4000.00" and r["cash_excluded"] == "2000.00" and r["status"] == "in_progress"
 
 
 def test_targets_are_unconfirmed_without_the_cash_history_behind_them():
@@ -303,7 +319,85 @@ def test_daily_loss_needs_reset_time_zone_and_what_it_counts_from():
     r = row(pg.build(facts(daily_profile(dailyLoss=money(5, "percent", "starting"))), "UTC"), "daily_loss")
     assert not r["measurable"] and "counted from" in r["reason"]
     r = row(pg.build(facts(daily_profile(dailyLoss=money(5, "percent", "sod_equity"))), "UTC"), "daily_loss")
-    assert not r["measurable"] and "start-of-day equity" in r["reason"]
+    assert not r["measurable"] and "Waiting for" in r["reason"]
+
+
+def test_daily_opening_equity_rebuilds_flat_reset_and_counts_current_open_profit():
+    f = firm_day(facts(
+        daily_profile(dailyLoss=money(3, "percent", "sod_equity")),
+        balance=Decimal("99235.89"), equity=Decimal("99135.89"), floating=Decimal("-100"),
+    ))
+    f.reset = {"open_across": 0, "open_unknown": 0}
+    r = row(pg.build(f, "UTC"), "daily_loss")
+    assert r["reference"] == {"kind": "sod_equity", "amount": "99235.89"}
+    assert (r["limit"], r["used"], r["remaining"]) == ("2977.08", "100.00", "2877.08")
+    f.reset["open_across"] = 1
+    assert not row(pg.build(f, "UTC"), "daily_loss")["measurable"]
+
+
+def test_daily_equity_uses_near_reset_reading_for_overnight_position():
+    f = firm_day(facts(daily_profile(dailyLoss=money(3, "percent", "sod_equity")),
+                       balance=Decimal("99235.89"), equity=Decimal("99223.21"), floating=Decimal("-12.50")))
+    start = f.firm_day["start"]
+    f.reset = {"open_across": 1, "open_unknown": 0,
+               "before": {"at": start - timedelta(minutes=1), "equity": Decimal("99230.00")}}
+    r = row(pg.build(f, "UTC"), "daily_loss")
+    assert (r["status"], r["used"], r["remaining"]) == ("estimated", "6.79", "2970.11")
+    assert r["fraction"] > 0 and r["alert_eligible"] is False
+    f.reset["before"]["at"] = start - timedelta(hours=1)
+    assert not row(pg.build(f, "UTC"), "daily_loss")["measurable"]
+
+
+def test_firm_day_equity_replaces_an_overnight_estimate_after_trade_closes():
+    f = firm_day(facts(daily_profile(dailyLoss=money(3, "percent", "sod_equity")),
+                       balance=Decimal("100085.03"), equity=Decimal("100085.03"), floating=Decimal("0")))
+    start = f.firm_day["start"]
+    f.reset = {"open_across": 1, "open_unknown": 0, "firm_day": start.date(),
+               "before": {"at": start - timedelta(minutes=1), "equity": Decimal("99045.71")}}
+    daily = row(pg.build(f, "UTC"), "daily_loss")
+    assert daily["remaining"] == "4010.69"
+    assert daily["reference"]["firm_day"] == start.date().isoformat()
+    assert daily["reference"]["status"] == "estimated"
+    f.reset["firm"] = {"equity": Decimal("99235.71")}
+    daily = row(pg.build(f, "UTC"), "daily_loss")
+    assert (daily["limit"], daily["floor"], daily["remaining"]) == ("2977.07", "96258.64", "3826.39")
+    assert daily["reference"]["source"] == "firm_record"
+
+
+def test_firm_opening_equity_with_overnight_swap_and_old_truncated_history():
+    f = firm_day(facts(daily_profile(dailyLoss=money(3, "percent", "sod_equity")),
+                       balance=Decimal("99500"), equity=Decimal("99400"), floating=Decimal("-100")))
+    start = f.firm_day["start"]
+    f.cash_truncated = True
+    f.reset = {"open_across": 1, "open_unknown": 0, "firm_day": start.date(),
+               "session_moves": [{"type": "SWAP", "amount": Decimal("-2"), "at": start + timedelta(hours=1)}]}
+    r = row(pg.build(f, "UTC"), "daily_loss")
+    assert r["status_label"] == "Needs opening equity" and r["action"]["id"] == "opening-equity"
+    f.reset["firm"] = {"equity": Decimal("99000")}
+    r = row(pg.build(f, "UTC"), "daily_loss")
+    assert (r["reference"]["amount"], r["limit"], r["remaining"]) == ("99000.00", "2970.00", "3370.00")
+    f.reset["session_moves"].append({"type": "WITHDRAWAL", "amount": Decimal("-100"), "at": start})
+    assert row(pg.build(f, "UTC"), "daily_loss")["remaining"] == "3470.00"
+
+
+def test_equity_poll_lands_on_configured_reset_then_resumes_normal_cadence():
+    from app.services.matchtrader_api.engine import next_equity_poll_delay
+    rule = {"dailyLoss": {"base": "sod_equity"}, "dailyReset": "14:00", "dailyResetZone": "America/Chicago"}
+    for reset in (datetime(2026, 12, 2, 20, tzinfo=UTC), datetime(2026, 6, 2, 19, tzinfo=UTC)):
+        assert next_equity_poll_delay(rule, reset - timedelta(seconds=9), 30) == 9
+        assert next_equity_poll_delay(rule, reset - timedelta(minutes=5), 30) == 30
+        assert next_equity_poll_delay(rule, reset, 30) == 30
+        assert next_equity_poll_delay({}, reset - timedelta(seconds=9), 30) == 30
+
+
+def test_nonpilot_equity_rule_keeps_only_readings_near_its_configured_reset():
+    from app.services.matchtrader_api.engine import needs_equity_sample
+    rule = {"dailyLoss": {"base": "sod_equity"}, "dailyReset": "15:00", "dailyResetZone": "America/Chicago"}
+    reset = datetime(2026, 12, 1, 21, tzinfo=UTC)
+    assert needs_equity_sample(rule, reset - timedelta(minutes=5))
+    assert needs_equity_sample(rule, reset + timedelta(minutes=5))
+    assert not needs_equity_sample(rule, reset + timedelta(hours=1))
+    assert not needs_equity_sample({**rule, "dailyLoss": {"base": "sod_higher"}}, reset)
 
 
 def test_daily_loss_waits_for_trade_history_covering_the_day():

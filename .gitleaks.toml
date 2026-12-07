@@ -29,3 +29,14 @@ regex = '''(?:^|[^0-9])([0-9]{8,10}:A[A-Za-z0-9_-]{34})(?:[^A-Za-z0-9_-]|$)'''
 secretGroup = 1
 entropy = 3.5
 
+
+[[rules]]
+id = "talitrade-application-secret"
+description = "TaliTrade session-signing and credential-encryption key assignment"
+regex = '''(?i)\bSECRET_KEY(?:_PREVIOUS)?['"]?[ \t]*[=:][ \t]*['"]?([A-Za-z0-9_+/=.-]{16,})(?:['"\s;]|$)'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["secret_key"]
+[rules.allowlist]
+regexTarget = "secret"
+regexes = ['''^replace-with-a-long-random-value$''']
