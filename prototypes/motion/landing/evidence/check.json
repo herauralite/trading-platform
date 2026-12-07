@@ -1,0 +1,774 @@
+{
+  "prototype": "landing",
+  "origin": "http://127.0.0.1:5400",
+  "at": "2026-12-07T15:37:49.366Z",
+  "checks": [
+    {
+      "name": "desktop · main: the Earth loop runs off-screen and under reduced motion (finding, not a prototype result)",
+      "pass": true,
+      "detail": {
+        "cls": 0.0033,
+        "rafInView": 56,
+        "rafScrolledAway": 57,
+        "rafReducedMotion": 56
+      }
+    },
+    {
+      "name": "desktop · precision: page copy identical to main and fully visible after the entrance",
+      "pass": true,
+      "detail": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "desktop · precision: no layout shift beyond main’s (whole page, from navigation)",
+      "pass": true,
+      "detail": {
+        "concept": 0.0045,
+        "main": 0.0033
+      }
+    },
+    {
+      "name": "desktop · precision: keyboard order unchanged (no focusable element added or removed)",
+      "pass": true,
+      "detail": {
+        "concept": 21,
+        "main": 21
+      }
+    },
+    {
+      "name": "desktop · precision: figures are labelled illustrative",
+      "pass": true,
+      "detail": "Illustrative figures. Not a real account."
+    },
+    {
+      "name": "desktop · precision: the Earth loop got its pause hook (read from the served script)",
+      "pass": true
+    },
+    {
+      "name": "desktop · precision: no frame loop at rest (the Earth is replaced and held)",
+      "pass": true,
+      "detail": {
+        "rafPerSecond": 0,
+        "note": "B’s packets are SMIL, not a frame loop"
+      }
+    },
+    {
+      "name": "desktop · precision: meters end exactly at their figures (42 / 31 / 64 %), never past",
+      "pass": true,
+      "detail": [
+        "0.42px, 1px",
+        "0.31px, 1px",
+        "0.64px, 1px"
+      ]
+    },
+    {
+      "name": "desktop · precision: after the entrance nothing is running",
+      "pass": true,
+      "detail": {
+        "running": 0
+      }
+    },
+    {
+      "name": "desktop · precision: scrolled away, every loop stops (Earth held, packets and pulses paused)",
+      "pass": true,
+      "detail": {
+        "rafPerSecond": 0,
+        "hold": true,
+        "loops": false,
+        "smilPaused": null,
+        "running": 0
+      }
+    },
+    {
+      "name": "desktop · precision: back on screen, its loops resume",
+      "pass": true,
+      "detail": {
+        "hold": true,
+        "loops": true
+      }
+    },
+    {
+      "name": "desktop · precision · reduced motion: final state at once, nothing animating, nothing looping (Earth holds a still frame)",
+      "pass": true,
+      "detail": {
+        "running": 0,
+        "copy": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "hold": true,
+        "smil": null,
+        "rafPerSecond": 0
+      }
+    },
+    {
+      "name": "desktop · ecosystem: page copy identical to main and fully visible after the entrance",
+      "pass": true,
+      "detail": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "desktop · ecosystem: no layout shift beyond main’s (whole page, from navigation)",
+      "pass": true,
+      "detail": {
+        "concept": 0.0028,
+        "main": 0.0033
+      }
+    },
+    {
+      "name": "desktop · ecosystem: keyboard order unchanged (no focusable element added or removed)",
+      "pass": true,
+      "detail": {
+        "concept": 21,
+        "main": 21
+      }
+    },
+    {
+      "name": "desktop · ecosystem: figures are labelled illustrative",
+      "pass": true,
+      "detail": "Illustrative accounts and sizes. Match-Trader is the platform TaliTrade connects today."
+    },
+    {
+      "name": "desktop · ecosystem: the Earth loop got its pause hook (read from the served script)",
+      "pass": true
+    },
+    {
+      "name": "desktop · ecosystem: no frame loop at rest (the Earth is replaced and held)",
+      "pass": true,
+      "detail": {
+        "rafPerSecond": 0,
+        "note": "B’s packets are SMIL, not a frame loop"
+      }
+    },
+    {
+      "name": "desktop · ecosystem: packets run while the figure is on screen",
+      "pass": true
+    },
+    {
+      "name": "desktop · ecosystem: scrolled away, every loop stops (Earth held, packets and pulses paused)",
+      "pass": true,
+      "detail": {
+        "rafPerSecond": 0,
+        "hold": true,
+        "loops": false,
+        "smilPaused": true,
+        "running": 0
+      }
+    },
+    {
+      "name": "desktop · ecosystem: back on screen, its loops resume",
+      "pass": true,
+      "detail": {
+        "hold": true,
+        "loops": true
+      }
+    },
+    {
+      "name": "desktop · ecosystem · reduced motion: final state at once, nothing animating, nothing looping (Earth holds a still frame)",
+      "pass": true,
+      "detail": {
+        "running": 0,
+        "copy": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "hold": true,
+        "smil": true,
+        "rafPerSecond": 0
+      }
+    },
+    {
+      "name": "desktop · cinematic: page copy identical to main and fully visible after the entrance",
+      "pass": true,
+      "detail": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "desktop · cinematic: no layout shift beyond main’s (whole page, from navigation)",
+      "pass": true,
+      "detail": {
+        "concept": 0,
+        "main": 0.0033
+      }
+    },
+    {
+      "name": "desktop · cinematic: keyboard order unchanged (no focusable element added or removed)",
+      "pass": true,
+      "detail": {
+        "concept": 21,
+        "main": 21
+      }
+    },
+    {
+      "name": "desktop · cinematic: the Earth loop got its pause hook (read from the served script)",
+      "pass": true
+    },
+    {
+      "name": "desktop · cinematic: the Earth runs while on screen",
+      "pass": true,
+      "detail": {
+        "rafPerSecond": 57
+      }
+    },
+    {
+      "name": "desktop · cinematic: scrolled away, every loop stops (Earth held, packets and pulses paused)",
+      "pass": true,
+      "detail": {
+        "rafPerSecond": 0,
+        "hold": true,
+        "loops": false,
+        "smilPaused": null,
+        "running": 0
+      }
+    },
+    {
+      "name": "desktop · cinematic: back on screen, its loops resume",
+      "pass": true,
+      "detail": {
+        "hold": false,
+        "loops": true
+      }
+    },
+    {
+      "name": "desktop · cinematic · reduced motion: final state at once, nothing animating, nothing looping (Earth holds a still frame)",
+      "pass": true,
+      "detail": {
+        "running": 0,
+        "copy": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "hold": true,
+        "smil": null,
+        "rafPerSecond": 0
+      }
+    },
+    {
+      "name": "mobile · main: the Earth loop runs off-screen and under reduced motion (finding, not a prototype result)",
+      "pass": true,
+      "detail": {
+        "cls": 0,
+        "rafInView": 53,
+        "rafScrolledAway": 57,
+        "rafReducedMotion": 57
+      }
+    },
+    {
+      "name": "mobile · precision: page copy identical to main and fully visible after the entrance",
+      "pass": true,
+      "detail": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "mobile · precision: no layout shift beyond main’s (whole page, from navigation)",
+      "pass": true,
+      "detail": {
+        "concept": 0,
+        "main": 0
+      }
+    },
+    {
+      "name": "mobile · precision: keyboard order unchanged (no focusable element added or removed)",
+      "pass": true,
+      "detail": {
+        "concept": 19,
+        "main": 19
+      }
+    },
+    {
+      "name": "mobile · precision: figures are labelled illustrative",
+      "pass": true,
+      "detail": "Illustrative figures. Not a real account."
+    },
+    {
+      "name": "mobile · precision: the Earth loop got its pause hook (read from the served script)",
+      "pass": true
+    },
+    {
+      "name": "mobile · precision: no frame loop at rest (the Earth is replaced and held)",
+      "pass": true,
+      "detail": {
+        "rafPerSecond": 0,
+        "note": "B’s packets are SMIL, not a frame loop"
+      }
+    },
+    {
+      "name": "mobile · precision: meters end exactly at their figures (42 / 31 / 64 %), never past",
+      "pass": true,
+      "detail": [
+        "0.42px, 1px",
+        "0.31px, 1px",
+        "0.64px, 1px"
+      ]
+    },
+    {
+      "name": "mobile · precision: after the entrance nothing is running",
+      "pass": true,
+      "detail": {
+        "running": 0
+      }
+    },
+    {
+      "name": "mobile · precision: scrolled away, every loop stops (Earth held, packets and pulses paused)",
+      "pass": true,
+      "detail": {
+        "rafPerSecond": 0,
+        "hold": true,
+        "loops": false,
+        "smilPaused": null,
+        "running": 0
+      }
+    },
+    {
+      "name": "mobile · precision: back on screen, its loops resume",
+      "pass": true,
+      "detail": {
+        "hold": true,
+        "loops": true
+      }
+    },
+    {
+      "name": "mobile · precision · reduced motion: final state at once, nothing animating, nothing looping (Earth holds a still frame)",
+      "pass": true,
+      "detail": {
+        "running": 0,
+        "copy": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "hold": true,
+        "smil": null,
+        "rafPerSecond": 0
+      }
+    },
+    {
+      "name": "mobile · ecosystem: page copy identical to main and fully visible after the entrance",
+      "pass": true,
+      "detail": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "mobile · ecosystem: no layout shift beyond main’s (whole page, from navigation)",
+      "pass": true,
+      "detail": {
+        "concept": 0,
+        "main": 0
+      }
+    },
+    {
+      "name": "mobile · ecosystem: keyboard order unchanged (no focusable element added or removed)",
+      "pass": true,
+      "detail": {
+        "concept": 19,
+        "main": 19
+      }
+    },
+    {
+      "name": "mobile · ecosystem: figures are labelled illustrative",
+      "pass": true,
+      "detail": "Illustrative accounts and sizes. Match-Trader is the platform TaliTrade connects today."
+    },
+    {
+      "name": "mobile · ecosystem: the Earth loop got its pause hook (read from the served script)",
+      "pass": true
+    },
+    {
+      "name": "mobile · ecosystem: no frame loop at rest (the Earth is replaced and held)",
+      "pass": true,
+      "detail": {
+        "rafPerSecond": 0,
+        "note": "B’s packets are SMIL, not a frame loop"
+      }
+    },
+    {
+      "name": "mobile · ecosystem: packets run while the figure is on screen",
+      "pass": true
+    },
+    {
+      "name": "mobile · ecosystem: scrolled away, every loop stops (Earth held, packets and pulses paused)",
+      "pass": true,
+      "detail": {
+        "rafPerSecond": 0,
+        "hold": true,
+        "loops": false,
+        "smilPaused": true,
+        "running": 0
+      }
+    },
+    {
+      "name": "mobile · ecosystem: back on screen, its loops resume",
+      "pass": true,
+      "detail": {
+        "hold": true,
+        "loops": true
+      }
+    },
+    {
+      "name": "mobile · ecosystem · reduced motion: final state at once, nothing animating, nothing looping (Earth holds a still frame)",
+      "pass": true,
+      "detail": {
+        "running": 0,
+        "copy": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "hold": true,
+        "smil": true,
+        "rafPerSecond": 0
+      }
+    },
+    {
+      "name": "mobile · cinematic: page copy identical to main and fully visible after the entrance",
+      "pass": true,
+      "detail": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "mobile · cinematic: no layout shift beyond main’s (whole page, from navigation)",
+      "pass": true,
+      "detail": {
+        "concept": 0,
+        "main": 0
+      }
+    },
+    {
+      "name": "mobile · cinematic: keyboard order unchanged (no focusable element added or removed)",
+      "pass": true,
+      "detail": {
+        "concept": 19,
+        "main": 19
+      }
+    },
+    {
+      "name": "mobile · cinematic: the Earth loop got its pause hook (read from the served script)",
+      "pass": true
+    },
+    {
+      "name": "mobile · cinematic: the Earth runs while on screen",
+      "pass": true,
+      "detail": {
+        "rafPerSecond": 53
+      }
+    },
+    {
+      "name": "mobile · cinematic: scrolled away, every loop stops (Earth held, packets and pulses paused)",
+      "pass": true,
+      "detail": {
+        "rafPerSecond": 0,
+        "hold": true,
+        "loops": false,
+        "smilPaused": null,
+        "running": 0
+      }
+    },
+    {
+      "name": "mobile · cinematic: back on screen, its loops resume",
+      "pass": true,
+      "detail": {
+        "hold": false,
+        "loops": true
+      }
+    },
+    {
+      "name": "mobile · cinematic · reduced motion: final state at once, nothing animating, nothing looping (Earth holds a still frame)",
+      "pass": true,
+      "detail": {
+        "running": 0,
+        "copy": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "hold": true,
+        "smil": null,
+        "rafPerSecond": 0
+      }
+    }
+  ],
+  "perf": {
+    "baseline-desktop": {
+      "cls": 0.0033,
+      "rafInView": 56,
+      "rafScrolledAway": 57,
+      "rafReducedMotion": 56
+    },
+    "precision-desktop": {
+      "cls": 0.0045,
+      "rafInView": 0,
+      "rafScrolledAway": 0,
+      "longFramesMs": [
+        193,
+        773,
+        207
+      ]
+    },
+    "ecosystem-desktop": {
+      "cls": 0.0028,
+      "rafInView": 0,
+      "rafScrolledAway": 0,
+      "longFramesMs": [
+        200,
+        164,
+        571,
+        211
+      ]
+    },
+    "cinematic-desktop": {
+      "cls": 0,
+      "rafInView": 57,
+      "rafScrolledAway": 0,
+      "longFramesMs": [
+        183,
+        140,
+        55
+      ]
+    },
+    "baseline-mobile": {
+      "cls": 0,
+      "rafInView": 53,
+      "rafScrolledAway": 57,
+      "rafReducedMotion": 57
+    },
+    "precision-mobile": {
+      "cls": 0,
+      "rafInView": 0,
+      "rafScrolledAway": 0,
+      "longFramesMs": [
+        136,
+        520,
+        216
+      ]
+    },
+    "ecosystem-mobile": {
+      "cls": 0,
+      "rafInView": 0,
+      "rafScrolledAway": 0,
+      "longFramesMs": [
+        191,
+        715
+      ]
+    },
+    "cinematic-mobile": {
+      "cls": 0,
+      "rafInView": 53,
+      "rafScrolledAway": 0,
+      "longFramesMs": [
+        607,
+        202,
+        91,
+        350,
+        80
+      ]
+    }
+  },
+  "recordings": [
+    {
+      "file": "landing-main-desktop.webm",
+      "concept": "main (today)",
+      "viewport": "desktop",
+      "frames": 132,
+      "seconds": 4.4,
+      "stills": [
+        {
+          "file": "still-main-desktop-entrance-500ms.jpg",
+          "offsetMs": 861
+        },
+        {
+          "file": "still-main-desktop-settled.jpg",
+          "offsetMs": 2249
+        }
+      ]
+    },
+    {
+      "file": "landing-precision-desktop.webm",
+      "concept": "precision",
+      "viewport": "desktop",
+      "frames": 127,
+      "seconds": 4.2,
+      "stills": [
+        {
+          "file": "still-precision-desktop-entrance-500ms.jpg",
+          "offsetMs": 837
+        },
+        {
+          "file": "still-precision-desktop-settled.jpg",
+          "offsetMs": 2379
+        }
+      ]
+    },
+    {
+      "file": "landing-ecosystem-desktop.webm",
+      "concept": "ecosystem",
+      "viewport": "desktop",
+      "frames": 124,
+      "seconds": 4.1,
+      "stills": [
+        {
+          "file": "still-ecosystem-desktop-entrance-500ms.jpg",
+          "offsetMs": 1065
+        },
+        {
+          "file": "still-ecosystem-desktop-settled.jpg",
+          "offsetMs": 2347
+        }
+      ]
+    },
+    {
+      "file": "landing-cinematic-desktop.webm",
+      "concept": "cinematic",
+      "viewport": "desktop",
+      "frames": 202,
+      "seconds": 6.7,
+      "stills": [
+        {
+          "file": "still-cinematic-desktop-entrance-500ms.jpg",
+          "offsetMs": 856
+        },
+        {
+          "file": "still-cinematic-desktop-settled.jpg",
+          "offsetMs": 2342
+        }
+      ]
+    },
+    {
+      "file": "landing-main-mobile.webm",
+      "concept": "main (today)",
+      "viewport": "mobile",
+      "frames": 110,
+      "seconds": 3.7,
+      "stills": [
+        {
+          "file": "still-main-mobile-entrance-500ms.jpg",
+          "offsetMs": 1102
+        },
+        {
+          "file": "still-main-mobile-settled.jpg",
+          "offsetMs": 2362
+        }
+      ]
+    },
+    {
+      "file": "landing-precision-mobile.webm",
+      "concept": "precision",
+      "viewport": "mobile",
+      "frames": 118,
+      "seconds": 3.9,
+      "stills": [
+        {
+          "file": "still-precision-mobile-entrance-500ms.jpg",
+          "offsetMs": 847
+        },
+        {
+          "file": "still-precision-mobile-settled.jpg",
+          "offsetMs": 2317
+        }
+      ]
+    },
+    {
+      "file": "landing-ecosystem-mobile.webm",
+      "concept": "ecosystem",
+      "viewport": "mobile",
+      "frames": 121,
+      "seconds": 4,
+      "stills": [
+        {
+          "file": "still-ecosystem-mobile-entrance-500ms.jpg",
+          "offsetMs": 849
+        },
+        {
+          "file": "still-ecosystem-mobile-settled.jpg",
+          "offsetMs": 2216
+        }
+      ]
+    },
+    {
+      "file": "landing-cinematic-mobile.webm",
+      "concept": "cinematic",
+      "viewport": "mobile",
+      "frames": 117,
+      "seconds": 3.9,
+      "stills": [
+        {
+          "file": "still-cinematic-mobile-entrance-500ms.jpg",
+          "offsetMs": 865
+        },
+        {
+          "file": "still-cinematic-mobile-settled.jpg",
+          "offsetMs": 2217
+        }
+      ]
+    }
+  ],
+  "pass": true
+}
