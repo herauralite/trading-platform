@@ -1,0 +1,185 @@
+{
+ "origin": "http://127.0.0.1:54654",
+ "at": "2026-12-07T18:16:13.992Z",
+ "chromium": "chromium-1255",
+ "checks": [
+  {
+   "name": "copy is main’s, word for word (the ecosystem figure is the only addition)",
+   "pass": true
+  },
+  {
+   "name": "focus order is unchanged; the figure adds no focus stop",
+   "pass": true
+  },
+  {
+   "name": "the figure is labelled illustrative and names only Match-Trader",
+   "pass": true
+  },
+  {
+   "name": "load-time layout shift is no greater than main’s",
+   "pass": true,
+   "detail": {
+    "motion": 0,
+    "main": 0.0033
+   }
+  },
+  {
+   "name": "Earth: animates on screen, stops when scrolled away, resumes on return (main never stops)",
+   "pass": true,
+   "detail": {
+    "main": {
+     "onScreen": 57,
+     "scrolledAway": 57
+    },
+    "motion": {
+     "onScreen": 57,
+     "scrolledAway": 0,
+     "back": 57
+    }
+   }
+  },
+  {
+   "name": "Earth: no frames in a hidden tab",
+   "pass": true,
+   "detail": {
+    "visibilityState": "hidden",
+    "paints": 0
+   }
+  },
+  {
+   "name": "reduced motion: the Earth holds one still frame (drawn, then no frames)",
+   "pass": true,
+   "detail": {
+    "paints": 0,
+    "litSamples": 1217
+   }
+  },
+  {
+   "name": "reduced motion: no entrance, sweep, parallax or figure motion",
+   "pass": true
+  },
+  {
+   "name": "entrance: the copy steps in, the Earth’s stage scales in, the headline word is swept once",
+   "pass": true,
+   "detail": {
+    "copy": 7,
+    "stage": 1,
+    "sweep": true
+   }
+  },
+  {
+   "name": "after the entrance nothing keeps animating but the Earth; the headline word is plain blue again",
+   "pass": true,
+   "detail": {
+    "running": 0,
+    "sweep": false,
+    "color": "rgb(66, 186, 255)",
+    "op": "1"
+   }
+  },
+  {
+   "name": "pointer depth follows a mouse",
+   "pass": true,
+   "detail": {
+    "px": "0.405"
+   }
+  },
+  {
+   "name": "no pointer depth on touch",
+   "pass": true
+  },
+  {
+   "name": "phone: the figure fits the screen",
+   "pass": true
+  },
+  {
+   "name": "before it is seen, the figure has not played and nothing flows",
+   "pass": true
+  },
+  {
+   "name": "in view: cards arrive, paths draw, the workspace is revealed",
+   "pass": true
+  },
+  {
+   "name": "then data flows along the paths",
+   "pass": true,
+   "detail": {
+    "flowing": true,
+    "moving": 2
+   }
+  },
+  {
+   "name": "scrolled away, the flow pauses",
+   "pass": true,
+   "detail": {
+    "t1": 0.724399983882904,
+    "t2": 0.724399983882904
+   }
+  },
+  {
+   "name": "after two passes the flow stops: no loop at rest",
+   "pass": true,
+   "detail": {
+    "flowing": false,
+    "paused": true,
+    "visible": 0,
+    "running": 0
+   }
+  },
+  {
+   "name": "reduced motion: the figure is shown complete and still",
+   "pass": true,
+   "detail": {
+    "anims": 0,
+    "ws": "1",
+    "cards": true,
+    "light": true,
+    "flowing": false
+   }
+  },
+  {
+   "name": "landing.js blocked: the figure is shown complete and still",
+   "pass": true,
+   "detail": {
+    "anims": 0,
+    "ws": "1",
+    "cards": true,
+    "light": false,
+    "flowing": false
+   }
+  },
+  {
+   "name": "landing.css blocked: the figure is shown complete and still",
+   "pass": true,
+   "detail": {
+    "anims": 0,
+    "ws": "1",
+    "cards": true,
+    "light": false,
+    "flowing": false
+   }
+  },
+  {
+   "name": "landing.css blocked: the script adds nothing (no stray light layer)",
+   "pass": true
+  }
+ ],
+ "perf": {
+  "loadCls": {
+   "motion": 0,
+   "main": 0.0033
+  },
+  "earthPaintsPerSecond": {
+   "main": {
+    "onScreen": 57,
+    "scrolledAway": 57
+   },
+   "motion": {
+    "onScreen": 57,
+    "scrolledAway": 0,
+    "back": 57
+   }
+  }
+ },
+ "pass": true
+}
