@@ -869,12 +869,22 @@ const TALI_SESSION_EXPIRED_TEXT = 'Your session has expired or is no longer vali
 let taliSessionRestoreRunning = false;
 let taliSessionAccepted = false;   // true once the backend accepted this session; account polling waits for it
 
+// Session identity for the connection journey: the user plus an epoch that changes whenever a session token is
+// stored or removed, so a same-user sign-in in this tab is a new session too. Never contains the token.
+let taliSessionEpoch = 0;
+function reportSessionIdentity(user) {
+  window.TaliSessionIdentity = Object.freeze({ user: user == null || user === '' ? null : String(user), epoch: taliSessionEpoch });
+  if (window.TaliConnectionJourney) TaliConnectionJourney.report('session', window.TaliSessionIdentity);
+}
+
 function clearStoredSession() {
   taliSessionAccepted = false;
+  taliSessionEpoch += 1;
   localStorage.removeItem(TALI_SESSION_TOKEN_KEY);
   localStorage.removeItem(TALI_USER_KEY);
   sessionStorage.removeItem(TALI_TG_DONE_KEY);
   if (window.TaliMatchTrader) TaliMatchTrader.reset();
+  reportSessionIdentity(null);
 }
 
 async function validateStoredSession() {
@@ -1232,6 +1242,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
   if (!token) throw new Error('missing_session_token');
   hydrateAccountsMap(data.accounts || []);
   localStorage.setItem(TALI_SESSION_TOKEN_KEY, token);
+  taliSessionEpoch += 1;           // a new session, even for the same user
   sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
   taliSessionAccepted = true;      // the backend just issued this session
 
@@ -1473,6 +1484,7 @@ function startAccountLinkWatcher(telegramUserId) {
 }
 
 function applyUserToTopbar(user) {
+  reportSessionIdentity((user && (user.telegramUserId || user.telegram_user_id)) || null);
   const profileInner = document.querySelector('.tb-profile-inner');
   const displayName = user.firstName || user.username || 'Trader';
   if (profileInner) {
@@ -1507,6 +1519,8 @@ function applyUserToTopbar(user) {
       localStorage.removeItem(TALI_USER_KEY);
       localStorage.removeItem(TALI_SESSION_TOKEN_KEY);
       if (window.TaliMatchTrader) TaliMatchTrader.reset();   // drop API account data, timers and in-flight requests
+      taliSessionEpoch += 1;
+      reportSessionIdentity(null);
       sessionStorage.removeItem(TALI_TG_DONE_KEY);
       sessionStorage.removeItem(TALI_AUTH_STATE_KEY);
       sessionStorage.removeItem(TALI_AUTH_NONCE_KEY);
@@ -1558,6 +1572,8 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <div class="aaf-body" id="addAcctFlowBody"></div>
   <div class="aaf-footer" id="addAcctFooter"></div>
 </div>
+<link rel="stylesheet" href="/motion/connection-journey.css">
+<script src="/motion/connection-journey.js"></script>
 
 <div id="notif-overlay"></div>
 <div id="notif-drawer" role="dialog" aria-modal="true" aria-label="Notifications">
@@ -2087,6 +2103,7 @@ function setManualSyncState(acctId,next){
   refreshAccountSettingsSurface();
   // The header is the one sync indicator: a refresh in flight shows there, the snapshot replaces it after.
   if(acctId===activeAcct&&next&&next.status==='syncing'){ const tb=document.getElementById('tb-status'); if(tb){ tb.textContent=next.label==='queued'?'sync queued…':'syncing…'; tb.setAttribute('data-tone','dim'); } }
+  if(window.TaliConnectionJourney) TaliConnectionJourney.report('sync',{key:acctId,state:manualSyncStateByAccount[acctId]});
 }
 
 function clearManualSyncState(acctId){
@@ -2471,6 +2488,7 @@ function closeAddAccountFlow(){
   document.getElementById('add-acct-overlay').classList.remove('open');
   document.getElementById('add-acct-sheet').classList.remove('open');
   document.body.style.overflow='';
+  if(window.TaliConnectionJourney) TaliConnectionJourney.report('flowClosed');
 }
 
 const SUPPORTED_ADD_PATHS=['matchtraderApi'];
@@ -2496,6 +2514,7 @@ function backAddAccountStep(){
 }
 
 function renderAddAccountFlow(){
+  if(window.TaliConnectionJourney) TaliConnectionJourney.report('flow',{path:addAcctFlowState.path,step:addAcctFlowState.step,loading:!!addAcctFlowState.loading,error:addAcctFlowState.error||'',rotating:!!addAcctFlowState.rotateAccountKey,ref:addAcctFlowState});
   const body=document.getElementById('addAcctFlowBody');
   const footer=document.getElementById('addAcctFooter');
   const stepEl=document.getElementById('addAcctStepLabel');
@@ -3423,7 +3442,7 @@ if(window.TaliMatchTrader){
     getApiBase:()=>TaliApiBase.resolveApiBase(),
     onSessionRejected:()=>handleSessionRejected(),
     getProgress:(key)=>TaliMatchTrader.progressFor(key),
-    onProfileSaved:(key)=>{ if(key===activeAcct) TaliMatchTrader.refreshProgress(key,true); },
+    onProfileSaved:(key)=>{ if(key===activeAcct) TaliMatchTrader.refreshProgress(key,true); if(window.TaliConnectionJourney) TaliConnectionJourney.report('setupSaved',{key,status:(TaliAccountSetup.profile(key)||{}).status}); },
     // The challenge block above shows the main target, daily loss and drawdown; the card's circles keep the rest.
     ringsShownElsewhere:(key)=>{ const p=TaliMatchTrader.progressFor(key); return ['daily_loss','overall_drawdown'].concat(p&&p.overview&&p.overview.row?[p.overview.row]:[]); },
     cardHeading:()=>'Account setup',
@@ -3451,8 +3470,9 @@ if(window.TaliMatchTrader){
     setManualSyncState:(id,next)=>setManualSyncState(id,next),
     showAccountActionStatus:(message,tone)=>showAccountActionStatus(message,tone),
     setTopStatus:(text,color)=>{const el=document.getElementById('tb-status');if(el){el.textContent=text;el.style.color=color;}},
-    activateAccount:(key)=>{
+    activateAccount:(key,originFlow)=>{
       if(!ACCOUNTS[key]) return;
+      if(window.TaliConnectionJourney) TaliConnectionJourney.report('activated',{key,name:ACCOUNTS[key].displayName||'',ref:originFlow});
       if(activeAcct===key){ fetchStatus(); fetchJournal(); loadHistoryPage(true); return; }
       switchAccount(key);
       loadHistoryPage(true);

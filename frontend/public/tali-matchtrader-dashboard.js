@@ -11,6 +11,9 @@
     var doc = deps.document;
     var host = null;
     var state = freshState();
+    // Counts reset() calls (sign-out, session rejection). Unlike state, it survives reset, so an operation started
+    // before a reset can always tell that it is stale, even when the same token comes back.
+    var epoch = 0;
 
     function freshState() {
       return { available: null, service: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null };
@@ -42,7 +45,10 @@
     function reset() {
       onContextChange();
       if (state.pollTimer) deps.clearInterval(state.pollTimer);
+      var generation = state.generation;
       state = freshState();
+      state.generation = generation + 1;                 // never back to 0: a context captured before the reset stays stale
+      epoch += 1;
       firstSync = {};
       clearTokenInput();
     }
@@ -585,7 +591,13 @@
       if (input) input.value = '';
     }
     function flow() { return host.getAddFlowState(); }
-    function fail(message) { var f = flow(); f.loading = false; f.error = message; f.success = ''; host.renderAddAccountFlow(); }
+    // f: the flow-state object of the sheet opening the message belongs to. Only that opening shows it; once the
+    // sheet was closed or reopened, the message is about an abandoned attempt and is not shown on the new one.
+    function fail(message, f) {
+      f = f || flow();
+      f.loading = false; f.error = message; f.success = '';
+      if (f === flow()) host.renderAddAccountFlow();
+    }
 
     function submitToken() {
       var f = flow();
@@ -599,16 +611,25 @@
       f.loading = true; f.error = ''; f.success = '';
       host.renderAddAccountFlow();
       var submittedAt = now();
+      // What this submit belongs to: the sheet opening (its flow object), the session token and the reset epoch.
+      // A response is applied only while all three still hold; see sameSession / sameOpening.
+      var origin = { flow: f, session: deps.getSessionToken(), epoch: epoch };
+      function sameSession() { return !!host && origin.epoch === epoch && origin.session === deps.getSessionToken(); }
+      function sameOpening() { return sameSession() && flow() === origin.flow; }
+      // A stale answer stops this opening's spinner (if its sheet is still the one shown) and changes nothing else.
+      function drop() { f.loading = false; if (host && flow() === f) host.renderAddAccountFlow(); }
       var request = rotateId !== null ? api.rotate(rotateId, { token: token }) : api.connect({ token: token });
       token = '';                                        // not kept after the request is built
       return request.then(function (body) {
         var connection = body.connection || {};
         var key = 'mtapi:' + connection.id;
+        if (!sameSession()) return drop();               // signed out or replaced: nothing of it reaches the new session
         if (connection.status !== 'active') {
           return loadConnections().then(function () {
+            if (!sameSession()) return drop();
             fail(connection.status === 'forbidden' ? 'Connected, but this token cannot read everything TaliTrade needs (' + String(connection.status_detail || '').replace('missing_capabilities:', '') + '). Create a token with read access and reconnect.'
               : connection.status === 'pending_review' ? 'The account was saved but the broker platform could not be verified, so it will not sync yet.'
-              : 'The account was saved but is not active (' + connection.status + ').');
+              : 'The account was saved but is not active (' + connection.status + ').', f);
           });
         }
         // The account is bound. The server already queued the first refresh and the recent-history
@@ -621,8 +642,13 @@
           : loadConnections();                           // older server without the card: one list read instead
         return ready.then(function () {
           f.loading = false;
+          if (!sameSession()) return drop();
+          // The sheet this submit came from was closed (and maybe reopened for another account) before the answer
+          // arrived. The account is connected and now listed in the switcher, but the newer sheet is not closed and
+          // the dashboard does not switch to it underneath the user.
+          if (!sameOpening()) return;
           host.closeAddAccountFlow();
-          host.activateAccount(key);
+          host.activateAccount(key, origin.flow);
           timings.sheet_closed_ms = Math.round(now() - submittedAt);
           state.lastConnectTimings = timings;            // durations only; readable via TaliMatchTrader.lastConnectTimings()
           host.showAccountActionStatus('Match-Trader account connected. The first sync is queued; balances appear when it completes.', 'success');
@@ -638,7 +664,8 @@
           loadConnections();                             // refresh readiness/cards in the background
         });
       }, function (err) {
-        fail((err && err.message) || 'Could not connect this account.');
+        if (!sameSession()) return drop();
+        fail((err && err.message) || 'Could not connect this account.', f);
       });
     }
 

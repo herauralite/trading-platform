@@ -128,6 +128,7 @@
   function adoptImport(key, body) {
     var im = importOf(key);
     im.status = body; im.fetchedAt = Date.now(); im.error = null;
+    if (global.TaliConnectionJourney) global.TaliConnectionJourney.report('history', { key: key, status: body });
     if (ui.open && ui.key === key && ui.mode === 'import') rerender();
     refresh(key, false);
   }
@@ -148,6 +149,7 @@
       im.starting = false; if (mine === token()) adoptImport(key, body);
     }, function (err) {
       im.starting = false; im.error = (err && err.message) || 'Could not start the import.';
+      if (global.TaliConnectionJourney) global.TaliConnectionJourney.report('historyError', { key: key });
       if (ui.open && ui.key === key) rerender();
       refresh(key, false);
     });
@@ -821,6 +823,7 @@
     ui.open = true;
     render();
     $('setup-overlay').classList.add('open'); $('setup-sheet').classList.add('open');
+    if (global.TaliConnectionJourney) global.TaliConnectionJourney.report('setupSheet', { open: true });
     fitViewport();
     focusFirst();
   }
@@ -828,6 +831,7 @@
     ui.open = false; ui.mode = null; ui.confirm = null; ui.notice = ''; ui.initialView = null;
     var sheet = $('setup-sheet'); if (!sheet) return;
     sheet.classList.remove('open'); $('setup-overlay').classList.remove('open');
+    if (global.TaliConnectionJourney) global.TaliConnectionJourney.report('setupSheet', { open: false });
     sheet.style.bottom = ''; sheet.style.maxHeight = '';
     var back = opener;
     // The card may have been redrawn while the sheet was open: return to the same control in the new card.
@@ -939,6 +943,7 @@
     var steps = stepsFor(ui.flow, p), idx = Math.max(0, steps.indexOf(ui.step)), v = view(ui.step, p, key), last = idx === steps.length - 1;
     $('setupTitle').textContent = FLOW_TITLES[ui.flow];
     $('setupStep').textContent = accountTitle(key) + (steps.length > 1 ? ' · ' + (idx + 1) + ' of ' + steps.length : '');
+    if (global.TaliConnectionJourney) global.TaliConnectionJourney.report('setupStep', { key: key, step: idx + 1, steps: steps.length });
     body.innerHTML = err + (ui.notice ? '<div class="su-notice" role="status">' + esc(ui.notice) + '</div>' : '') + '<h2 class="su-q" id="setupQuestion">' + esc(v.title) + '</h2><div class="su-sub">' + esc(v.sub) + '</div>' + v.body;
     foot.innerHTML = (idx > 0 ? '<button type="button" class="btn btn-ghost rip" data-act="back" style="flex:0 0 auto">Back</button>' : '') +
       '<button type="button" class="btn btn-blue rip" id="setupPrimary" data-act="next">' + (last ? (ui.flow === 'basics' ? 'Save to account' : 'Save') : 'Continue') + '</button>' + footerLinks();

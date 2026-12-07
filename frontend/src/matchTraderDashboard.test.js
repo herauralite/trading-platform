@@ -99,7 +99,7 @@ function load({ session = 'session-1' } = {}) {
     openAddAccountFlow: () => env.log.push('openFlow'), closeAddAccountFlow: () => env.log.push('closeFlow'),
     renderHistoryPanel: () => env.log.push('renderHistory'), reloadHistory: () => env.log.push('reloadHistory'), rerenderAccountSheet: () => env.log.push('sheet'),
     setManualSyncState: (id, next) => { env.sync[id] = next; env.syncStates.push(`${next.status}/${next.label}`) }, showAccountActionStatus: (message, tone) => env.log.push(['status', tone, message]),
-    setTopStatus: (text) => { env.top = text }, activateAccount: (key) => { env.active = key; env.log.push(['activate', key]) },
+    setTopStatus: (text) => { env.top = text }, activateAccount: (key, origin) => { env.active = key; env.log.push(origin === undefined ? ['activate', key] : ['activate', key, origin]) },
     afterDisconnect: (key) => env.log.push(['afterDisconnect', key]), applyApiState: (view) => applied.push(view),
   })
   // a route written without a query also matches the same path with one (the list is requested as ?view=cards)
@@ -622,4 +622,93 @@ test('during an outage the status stays an error between polls and recovers on t
   assert.match(t.env.top, /^synced/)
   await t.bridge.refreshSnapshot('mtapi:7')                                  // and ageing re-renders resume
   assert.match(t.env.top, /^synced/)
+})
+
+// ── late connect answers (#220 review): a submit's answer only reaches the sheet opening and session it came from ──
+function gatedConnect(t) {
+  // Each POST waits for its own release, so the test decides the order the answers arrive in.
+  const gates = []
+  t.on('POST', '/connections', (c, r) => new Promise((resolve) => gates.push({ token: c.body.token, answer: (status, body) => resolve(r(status, body)) })))
+  t.on('GET', '/connections', (c, r) => r(200, { service: READY, connections: [] }))
+  t.on('GET', '/connections/7/sync', (c, r) => r(200, { request: req('completed') }))
+  t.on('GET', '/connections/8/sync', (c, r) => r(200, { request: req('completed') }))
+  t.on('GET', '/connections/7/snapshot', (c, r) => r(200, snapshot(7)))
+  t.on('GET', '/connections/8/snapshot', (c, r) => r(200, snapshot(8)))
+  return gates
+}
+const TOKEN_B = 'second-synthetic-read-only-token-0002'
+const okConnect = (id) => ({ ok: true, connection: { id, status: 'active' }, card: card(id), sync_request: req('queued'), initial_backfill: { resources: ['closed_positions'] } })
+const activations = (t) => t.env.log.filter((l) => Array.isArray(l) && l[0] === 'activate')
+
+test('a late success for an abandoned sheet opening lists the account but never closes the newer sheet or switches to it', async () => {
+  const t = load()
+  const gates = gatedConnect(t)
+  const flowA = t.env.flow
+  t.document.getElementById('mtApiTokenInput').value = BROKER_TOKEN
+  const a = t.bridge.submitToken()
+  await settle()
+  // The user closes the sheet and opens it again for a second account: the page gives the new opening a new flow object.
+  const flowB = { step: 2, path: 'matchtraderApi', loading: false, error: '', success: '' }
+  t.env.flow = flowB
+  t.document.getElementById('mtApiTokenInput').value = TOKEN_B
+  const b = t.bridge.submitToken()
+  await settle()
+  assert.equal(gates.length, 2)
+  gates[1].answer(200, okConnect(8)); await b; await settle()         // B answers first
+  assert.deepEqual(activations(t), [['activate', 'mtapi:8', flowB]])
+  assert.equal(t.env.log.filter((l) => l === 'closeFlow').length, 1)
+  gates[0].answer(200, okConnect(7)); await a; await settle()         // then A's late success
+  assert.equal(t.env.active, 'mtapi:8')                                // still on B
+  assert.deepEqual(activations(t), [['activate', 'mtapi:8', flowB]])  // A never activated
+  assert.equal(t.env.log.filter((l) => l === 'closeFlow').length, 1)   // A did not close anything
+  assert.equal(flowA.loading, false)
+  assert.ok(t.bridge.isApiAccount('mtapi:7'))                          // A is connected and listed in the switcher
+})
+
+test('a late refusal for an abandoned sheet opening is not shown on the newer one', async () => {
+  const t = load()
+  const gates = gatedConnect(t)
+  const flowA = t.env.flow
+  t.document.getElementById('mtApiTokenInput').value = BROKER_TOKEN
+  const a = t.bridge.submitToken()
+  await settle()
+  const flowB = { step: 2, path: 'matchtraderApi', loading: false, error: '', success: '' }
+  t.env.flow = flowB
+  const renders = t.env.log.filter((l) => l === 'renderFlow').length
+  gates[0].answer(422, { detail: 'Match-Trader rejected this token.' }); await a; await settle()
+  assert.equal(flowB.error, '')
+  assert.equal(flowB.loading, false)
+  assert.equal(t.env.log.filter((l) => l === 'renderFlow').length, renders)   // the new opening was not re-rendered
+  assert.match(flowA.error, /rejected/)                                        // kept on the attempt it belongs to
+  assert.equal(flowA.loading, false)
+  // A late "saved but not active" answer is handled the same way.
+  const t2 = load()
+  const g2 = gatedConnect(t2)
+  t2.document.getElementById('mtApiTokenInput').value = BROKER_TOKEN
+  const a2 = t2.bridge.submitToken()
+  await settle()
+  const fresh2 = { step: 2, path: 'matchtraderApi', loading: false, error: '', success: '' }
+  t2.env.flow = fresh2
+  g2[0].answer(200, { ok: true, connection: { id: 7, status: 'forbidden', status_detail: 'missing_capabilities:ledgers' } }); await a2; await settle()
+  assert.equal(fresh2.error, '')
+  assert.deepEqual(activations(t2), [])
+})
+
+test('an answer that arrives after sign-out, or after the session token changed in this tab, changes nothing', async () => {
+  for (const change of ['reset', 'replace', 'reset-same-token']) {
+    const t = load()
+    const gates = gatedConnect(t)
+    t.document.getElementById('mtApiTokenInput').value = BROKER_TOKEN
+    const a = t.bridge.submitToken()
+    await settle()
+    if (change === 'reset') { t.bridge.reset(); t.env.session = '' }
+    if (change === 'replace') t.env.session = 'session-2'               // same user signed in again: a new token
+    if (change === 'reset-same-token') t.bridge.reset()                  // the token string comes back unchanged
+    gates[0].answer(200, okConnect(7)); await a; await settle()
+    assert.deepEqual(activations(t), [], change)
+    assert.ok(!t.env.log.includes('closeFlow'), change)
+    assert.equal(t.bridge.isApiAccount('mtapi:7'), false, change)        // its card was not adopted into the new session
+    assert.ok(!t.env.log.some((l) => Array.isArray(l) && l[0] === 'status'), change)
+    assert.equal(t.env.flow.loading, false, change)
+  }
 })
