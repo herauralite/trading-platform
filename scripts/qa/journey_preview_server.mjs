@@ -5,6 +5,9 @@
 //   history        importing for 4 s after the sync, then the outcome set by the token:
 //                  "limited", "empty", "interrupted", "unavailable", otherwise imported
 //   setup          the preview's own account-setup PUT/GET
+//   second account a token containing "acct8" connects synthetic account 8 (a copy of 7 under another id and label)
+//   held answers   a token containing "hold-<tag>" is answered only after POST /__qa/release?tag=<tag>, so a check can
+//                  decide the order two connect answers arrive in
 //
 //   node scripts/qa/journey_preview_server.mjs [port=5366]
 //
@@ -22,11 +25,17 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const iso = (t) => new Date(t).toISOString()
 const ok = (body, status = 200) => ({ status, body })
+const held = new Map()   // tag -> release()
+const holdFor = (tag) => new Promise((r) => held.set(tag, r))
+const SECOND = 8
+// Account 8 is account 7's synthetic data under another id, login and label.
+const asSecond = (v) => JSON.parse(JSON.stringify(v).replaceAll('"mtapi:7', '"mtapi:' + SECOND).replace(/"(id|connection_id)":7\b/g, '"$1":' + SECOND)
+  .replace(/"external_login":"[^"]*"/g, '"external_login":"QA80000008"').replace(/"display_label":"[^"]*"/g, '"display_label":"Second synthetic account"'))
 
 function journey() {
   const inner = createPreviewBackend('challenge')   // its account 7 becomes the connected one
   const id = 7, BASE = '/connectors/matchtrader-api/connections'
-  let at = null, mode = '', profile = { version: 0, profile: null }
+  let at = null, mode = '', profile = { version: 0, profile: null }, second = false
   const since = () => (at == null ? -1 : Date.now() - at)
   const syncReq = () => {
     const t = since(), base = { id: 9, resources: {}, requested_at: iso(at) }
@@ -39,21 +48,31 @@ function journey() {
   return {
     async handle(method, pq, bodyText) {
       const p = new URL(pq, 'http://x').pathname
+      if (p.startsWith(`${BASE}/${SECOND}/`) || p === `/account-setup/connections/${SECOND}`) {
+        if (!second) return ok({ detail: 'Connection not found' }, 404)
+        const r = await this.handle(method, pq.replace(`/${SECOND}`, '/7'), bodyText)
+        return { status: r.status, body: asSecond(r.body) }
+      }
       if (p === BASE && method === 'GET') {
         const r = await inner.handle('GET', pq, '')
         if (at == null) return ok({ ...r.body, connections: [] })
         if (since() < 3500) r.body.connections.forEach((c) => { c.card.last_synced_at = null; c.card.balance = null })
+        if (second) r.body.connections = r.body.connections.concat(r.body.connections.filter((c) => c.id === 7).map(asSecond))
+        if (!mode.length && second) r.body.connections = r.body.connections.filter((c) => c.id === SECOND)
         return r
       }
       if (p === BASE && method === 'POST') {
         const token = String(JSON.parse(bodyText || '{}').token || '').toLowerCase()
-        await sleep(1200)
+        const tag = /hold-([a-z0-9]+)/.exec(token)
+        if (tag) await holdFor(tag[1]); else await sleep(1200)
         if (token.includes('decline')) return ok({ detail: 'The broker did not accept this token. Check that it is a read-only Trader API token. (QA: refused on purpose.)' }, 422)
-        mode = token
         if (token.includes('pending')) return ok({ connection: { id, status: 'pending_review' } }, 201)
-        at = Date.now()
+        if (at == null) at = Date.now()
         const card = (await inner.handle('GET', BASE, '')).body.connections[0].card
-        return ok({ connection: { id, status: 'active' }, card: { ...card, last_synced_at: null, balance: null }, sync_request: syncReq(), initial_backfill: { resources: ['closed_positions'] } }, 201)
+        const answer = { connection: { id, status: 'active' }, card: { ...card, last_synced_at: null, balance: null }, sync_request: syncReq(), initial_backfill: { resources: ['closed_positions'] } }
+        if (token.includes('acct8')) { second = true; return ok(asSecond(answer), 201) }
+        mode = token || 'connected'
+        return ok(answer, 201)
       }
       if (at == null && p.startsWith(BASE + '/')) return ok({ detail: 'Connection not found' }, 404)
       if (p === `${BASE}/${id}/sync`) return ok(method === 'POST' ? { accepted: true, already_pending: true, request: syncReq() } : { request: syncReq() }, method === 'POST' ? 202 : 200)
@@ -103,7 +122,12 @@ const BOOT = String.raw`(function(){
 http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://localhost')
-    if (u.pathname === '/__qa/reset' && req.method === 'POST') { backend = journey(); res.writeHead(200); return res.end('{}') }
+    if (u.pathname === '/__qa/reset' && req.method === 'POST') { backend = journey(); held.clear(); res.writeHead(200); return res.end('{}') }
+    if (u.pathname === '/__qa/release' && req.method === 'POST') {
+      const r = held.get(u.searchParams.get('tag')); held.delete(u.searchParams.get('tag'))
+      res.writeHead(r ? 200 : 404); if (r) r(); return res.end(JSON.stringify({ released: !!r }))
+    }
+    if (u.pathname === '/__qa/held' && req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify([...held.keys()])) }
     const api = /^\/__qa\/api(\/.*)$/.exec(u.pathname)
     if (api) {
       const chunks = []; for await (const c of req) chunks.push(c)

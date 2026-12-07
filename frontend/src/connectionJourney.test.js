@@ -12,7 +12,7 @@ const css = fs.readFileSync(new URL('../public/motion/connection-journey.css', i
 const appHtml = fs.readFileSync(new URL('../public/app.html', import.meta.url), 'utf8')
 const setupJs = fs.readFileSync(new URL('../public/tali-account-setup.js', import.meta.url), 'utf8')
 
-function world({ reduce = false, withRuntime = true, withCss = true } = {}) {
+function world({ reduce = false, withRuntime = true, withCss = true, identity = undefined } = {}) {
   const dom = new JSDOM(`<!DOCTYPE html><html><head>${withCss ? '<style>' + css + '</style>' : ''}</head><body><main><h1 id="h">Dashboard</h1></main>
     <div id="add-acct-sheet" class="open" role="dialog"><div class="aaf-header"><button id="x">Close</button></div><div class="aaf-body" id="addAcctFlowBody"></div></div>
     <div id="setup-sheet" role="dialog"><div id="setupMotion"></div><div id="setupBody"></div></div></body></html>`, { runScripts: 'outside-only', pretendToBeVisual: true })
@@ -24,6 +24,7 @@ function world({ reduce = false, withRuntime = true, withCss = true } = {}) {
     anims.push(a); return a
   }
   if (withRuntime) w.eval(runtime)
+  if (identity !== undefined) w.TaliSessionIdentity = identity      // the page reported its session before this script loaded
   w.eval(feature)
   const doc = w.document, R = (k, d) => w.TaliConnectionJourney.report(k, d)
   const rail = () => doc.getElementById('tcjJourney')
@@ -34,7 +35,7 @@ function world({ reduce = false, withRuntime = true, withCss = true } = {}) {
   const openSheet = () => { sheet = { loading: false, error: '' }; doc.getElementById('add-acct-sheet').classList.add('open'); return sheet }
   const flow = (o = {}) => { const ref = o.ref || sheet; if ('loading' in o) ref.loading = o.loading; if ('error' in o) ref.error = o.error; return R('flow', { path: 'matchtraderApi', step: 2, loading: !!ref.loading, error: ref.error || '', rotating: false, ...o, ref }) }
   // The connector's success path: loading ends, the sheet closes, then the account is activated.
-  const succeed = (key = 'mtapi:7', name = 'FundingPips · …1842', ref = sheet) => { ref.loading = false; doc.getElementById('add-acct-sheet').classList.remove('open'); R('flowClosed'); R('activated', { key, name }) }
+  const succeed = (key = 'mtapi:7', name = 'FundingPips · …1842', ref = sheet) => { ref.loading = false; doc.getElementById('add-acct-sheet').classList.remove('open'); R('flowClosed'); R('activated', { key, name, ref }) }
   const connected = (key, name) => { flow({ loading: true }); succeed(key, name) }
   return { w, doc, R, rail, looks, subs, flow, connected, succeed, openSheet, sheet: () => sheet, anims, J: () => w.TaliConnectionJourney.state() }
 }
@@ -124,7 +125,7 @@ test('hooks: guarded one-liners in the app’s own functions; the module reads n
   for (const kind of ['flow', 'flowClosed', 'activated', 'sync', 'setupSaved']) assert.match(appHtml, new RegExp(`if\\(window\\.TaliConnectionJourney\\) TaliConnectionJourney\\.report\\('${kind}'`))
   for (const kind of ['history', 'historyError', 'setupStep', 'setupSheet']) assert.match(setupJs, new RegExp(`if \\(global\\.TaliConnectionJourney\\) global\\.TaliConnectionJourney\\.report\\('${kind}'`))
   assert.doesNotMatch(feature, /fetch|XMLHttpRequest|\.json\(\)|MutationObserver|window\.\w+\s*=\s*function|submitToken/, 'no response interception or function wrappers')
-  const act = appHtml.slice(appHtml.indexOf('activateAccount:(key)=>{'), appHtml.indexOf('afterDisconnect:'))
+  const act = appHtml.slice(appHtml.indexOf('activateAccount:(key,originFlow)=>{'), appHtml.indexOf('afterDisconnect:'))
   assert.ok(act.indexOf("report('activated'") > act.indexOf('if(!ACCOUNTS[key]) return;'), 'reported only for a known account')
 })
 
@@ -220,8 +221,46 @@ test('without connection-journey.css no rail is ever shown (no unstyled rail)', 
 })
 
 test('the app reports the session to the rail on sign-in, sign-out and rejection, and passes the flow state', () => {
-  assert.match(appHtml, /function applyUserToTopbar\(user\) \{\n\s*if \(window\.TaliConnectionJourney\) TaliConnectionJourney\.report\('session'/)
-  assert.match(appHtml, /function clearStoredSession\(\) \{[\s\S]{0,400}TaliConnectionJourney\.report\('session', \{ user: null \}\)/)
-  assert.match(appHtml, /profileSignOut[\s\S]{0,500}TaliConnectionJourney\.report\('session', \{ user: null \}\)/)
+  assert.match(appHtml, /function reportSessionIdentity\(user\) \{\n\s*window\.TaliSessionIdentity = Object\.freeze\(\{ user: [^\n]*epoch: taliSessionEpoch \}\);\n\s*if \(window\.TaliConnectionJourney\) TaliConnectionJourney\.report\('session', window\.TaliSessionIdentity\)/)
+  assert.match(appHtml, /function applyUserToTopbar\(user\) \{\n\s*reportSessionIdentity\(/)
+  assert.match(appHtml, /function clearStoredSession\(\) \{\n\s*taliSessionAccepted = false;\n\s*taliSessionEpoch \+= 1;[\s\S]{0,400}reportSessionIdentity\(null\)/)
+  assert.match(appHtml, /profileSignOut[\s\S]{0,500}taliSessionEpoch \+= 1;\n\s*reportSessionIdentity\(null\)/)
+  assert.match(appHtml, /localStorage\.setItem\(TALI_SESSION_TOKEN_KEY, token\);\n\s*taliSessionEpoch \+= 1;/)   // every new token is a new session
+  assert.match(appHtml, /activateAccount:\(key,originFlow\)=>\{[\s\S]{0,160}report\('activated',\{key,name:[^}]*ref:originFlow\}\)/)
+  assert.ok(!/reportSessionIdentity\([^)]*token/i.test(appHtml), 'the identity never carries the token')
   assert.match(appHtml, /report\('flow',\{[^}]*ref:addAcctFlowState\}/)
+})
+
+test('a session reported before the module loaded is its owner; its attempt completes', () => {
+  const { flow, succeed, J } = world({ identity: { user: '900000001', epoch: 3 } })
+  flow({ loading: true })
+  assert.equal(J().owner, '900000001#3')
+  succeed('mtapi:7')
+  assert.equal(J().connect, 'done')
+})
+
+test('the same user signing in again in this tab (new session epoch) clears the journey', () => {
+  const { R, flow, succeed, connected, J } = world()
+  R('session', { user: '900000001', epoch: 1 }); connected('mtapi:7', 'Account A')
+  assert.equal(J().connect, 'done')
+  R('session', { user: '900000001', epoch: 1 })                 // header refresh: same session, kept
+  assert.equal(J().connect, 'done')
+  R('session', { user: '900000001', epoch: 2 })                 // new token for the same user
+  assert.equal(J().connect, 'idle'); assert.equal(J().key, null)
+  flow({ loading: true })                                       // an attempt in epoch 2, replaced again before its answer
+  R('session', { user: '900000001', epoch: 3 })
+  succeed('mtapi:8')
+  assert.equal(J().connect, 'idle')
+})
+
+test('an activation carrying another sheet opening’s flow state does not complete this attempt', () => {
+  const { flow, openSheet, R, doc, J } = world()
+  const a = openSheet(); flow({ loading: true })
+  const b = openSheet(); flow({ loading: true })                // reopened for a second account while A was verifying
+  a.loading = false; b.loading = false
+  doc.getElementById('add-acct-sheet').classList.remove('open'); R('flowClosed')
+  R('activated', { key: 'mtapi:7', name: 'A', ref: a })         // A's late answer
+  assert.equal(J().connect, 'idle')
+  R('activated', { key: 'mtapi:8', name: 'B', ref: b })         // B's own answer
+  assert.equal(J().connect, 'done'); assert.equal(J().key, 'mtapi:8')
 })

@@ -10,7 +10,7 @@ This is the founder-approved onboarding progress rail, built on real application
 | Flow suites | 118 / 98 / 106 |
 | `scripts/qa/motion_browser_check.mjs` (#217 foundation) | 54/54 on two reruns. The first run after a server start hit the pre-existing `showPage` scroll-timing flake in #217's harness, as on #219 |
 | `scripts/qa/motion_check.mjs` | pass |
-| `scripts/qa/motion_onboarding_check.mjs` | 29/29, see `onboarding-check.json` |
+| `scripts/qa/motion_onboarding_check.mjs` | 42/42 (latest, see the last section and `onboarding-check.json`) |
 
 The acceptance check runs against `scripts/qa/journey_preview_server.mjs`. This is a QA-only server, not deployed, that serves `frontend/public` with a scripted connect lifecycle:
 
@@ -150,3 +150,42 @@ Only the absence of live regions and the plain-text sentence were checked, not a
 - `motion_browser_check.mjs` (#217): 55/55.
 
 **Not tested here:** real Telegram sign-in replacement (the app's own function was driven directly); a real Match-Trader token; physical devices; screen readers.
+
+## 2026-12-07 (later): late connect answers at the source, for the independent HOLD on `66f21ef`
+
+The review found that the producer, not the rail, mishandled late answers. `submitToken` in `tali-matchtrader-dashboard.js` kept no record of where a request came from:
+- **Late success:** it called `closeAddAccountFlow()` and `activateAccount(key)`, closing a newer sheet and switching the dashboard.
+- **Late refusal:** `fail()` wrote to the *current* flow object.
+- **Session reset:** compared only the user id, and the rail missed the session the page reported before `connection-journey.js` loaded.
+
+| Finding | Fix | Proof |
+|---|---|---|
+| Late success after the sheet was reopened closed the new sheet and switched accounts | `submitToken` records its origin: the flow object, the session token and a reset epoch. Success applies only while all three hold. When the session matches but the opening does not, the account is listed and the newer sheet and the dashboard are left as they are | unit: "a late success for an abandoned sheet opening…"; browser 12a: dashboard on account 8, A (account 7) answers while B verifies. B's sheet stays open, the dashboard stays on 8, and 7 is listed. 12a then: B's own answer connects B |
+| Late refusal was shown on the newer opening | `fail(message, f)` writes to the originating flow and re-renders only if that opening is still the one shown | unit: "a late refusal…" (refusal and saved-but-not-active); browser 12b |
+| Answers after sign-out or same-tab token replacement were applied | Dropped when the token changed or `reset()` ran. `reset()` now bumps an epoch that survives it, and keeps `generation` monotonic: it was reset to 0, so a context captured at 0 could match again. A dropped answer only stops its own spinner | unit: reset, replaced token, reset with the same token string; browser 12c (same user, new token, through the page's own `applyUserToTopbar`), 12d (`clearStoredSession`) |
+| The rail compared only the user id | The page reports `TaliSessionIdentity = { user, epoch }`. The epoch changes on every stored or removed token, and never carries the token. The rail's owner is `user#epoch` | unit: "the same user signing in again…"; browser 12c |
+| Owner not initialised when the module loads after the page reported its session (`applyUserToTopbar` at load runs before `connection-journey.js`) | The rail reads `TaliSessionIdentity` at load | unit: "a session reported before the module loaded…" |
+| `activated` carried no origin | `activateAccount(key, originFlow)`; the rail ignores an activation that names another opening's flow object | unit: "an activation carrying another sheet opening's flow state…" |
+| 11b account switching was a SKIP | The QA server can now connect a second synthetic account (token `acct8`) and hold answers (`hold-<tag>`, `POST /__qa/release?tag=`) | browser 11b: the journey for account 8 keeps its key, name and attempt when the dashboard switches to account 7 |
+
+**Mutations:**
+
+| Mutation | Fails |
+|---|---|
+| Original connector restored (units) | 3 tests |
+| Epoch removed | 1 test |
+| Journey origin check removed | 1 test |
+| Epoch removed from the identity | 2 tests |
+| Initial owner not read | 1 test |
+| Original connector served to the browser | exactly the five section-12 checks (37/42) |
+
+**Results:**
+- `npm test`: 210/210.
+- `motion_onboarding_check.mjs`: 42/42, no skips.
+- `motion_check.mjs` (#217): PASS.
+
+**Not tested here:**
+- a real Telegram sign-in (the page's own functions were driven directly);
+- real Match-Trader tokens;
+- a server that rejects the old session token outright (the QA server does not check tokens);
+- physical devices; screen readers.

@@ -220,17 +220,21 @@ const sub2 = await rectOf('#addAcctFooter .btn-blue'); await click(sub2.x, sub2.
 s = await samples(3000)
 check('second connection: verifies, connects and restarts first sync and history for its own attempt', s.some((x) => x.J.verify === 'active' && x.where === 'add') && s.at(-1).J.connect === 'done' && s.at(-1).J.attempt === b0.J.attempt && ['queued', 'active', 'done'].includes(s.at(-1).J.sync), { seq: steps(s, (x) => x.J.verify + '/' + x.J.connect + '/' + x.J.sync), attempt: s.at(-1).J.attempt })
 
-// 11b. Switching the dashboard to another account does not change the journey's account.
-const others = await ev(`Object.keys(ACCOUNTS).filter(k=>k!==${JSON.stringify(s.at(-1).J.key)})`)
+// 11b. Switching the dashboard to another account does not change the journey's account. A second new connection
+// (synthetic account 8) starts its own journey; switching the dashboard back to account 7 must leave it alone.
+await ev(`(async()=>{const c=document.querySelector('#setup-sheet.open #setupClose');if(c){c.click();await new Promise(r=>setTimeout(r,400))}return 1})()`)
+await connect('qa-token-acct8-abcdefghijklmnopqrstuvwxyz'); await sleep(3000)
 const before = await ev(SAMPLE)
+const others = await ev(`Object.keys(ACCOUNTS).filter(k=>/^mtapi:/.test(k)&&k!==${JSON.stringify(before.J.key)})`)
 if (others.length) { await ev(`switchAccount(${JSON.stringify(others[0])})`); await sleep(800) }
 const after = await ev(SAMPLE)
-check('account switching: the rail keeps its own account and status; the other account changes nothing (SKIP on this one-account fixture; key scoping is unit-tested)', !others.length ? null : (after.active === others[0] && after.J.key === before.J.key && after.J.name === before.J.name && after.J.attempt === before.J.attempt), { switchedTo: others[0], key: [before.J.key, after.J.key], name: after.J.name })
+check('account switching: the rail keeps its own account and status; the other account changes nothing', before.J.key === 'mtapi:8' && others.includes('mtapi:7') && after.active === 'mtapi:7' && after.J.key === before.J.key && after.J.name === before.J.name && after.J.attempt === before.J.attempt && after.J.connect === 'done',
+  { journey: before.J.key, switchedTo: after.active, others, keptKey: after.J.key, keptName: after.J.name === before.J.name })
 
 // 11c. Same-tab session replacement by a second synthetic identity, through the app's own sign-in path.
 await ev(`applyUserToTopbar({telegramUserId:'900000002',telegram_user_id:'900000002',firstName:'QA Two',username:'qa_two'})`); await sleep(200)
 const r1 = await ev(SAMPLE)
-check('same-tab replacement by another identity: the rail disappears and the journey is cleared', r1.where === 'hidden' && r1.J.connect === 'idle' && r1.J.key === null && r1.J.name === '' && r1.J.owner === '900000002', { where: r1.where, J: { connect: r1.J.connect, key: r1.J.key, owner: r1.J.owner } })
+check('same-tab replacement by another identity: the rail disappears and the journey is cleared', r1.where === 'hidden' && r1.J.connect === 'idle' && r1.J.key === null && r1.J.name === '' && String(r1.J.owner).startsWith('900000002#'), { where: r1.where, J: { connect: r1.J.connect, key: r1.J.key, owner: r1.J.owner } })
 await ev(`(async()=>{openAddAccountFlow();await new Promise(r=>setTimeout(r,700));setAddAccountPath('matchtraderApi');return 1})()`)
 const r2 = await ev(SAMPLE), r2t = await ev(railText)
 check('the new identity’s first token step shows a fresh rail; the previous user’s account appears nowhere in it', r2.where === 'add' && r2.J.connect === 'idle' && !r2t.includes(before.J.name), { where: r2.where, text: r2t })
@@ -249,6 +253,67 @@ await load({ block: ['/motion/connection-journey.css'] })
 await connect('qa-token-abcdefghijklmnopqrstuvwxyz'); await sleep(3000)
 const nc = await ev(`({rail:!!document.getElementById('tcjJourney')&&!document.getElementById('tcjJourney').hidden,active:activeAcct,J:window.TaliConnectionJourney&&TaliConnectionJourney.state().connect})`)
 check('blocked connection-journey.css only: the account connects; no (unstyled) rail is shown', !nc.rail && /^mtapi:/.test(nc.active) && nc.J === 'done', nc)
+
+// ── 12. Late connect answers through the real connector (independent HOLD on 66f21ef) ──
+// The QA server holds a connect answer until released (token "hold-<tag>"), so the order is chosen here.
+const heldTags = async () => (await (await fetch(origin + '/__qa/held')).json())
+const waitHeld = async (tag) => { for (let i = 0; i < 60; i++) { if ((await heldTags()).includes(tag)) return true; await sleep(100) } return false }
+const release = (tag) => fetch(origin + '/__qa/release?tag=' + tag, { method: 'POST' })
+const reopen = () => ev(`(async()=>{closeAddAccountFlow();await new Promise(r=>setTimeout(r,400));openAddAccountFlow();await new Promise(r=>setTimeout(r,700));setAddAccountPath('matchtraderApi');return 1})()`)
+const submitTyped = async (token) => { await ev(`document.getElementById('mtApiTokenInput').value=${JSON.stringify(token)}`); const r = await rectOf('#addAcctFooter .btn-blue'); await click(r.x, r.y) }
+const sheetState = `({open:document.getElementById('add-acct-sheet').classList.contains('open'),loading:!!addAcctFlowState.loading,error:addAcctFlowState.error||'',active:activeAcct,accounts:Object.keys(ACCOUNTS).filter(k=>/^mtapi:/.test(k)),J:TaliConnectionJourney.state()})`
+
+// 12a. The dashboard shows account 8. A submitted (account 7), the sheet closed and reopened, B submitted (account 8
+// again). A answers while B is still verifying: B's sheet must stay, and the dashboard must stay on account 8.
+await load()
+await connect('qa-token-acct8-abcdefghijklmnopqrstuvwxyz'); await sleep(3000)
+await ev(`(async()=>{const c=document.querySelector('#setup-sheet.open #setupClose');if(c){c.click();await new Promise(r=>setTimeout(r,400))}openAddAccountFlow();await new Promise(r=>setTimeout(r,700));setAddAccountPath('matchtraderApi');return 1})()`)
+const start12 = await ev(`activeAcct`)
+await submitTyped('qa-token-hold-a-acct7-abcdefghijklmn'); const heldA = await waitHeld('a')
+await reopen()
+await submitTyped('qa-token-hold-b-acct8-abcdefghijklmn'); const heldB = await waitHeld('b')
+await release('a'); await sleep(1500)
+const mid = await ev(sheetState)
+check('late success of an abandoned opening: B’s sheet stays open and verifying, the dashboard does not switch, A is listed', start12 === 'mtapi:8' && heldA && heldB && mid.open && mid.loading && mid.active === 'mtapi:8' && mid.accounts.includes('mtapi:7') && mid.J.verify === 'active' && mid.J.connect === 'idle',
+  { start: start12, open: mid.open, loading: mid.loading, active: mid.active, accounts: mid.accounts, J: { verify: mid.J.verify, connect: mid.J.connect } })
+await release('b'); await sleep(2500)
+const fin = await ev(sheetState)
+check('B’s own answer then connects B, and the journey is B’s', !fin.open && fin.active === 'mtapi:8' && fin.J.connect === 'done' && fin.J.key === 'mtapi:8' && fin.accounts.includes('mtapi:7'),
+  { open: fin.open, active: fin.active, J: { connect: fin.J.connect, key: fin.J.key }, accounts: fin.accounts })
+
+// 12b. A late refusal of an abandoned opening is not shown on the newer one.
+await load()
+await ev(`(async()=>{openAddAccountFlow();await new Promise(r=>setTimeout(r,700));setAddAccountPath('matchtraderApi');return 1})()`)
+await submitTyped('qa-token-hold-c-decline-abcdefghijkl'); await waitHeld('c')
+await reopen()
+await submitTyped('qa-token-hold-d-acct7-abcdefghijklmn'); await waitHeld('d')
+await release('c'); await sleep(800)
+const rf = await ev(sheetState)
+const formErr = await ev(`(document.getElementById('addAcctFlowBody')||document.body).textContent.includes('did not accept')`)
+check('late refusal of an abandoned opening: the newer sheet shows no error and keeps verifying', rf.open && rf.loading && rf.error === '' && !formErr && rf.J.verify === 'active', { open: rf.open, loading: rf.loading, error: rf.error, formErr, verify: rf.J.verify })
+await release('d'); await sleep(2500)
+const rf2 = await ev(sheetState)
+check('the newer opening’s own answer still connects it', !rf2.open && rf2.active === 'mtapi:7' && rf2.J.connect === 'done', { open: rf2.open, active: rf2.active, connect: rf2.J.connect })
+
+// 12c. Same-user sign-in in this tab (a new session token) while a connect is waiting: its answer changes nothing.
+await load()
+await ev(`(async()=>{openAddAccountFlow();await new Promise(r=>setTimeout(r,700));setAddAccountPath('matchtraderApi');return 1})()`)
+await submitTyped('qa-token-hold-e-acct7-abcdefghijklmn'); await waitHeld('e')
+// What finishTelegramLogin does for the same user: store a new token (a new session epoch) and apply the user.
+await ev(`(()=>{localStorage.setItem(TALI_SESSION_TOKEN_KEY,'preview-session-journey-2');taliSessionEpoch+=1;applyUserToTopbar(JSON.parse(localStorage.getItem('tali_user_v1')));return 1})()`)
+await release('e'); await sleep(1500)
+const rp = await ev(sheetState)
+const statusText = await ev(`(document.getElementById('accountActionStatus')||{textContent:''}).textContent`)
+check('same-user token replacement: the earlier session’s connect answer activates nothing and is not announced; the spinner stops', rp.active !== 'mtapi:7' && rp.J.connect === 'idle' && !rp.loading && !/connected/i.test(statusText), { active: rp.active, connect: rp.J.connect, loading: rp.loading, statusText })
+
+// 12d. Sign-out while a connect is waiting.
+await load()
+await ev(`(async()=>{openAddAccountFlow();await new Promise(r=>setTimeout(r,700));setAddAccountPath('matchtraderApi');return 1})()`)
+await submitTyped('qa-token-hold-f-acct7-abcdefghijklmn'); await waitHeld('f')
+await ev(`clearStoredSession()`)
+await release('f'); await sleep(1500)
+const so = await ev(sheetState)
+check('sign-out while connecting: the late answer activates nothing and adds no account to the signed-out page', so.active !== 'mtapi:7' && !so.accounts.includes('mtapi:7') && so.J.connect === 'idle', { active: so.active, accounts: so.accounts, connect: so.J.connect })
 
 ws.close(); proc.kill(); await sleep(300); try { fs.rmSync(profile, { recursive: true, force: true }) } catch { /* locked */ }
 const failed = result.checks.filter((c) => c.pass === false).length

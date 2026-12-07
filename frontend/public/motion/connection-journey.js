@@ -56,7 +56,10 @@
       key: null, name: '', trades: null, syncLabel: '', step: null, steps: null, setupOpen: false, attempt: 0, owner: null };
   }
   // ref: the add-account flow-state object of the current attempt (kept outside J so state() never exposes it).
-  var J = fresh(), ref = null, panel = null, last = {}, seenSync = {}, owner = null, seq = 0, styled = false;
+  // owner: "<user>#<session epoch>" from the page (TaliSessionIdentity), so a same-user sign-in is a new session.
+  // Read once at load too: the page may have reported its session before this script ran.
+  function identity(s) { return !s || s.user == null || s.user === '' ? null : String(s.user) + '#' + (s.epoch == null ? '' : s.epoch); }
+  var J = fresh(), ref = null, panel = null, last = {}, seenSync = {}, owner = identity(global.TaliSessionIdentity), seq = 0, styled = false;
   function restart(withRef) { J = fresh(); last = {}; ref = withRef || null; J.attempt = ++seq; J.owner = owner; }
   function stylesReady() {
     if (!styled) styled = getComputedStyle(doc.documentElement).getPropertyValue('--tcj-ready').trim() === '1';
@@ -201,7 +204,7 @@
     data = data || {};
     switch (kind) {
       case 'session': {
-        var who = data.user == null || data.user === '' ? null : String(data.user);
+        var who = identity(data);
         if (who === owner) return;
         owner = who;
         restart(null); seenSync = {};
@@ -229,6 +232,7 @@
       case 'activated':
         // Only the answer to this attempt: its own flow state has finished loading, without an error, in this session.
         if (J.verify !== 'active' || !ref || ref.loading || ref.error || J.owner !== owner || !/^mtapi:/.test(String(data.key || ''))) return;
+        if (data.ref != null && data.ref !== ref) return;   // the answer to another sheet opening's submit
         J.verify = 'done'; J.connect = 'done'; J.key = data.key; J.name = String(data.name || ''); J.shown = true;
         if (seenSync[data.key]) adoptSync(seenSync[data.key]);
         break;

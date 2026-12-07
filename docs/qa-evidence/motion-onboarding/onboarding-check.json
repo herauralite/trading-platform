@@ -1,13 +1,13 @@
 {
- "origin": "http://127.0.0.1:5391",
- "at": "2026-12-07T20:04:31.932Z",
+ "origin": "http://127.0.0.1:5392",
+ "at": "2026-12-07T21:59:59.444Z",
  "chromium": "chromium-1255",
  "checks": [
   {
    "name": "verify: in progress while the app waits on the server, docked in the add-account sheet",
    "pass": true,
    "detail": {
-    "n": 10,
+    "n": 12,
     "where": [
      "add"
     ]
@@ -17,7 +17,7 @@
    "name": "connected: only once the app has activated the new mtapi account (authentication confirmed)",
    "pass": true,
    "detail": {
-    "at": 10,
+    "at": 12,
     "active": "mtapi:7"
    }
   },
@@ -237,7 +237,8 @@
     "maxRunning": 0,
     "what": [
      "stroke:0.01",
-     "fill:0.01"
+     "fill:0.01",
+     "stroke-dashoffset:0.01"
     ],
     "syncSeq": [
      "idle",
@@ -283,12 +284,12 @@
    "detail": {
     "phone": {
      "load": 0,
-     "postLoad": 1.3687,
+     "postLoad": 1.1087,
      "fromRail": 0,
      "top": [
       {
-       "v": 0.8601,
-       "t": 5551,
+       "v": 0.6001,
+       "t": 5525,
        "src": [
         "dashLayout",
         "dash-metrics",
@@ -298,14 +299,14 @@
       },
       {
        "v": 0.3639,
-       "t": 4247,
+       "t": 4230,
        "src": [
         "add-acct-sheet"
        ]
       },
       {
        "v": 0.1447,
-       "t": 5504,
+       "t": 5486,
        "src": [
         "add-acct-sheet",
         "addAcctFooter",
@@ -316,48 +317,45 @@
     },
     "desktop": {
      "load": 0,
-     "postLoad": 0.2004,
+     "postLoad": 0.387,
      "fromRail": 0,
      "top": [
       {
-       "v": 0.1234,
-       "t": 5200,
+       "v": 0.1736,
+       "t": 5617,
+       "src": [
+        "dashLayout",
+        "tb-actions",
+        "[object SVGAnimatedString]"
+       ]
+      },
+      {
+       "v": 0.1277,
+       "t": 4260,
        "src": [
         "add-acct-sheet"
        ]
       },
       {
-       "v": 0.0667,
-       "t": 6756,
+       "v": 0.0413,
+       "t": 5531,
        "src": [
-        "add-acct-sheet",
         "addAcctFlowBody",
-        "addAcctFooter",
-        "tb-actions",
+        "btn btn-ghost rip",
+        "btn btn-blue rip",
         "tb-status"
        ]
       },
       {
-       "v": 0.007,
-       "t": 7595,
+       "v": 0.0412,
+       "t": 5555,
        "src": [
-        "mtApiPanel",
-        "dash-metrics",
-        "apiAlertCapability",
-        "su-card-actions",
-        "meter-foot"
+        "dashLayout"
        ]
       },
       {
        "v": 0.0025,
-       "t": 26627,
-       "src": [
-        "RAIL:setupFooter"
-       ]
-      },
-      {
-       "v": 0.0007,
-       "t": 27257,
+       "t": 25236,
        "src": [
         "RAIL:setupFooter"
        ]
@@ -366,12 +364,12 @@
     },
     "phoneWithout": {
      "load": 0,
-     "postLoad": 1.1691,
+     "postLoad": 1.1437,
      "fromRail": 0,
      "top": [
       {
-       "v": 0.8601,
-       "t": 5821,
+       "v": 0.8347,
+       "t": 5999,
        "src": [
         "dashLayout",
         "dash-metrics",
@@ -381,21 +379,21 @@
       },
       {
        "v": 0.1789,
-       "t": 4233,
+       "t": 4241,
        "src": [
         "add-acct-sheet"
        ]
       },
       {
        "v": 0.1293,
-       "t": 5531,
+       "t": 5532,
        "src": [
         "dashLayout"
        ]
       },
       {
        "v": 0.0008,
-       "t": 5485,
+       "t": 5489,
        "src": [
         "tb-status"
        ]
@@ -409,11 +407,11 @@
    "pass": true,
    "detail": {
     "first": {
-     "attempt": 2,
+     "attempt": 1,
      "name": "FundingPips · …1842"
     },
     "second": {
-     "attempt": 3,
+     "attempt": 2,
      "where": "add",
      "status": "Paste your read-only token to start."
     }
@@ -425,21 +423,22 @@
    "detail": {
     "seq": [
      "active/idle/idle",
-     "done/done/queued",
-     "done/done/active"
+     "done/done/done"
     ],
-    "attempt": 3
+    "attempt": 2
    }
   },
   {
-   "name": "account switching: the rail keeps its own account and status; the other account changes nothing (SKIP on this one-account fixture; key scoping is unit-tested)",
-   "pass": null,
+   "name": "account switching: the rail keeps its own account and status; the other account changes nothing",
+   "pass": true,
    "detail": {
-    "key": [
-     "mtapi:7",
+    "journey": "mtapi:8",
+    "switchedTo": "mtapi:7",
+    "others": [
      "mtapi:7"
     ],
-    "name": "FundingPips · …1842"
+    "keptKey": "mtapi:8",
+    "keptName": true
    }
   },
   {
@@ -450,7 +449,7 @@
     "J": {
      "connect": "idle",
      "key": null,
-     "owner": "900000002"
+     "owner": "900000002#0"
     }
    }
   },
@@ -481,53 +480,123 @@
     "active": "mtapi:7",
     "J": "done"
    }
+  },
+  {
+   "name": "late success of an abandoned opening: B’s sheet stays open and verifying, the dashboard does not switch, A is listed",
+   "pass": true,
+   "detail": {
+    "start": "mtapi:8",
+    "open": true,
+    "loading": true,
+    "active": "mtapi:8",
+    "accounts": [
+     "mtapi:7",
+     "mtapi:8"
+    ],
+    "J": {
+     "verify": "active",
+     "connect": "idle"
+    }
+   }
+  },
+  {
+   "name": "B’s own answer then connects B, and the journey is B’s",
+   "pass": true,
+   "detail": {
+    "open": false,
+    "active": "mtapi:8",
+    "J": {
+     "connect": "done",
+     "key": "mtapi:8"
+    },
+    "accounts": [
+     "mtapi:7",
+     "mtapi:8"
+    ]
+   }
+  },
+  {
+   "name": "late refusal of an abandoned opening: the newer sheet shows no error and keeps verifying",
+   "pass": true,
+   "detail": {
+    "open": true,
+    "loading": true,
+    "error": "",
+    "formErr": false,
+    "verify": "active"
+   }
+  },
+  {
+   "name": "the newer opening’s own answer still connects it",
+   "pass": true,
+   "detail": {
+    "open": false,
+    "active": "mtapi:7",
+    "connect": "done"
+   }
+  },
+  {
+   "name": "same-user token replacement: the earlier session’s connect answer activates nothing and is not announced; the spinner stops",
+   "pass": true,
+   "detail": {
+    "active": "",
+    "connect": "idle",
+    "loading": false,
+    "statusText": ""
+   }
+  },
+  {
+   "name": "sign-out while connecting: the late answer activates nothing and adds no account to the signed-out page",
+   "pass": true,
+   "detail": {
+    "active": "",
+    "accounts": [],
+    "connect": "idle"
+   }
   }
  ],
  "perf": {
   "clsDesktop": {
    "load": 0,
-   "postLoad": 0.2004,
+   "postLoad": 0.387,
    "fromRail": 0,
    "top": [
     {
-     "v": 0.1234,
-     "t": 5200,
+     "v": 0.1736,
+     "t": 5617,
+     "src": [
+      "dashLayout",
+      "tb-actions",
+      "[object SVGAnimatedString]"
+     ]
+    },
+    {
+     "v": 0.1277,
+     "t": 4260,
      "src": [
       "add-acct-sheet"
      ]
     },
     {
-     "v": 0.0667,
-     "t": 6756,
+     "v": 0.0413,
+     "t": 5531,
      "src": [
-      "add-acct-sheet",
       "addAcctFlowBody",
-      "addAcctFooter",
-      "tb-actions",
+      "btn btn-ghost rip",
+      "btn btn-blue rip",
       "tb-status"
      ]
     },
     {
-     "v": 0.007,
-     "t": 7595,
+     "v": 0.0412,
+     "t": 5555,
      "src": [
-      "mtApiPanel",
-      "dash-metrics",
-      "apiAlertCapability",
-      "su-card-actions",
-      "meter-foot"
+      "dashLayout"
      ]
     },
     {
      "v": 0.0025,
-     "t": 26627,
-     "src": [
-      "RAIL:setupFooter"
-     ]
-    },
-    {
-     "v": 0.0007,
-     "t": 27257,
+     "t": 25236,
      "src": [
       "RAIL:setupFooter"
      ]
@@ -536,12 +605,12 @@
   },
   "clsPhone": {
    "load": 0,
-   "postLoad": 1.3687,
+   "postLoad": 1.1087,
    "fromRail": 0,
    "top": [
     {
-     "v": 0.8601,
-     "t": 5551,
+     "v": 0.6001,
+     "t": 5525,
      "src": [
       "dashLayout",
       "dash-metrics",
@@ -551,14 +620,14 @@
     },
     {
      "v": 0.3639,
-     "t": 4247,
+     "t": 4230,
      "src": [
       "add-acct-sheet"
      ]
     },
     {
      "v": 0.1447,
-     "t": 5504,
+     "t": 5486,
      "src": [
       "add-acct-sheet",
       "addAcctFooter",
@@ -569,12 +638,12 @@
   },
   "clsPhoneWithout": {
    "load": 0,
-   "postLoad": 1.1691,
+   "postLoad": 1.1437,
    "fromRail": 0,
    "top": [
     {
-     "v": 0.8601,
-     "t": 5821,
+     "v": 0.8347,
+     "t": 5999,
      "src": [
       "dashLayout",
       "dash-metrics",
@@ -584,21 +653,21 @@
     },
     {
      "v": 0.1789,
-     "t": 4233,
+     "t": 4241,
      "src": [
       "add-acct-sheet"
      ]
     },
     {
      "v": 0.1293,
-     "t": 5531,
+     "t": 5532,
      "src": [
       "dashLayout"
      ]
     },
     {
      "v": 0.0008,
-     "t": 5485,
+     "t": 5489,
      "src": [
       "tb-status"
      ]
@@ -606,8 +675,6 @@
    ]
   }
  },
- "skipped": [
-  "account switching: the rail keeps its own account and status; the other account changes nothing (SKIP on this one-account fixture; key scoping is unit-tested)"
- ],
+ "skipped": [],
  "pass": true
 }
