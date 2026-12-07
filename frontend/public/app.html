@@ -1542,6 +1542,8 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   </div>
   <div class="as-body" id="acctSheetBody"></div>
 </div>
+<link rel="stylesheet" href="/motion/account-sheet.css">
+<script src="/motion/account-sheet.js"></script>
 
 <div id="add-acct-overlay"></div>
 <div id="add-acct-sheet" role="dialog" aria-modal="true" aria-label="Add account">
@@ -2351,6 +2353,7 @@ function openAcctSheet(){
   document.getElementById('acct-overlay').classList.add('open');
   document.getElementById('acct-sheet').classList.add('open');
   document.body.style.overflow='hidden';
+  if(window.TaliAccountSheetMotion) TaliAccountSheetMotion.opened();   // row entrance and selection ring
 }
 function closeAcctSheet(){
   const wasOpen=document.getElementById('acct-sheet').classList.contains('open');
@@ -2432,8 +2435,10 @@ function renderAcctSheet(){
   const row=focused&&focused.closest('[data-acct]');
   const key=row?row.dataset.acct:null;
   const slot=row?[row,...row.querySelectorAll('button')].indexOf(focused):-1;
+  const sheetMotion=window.TaliAccountSheetMotion?TaliAccountSheetMotion.render(body):null;
   body.innerHTML=html;
   body.dataset.rendered=html;
+  if(sheetMotion) sheetMotion();   // the selection ring follows the new list (and finishes a glide in progress)
   if(key!=null){
     const again=[...body.querySelectorAll('[data-acct]')].find(el=>el.dataset.acct===key);
     const target=again&&[again,...again.querySelectorAll('button')][slot];
@@ -2785,6 +2790,7 @@ async function deactivateAccount(id){
 
 function switchAccount(id){
   if(id===activeAcct){closeAcctSheet();return;}
+  const sheetFollow=window.TaliAccountSheetMotion?TaliAccountSheetMotion.switching(id):null;   // read before the sheet closes
   closeAcctSheet();
   activeAcct=id;
   legacyFreshness=null; clearTimeout(legacyFreshnessTimer);
@@ -2842,6 +2848,7 @@ function switchAccount(id){
   if(curPage&&curPage.id==='page-analytics')fetchJournal();
   if(curPage&&curPage.id!=='page-analytics')fetchJournal();
   if(curPage&&curPage.id==='page-challenges')fetchChallenges();
+  if(sheetFollow) sheetFollow();   // visual only, after the switch: the closing sheet shows the new selection
 }
 
 function cacheBalance(id,bal){

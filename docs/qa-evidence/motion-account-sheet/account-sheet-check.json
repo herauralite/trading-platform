@@ -1,0 +1,189 @@
+{
+ "origin": "http://127.0.0.1:5363",
+ "at": "2026-12-07T16:48:54.427Z",
+ "chromium": "chromium-1255",
+ "checks": [
+  {
+   "name": "preview has at least two accounts",
+   "pass": true,
+   "detail": {
+    "accounts": 2
+   }
+  },
+  {
+   "name": "open: rows enter with a stagger and settle fully visible",
+   "pass": true,
+   "detail": {
+    "mid": [
+     0.618816,
+     0.203154
+    ],
+    "end": [
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "name": "open: the ring sits on the active account",
+   "pass": true,
+   "detail": {
+    "ring": 4,
+    "row": 4
+   }
+  },
+  {
+   "name": "open at rest: nothing is running in the sheet",
+   "pass": true,
+   "detail": {
+    "running": 0
+   }
+  },
+  {
+   "name": "switch is immediate: active account and header change in the click task",
+   "pass": true,
+   "detail": {
+    "active": "mtapi:52",
+    "header": "FundingPips …0052 · demosynced 40s ago",
+    "ms": 0.5
+   }
+  },
+  {
+   "name": "immediate exit: the sheet starts closing in the click task (no hold)",
+   "pass": true,
+   "detail": {
+    "open": false
+   }
+  },
+  {
+   "name": "the closing sheet shows the new selection at once (aria-current and check move)",
+   "pass": true,
+   "detail": {
+    "current": [
+     "mtapi:52"
+    ],
+    "checks": [
+     "mtapi:52"
+    ]
+   }
+  },
+  {
+   "name": "the ring travels between the rows and ends on the chosen account",
+   "pass": true,
+   "detail": {
+    "fromY": 4,
+    "toY": 100,
+    "samples": 77,
+    "between": 6
+   }
+  },
+  {
+   "name": "balances are never tweened: each row keeps its own figure across the switch",
+   "pass": true,
+   "detail": {
+    "before": {
+     "mtapi:51": "$50,000.00",
+     "mtapi:52": "$50,000.00"
+    },
+    "after": {
+     "mtapi:51": "$50,000.00",
+     "mtapi:52": "$50,000.00"
+    }
+   }
+  },
+  {
+   "name": "focus returns to the account button",
+   "pass": true,
+   "detail": {
+    "focus": "btnAccounts"
+   }
+  },
+  {
+   "name": "after the switch nothing keeps running",
+   "pass": true,
+   "detail": {
+    "running": 0
+   }
+  },
+  {
+   "name": "re-render mid-glide: the ring continues from its position and settles on the active row",
+   "pass": true,
+   "detail": {
+    "fromY": 100,
+    "toY": 4,
+    "y0": 25,
+    "y1": 25,
+    "y2": 100,
+    "activeY": 100
+   }
+  },
+  {
+   "name": "keyboard: Enter on the other account switches and returns focus",
+   "pass": true,
+   "detail": {
+    "from": "mtapi:52",
+    "to": "mtapi:51",
+    "focus": "btnAccounts"
+   }
+  },
+  {
+   "name": "reduced motion: rows are there at once and nothing animates on open",
+   "pass": true,
+   "detail": {
+    "running": 0
+   }
+  },
+  {
+   "name": "reduced motion: the switch places the ring by the next frame, with nothing running",
+   "pass": true,
+   "detail": {
+    "ringY": 100,
+    "toY": 100,
+    "running": 0
+   }
+  },
+  {
+   "name": "blocked /motion/account-sheet.js: no ring, the switch works, the active row keeps its own styling",
+   "pass": true,
+   "detail": {
+    "ring": false,
+    "active": "mtapi:51",
+    "to": "mtapi:51"
+   }
+  },
+  {
+   "name": "blocked /tali-motion.js: no ring, the switch works, the active row keeps its own styling",
+   "pass": true,
+   "detail": {
+    "ring": false,
+    "active": "mtapi:52",
+    "to": "mtapi:52"
+   }
+  },
+  {
+   "name": "blocked /motion/account-sheet.js + /motion/account-sheet.css + /tali-motion.js + /tali-motion.css: no ring, the switch works, the active row keeps its own styling",
+   "pass": true,
+   "detail": {
+    "ring": false,
+    "active": "mtapi:51",
+    "to": "mtapi:51"
+   }
+  },
+  {
+   "name": "phone: a tap switches at once and the sheet closes",
+   "pass": true,
+   "detail": {
+    "from": "mtapi:51",
+    "to": "mtapi:52",
+    "ringY": 100,
+    "rowY": 100
+   }
+  }
+ ],
+ "perf": {
+  "switchLongFramesMs": [
+   50
+  ]
+ },
+ "pass": true
+}

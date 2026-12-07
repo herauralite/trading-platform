@@ -1,0 +1,133 @@
+{
+ "with": [
+  {
+   "task": 11.6,
+   "loaf": [
+    {
+     "d": 276,
+     "block": 0,
+     "render": 2,
+     "style": 2,
+     "scripts": []
+    }
+   ]
+  },
+  {
+   "task": 8.8,
+   "loaf": [
+    {
+     "d": 54,
+     "block": 0,
+     "render": 5,
+     "style": 5,
+     "scripts": [
+      {
+       "fn": "TimerHandler:setTimeout",
+       "inv": "user-callback",
+       "d": 9,
+       "forced": 3
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "task": 11.6,
+   "loaf": [
+    {
+     "d": 108,
+     "block": 0,
+     "render": 1,
+     "style": 0,
+     "scripts": []
+    }
+   ]
+  },
+  {
+   "task": 5.5,
+   "loaf": []
+  },
+  {
+   "task": 4.4,
+   "loaf": [
+    {
+     "d": 117,
+     "block": 0,
+     "render": 0,
+     "style": 0,
+     "scripts": []
+    }
+   ]
+  },
+  {
+   "task": 9.8,
+   "loaf": [
+    {
+     "d": 111,
+     "block": 0,
+     "render": 1,
+     "style": 1,
+     "scripts": []
+    }
+   ]
+  }
+ ],
+ "without": [
+  {
+   "task": 12.2,
+   "loaf": []
+  },
+  {
+   "task": 10.5,
+   "loaf": [
+    {
+     "d": 184,
+     "block": 0,
+     "render": 1,
+     "style": 1,
+     "scripts": []
+    }
+   ]
+  },
+  {
+   "task": 12.7,
+   "loaf": [
+    {
+     "d": 110,
+     "block": 0,
+     "render": 1,
+     "style": 1,
+     "scripts": []
+    }
+   ]
+  },
+  {
+   "task": 9.9,
+   "loaf": [
+    {
+     "d": 113,
+     "block": 0,
+     "render": 2,
+     "style": 2,
+     "scripts": []
+    }
+   ]
+  },
+  {
+   "task": 11.6,
+   "loaf": [
+    {
+     "d": 111,
+     "block": 0,
+     "render": 1,
+     "style": 1,
+     "scripts": []
+    }
+   ]
+  },
+  {
+   "task": 8.8,
+   "loaf": []
+  }
+ ]
+}

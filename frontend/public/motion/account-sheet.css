@@ -1,0 +1,28 @@
+/* Account sheet motion. Applies only once motion/account-sheet.js has enabled it (.tms-on on the list);
+   without the script the sheet keeps its own selection styling. */
+#acctSheetBody.tms-on { position: relative; }
+
+/* One selection ring for the whole list. It carries the selection, so the active row's border steps back;
+   the row's fill still marks it, and aria-current marks it for assistive technology. */
+.tms-ring {
+  position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none;
+  border-radius: 12px; border: 1.5px solid rgba(74, 158, 255, .78);
+  box-shadow: 0 0 0 3px rgba(74, 158, 255, .12), 0 6px 22px -8px rgba(74, 158, 255, .55);
+  transform-origin: 0 0;
+  transition: none !important;   /* moved only by script; never by a CSS transition (not even the reduced-motion 0.01 ms one) */
+}
+.tms-ring.tms-gliding { will-change: transform; }
+.tms-on .as-acct.active-acct { border-color: transparent; }
+.tms-on .as-acct { transition: border-color .2s, background-color .22s ease-out, transform .2s var(--spring); }
+
+/* The check is drawn, not swapped in. */
+.tms-on .as-check polyline { stroke-dasharray: 24; stroke-dashoffset: 0; }
+
+@media (forced-colors: active) {
+  .tms-ring { display: none !important; }
+  .tms-on .as-acct.active-acct { border-color: CanvasText; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tms-ring { box-shadow: none; }
+  .tms-on .as-acct { transition: none; }
+}
