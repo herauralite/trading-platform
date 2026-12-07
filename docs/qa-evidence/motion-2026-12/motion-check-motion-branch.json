@@ -1,7 +1,7 @@
 {
  "label": "motion-branch",
- "origin": "http://127.0.0.1:5362",
- "at": "2026-12-07T05:28:04.206Z",
+ "origin": "http://127.0.0.1:5371",
+ "at": "2026-12-07T06:40:34.985Z",
  "chromium": "chromium-1255",
  "runs": {
   "desktop": {
@@ -11,10 +11,10 @@
    },
    "idle": {
     "rafPerSec": 0,
-    "styleRecalcs": 1,
-    "layouts": 1,
-    "taskMs": 188,
-    "scriptMs": 9,
+    "styleRecalcs": 4,
+    "layouts": 4,
+    "taskMs": 92,
+    "scriptMs": 8,
     "animations": {
      "running": 0,
      "infinite": 0,
@@ -22,14 +22,15 @@
     }
    },
    "navigation": {
-    "styleRecalcs": 148,
-    "layouts": 27,
-    "taskMs": 867,
-    "scriptMs": 34,
+    "styleRecalcs": 146,
+    "layouts": 28,
+    "taskMs": 398,
+    "scriptMs": 33,
     "pageAnimation": "pageIn 0.24s"
    },
-   "cls": 0,
-   "longAnimationFrames": 13
+   "cls": 0.0252,
+   "clsDuringLoad": 0,
+   "longAnimationFrames": 10
   },
   "desktop-reduced": {
    "cursor": {
@@ -40,8 +41,8 @@
     "rafPerSec": 0,
     "styleRecalcs": 1,
     "layouts": 1,
-    "taskMs": 136,
-    "scriptMs": 125,
+    "taskMs": 13,
+    "scriptMs": 5,
     "animations": {
      "running": 0,
      "infinite": 0,
@@ -49,14 +50,15 @@
     }
    },
    "navigation": {
-    "styleRecalcs": 27,
-    "layouts": 27,
-    "taskMs": 334,
-    "scriptMs": 24,
+    "styleRecalcs": 28,
+    "layouts": 28,
+    "taskMs": 242,
+    "scriptMs": 25,
     "pageAnimation": "pageIn 1e-05s"
    },
-   "cls": 0.0002,
-   "longAnimationFrames": 5
+   "cls": 0,
+   "clsDuringLoad": 0.0313,
+   "longAnimationFrames": 2
   },
   "mobile": {
    "cursor": {
@@ -67,8 +69,8 @@
     "rafPerSec": 0,
     "styleRecalcs": 1,
     "layouts": 1,
-    "taskMs": 18,
-    "scriptMs": 7,
+    "taskMs": 19,
+    "scriptMs": 8,
     "animations": {
      "running": 0,
      "infinite": 0,
@@ -76,14 +78,15 @@
     }
    },
    "navigation": {
-    "styleRecalcs": 163,
-    "layouts": 28,
-    "taskMs": 356,
-    "scriptMs": 23,
+    "styleRecalcs": 154,
+    "layouts": 29,
+    "taskMs": 388,
+    "scriptMs": 32,
     "pageAnimation": "pageIn 0.24s"
    },
    "cls": 0,
-   "longAnimationFrames": 8
+   "clsDuringLoad": 0,
+   "longAnimationFrames": 4
   },
   "mobile-reduced": {
    "cursor": {
@@ -94,8 +97,8 @@
     "rafPerSec": 0,
     "styleRecalcs": 1,
     "layouts": 1,
-    "taskMs": 16,
-    "scriptMs": 6,
+    "taskMs": 19,
+    "scriptMs": 10,
     "animations": {
      "running": 0,
      "infinite": 0,
@@ -103,14 +106,15 @@
     }
    },
    "navigation": {
-    "styleRecalcs": 26,
-    "layouts": 26,
-    "taskMs": 225,
-    "scriptMs": 27,
+    "styleRecalcs": 27,
+    "layouts": 27,
+    "taskMs": 242,
+    "scriptMs": 32,
     "pageAnimation": "pageIn 1e-05s"
    },
    "cls": 0,
-   "longAnimationFrames": 4
+   "clsDuringLoad": 0,
+   "longAnimationFrames": 3
   }
  },
  "failures": [],
@@ -118,7 +122,7 @@
   "from": 60,
   "to": 97,
   "peakRenderedPercent": 97,
-  "settledMs": 360,
-  "frames": 97
+  "settledMs": 0,
+  "frames": 96
  }
 }

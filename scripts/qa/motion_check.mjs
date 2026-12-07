@@ -8,7 +8,8 @@
 //   main-thread task time, running and infinite animations;
 // * six bottom-navigation changes: style recalculations, layouts, task time, the page entrance animation;
 // * whether the system cursor is hidden and the custom cursor drawn;
-// * cumulative layout shift and long animation frames.
+// * cumulative layout shift after load (judged) and during the first 1.5 s (reported only: panels resolving as
+//   data arrives, unrelated to motion), and long animation frames.
 // Then a synthetic meter built from the page's own .bar-fill styles moves from 60% to 97% while every frame is
 // sampled: the highest rendered fill must not pass 97% (a limit graphic must never draw past its figure).
 // Exit code 1 when a motion rule fails. Loopback only; nothing is sent anywhere.
@@ -41,9 +42,9 @@ const ev = async (expression) => (await send('Runtime.evaluate', { expression, r
 
 await send('Page.enable'); await send('Performance.enable')
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `
-  window.__motionProbe={raf:0,cls:0,loaf:0};
+  window.__motionProbe={raf:0,cls:0,clsLoad:0,loaf:0};
   const raf=window.requestAnimationFrame.bind(window); window.requestAnimationFrame=function(cb){window.__motionProbe.raf++;return raf(cb)};
-  try{new PerformanceObserver(l=>{for(const e of l.getEntries()) if(!e.hadRecentInput) window.__motionProbe.cls+=e.value}).observe({type:'layout-shift',buffered:true})}catch(e){}
+  try{new PerformanceObserver(l=>{for(const e of l.getEntries()) if(!e.hadRecentInput){ if(e.startTime<1500) window.__motionProbe.clsLoad+=e.value; else window.__motionProbe.cls+=e.value }}).observe({type:'layout-shift',buffered:true})}catch(e){}
   try{new PerformanceObserver(l=>{window.__motionProbe.loaf+=l.getEntries().length}).observe({type:'long-animation-frame',buffered:true})}catch(e){}` })
 const metrics = async () => Object.fromEntries((await send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]))
 const delta = (a, b) => ({ styleRecalcs: b.RecalcStyleCount - a.RecalcStyleCount, layouts: b.LayoutCount - a.LayoutCount,
@@ -67,13 +68,13 @@ for (const [vp, width, height, mobile] of [['desktop', 1280, 800, false], ['mobi
     for (let i = 0; i < 3; i++) for (const page of ['analytics', 'dash']) { await ev(`document.querySelector('.bnav-item[data-page="${page}"]').click()`); await sleep(700) }
     p1 = await ev('({...window.__motionProbe})'); m1 = await metrics()
     r.navigation = { ...delta(m0, m1), pageAnimation: await ev(`(()=>{const s=getComputedStyle(document.querySelector('.page.active'));return s.animationName+' '+s.animationDuration})()`) }
-    r.cls = +p1.cls.toFixed(4); r.longAnimationFrames = p1.loaf
+    r.cls = +p1.cls.toFixed(4); r.clsDuringLoad = +p1.clsLoad.toFixed(4); r.longAnimationFrames = p1.loaf
     result.runs[key] = r
     if (r.idle.rafPerSec > 1) fail(`${key}: ${r.idle.rafPerSec} animation frames per second at idle`)
     if (r.idle.animations.infinite > 0) fail(`${key}: infinite animations at idle: ${r.idle.animations.names.join(', ')}`)
     if ((mobile || reduce) && (r.cursor.systemHidden || r.cursor.custom)) fail(`${key}: system cursor replaced`)
     if (reduce && !/^\S+ (0s|1e-05s|0\.0+1s)$/.test(r.navigation.pageAnimation)) fail(`${key}: page entrance still animates (${r.navigation.pageAnimation})`)
-    if (r.cls >= 0.1) fail(`${key}: layout shift ${r.cls}`)
+    if (r.cls >= 0.1) fail(`${key}: layout shift after load ${r.cls}`)   // load-time shift (first 1.5 s) is reported, not judged: it comes from data arriving, not motion
   }
 }
 // Limit graphic honesty: a synthetic meter that uses the page's own styles.
@@ -92,7 +93,7 @@ if (peak > 97.1) fail(`meter drew to ${peak}% for a 97% figure`)
 ws.close(); proc.kill()
 if (outDir) { fs.mkdirSync(outDir, { recursive: true }); fs.writeFileSync(path.join(outDir, `motion-check-${label}.json`), JSON.stringify(result, null, 1) + '\n') }
 for (const [k, r] of Object.entries(result.runs))
-  console.log(`${k.padEnd(15)} idle rAF/s ${String(r.idle.rafPerSec).padStart(4)} recalcs ${String(r.idle.styleRecalcs).padStart(4)} task ${String(r.idle.taskMs).padStart(4)}ms | nav recalcs ${String(r.navigation.styleRecalcs).padStart(4)} task ${String(r.navigation.taskMs).padStart(4)}ms ${r.navigation.pageAnimation} | cursor hidden ${r.cursor.systemHidden} | CLS ${r.cls}`)
+  console.log(`${k.padEnd(15)} idle rAF/s ${String(r.idle.rafPerSec).padStart(4)} recalcs ${String(r.idle.styleRecalcs).padStart(4)} task ${String(r.idle.taskMs).padStart(4)}ms | nav recalcs ${String(r.navigation.styleRecalcs).padStart(4)} task ${String(r.navigation.taskMs).padStart(4)}ms ${r.navigation.pageAnimation} | cursor hidden ${r.cursor.systemHidden} | CLS ${r.cls} (load ${r.clsDuringLoad})`)
 console.log(`meter 60%->97%: peak ${peak}% settled ${settled} ms`)
 console.log(result.failures.length ? 'FAIL\n- ' + result.failures.join('\n- ') : 'PASS: all motion rules hold')
 process.exit(result.failures.length ? 1 : 0)

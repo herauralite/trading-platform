@@ -1,0 +1,355 @@
+{
+  "origin": "http://127.0.0.1:5371",
+  "at": "2026-12-07T06:48:24.332Z",
+  "chromium": "chromium-1255",
+  "checks": [
+    {
+      "name": "legacy .bar-fill has no CSS transition (motion allowed)",
+      "pass": true,
+      "detail": {
+        "property": "none",
+        "duration": "0s",
+        "meterSpan": "none 0s"
+      }
+    },
+    {
+      "name": "challenge .meter-bar>span has no CSS transition",
+      "pass": true,
+      "detail": "none 0s"
+    },
+    {
+      "name": "reduced motion: no element transitions or animates longer than 0.01 ms",
+      "pass": true,
+      "detail": {
+        "elements": 1018,
+        "bad": [],
+        "count": 0
+      }
+    },
+    {
+      "name": "reduced motion: legacy .bar-fill still has no transition",
+      "pass": true
+    },
+    {
+      "name": "first view is drawn at its figure, not animated from zero",
+      "pass": true,
+      "detail": 20
+    },
+    {
+      "name": "identical reading does not move",
+      "pass": true
+    },
+    {
+      "name": "confirmed same-account change moves, never past its figure, and settles",
+      "pass": true,
+      "detail": {
+        "first": 21.92,
+        "peak": 30,
+        "last": 30,
+        "frames": 40
+      }
+    },
+    {
+      "name": "critical reading appears immediately (no animation, full figure in the same frame)",
+      "pass": true,
+      "detail": {
+        "anims": 0,
+        "pct": 95
+      }
+    },
+    {
+      "name": "a deeper breach is not interpolated",
+      "pass": true
+    },
+    {
+      "name": "leaving critical (status change) is drawn at once",
+      "pass": true
+    },
+    {
+      "name": "confirmed change within one status moves",
+      "pass": true
+    },
+    {
+      "name": "stale reading is drawn at once",
+      "pass": true
+    },
+    {
+      "name": "recovery after stale is drawn at once",
+      "pass": true
+    },
+    {
+      "name": "a changed limit is a new rule, drawn at once",
+      "pass": true
+    },
+    {
+      "name": "A -> B -> A: nothing is remembered across the switch (drawn at once)",
+      "pass": true,
+      "detail": {
+        "a": "mtapi:51",
+        "b": "mtapi:52"
+      }
+    },
+    {
+      "name": "after A -> B -> A, the next confirmed change on A moves",
+      "pass": true
+    },
+    {
+      "name": "reduced motion turned on mid-move: the move stops and the bar shows the final figure",
+      "pass": true,
+      "detail": {
+        "before": {
+          "anims": 1,
+          "pct": 10
+        },
+        "after": {
+          "anims": 0,
+          "pct": 40,
+          "motion": "reduced"
+        }
+      }
+    },
+    {
+      "name": "under reduced motion, a confirmed change is drawn at once",
+      "pass": true
+    },
+    {
+      "name": "showPage with motion allowed scrolls smoothly (not at the top after one frame)",
+      "pass": true,
+      "detail": {
+        "start": 3000,
+        "sync": 3000,
+        "twoFrames": 1152
+      }
+    },
+    {
+      "name": "showPage under reduced motion jumps to the top at once",
+      "pass": true,
+      "detail": {
+        "start": 2869,
+        "sync": 0,
+        "twoFrames": 0
+      }
+    },
+    {
+      "name": "desktop mouse: branded cursor drawn at the pointer, system cursor hidden",
+      "pass": true,
+      "detail": {
+        "tmCursor": true,
+        "live": true,
+        "system": "none",
+        "drawn": true,
+        "x": 300,
+        "y": 200,
+        "motion": true
+      }
+    },
+    {
+      "name": "pointer leaves the window: the drawn cursor is hidden",
+      "pass": true,
+      "detail": {
+        "tmCursor": true,
+        "live": false,
+        "system": "none",
+        "drawn": false,
+        "x": 300,
+        "y": 200,
+        "motion": true,
+        "how": "CDP mouse move outside the viewport"
+      }
+    },
+    {
+      "name": "pointer capability changes to touch while open: system cursor back, drawn cursor gone",
+      "pass": true,
+      "detail": {
+        "emulatedFine": false,
+        "tmCursor": false,
+        "live": true,
+        "system": "pointer",
+        "drawn": false,
+        "x": 0,
+        "y": 0,
+        "motion": true
+      }
+    },
+    {
+      "name": "capability back to mouse: branded cursor resumes",
+      "pass": true,
+      "detail": {
+        "tmCursor": true,
+        "live": true,
+        "system": "none",
+        "drawn": true,
+        "x": 320,
+        "y": 220,
+        "motion": true
+      }
+    },
+    {
+      "name": "reduced motion while open: system cursor back, drawn cursor gone",
+      "pass": true,
+      "detail": {
+        "tmCursor": false,
+        "live": true,
+        "system": "pointer",
+        "drawn": false,
+        "x": 0,
+        "y": 0,
+        "motion": true
+      }
+    },
+    {
+      "name": "motion script fails to load (mouse): system cursor visible, nothing drawn; no idle frame loop",
+      "pass": true,
+      "detail": {
+        "tmCursor": false,
+        "live": false,
+        "system": "pointer",
+        "drawn": false,
+        "x": 0,
+        "y": 0,
+        "motion": false,
+        "framesAfterSettle": 0,
+        "framesDuringMove": 0
+      }
+    },
+    {
+      "name": "motion script fails to load: meters are drawn at their figure at once",
+      "pass": true,
+      "detail": {
+        "anims": 0,
+        "peak": 60,
+        "last": 60
+      }
+    },
+    {
+      "name": "motion script fails to load (mouse, reduced motion): system cursor visible, nothing drawn; no idle frame loop",
+      "pass": true,
+      "detail": {
+        "tmCursor": false,
+        "live": false,
+        "system": "pointer",
+        "drawn": false,
+        "x": 0,
+        "y": 0,
+        "motion": false,
+        "framesAfterSettle": 0,
+        "framesDuringMove": 0
+      }
+    },
+    {
+      "name": "motion script fails to load (touch): system cursor visible, nothing drawn; no idle frame loop",
+      "pass": true,
+      "detail": {
+        "tmCursor": false,
+        "live": false,
+        "system": "pointer",
+        "drawn": false,
+        "x": 0,
+        "y": 0,
+        "motion": false,
+        "framesAfterSettle": 0,
+        "framesDuringMove": 0
+      }
+    },
+    {
+      "name": "motion stylesheet fails to load (mouse): branded cursor drawn, system cursor hidden; no idle frame loop",
+      "pass": true,
+      "detail": {
+        "tmCursor": true,
+        "live": true,
+        "system": "none",
+        "drawn": true,
+        "x": 200,
+        "y": 150,
+        "motion": true,
+        "framesAfterSettle": 0,
+        "framesDuringMove": 45
+      }
+    },
+    {
+      "name": "motion stylesheet fails to load (mouse, reduced motion): system cursor visible, nothing drawn; no idle frame loop",
+      "pass": true,
+      "detail": {
+        "tmCursor": false,
+        "live": false,
+        "system": "auto",
+        "drawn": false,
+        "x": 0,
+        "y": 0,
+        "motion": true,
+        "framesAfterSettle": 0,
+        "framesDuringMove": 0
+      }
+    },
+    {
+      "name": "motion stylesheet fails to load (touch): system cursor visible, nothing drawn; no idle frame loop",
+      "pass": true,
+      "detail": {
+        "tmCursor": false,
+        "live": false,
+        "system": "auto",
+        "drawn": false,
+        "x": 0,
+        "y": 0,
+        "motion": true,
+        "framesAfterSettle": 0,
+        "framesDuringMove": 0
+      }
+    },
+    {
+      "name": "both fail to load (mouse): system cursor visible, nothing drawn; no idle frame loop",
+      "pass": true,
+      "detail": {
+        "tmCursor": false,
+        "live": false,
+        "system": "auto",
+        "drawn": false,
+        "x": 0,
+        "y": 0,
+        "motion": false,
+        "framesAfterSettle": 0,
+        "framesDuringMove": 0
+      }
+    },
+    {
+      "name": "both fail to load: meters reach their figure through the page's own transition (pre-motion behaviour)",
+      "pass": true,
+      "detail": {
+        "anims": 1,
+        "peak": 63.91,
+        "last": 60
+      }
+    },
+    {
+      "name": "both fail to load (mouse, reduced motion): system cursor visible, nothing drawn; no idle frame loop",
+      "pass": true,
+      "detail": {
+        "tmCursor": false,
+        "live": false,
+        "system": "auto",
+        "drawn": false,
+        "x": 0,
+        "y": 0,
+        "motion": false,
+        "framesAfterSettle": 0,
+        "framesDuringMove": 0
+      }
+    },
+    {
+      "name": "both fail to load (touch): system cursor visible, nothing drawn; no idle frame loop",
+      "pass": true,
+      "detail": {
+        "tmCursor": false,
+        "live": false,
+        "system": "auto",
+        "drawn": false,
+        "x": 0,
+        "y": 0,
+        "motion": false,
+        "framesAfterSettle": 0,
+        "framesDuringMove": 0
+      }
+    }
+  ],
+  "failures": []
+}

@@ -1,7 +1,7 @@
 {
  "label": "main-a193f9e",
- "origin": "http://127.0.0.1:5361",
- "at": "2026-12-07T05:27:00.630Z",
+ "origin": "http://127.0.0.1:5373",
+ "at": "2026-12-07T06:39:32.254Z",
  "chromium": "chromium-1255",
  "runs": {
   "desktop": {
@@ -10,10 +10,68 @@
     "custom": true
    },
    "idle": {
-    "rafPerSec": 56.6,
-    "styleRecalcs": 284,
+    "rafPerSec": 54.6,
+    "styleRecalcs": 273,
     "layouts": 1,
-    "taskMs": 337,
+    "taskMs": 378,
+    "scriptMs": 33,
+    "animations": {
+     "running": 1,
+     "infinite": 1,
+     "names": [
+      "suFloat"
+     ]
+    }
+   },
+   "navigation": {
+    "styleRecalcs": 174,
+    "layouts": 27,
+    "taskMs": 523,
+    "scriptMs": 39,
+    "pageAnimation": "pageIn 0.35s"
+   },
+   "cls": 0.0228,
+   "clsDuringLoad": 0,
+   "longAnimationFrames": 12
+  },
+  "desktop-reduced": {
+   "cursor": {
+    "systemHidden": true,
+    "custom": true
+   },
+   "idle": {
+    "rafPerSec": 55.4,
+    "styleRecalcs": 1,
+    "layouts": 1,
+    "taskMs": 162,
+    "scriptMs": 35,
+    "animations": {
+     "running": 0,
+     "infinite": 0,
+     "names": []
+    }
+   },
+   "navigation": {
+    "styleRecalcs": 172,
+    "layouts": 28,
+    "taskMs": 536,
+    "scriptMs": 40,
+    "pageAnimation": "pageIn 0.35s"
+   },
+   "cls": 0,
+   "clsDuringLoad": 0,
+   "longAnimationFrames": 7
+  },
+  "mobile": {
+   "cursor": {
+    "systemHidden": true,
+    "custom": true
+   },
+   "idle": {
+    "rafPerSec": 55.8,
+    "styleRecalcs": 279,
+    "layouts": 1,
+    "taskMs": 388,
     "scriptMs": 30,
     "animations": {
      "running": 1,
@@ -24,70 +82,15 @@
     }
    },
    "navigation": {
-    "styleRecalcs": 199,
+    "styleRecalcs": 198,
     "layouts": 29,
-    "taskMs": 616,
-    "scriptMs": 41,
-    "pageAnimation": "pageIn 0.35s"
-   },
-   "cls": 0,
-   "longAnimationFrames": 11
-  },
-  "desktop-reduced": {
-   "cursor": {
-    "systemHidden": true,
-    "custom": true
-   },
-   "idle": {
-    "rafPerSec": 55.6,
-    "styleRecalcs": 1,
-    "layouts": 1,
-    "taskMs": 138,
-    "scriptMs": 33,
-    "animations": {
-     "running": 0,
-     "infinite": 0,
-     "names": []
-    }
-   },
-   "navigation": {
-    "styleRecalcs": 184,
-    "layouts": 28,
-    "taskMs": 638,
+    "taskMs": 546,
     "scriptMs": 43,
     "pageAnimation": "pageIn 0.35s"
    },
    "cls": 0,
-   "longAnimationFrames": 7
-  },
-  "mobile": {
-   "cursor": {
-    "systemHidden": true,
-    "custom": true
-   },
-   "idle": {
-    "rafPerSec": 54.4,
-    "styleRecalcs": 272,
-    "layouts": 1,
-    "taskMs": 420,
-    "scriptMs": 27,
-    "animations": {
-     "running": 1,
-     "infinite": 1,
-     "names": [
-      "suFloat"
-     ]
-    }
-   },
-   "navigation": {
-    "styleRecalcs": 205,
-    "layouts": 29,
-    "taskMs": 652,
-    "scriptMs": 36,
-    "pageAnimation": "pageIn 0.35s"
-   },
-   "cls": 0,
-   "longAnimationFrames": 7
+   "clsDuringLoad": 0,
+   "longAnimationFrames": 5
   },
   "mobile-reduced": {
    "cursor": {
@@ -98,8 +101,8 @@
     "rafPerSec": 55.6,
     "styleRecalcs": 1,
     "layouts": 1,
-    "taskMs": 146,
-    "scriptMs": 30,
+    "taskMs": 172,
+    "scriptMs": 35,
     "animations": {
      "running": 0,
      "infinite": 0,
@@ -107,35 +110,36 @@
     }
    },
    "navigation": {
-    "styleRecalcs": 178,
-    "layouts": 29,
-    "taskMs": 481,
-    "scriptMs": 39,
+    "styleRecalcs": 170,
+    "layouts": 28,
+    "taskMs": 526,
+    "scriptMs": 40,
     "pageAnimation": "pageIn 0.35s"
    },
    "cls": 0,
-   "longAnimationFrames": 6
+   "clsDuringLoad": 0,
+   "longAnimationFrames": 4
   }
  },
  "failures": [
-  "desktop: 56.6 animation frames per second at idle",
+  "desktop: 54.6 animation frames per second at idle",
   "desktop: infinite animations at idle: suFloat",
-  "desktop-reduced: 55.6 animation frames per second at idle",
+  "desktop-reduced: 55.4 animation frames per second at idle",
   "desktop-reduced: system cursor replaced",
   "desktop-reduced: page entrance still animates (pageIn 0.35s)",
-  "mobile: 54.4 animation frames per second at idle",
+  "mobile: 55.8 animation frames per second at idle",
   "mobile: infinite animations at idle: suFloat",
   "mobile: system cursor replaced",
   "mobile-reduced: 55.6 animation frames per second at idle",
   "mobile-reduced: system cursor replaced",
   "mobile-reduced: page entrance still animates (pageIn 0.35s)",
-  "meter drew to 100.57% for a 97% figure"
+  "meter drew to 100.62% for a 97% figure"
  ],
  "meter": {
   "from": 60,
   "to": 97,
-  "peakRenderedPercent": 100.57,
-  "settledMs": 1367,
-  "frames": 59
+  "peakRenderedPercent": 100.62,
+  "settledMs": 1304,
+  "frames": 98
  }
 }
