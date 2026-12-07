@@ -124,3 +124,29 @@ Only the absence of live regions and the plain-text sentence were checked, not a
 - **Scope.** The rail is shown only for a new Match-Trader connection. Replacing the token on an existing account is not a journey.
 - **Status sentence.** Not a live region, to avoid duplicate announcements.
 - **History "not started".** The user chose "Later". It is shown as idle with "not started", never as done.
+
+## 2026-12-07: scope fixes for the independent HOLD on `bb4cde1`
+
+| Finding | Fix | Proof |
+|---|---|---|
+| A second new connection in the same tab could not start a journey (`flow` returned once `connect === 'done'`), including after Hide | Each opening of the add-account sheet's token step starts a fresh journey, whatever the previous one reached. Hide is per journey | unit: "second new connection…"; browser 11a: attempt 3 → 4, fresh rail, no trace of account A, then verifies and connects again without a reload |
+| A journey was not bound to a connection attempt; a delayed earlier answer could complete the current one | An attempt is the sheet's own flow-state object (`ref: addAcctFlowState` in the hook; the app creates a new one on every opening). `activated` counts only once that object has finished loading without an error, in the same session | unit: "late answer to an abandoned attempt", "activation while still loading / after a refusal", "activation from a session that has since changed"; events for account A during B's attempt are ignored (unit) |
+| `seenSync` and `J` outlived sign-out, session rejection and same-tab replacement | `applyUserToTopbar` reports the identity. `clearStoredSession` (which `handleSessionRejected` runs before reloading) and Sign out report `null`. Any change clears the journey, every remembered sync state and the rail. Re-applying the same user changes nothing | unit: sign-out and replacement, including the same account key under a new session; browser 11c: second synthetic identity `900000002` through the app's own `applyUserToTopbar`; 11d: `clearStoredSession()` |
+| Stylesheet-only failure could leave an unstyled rail | `connection-journey.css` sets `--tcj-ready: 1`. Without it, no rail is ever shown | unit: "without connection-journey.css…"; browser 11e: CSS blocked, account connects, no rail. Script-only and runtime-only failures are unchanged (section 9) |
+| History outcomes | Unchanged; still distinct (complete, limited, empty, interrupted, failed, not started) | browser section 5 |
+
+**Mutation checks (unit).** Each of the following fails at least one test:
+- no attempt binding;
+- no session reset;
+- no CSS guard;
+- the old `connect === 'done'` rule;
+- keeping `seenSync` across sessions.
+
+**Results** at the commit that merges #217 `1d4ca97`:
+- `npm test` 204/204;
+- `motion_onboarding_check.mjs`: 35/35 on two consecutive runs, plus one explicit **SKIP**:
+  - the check is account switching. The one-account synthetic fixture has no second account to switch to, and injecting one would rebuild the account map under test. Key scoping across accounts is covered by the unit tests;
+  - a skip is reported as such, never counted as a pass.
+- `motion_browser_check.mjs` (#217): 55/55.
+
+**Not tested here:** real Telegram sign-in replacement (the app's own function was driven directly); a real Match-Trader token; physical devices; screen readers.
