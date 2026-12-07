@@ -1,0 +1,375 @@
+{
+ "origin": "http://127.0.0.1:50455",
+ "at": "2026-12-07T19:52:39.904Z",
+ "chromium": "chromium-1255",
+ "checks": [
+  {
+   "name": "copy is main’s, word for word (the ecosystem figure is the only addition)",
+   "pass": true
+  },
+  {
+   "name": "focus order is unchanged; the figure adds no focus stop",
+   "pass": true
+  },
+  {
+   "name": "the figure is labelled illustrative and names only Match-Trader",
+   "pass": true
+  },
+  {
+   "name": "load-time layout shift is no greater than main’s",
+   "pass": true,
+   "detail": {
+    "motion": 0,
+    "main": 0
+   }
+  },
+  {
+   "name": "Earth: animates on screen, stops when scrolled away, resumes on return (main never stops)",
+   "pass": true,
+   "detail": {
+    "main": {
+     "onScreen": 5,
+     "scrolledAway": 10
+    },
+    "motion": {
+     "onScreen": 57,
+     "scrolledAway": 0,
+     "back": 57
+    }
+   }
+  },
+  {
+   "name": "Earth: no frames in a hidden tab",
+   "pass": true,
+   "detail": {
+    "visibilityState": "hidden",
+    "paints": 0
+   }
+  },
+  {
+   "name": "reduced motion: the Earth holds one still frame (drawn, then no frames)",
+   "pass": true,
+   "detail": {
+    "paints": 0,
+    "litSamples": 1217
+   }
+  },
+  {
+   "name": "reduced motion: no entrance, sweep, parallax or figure motion",
+   "pass": true
+  },
+  {
+   "name": "entrance: the copy steps in, the Earth’s stage scales in, the headline word is swept once",
+   "pass": true,
+   "detail": {
+    "copy": 7,
+    "stage": 1,
+    "sweep": true
+   }
+  },
+  {
+   "name": "after the entrance nothing keeps animating but the Earth; the headline word is plain blue again",
+   "pass": true,
+   "detail": {
+    "running": 0,
+    "sweep": false,
+    "color": "rgb(66, 186, 255)",
+    "op": "1"
+   }
+  },
+  {
+   "name": "pointer depth follows a mouse",
+   "pass": true,
+   "detail": {
+    "px": "0.405"
+   }
+  },
+  {
+   "name": "no pointer depth on touch",
+   "pass": true
+  },
+  {
+   "name": "phone: the figure fits the screen",
+   "pass": true
+  },
+  {
+   "name": "before it is seen, the figure has not played and nothing flows",
+   "pass": true
+  },
+  {
+   "name": "in view: cards arrive, paths draw, the workspace is revealed",
+   "pass": true
+  },
+  {
+   "name": "then data flows along the paths",
+   "pass": true,
+   "detail": {
+    "flowing": true,
+    "moving": 2
+   }
+  },
+  {
+   "name": "scrolled away, the flow pauses",
+   "pass": true,
+   "detail": {
+    "t1": 0.7117999792098999,
+    "t2": 0.7117999792098999
+   }
+  },
+  {
+   "name": "after two passes the flow stops: no loop at rest",
+   "pass": true,
+   "detail": {
+    "flowing": false,
+    "paused": true,
+    "visible": 0,
+    "running": 0
+   }
+  },
+  {
+   "name": "reduced motion: the figure is shown complete and still",
+   "pass": true,
+   "detail": {
+    "anims": 0,
+    "ws": "1",
+    "cards": true,
+    "light": true,
+    "flowing": false
+   }
+  },
+  {
+   "name": "landing.js blocked: the figure is shown complete and still",
+   "pass": true,
+   "detail": {
+    "anims": 0,
+    "ws": "1",
+    "cards": true,
+    "light": false,
+    "flowing": false
+   }
+  },
+  {
+   "name": "landing.css blocked: the figure is shown complete and still",
+   "pass": true,
+   "detail": {
+    "anims": 0,
+    "ws": "1",
+    "cards": true,
+    "light": false,
+    "flowing": false
+   }
+  },
+  {
+   "name": "landing.css blocked: the script adds nothing (no stray light layer)",
+   "pass": true
+  },
+  {
+   "name": "reduced motion on during the hero entrance: everything stops at once, in its final state",
+   "pass": true,
+   "detail": {
+    "runningBefore": 10,
+    "atChangeEvent": {
+     "state": {
+      "running": 0,
+      "sweep": false,
+      "copy": true,
+      "stage": "1",
+      "light": "1",
+      "px": "0",
+      "py": "0",
+      "flowing": false,
+      "paused": true,
+      "packets": 0,
+      "ws": "1",
+      "cards": true,
+      "wires": true
+     },
+     "eventLatencyMs": 229
+    }
+   }
+  },
+  {
+   "name": "reduced motion on during the headline sweep: the sweep is cancelled and the word is plain blue",
+   "pass": true,
+   "detail": {
+    "before": {
+     "sweep": true,
+     "anims": 1
+    },
+    "after": {
+     "sweep": false,
+     "anims": 0,
+     "color": "rgb(66, 186, 255)",
+     "running": 0
+    }
+   }
+  },
+  {
+   "name": "reduced motion on with pointer depth applied and a frame pending: depth resets to rest and stays there",
+   "pass": true,
+   "detail": {
+    "before": "0.449",
+    "after": {
+     "px": "0",
+     "py": "0",
+     "t": "none"
+    }
+   }
+  },
+  {
+   "name": "reduced motion on during the figure’s reveal: it is shown complete at once and the flow never starts",
+   "pass": true,
+   "detail": {
+    "runningBefore": 11,
+    "after": {
+     "running": 0,
+     "sweep": false,
+     "copy": true,
+     "stage": "1",
+     "light": "1",
+     "px": "0",
+     "py": "0",
+     "flowing": false,
+     "paused": true,
+     "packets": 0,
+     "ws": "1",
+     "cards": true,
+     "wires": true
+    },
+    "twoSecondsLater": {
+     "running": 0,
+     "sweep": false,
+     "copy": true,
+     "stage": "1",
+     "light": "1",
+     "px": "0",
+     "py": "0",
+     "flowing": false,
+     "paused": true,
+     "packets": 0,
+     "ws": "1",
+     "cards": true,
+     "wires": true
+    }
+   }
+  },
+  {
+   "name": "reduced motion on mid-flow: packets stop and disappear, the SMIL timeline is paused",
+   "pass": true,
+   "detail": {
+    "before": {
+     "flowing": true,
+     "paused": false
+    },
+    "after": {
+     "running": 0,
+     "sweep": false,
+     "copy": true,
+     "stage": "1",
+     "light": "1",
+     "px": "0",
+     "py": "0",
+     "flowing": false,
+     "paused": true,
+     "packets": 0,
+     "ws": "1",
+     "cards": true,
+     "wires": true
+    },
+    "svgTime": [
+     0.3887999951839447,
+     0.3887999951839447
+    ]
+   }
+  },
+  {
+   "name": "reduced motion off again: the cut-short flow is not replayed; the figure stays complete and still",
+   "pass": true,
+   "detail": {
+    "running": 0,
+    "sweep": false,
+    "copy": true,
+    "stage": "1",
+    "light": "1",
+    "px": "0",
+    "py": "0",
+    "flowing": false,
+    "paused": true,
+    "packets": 0,
+    "ws": "1",
+    "cards": true,
+    "wires": true
+   }
+  },
+  {
+   "name": "reduced motion toggled on and off before the figure is seen: it still plays once, normally",
+   "pass": true,
+   "detail": {
+    "revealing": true,
+    "flowing": true
+   }
+  },
+  {
+   "name": "Earth: stops when reduced motion is switched on, resumes when it is switched off",
+   "pass": true,
+   "detail": {
+    "before": 34,
+    "reduced": 0,
+    "after": 48
+   }
+  },
+  {
+   "name": "hidden tab mid-flow: the flow pauses, then finishes and stops when the tab is visible again",
+   "pass": true,
+   "detail": {
+    "hidden": [
+     {
+      "v": "hidden",
+      "t": 0.37380000948905945
+     },
+     {
+      "v": "hidden",
+      "t": 0.37380000948905945,
+      "paused": true
+     }
+    ],
+    "end": {
+     "running": 0,
+     "sweep": false,
+     "copy": true,
+     "stage": "1",
+     "light": "1",
+     "px": "0",
+     "py": "0",
+     "flowing": false,
+     "paused": true,
+     "packets": 0,
+     "ws": "1",
+     "cards": true,
+     "wires": true
+    }
+   }
+  }
+ ],
+ "perf": {
+  "loadCls": {
+   "motion": 0,
+   "main": 0
+  },
+  "earthPaintsPerSecond": {
+   "main": {
+    "onScreen": 5,
+    "scrolledAway": 10
+   },
+   "motion": {
+    "onScreen": 57,
+    "scrolledAway": 0,
+    "back": 57
+   }
+  },
+  "reducedMotionEventLatencyMs": {
+   "duringEntrance": 229
+  }
+ },
+ "pass": true
+}
