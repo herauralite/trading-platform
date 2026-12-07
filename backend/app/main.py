@@ -1413,6 +1413,11 @@ async def _run_schema_steps(step):
     await step("community_bot_setup", community_bot.setup)
 
 
+def _qa_background_jobs_disabled() -> bool:
+    return (os.getenv("TALITRADE_ENV") == "qa-local"
+            and os.getenv("TALITRADE_QA_DISABLE_BACKGROUND_JOBS") == "1")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting TaliTrade...")
@@ -1422,18 +1427,20 @@ async def lifespan(app: FastAPI):
     async with schema_lock.startup_schema_lock():
         await _run_schema_steps(step)
     from app.services import community_bot
-    await setup_telegram_webhook()  # never raises: a Telegram outage must not block startup
     stop_event = asyncio.Event()
-    sup = health.supervise_task
-    tasks = [
-        sup(asyncio.create_task(community_bot.run()), "community_bot"),
-        sup(asyncio.create_task(news_scheduler()), "news_scheduler"),
-        sup(asyncio.create_task(weekend_scheduler()), "weekend_scheduler"),
-        sup(asyncio.create_task(daily_summary_scheduler()), "daily_summary_scheduler"),
-        sup(asyncio.create_task(connector_sync_worker_loop(stop_event, worker_id=SYNC_WORKER_ID)), "connector_sync_worker"),
-    ]
-    if mt_api_config.worker_enabled():
-        tasks.append(sup(asyncio.create_task(mt_api_worker.worker_loop(stop_event)), "mt_api_worker"))
+    tasks = []
+    if not _qa_background_jobs_disabled():
+        await setup_telegram_webhook()  # never raises: a Telegram outage must not block startup
+        sup = health.supervise_task
+        tasks = [
+            sup(asyncio.create_task(community_bot.run()), "community_bot"),
+            sup(asyncio.create_task(news_scheduler()), "news_scheduler"),
+            sup(asyncio.create_task(weekend_scheduler()), "weekend_scheduler"),
+            sup(asyncio.create_task(daily_summary_scheduler()), "daily_summary_scheduler"),
+            sup(asyncio.create_task(connector_sync_worker_loop(stop_event, worker_id=SYNC_WORKER_ID)), "connector_sync_worker"),
+        ]
+        if mt_api_config.worker_enabled():
+            tasks.append(sup(asyncio.create_task(mt_api_worker.worker_loop(stop_event)), "mt_api_worker"))
     health.startup_state.complete = True
     logger.info("Startup complete: %s background tasks running", len(tasks))
     try:
@@ -1444,7 +1451,8 @@ async def lifespan(app: FastAPI):
         for t in tasks:
             t.cancel()
         # Give tasks a bounded window to unwind (release leases, close clients) before the process exits.
-        await asyncio.wait(tasks, timeout=10)
+        if tasks:
+            await asyncio.wait(tasks, timeout=10)
         logger.info("Shutting down.")
 
 
@@ -1651,17 +1659,24 @@ async def save_demo_score(data: DemoScore, session_user_id: str = Depends(get_re
     return {"ok": True}
 
 @app.get("/demo/leaderboard")
-async def demo_leaderboard(limit: int = 10):
+async def demo_leaderboard(response: Response, limit: int = 10,
+                           viewer: Principal | None = Depends(ingest_auth.optional_session_principal)):
+    # PRIVACY CONTAINMENT (Dec 2026): no Telegram username or profile photo leaves this endpoint any more.
+    # Rows carry only the rank, the practice-game score and whether the row is the signed-in viewer's own.
+    response.headers["Cache-Control"] = "no-store, private"
     from app.core.database import engine
     async with engine.connect() as conn:
         result = await conn.execute(text("""
-            SELECT telegram_username, photo_url, best_pnl
+            SELECT telegram_user_id, best_pnl
             FROM demo_scores
             ORDER BY best_pnl DESC
             LIMIT :lim
-        """), {"lim": min(limit, 50)})
-        rows = [dict(r) for r in result.mappings().all()]
-    return {"leaderboard": rows}
+        """), {"lim": max(1, min(int(limit), 50))})
+        rows = result.mappings().all()
+    viewer_id = viewer.user_id if viewer else None
+    return {"leaderboard": [{"rank": i + 1, "best_pnl": float(r["best_pnl"] or 0),
+                             "isYou": bool(viewer_id and str(r["telegram_user_id"]) == viewer_id)}
+                            for i, r in enumerate(rows)]}
 
 
 @app.get("/auth/telegram/config")
@@ -3196,37 +3211,9 @@ async def test_db():
 
 # ─── Leaderboard ──────────────────────────────────────────────────────────────
 @app.get("/leaderboard")
-async def get_leaderboard(limit: int = 10, viewer: Principal | None = Depends(ingest_auth.optional_session_principal)):
-    # Public by design. Returns display name and aggregate performance only: no account ids.
-    limit = max(1, min(int(limit), 50))
-    from app.core.database import engine
-    async with engine.connect() as conn:
-        result = await conn.execute(text("""
-            WITH canonical_accounts AS (
-                SELECT ta.user_id AS telegram_user_id, ta.external_account_id AS account_id, ta.account_type, ta.account_size
-                FROM trading_accounts ta WHERE ta.user_id IS NOT NULL AND ta.is_active = TRUE
-            ),
-            legacy_fallback AS (
-                SELECT pa.telegram_user_id, pa.account_id, pa.account_type, pa.account_size
-                FROM prop_accounts pa WHERE pa.is_active = TRUE
-                  AND NOT EXISTS (SELECT 1 FROM canonical_accounts ca WHERE ca.telegram_user_id = pa.telegram_user_id AND ca.account_id = pa.account_id)
-            ),
-            all_accounts AS (SELECT * FROM canonical_accounts UNION ALL SELECT * FROM legacy_fallback)
-            SELECT aa.telegram_user_id, COALESCE(u.first_name, 'Trader') AS display_name, aa.account_id, aa.account_type, aa.account_size,
-                COUNT(t.id) AS trade_count, COALESCE(SUM(t.pnl), 0) AS total_pnl,
-                COALESCE(SUM(CASE WHEN t.pnl > 0 THEN 1 ELSE 0 END), 0) AS wins,
-                COALESCE(SUM(CASE WHEN t.pnl <= 0 THEN 1 ELSE 0 END), 0) AS losses
-            FROM all_accounts aa
-            LEFT JOIN trades t ON t.account_id = aa.account_id AND (t.source = 'scraper' OR t.source IS NULL)
-            LEFT JOIN users u ON u.telegram_user_id = aa.telegram_user_id
-            GROUP BY aa.telegram_user_id, u.first_name, aa.account_id, aa.account_type, aa.account_size
-            ORDER BY total_pnl DESC LIMIT :lim
-        """), {"lim": limit})
-        rows = [dict(r) for r in result.mappings().all()]
-    leaderboard = []
-    for i, row in enumerate(rows):
-        sz = row.get("account_size") or 10000; total_pnl = float(row.get("total_pnl") or 0)
-        trades = int(row.get("trade_count") or 0); wins = int(row.get("wins") or 0)
-        win_rate = round(wins / trades * 100) if trades else 0
-        leaderboard.append({"rank": i + 1, "displayName": row.get("display_name") or "Trader", "isYou": bool(viewer and str(row.get("telegram_user_id")) == viewer.user_id), "accountType": row.get("account_type"), "accountSize": sz, "totalPnl": round(total_pnl, 2), "pnlPct": round(total_pnl / sz * 100, 2) if sz else 0, "tradeCount": trades, "winRate": win_rate})
-    return {"leaderboard": leaderboard, "total": len(leaderboard)}
+async def get_leaderboard(response: Response, limit: int = 10, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    # PRIVACY CONTAINMENT (Dec 2026): this board used to be public and listed the first name, account size and
+    # dollar P&L of every active real account, with no opt-in. It now needs a session and returns no
+    # participants until the consent-based, pseudonymous replacement is approved. The app hides an empty board.
+    response.headers["Cache-Control"] = "no-store, private"
+    return {"leaderboard": [], "total": 0, "status": "paused"}
