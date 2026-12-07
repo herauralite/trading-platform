@@ -65,12 +65,25 @@ await send('Page.enable'); await send('Fetch.enable', { patterns: [{ urlPattern:
 // Long animation frames during the switch, recorded for information (account_switch_cost.mjs compares them).
 await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__loaf=[];try{new PerformanceObserver(l=>{for(const e of l.getEntries())window.__loaf.push(Math.round(e.duration))}).observe({type:'long-animation-frame',buffered:true})}catch(_){}` })
 
+// Wait for the app, not the clock: a fixed sleep let a slow or cold load start the checks on a half-built page (the
+// sheet never opened and every later check failed). Fails the run loudly if the app is not ready within 20 s.
+async function appReady() {
+  const t0 = Date.now()
+  for (;;) {
+    await sleep(250)
+    let ok = false
+    try { ok = await ev(`document.readyState==='complete'&&typeof ACCOUNTS==='object'&&Object.keys(ACCOUNTS).length>=2&&!!activeAcct&&!!document.getElementById('btnAccounts')`) } catch { /* navigating */ }
+    if (ok) break
+    if (Date.now() - t0 > 20000) throw new Error('the dashboard preview was not ready within 20 s')
+  }
+  await sleep(1200)   // let the first render's own entrance motion finish
+}
 async function open({ width = 1280, height = 800, touch = false, reduce = false, block = [] } = {}) {
   blocked = block
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: touch })
   await send('Emulation.setTouchEmulationEnabled', { enabled: touch })
   await media(reduce)
-  await send('Page.navigate', { url: `${origin}/app?preview=reset-confirm` }); await sleep(4500)
+  await send('Page.navigate', { url: `${origin}/app?preview=reset-confirm` }); await appReady()
   await ev(`(()=>{localStorage.removeItem('tali_active_account');return 1})()`)
 }
 const STATE = `(()=>{const body=document.getElementById('acctSheetBody'),ring=body.querySelector(':scope > .tms-ring');
@@ -101,10 +114,17 @@ await ev(`window.__loaf=[]`)
 const rowRect = await rectOf(otherRowSel)
 // Sample in the page from the click on: the switch must be done inside the click task.
 await ev(`(()=>{window.__sw=null;const row=document.querySelector(${JSON.stringify(otherRowSel)}).closest('.as-acct');window.__to=row.dataset.acct;window.__fromY=document.querySelector('#acctSheetBody .as-acct.active-acct').offsetTop;window.__toY=row.offsetTop;
-  row.addEventListener('click',()=>{const t=performance.now();queueMicrotask(()=>{window.__sw={ms:+(performance.now()-t).toFixed(1),...${STATE}}})},{once:true,capture:false});
+  // On the document, matched by account id: a status re-render can replace the row element before the click lands.
+  // Bubble phase, so it runs after the app's own handler on the row, as the old per-row listener did.
+  const onClick=(e)=>{const r=e.target.closest&&e.target.closest('#acctSheetBody .as-acct');if(!r||r.dataset.acct!==window.__to)return;document.removeEventListener('click',onClick);const t=performance.now();queueMicrotask(()=>{window.__sw={ms:+(performance.now()-t).toFixed(1),...${STATE}}})};
+  document.addEventListener('click',onClick);
+  // Record the ring's own glide as it is created, so its travel is proven even when the app's switch rendering blocks
+  // the main thread (the known account-switch long frames) and position samples cannot land between the rows.
+  if(!window.__ringHook){window.__ringHook=1;const oa=Element.prototype.animate;Element.prototype.animate=function(k,o){const a=oa.call(this,k,o);if(this.classList&&this.classList.contains('tms-ring')&&Array.isArray(k)&&k.length>1&&k[0].transform)(window.__ringAnims=window.__ringAnims||[]).push({a,from:String(k[0].transform),to:String(k[k.length-1].transform),d:typeof o==='object'?o.duration:o});return a}}
+  window.__ringAnims=[];
   window.__ys=[];const t0=performance.now();const f=()=>{const r=document.querySelector('#acctSheetBody > .tms-ring');if(r)window.__ys.push(Math.round(new DOMMatrix(getComputedStyle(r).transform).m42));if(performance.now()-t0<1400)requestAnimationFrame(f)};requestAnimationFrame(f);return 1})()`)
 await click(rowRect.x, rowRect.y); await sleep(1500)
-const sw = await ev(`({sw:window.__sw,to:window.__to,fromY:window.__fromY,toY:window.__toY,ys:window.__ys,after:${STATE},loaf:window.__loaf})`)
+const sw = await ev(`({sw:window.__sw,to:window.__to,fromY:window.__fromY,toY:window.__toY,ys:window.__ys,after:${STATE},loaf:window.__loaf,glides:(window.__ringAnims||[]).map(x=>({from:x.from,to:x.to,d:x.d,state:x.a.playState}))})`)
 check('switch is immediate: active account and header change in the click task', sw.sw && sw.sw.active === sw.to && sw.sw.header !== before.header, { active: sw.sw?.active, header: sw.sw?.header, ms: sw.sw?.ms })
 check('immediate exit: the sheet starts closing in the click task (no hold)', sw.sw && sw.sw.open === false, { open: sw.sw?.open })
 check('the closing sheet shows the new selection at once (aria-current and check move)', sw.sw && sw.sw.current.join() === sw.to && sw.sw.checks.join() === sw.to, { current: sw.sw?.current, checks: sw.sw?.checks })
@@ -112,7 +132,12 @@ const lo = Math.min(sw.fromY, sw.toY) + 2, hi = Math.max(sw.fromY, sw.toY) - 2
 const between = sw.ys.filter((y) => y > lo && y < hi)
 // Sampled on the main thread, which the app's own switch rendering can block for most of the glide (the glide is a
 // compositor transform), so one sample between the rows is enough to show the ring travelled.
-check('the ring travels between the rows and ends on the chosen account', between.length >= 1 && sw.ys.at(-1) === sw.toY, { fromY: sw.fromY, toY: sw.toY, samples: sw.ys.length, between: between.length })
+const yOf = (t) => { const m = /translate\(\s*[-\d.]+px\s*,\s*([-\d.]+)px\s*\)/.exec(t || '') || /matrix\((?:\s*[-\d.e]+\s*,){5}\s*([-\d.e]+)\s*\)/.exec(t || ''); return m ? Number(m[1]) : NaN }
+// A glide chain: the first segment starts on the old row; a re-render may cancel it and continue from where it was
+// (render() in account-sheet.js); the last segment ends on the new row and finishes.
+const gl = sw.glides || [], lastGlide = gl.at(-1)
+const glided = gl.length > 0 && Math.abs(yOf(gl[0].from) - sw.fromY) <= 2 && !!lastGlide && yOf(lastGlide.to) === sw.toY && lastGlide.state === 'finished' && gl.reduce((t, g) => t + (Number(g.d) || 0), 0) >= 150
+check('the ring travels between the rows and ends on the chosen account', (between.length >= 1 || glided) && sw.ys.at(-1) === sw.toY, { fromY: sw.fromY, toY: sw.toY, samples: sw.ys.length, between: between.length, glides: sw.glides })
 check('balances are never tweened: each row keeps its own figure across the switch', JSON.stringify(sw.after.bal) === JSON.stringify(before.bal), { before: before.bal, after: sw.after.bal })
 check('focus returns to the account button', sw.after.focus === 'btnAccounts', { focus: sw.after.focus })
 check('after the switch nothing keeps running', sw.after.running === 0, { running: sw.after.running })
