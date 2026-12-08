@@ -4,7 +4,7 @@
 
 **Components:**
 - **Backend #202** (`fix/extension-ingest-provenance`, includes #199). Accepts heartbeats that say where each figure came from. Withholds what a v1.2 heartbeat can't vouch for.
-- **Extension #203** (`fix/legacy-position-telemetry`, includes #202). Sends those sources and never sends a guessed size, type or position count.
+- **Extension #203** (`fix/legacy-position-telemetry`, includes #202). Sends those sources and never sends a guessed size, type or position count. When it can't read the position count it sends `hasPositions` and `openPositionCount` as explicit `null` (the compatibility guard, §1).
 
 Neither change alters the database schema.
 
@@ -17,11 +17,29 @@ Neither change alters the database schema.
 | Without #202 (today) | v1.2 (today) | Current behaviour. Guessed figures (a $10K default size, a `2step_master` default type, derived losses) can appear as if observed. |
 | **#202** | **v1.2** | **Safe, reduced.** The heartbeat is accepted. Anything v1.2 may have defaulted or derived is withheld. Details in §2 and in `docs/qa-evidence/extension-v12-compatibility/README.md`. |
 | **#202** | **#203** | **Full.** Observed figures are shown with their source; unknown ones say "not confirmed". |
-| Without #202 | #203 | **Not safe. Never allow this combination.** When #203 can't see the positions list it omits `hasPositions` and `openPositionCount`. A backend without #202 defaults them to `false` and `0`, and then marks every stored open position as closed. It also turns a missing size into $10K and ignores every source. |
+| Without #202 | **#203 with the guard** | **Safe, older display.** No stored position is closed by a heartbeat that didn't see the positions. The dashboard shows the older behaviour (an unknown size reads $10K; sources are ignored), as it does for v1.2 today. |
 
-This one combination sets the order in both directions:
-- **Upgrade:** backend first, then the extension.
-- **Rollback:** extension first, then the backend.
+**The compatibility guard (on #203).**
+- When the page shows no position count, the extension sends `hasPositions: null, openPositionCount: null` and lists no positions.
+- A backend with #202 reads those nulls as unknown.
+- A backend without #202 declares both fields non-nullable (`bool = False`, `int = 0`), so it **refuses that heartbeat with 422 and changes nothing**. The extension logs the refusal, keeps any pending trade notifications for the next poll, and carries on. The account shows as stale until a heartbeat with a known count arrives.
+- Heartbeats that did see the count (including a real zero) are accepted by either backend, and they close only positions that are really gone.
+- Closed-trade posts use only fields the older backend already accepts as null.
+- **Before the guard,** #203 left both fields out. The older backend then defaulted them to `false`/`0` and marked every stored open position closed.
+
+**Evidence** (local live stack, synthetic account; `scripts/qa/extension_backend_compat_check.py` on #203):
+
+| Backend | Heartbeat with explicit nulls | Stored open position afterwards | Same heartbeat with the fields left out (pre-guard) |
+|---|---|---|---|
+| main `a193f9e` (without #202) | **422, refused** | **still active** | 200, **position closed** |
+| #203 head (with #202) | 200, accepted as unknown | still active | not applicable |
+
+- The full updated extension in Chromium against main's backend: extension runtime 7/7 (heartbeats with a seen count are accepted, live figures shown).
+- **Only builds that contain the guard may ever be distributed.** No #203 build has been distributed, so no unguarded copy exists outside development.
+
+**What the guard does not do.** It does not make the older backend honest about provenance: on it, an updated user sees the older (guessed) display again. That is the reason to keep #202 deployed, not a safety risk to stored data.
+
+**Order:** upgrade the backend first, then the extension. A backend rollback no longer has to wait for users to revert the extension (§5).
 
 ## 2. What v1.2 users lose while they wait to upgrade
 
@@ -41,25 +59,30 @@ From the moment #202 is live until a user loads the #203 extension, that user's 
 
 **Still available:** listed open positions as scraped, the account id and label, the live or stale state, and closed trades with a valid P&L.
 
-These losses are deliberate. Showing v1.2's guessed figures as confirmed is the problem #202 fixes. The notice below must reach users before the backend goes live.
+These losses are deliberate. Showing v1.2's guessed figures as confirmed is the problem #202 fixes. The notice must reach users before the #202 merge is authorized, because the merge itself deploys (§3, gate G1).
 
 ## 3. Upgrade sequence
 
-### Step 0: Merge (Authorization M)
-1. Merge #199, then #202 (which contains #199). Use the exact heads named in the authorization.
-2. Wait for every required check on `main`.
+**A merge to `main` deploys.** The backend (Railway) and the frontend (Vercel) deploy automatically from `main`. Authorizing a merge is therefore authorizing a production deploy. Everything users must know, and every control needed to undo the deploy, has to be in place **before** the merge is authorized.
+
+### Step 0: Before any merge is authorized
+| # | Gate | Pass condition |
+|---|---|---|
+| G1 | **User notice sent** (Authorization N) | Every affected user (anyone with an extension-linked account) has received the notice below, and the agreed lead time has passed (proposed: at least 48 hours). |
+| G2 | **Deployment controls verified** (read-only) | The provider settings confirm which service deploys `main` and that `main` is the only auto-deploying branch. The current known-good deployment is recorded (the reported baseline is Railway deployment `c75f3033…` at `a193f9e`; re-check it on the day). The person who can redeploy it is named and available during the window. |
+| G3 | **Rollback rehearsed on paper** | §5 is read against the recorded deployment. The rollback is a redeploy of that deployment, with no settings change. |
+| G4 | **The guarded #203 head exists** | §1's guard is committed and green on #203, even though it is not distributed yet. |
+
+Notice text (proposed):
+
+> We're changing how TaliTrade reads your FundingPips account, so it never shows a guessed figure as confirmed. From [date], until you install the updated TaliTrade extension, your dashboard will not show balance, equity or loss limits for extension-linked accounts, and **Telegram loss-limit alerts from the extension will stop**. Trade notifications continue. Please watch your limits on FundingPips directly from [date] until you've upgraded. Upgrade instructions will follow.
+
+### Step 1: Merge #199, then #202 (Authorization M, one per PR; each one deploys)
+1. Merge #199 at its authorized exact head. It deploys. Run D1, D2 and D6 for it.
+2. Merge #202 at its authorized exact head, inside the announced window. It deploys.
 3. #203 may merge at any time after #202. Merging it distributes nothing (see Step 4).
 
-### Step 1: Notify users (Authorization N, before Step 2)
-Proposed text:
-
-> We're changing how TaliTrade reads your FundingPips account, so it never shows a guessed figure as confirmed. Until you install the updated TaliTrade extension, your dashboard will not show balance, equity or loss limits for extension-linked accounts, and **Telegram loss-limit alerts from the extension will stop**. Trade notifications continue. Please keep watching your limits on FundingPips directly until you've upgraded. Upgrade instructions: [link].
-
-### Step 2: Deploy the backend (Authorization D)
-1. Deploy the merged `main` that contains #202.
-2. Do not change any production settings.
-3. #202 adds no flag and no migration.
-
+### Step 2: Verify the deployed backend
 **Verification is read-only. Use no synthetic production writes.**
 
 | # | Check | Pass condition |
@@ -71,7 +94,7 @@ Proposed text:
 | D5 | Positions unchanged | The founder's open positions shown before and after the deploy are the same, with none closed by the deploy. |
 | D6 | Observation window | Error rate and response times hold at baseline for the agreed window (proposed: 60 minutes). |
 
-If any check fails, follow §5 (backend rollback). No extension has been distributed at this point, so rolling back is safe.
+If any check fails, follow §5 (backend rollback). No updated extension has been distributed at this point.
 
 ### Step 3: Accept the extension (Authorization A, after Step 2 passes)
 **Evidence already collected locally (loopback API, local PostgreSQL, synthetic FundingPips page, FundingPips never contacted):**
@@ -79,8 +102,9 @@ If any check fails, follow §5 (backend rollback). No extension has been distrib
 - Payout matrix 15/15 on the #202 head, including unknown size and positions, the reported-size control, partial breaches, unconfirmed eligibility, and rapid switching.
 - Polling recovery 7/7.
 - Extension unit tests 13 and 6.
+- With the guard: extension runtime 7/7 against main's backend, and `extension_backend_compat_check.py` (§1) on both backends.
 
-**Still needed: acceptance on the founder's own real account.** Load the #203 folder unpacked in the founder's browser and open the founder's own FundingPips account. Confirm all of the following:
+**Still needed: acceptance on the founder's own real account.** This writes the founder's own live heartbeats to production, so it needs its own approval of that ingestion scope. Load the #203 folder unpacked in the founder's browser and open the founder's own FundingPips account. Confirm all of the following:
 
 | # | Check | Pass condition |
 |---|---|---|
@@ -91,7 +115,7 @@ If any check fails, follow §5 (backend rollback). No extension has been distrib
 | A5 | Isolation | A second linked account still shows its own figures. |
 
 ### Step 4: Distribute the extension (Authorization P, separate from all of the above)
-1. Give the build a version users can see, e.g. `1.3`. #203's manifest still says `1.2`, which would make "did I upgrade?" impossible to answer. Bump it in a reviewed commit under this authorization.
+1. Distribute only a build that contains the §1 guard. Give it a version users can see, e.g. `1.3`. #203's manifest still says `1.2`, which would make "did I upgrade?" impossible to answer. Bump it in a reviewed commit under this authorization.
 2. Make the folder or zip available at a fixed link.
 3. Instructions for users (Chrome; Opera uses `opera://extensions`):
    1. Open `chrome://extensions` and turn on **Developer mode** (top right).
@@ -121,17 +145,23 @@ Accounts still sending v1.2 heartbeats are visible as `extensionUpgradeRequired:
 
 ## 5. Backend rollback (Authorization R-B)
 **When:** a Step 2 check fails, or #202 causes a regression.
-1. **If no user has the #203 extension yet** (before Step 4):
-   - Redeploy the previous known-good deployment on the provider.
-   - No schema changes to undo. Rows written while #202 was live may hold nulls (balance, equity), which the earlier code already accepts.
-   - Verify D1, D2 and D6 against the old SHA.
-2. **If any user has the #203 extension:**
-   - **Roll the extension back first (§4)**, or ask those users to switch the extension **off** in `chrome://extensions`.
-   - Only then redeploy the old backend. Without #202 it would mark their open positions as closed and show $10K for an unknown size.
-   - Where the extension can't be reverted in time, prefer a forward fix on top of #202 over a rollback.
-3. In both cases, tell users that the dashboard figures return to the earlier behaviour.
+
+**How**
+1. Redeploy the known-good deployment recorded in G2, with no settings change.
+2. There are no schema changes to undo. Rows written while #202 was live may hold nulls (balance, equity), which the earlier code already accepts.
+3. Verify D1, D2 and D6 against the old SHA.
+
+**If users already run the updated extension**
+- No extension rollback is needed first.
+- Unpacked copies can't be reverted or switched off remotely, and the plan doesn't assume they can.
+- With the guard, their heartbeats are either refused (count unknown) or correct (count seen), so stored positions are safe.
+- They see the older display until the backend returns.
+- Tell users that the dashboard figures return to the earlier behaviour for a while.
+
+**Prefer a forward fix on top of #202** whenever the problem allows: it keeps the provenance protection for everyone.
 
 ## 6. Not covered by this plan
 - A real Telegram delivery for an extension limit alert (A4 may stay unobserved).
 - Chrome Web Store review.
 - Any production write made in order to test.
+- Remote revert of unpacked extensions (not possible; the guard makes it unnecessary for data safety).
