@@ -1703,19 +1703,21 @@ async def telegram_login_oidc(data: TelegramOidcAuthData):
 
 @app.get("/challenges/companion")
 async def get_companion(response: Response, tz: str | None = None, uid: str = Depends(get_required_telegram_user_id)):
-    """``tz``: the browser's IANA time zone; sets the trader's learning day (see challenge_companion)."""
+    """Read only: never stores anything. ``tz``: the browser's IANA time zone; sets the learning day shown
+    (stored with the trader's next action, see challenge_companion)."""
     from app.core.database import engine
     response.headers["Cache-Control"] = "private, no-store"
-    async with engine.begin() as conn:
+    async with engine.connect() as conn:
         return await challenge_companion.profile(conn, uid, tz=tz)
 
 
 @app.post("/challenges/companion")
-async def update_companion(action: challenge_companion.Action, response: Response, uid: str = Depends(get_required_telegram_user_id)):
+async def update_companion(action: challenge_companion.Action, response: Response, tz: str | None = None,
+                           uid: str = Depends(get_required_telegram_user_id)):
     from app.core.database import engine
     response.headers["Cache-Control"] = "private, no-store"
     async with engine.begin() as conn:
-        return await challenge_companion.profile(conn, uid, action)
+        return await challenge_companion.profile(conn, uid, action, tz=tz)
 
 
 @app.get("/auth/me")

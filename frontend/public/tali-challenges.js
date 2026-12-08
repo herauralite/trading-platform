@@ -91,7 +91,9 @@
     .quest .quiz-miss:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
   `;
   document.head.append(style);
-  let state, wardrobeOpen=false, busy=false, session='', openPanel='';
+  // riskReview: set only by the trader's own "View risk limits" click; the dashboard view then records today's review once.
+  let state, wardrobeOpen=false, busy=false, session='', openPanel='', riskReview=false;
+  const browserZone=()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch{return '';}};
   const milestones = [
     ['Link your first account',25,'Connect a trading account'],
     ['Import your first closed trade',25,'Earned once, from a broker import'],
@@ -220,7 +222,7 @@
     session=token;
     if(!token){notice.textContent='';return;}
     try{
-      let zone='';try{zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch{zone='';}
+      const zone=browserZone();
       const res=await authFetch('/challenges/companion'+(zone?'?tz='+encodeURIComponent(zone):''));
       if(!res.ok)throw Error();
       const data=await res.json();
@@ -234,7 +236,9 @@
     const token=session;busy=true;++sequence;
     root.setAttribute('aria-busy','true');
     try{
-      const res=await authFetch('/challenges/companion',{method:'POST',headers:{'Content-Type':'application/json'},
+      // Reading never stores anything; the time zone is stored with the trader's action.
+      const zone=browserZone();
+      const res=await authFetch('/challenges/companion'+(zone?'?tz='+encodeURIComponent(zone):''),{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({kind,value,revision:state.revision,...extra})});
       if(!res.ok){
         await load();
@@ -290,6 +294,7 @@
     const pick=e.target.closest('[data-goal-id]');
     if(pick){openPanel='goal';await act('goal',pick.dataset.goalId);return;}
     if(e.target.closest('[data-review-risk]')){
+      riskReview=true;
       document.querySelector('.bnav-item[data-page=dash]').click();
       const block=document.querySelector('#challengeBlock');
       if(block)block.scrollIntoView({block:'center'});
@@ -312,12 +317,20 @@
   const block=document.querySelector('#challengeBlock');
   if(block && window.IntersectionObserver){
     new IntersectionObserver(entries=>{
-      if(state?.goal==='risk' && state.riskDay!==periodKey('daily') && entries.some(e=>e.isIntersecting) && block.querySelector('.meter-bar'))act('risk');
+      // Only after the trader asked to review their limits: viewing or monitoring the dashboard alone records nothing.
+      if(!riskReview||!entries.some(e=>e.isIntersecting)||!block.querySelector('.meter-bar'))return;
+      riskReview=false;
+      if(state?.goal==='risk' && state.riskDay!==periodKey('daily'))act('risk');
     },{threshold:.25}).observe(block);
   }
   function refresh(){if(page.classList.contains('active')&&!busy)load();}
   new MutationObserver(refresh).observe(page,{attributes:true,attributeFilter:['class']});
   window.addEventListener('focus',refresh);
-  window.addEventListener('storage',()=>{if(getSessionToken()!==session)load();});
+  // Another tab signed in or out: drop this account's view. It is read again only on the Challenges page.
+  window.addEventListener('storage',()=>{
+    if(getSessionToken()===session)return;
+    if(page.classList.contains('active'))load();
+    else{state=null;riskReview=false;root.replaceChildren();}
+  });
   refresh();
 })();

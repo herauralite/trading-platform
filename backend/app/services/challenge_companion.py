@@ -14,6 +14,7 @@ Quizzes are server-authoritative:
 XP and these quizzes measure learning practice only. They are not evidence that a trader follows
 their risk rules in live trading.
 """
+import hashlib
 import json
 import secrets
 from datetime import date, datetime, timedelta, timezone
@@ -52,6 +53,13 @@ def colorway(previous=None):
         new = {"body": secrets.choice(COLORS), "shell": secrets.choice(COLORS), "pattern": secrets.choice(PATTERNS)}
         if new != previous:
             return new
+
+
+def starting_colorway(owner) -> dict:
+    """The look a new companion starts with: chosen from the owner id, so it is the same on every read
+    before anything is stored, and the same once the trader's first action stores it."""
+    h = hashlib.sha256(f"companion:{owner}".encode()).digest()
+    return {"body": COLORS[h[0] % len(COLORS)], "shell": COLORS[h[1] % len(COLORS)], "pattern": PATTERNS[h[2] % len(PATTERNS)]}
 
 
 def valid_timezone(name: str | None) -> str | None:
@@ -169,13 +177,20 @@ def apply(s, action, quizzes, day):
 
 
 async def profile(conn, owner, action=None, tz: str | None = None, now: datetime | None = None):
+    """The companion as the trader sees it. Without an action this only reads: nothing is inserted or
+    updated, so opening the app, viewing the dashboard or monitoring it never changes learning progress.
+    What the stored state would become (a first profile, the linked/imported milestones, the browser's
+    time zone) is shown as it would be, and stored by the trader's next action, which applies the same
+    steps under a row lock before the action itself."""
     now = now or datetime.now(timezone.utc)
-    initial = {"turtle": colorway(), "xp": 0, "shuffleCount": 0, "skin": "moss"}
     params = {"owner": owner}
-    await conn.execute(text("""INSERT INTO challenge_companions(owner_id, profile)
-        VALUES (:owner, CAST(:data AS jsonb)) ON CONFLICT DO NOTHING"""), {**params, "data": json.dumps(initial)})
-    revision, s = (await conn.execute(text("""SELECT revision, profile FROM challenge_companions
-        WHERE owner_id=:owner FOR UPDATE"""), params)).one()
+    initial = {"turtle": starting_colorway(owner), "xp": 0, "shuffleCount": 0, "skin": "moss"}
+    if action:
+        await conn.execute(text("""INSERT INTO challenge_companions(owner_id, profile)
+            VALUES (:owner, CAST(:data AS jsonb)) ON CONFLICT DO NOTHING"""), {**params, "data": json.dumps(initial)})
+    row = (await conn.execute(text("SELECT revision, profile FROM challenge_companions WHERE owner_id=:owner"
+                                   + (" FOR UPDATE" if action else "")), params)).first()
+    revision, s = (row[0], row[1]) if row else (0, json.loads(json.dumps(initial)))
     before = json.loads(json.dumps(s))
     if not s.get("imported") or not s.get("linked"):
         linked, imported = (await conn.execute(text("""SELECT
@@ -187,16 +202,15 @@ async def profile(conn, owner, action=None, tz: str | None = None, now: datetime
             if observed and not s.get(key):
                 s[key] = True
                 s["xp"] += 25
-    if action is None:
-        adopt_timezone(s, tz, now)
+    adopt_timezone(s, tz, now)
     today = learning_day(now, s.get("tz"))
     quizzes = periods(today)
     if action:
         if action.revision != revision:
             raise HTTPException(409, "Profile changed. Refresh and try again.")
         apply(s, action, quizzes, today)
-    if before != s:
-        revision += 1
-        await conn.execute(text("""UPDATE challenge_companions SET profile=CAST(:data AS jsonb), revision=:revision
-            WHERE owner_id=:owner"""), {**params, "revision": revision, "data": json.dumps(s)})
+        if before != s:
+            revision += 1
+            await conn.execute(text("""UPDATE challenge_companions SET profile=CAST(:data AS jsonb), revision=:revision
+                WHERE owner_id=:owner"""), {**params, "revision": revision, "data": json.dumps(s)})
     return {**s, "revision": revision, "quizzes": public_quizzes(quizzes, s), "timezone": s.get("tz") or DEFAULT_TIMEZONE}
