@@ -116,7 +116,7 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 | P1 | API TLS hardening | TLS 1.2 minimum and TLS 1.3 enabled. Fresh external scan verified TLS 1.2/1.3 only on all four API edge addresses and a valid hostname certificate. Authenticated integration checks and independently verified second-network identity remain open. | Work + owner |
 | P1 | Safari certificate warning / reputation | Cause unconfirmed; do not infer categorization is the cause. Capture affected hostname, issuer, dates, error and network without bypassing warning. Check authoritative reputation/category and request accurate SaaS/IT categorization only if warranted and authorized. | Owner device + Work / provider |
 | P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. Local real-API acceptance of #190/#191/#193/#194 passed 2026-12-04 and found the #196 defects below. | Work + designated test session |
-| P1 | Guardian reliability and financial integrity (#196/#199/#202) | Stacked draft heads reviewed and green. Reuse the earlier 14/14 isolated Chromium results. Verify final integration candidates and obtain separate release approvals in order. | Work + owner |
+| P1 | Guardian reliability and financial integrity (#199/#202/#203, #173) | Final acceptance corrections 2026-12-07, all on main `a193f9e`. Order: #199 `2614f1b` (PASS), then #202 `06d3d46` (HOLD), then #203 `2daae97` (HOLD); #173 `af95521` is independent (HOLD). Backend deploy (N, D), extension acceptance (A) and distribution (P) each need separate founder authorization, per `docs/rollout/extension-provenance-upgrade-plan.md` on #202. Never run a backend without #202 under the #203 extension. | Claude Code (temporary review cover: ChatGPT) + owner |
 | P1 | Live transport recovery | Local real-browser polling fix passed; production outage/recovery and truthfulness still open. SSE-specific gate not applicable unless implemented. | Work + disposable authorized tab |
 | P1 | Telegram / Mini App | Real sign-in, /status, /accounts, /alerts, Mini App parity and supported notification delivery; designated test bot/chat and identities. | Work + owner |
 | P1 | Extension v1.2 | 7/7 local Chromium QA-copy checks reported; production build against actual authorized demo broker session remains open. | Claude + owner |
@@ -157,6 +157,40 @@ At the start of each session read this roadmap, AGENTS.md, current main and rele
 Keep this document concise and current; detailed test evidence lives in the corresponding PR/runbook, not private chat-only state. Do not publish credentials, user identifiers, sensitive account data or screenshots containing personal information.
 
 ## 6. Progress log
+
+### 2026-12-07, Guardian final acceptance corrections
+
+Responds to the reviews of #199 (7499825067), #202 (7499839586), #203 (7499858219) and #173 (7499862401). Hosted CI green on all four heads. No merge, deployment, production write or extension publication. Supersedes the same-day preparation entry: #199 was then claimed PASS at `531750c` with one header assertion failing.
+
+- **#199, `2614f1b` (PASS):**
+  - **Cause of the failure.** The header fell back to the stored linked size. That value has no provenance (both link paths write what they are given, including v1.2's 10,000 default), so it was shown as confirmed. Fixed in #199: the header uses the update's own reported size, the same rule as the payout card.
+  - **Same synthetic case:** main 9/14 (header `$10K`), candidate 14/14. The reported-size control ($25K) passes on both.
+  - **Without #202-only fields,** the unknown-positions check reports N/A on a 422; it is not dropped.
+  - Frontend 172/172, flows pass. Hosted CI green.
+- **#202, `06d3d46` (HOLD):**
+  - #199 merged in; matrix 15/15 with the positions check active.
+  - New upgrade and rollback plan in `docs/rollout/extension-provenance-upgrade-plan.md`. It covers:
+    - v1.2 installations, which are loaded unpacked and never update themselves;
+    - the temporary loss of confirmed balances, risk readings and Telegram limit alerts;
+    - a user notice to send before the deploy;
+    - read-only deploy checks D1–D6 and founder-account acceptance A1–A5;
+    - a separate distribution authorization (bump the version, replace the files and Reload so the stored sign-in is kept);
+    - paired rollback.
+  - **Finding:** a backend without #202 under the #203 extension marks stored open positions closed. Hence backend first to upgrade, extension first to roll back.
+- **#203, `2daae97` (HOLD):**
+  - Synchronized by merge; only `extension/` differs from #202.
+  - Updated extension runtime 7/7 at this head.
+  - Waits for #202 to be deployed and verified, then A and P.
+- **#173, `af95521` (HOLD for independent review):**
+  - **Rule.** A daily-loss start of day rebuilt from today's trade results is confirmed only when the fee rows booked since the reset equal the fees inside the trades closed since it, in whole cents per sign.
+  - **When they differ:**
+    - a start-of-day balance base is unavailable;
+    - a fixed limit is shown but Unconfirmed;
+    - a higher-of reference rebuilt from history is an estimate, with no breach or alert;
+    - a stored non-firm reference can't lift such a day above an estimate.
+  - **Kept:** the firm's own opening balance or equity stays verified, and accounts with no fee rows or with matching fees are unchanged.
+  - **Evidence:** 14 PostgreSQL regressions, 11 of which fail without the change; backend 736 passed, 5 skipped.
+- Unchanged: production Discipline stays off, #186 restricted, Rankings (#216), Intelligence and public release restricted, and Neon F1 INCONCLUSIVE.
 
 ### 2026-12-07, targeted closeout: evidence qualifications and provider observations
 
