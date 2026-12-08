@@ -41,6 +41,23 @@ test('an unknown account size is never assumed to be $10K', () => {
   assert.doesNotMatch(slice('Pre-load trades on boot', '// ── LEADERBOARD'), /accountSize\|\|10000/)
 })
 
+test('the header size is the update’s own reported size, never a stored linked size', () => {
+  const ctx = { ACCOUNTS: { A: { accountSize: 10000 } }, activeAcct: 'A' }   // a stored size, e.g. a v1.2 default auto-linked earlier
+  vm.createContext(ctx)
+  vm.runInContext(slice('function reportedAccountSize(', 'async function fetchStatus(') + ';this.f=reportedAccountSize;', ctx)
+  assert.equal(ctx.f({ accountSize: 25000 }), 25000)                                     // reported by this update: shown
+  assert.equal(ctx.f({ accountSize: '50000' }), 50000)
+  assert.equal(ctx.f({ accountSize: null }), null)                                       // not reported: unknown, not the stored 10,000
+  assert.equal(ctx.f({}), null)
+  assert.equal(ctx.f({ accountSize: 0 }), null)
+  assert.equal(ctx.f({ accountSize: 10000, accountSizeSource: 'unknown' }), null)        // flagged as not observed
+  assert.equal(ctx.f({ accountSize: 10000, accountSizeSource: 'estimated' }), null)
+  assert.equal(ctx.f(null), null)
+  const status = slice('async function fetchStatus(', 'fetchStatus();setInterval(fetchStatus')
+  assert.match(status, /const sz=reportedAccountSize\(acct\);/)
+  assert.doesNotMatch(status, /ACCOUNTS\[activeAcct\]\?\.accountSize/)                   // the linked size is not a fallback
+})
+
 test('a payout check with an unreported input reads "Not confirmed", neither passed nor failed', () => {
   const dom = new JSDOM('<!doctype html><body></body>', { runScripts: 'outside-only' })
   const w = dom.window
