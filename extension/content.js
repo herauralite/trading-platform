@@ -303,7 +303,11 @@ function extractData(config) {
   }
 
 
-  return { profit, balance, equity, hasPositions: openPositionCount === undefined ? undefined : openPositionCount > 0, openPositionCount, positions };
+  // An unread count is sent as an explicit null, never left out. A backend with the provenance contract (#202) reads
+  // null as unknown. An older backend rejects null (422) and keeps its stored positions; were the fields left out it
+  // would default them to false/0 and mark every stored open position closed.
+  if (openPositionCount === undefined) return { profit, balance, equity, hasPositions: null, openPositionCount: null, positions };
+  return { profit, balance, equity, hasPositions: openPositionCount > 0, openPositionCount, positions };
 }
 
 

@@ -158,13 +158,16 @@ test('without a sign-in the queue is kept and nothing is treated as delivered', 
 })
 
 
-test('missing position count is omitted but an explicitly reported zero is sent', async () => {
+test('a missing position count is sent as an explicit null, and an explicitly reported zero as zero', async () => {
   const extension = loadExtension(async () => ok())
   extension.usePage('Balance 0.00\nEquity 0.00\nProfit 0.00\n')
   await extension.poll()
   assert.equal(extension.payloads[0].balance, 0)
-  assert.equal('hasPositions' in extension.payloads[0], false)
-  assert.equal('openPositionCount' in extension.payloads[0], false)
+  // Explicit nulls survive JSON: an older backend rejects them (422) instead of defaulting to false/0 and closing positions.
+  const wire = JSON.parse(JSON.stringify(extension.payloads[0]))
+  assert.ok('hasPositions' in wire && 'openPositionCount' in wire)
+  assert.equal(wire.hasPositions, null)
+  assert.equal(wire.openPositionCount, null)
   extension.usePage('Balance 0.00\nEquity 0.00\nProfit 0.00\nOpen Positions\n0')
   await extension.poll()
   assert.equal(extension.payloads[1].hasPositions, false)
