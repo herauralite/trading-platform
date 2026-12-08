@@ -1,0 +1,146 @@
+# FundingPips account lifecycle integrity
+
+**Finding (P1, 2026-12-08):** an explicit FundingPips disconnect, or "Remove account", could be undone without
+the trader doing anything:
+
+- **`GET /auth/me`** runs on every page load, and every 10 s while no account is linked. It ran the legacy
+  hydration, which reactivated the disconnected accounts and set the connector back to `connected`.
+  This was measured on the loopback stack: one `GET /auth/me` after `POST /connectors/fundingpips_extension/disconnect`
+  restored both.
+- **Even without hydration**, `/auth/me` listed the disconnected account through the legacy fallback.
+  That fallback shows any active `prop_accounts` row without an *active* canonical row.
+- **Every other automatic writer reactivated accounts too:**
+  - Telegram legacy and OIDC sign-in (the same hydration);
+  - the startup backfill;
+  - extension heartbeats and trades;
+  - the extension's automatic link call;
+  - the sign-in relink.
+
+  They all ended in `upsert_trading_account`, which set `is_active = TRUE` and the connector to `connected`.
+- **The disconnect itself was not atomic.** It ran in two transactions with no lock, so a heartbeat or
+  hydration running at the same moment could win the race.
+
+## What changes
+
+- **Two durable markers.**
+  - `connector_lifecycle.user_disconnected_at` is set only by `POST /connectors/{type}/disconnect`.
+  - `trading_accounts.user_removed_at` is set only by `POST /auth/accounts/{id}/deactivate` ("Remove account").
+  - Both columns are nullable and added with `ADD COLUMN IF NOT EXISTS`.
+- **Guard in the two shared writers** (`backend/app/services/connector_ingest.py`).
+  - `upsert_trading_account` refuses to activate an account while either marker is set, raising
+    `ConnectorDisconnectedError`. The whole write is rolled back, and the API answers
+    `409 {"code": "connector_disconnected" | "account_removed", "reconnect_required": true}`.
+  - `upsert_connector_lifecycle` leaves a disconnected connector unchanged (it returns the current row).
+  - Every caller is covered: ingest, heartbeats, background sync bookkeeping, hydration, the startup
+    backfill and provider flows.
+- **Explicit reconnects only.** The only code allowed to clear the markers runs inside `explicit_reconnect(user, connector)`.
+  That context is set by:
+  - `POST /auth/link-account?reconnect=true`, sent only by the dashboard's "add account" form, where the trader types the account;
+  - `POST /connectors/{type}/connect`;
+  - the provider connect/create routes.
+
+  It is scoped to the signed-in user and that connector, and is held in a per-request `ContextVar`.
+- **Serialization.**
+  - The disconnect is one transaction (`disconnect_connector`): it takes a per-(user, connector) advisory
+    transaction lock, deactivates the accounts and records the marker.
+  - Account writes and hydration take the same lock.
+  - "Remove account" is serialized with account writes by the `ON CONFLICT` row lock.
+- **`GET /auth/me` is read only.** It no longer runs hydration. Legacy-only accounts are still listed, with
+  `source_model: prop_accounts_compat`, so nothing previously connected is hidden. The fallback never lists
+  what the trader disconnected or removed.
+- **Hydration** (sign-in only) and the **startup backfill** now only *create* missing rows:
+  - a canonical row for an active legacy account that has no canonical row at all;
+  - a lifecycle row when there is none.
+
+  They never reactivate an existing row, and they do nothing for a disconnected connector.
+- **`db_link_account`** writes the canonical row first, in the same transaction as the legacy row. A refusal
+  therefore also leaves `prop_accounts` untouched.
+- **Existing state at upgrade.** `ensure_connector_tables` sets the markers for connectors that are currently
+  disconnected by the user (`status = 'disconnected'`, `metadata.action = 'disconnect'`). It does the same for
+  extension accounts that are currently removed (canonical and legacy rows both inactive, which only "Remove
+  account" produces). This is idempotent and runs at each start.
+
+## Hydration and reactivation callers reviewed
+
+| Caller | Before | Now |
+|---|---|---|
+| `GET /auth/me` (page boot, auth polling) | hydration: create and reactivate | read only |
+| `POST /auth/telegram`, `POST /auth/telegram/oidc` | hydration: create and reactivate, connector set to connected | creates missing rows only; nothing for a disconnected connector |
+| Startup `backfill_legacy_prop_accounts_to_trading_accounts` | upsert of every active legacy row (reactivates) | creates missing rows only; skips disconnected |
+| `POST /extension/data`, `/extension/trade`, `/ingest/*`, background ingest | reactivate | 409 / `ConnectorDisconnectedError` |
+| `POST /auth/link-account` without `reconnect` (extension link, sign-in relink) | reactivate legacy and canonical rows | 409, nothing written |
+| `POST /auth/link-account?reconnect=true` ("add account" form) | — | explicit reconnect |
+| `POST /connectors/{type}/connect`, provider connect routes | connect | explicit reconnect (unchanged behaviour) |
+| `upsert_connector_lifecycle` from sync and provider jobs | could set a disconnected connector back to connected | no change while disconnected |
+
+## Regression coverage
+
+`backend/tests/test_fundingpips_lifecycle_integrity_db.py` runs against PostgreSQL with synthetic identities
+555-0101/0102/0103. It has 12 tests and passes 12/12. On `e9cfe0d` 11 fail; behavioural failures there
+include extension heartbeats reactivating a disconnected account and a removed one.
+
+| Scenario | Test |
+|---|---|
+| Legacy-only connected account: listed read-only; hydrated only at sign-in | `test_legacy_only_account_is_listed_read_only_and_hydrated_only_at_sign_in` |
+| Existing canonical account: reads and sign-in change no account | `test_existing_canonical_account_reads_write_nothing_and_sign_in_changes_no_account` |
+| Hydration never reactivates an inactive canonical row | `test_hydration_never_reactivates_an_existing_inactive_canonical_row` |
+| Explicit disconnect survives reloads, repeated `GET /auth/me`, legacy and OIDC sign-in, hydration, startup backfill, extension heartbeat/trade/link, sign-in relink, background ingest and sync status updates | `test_disconnect_survives_reloads_polling_sign_in_hydration_backfill_extension_and_sync` |
+| Authorized reconnection (add-account form; connect route): same row, history intact | `test_explicit_reconnect_restores_the_same_account_with_history`, `test_connector_connect_route_is_an_explicit_reconnect` |
+| "Remove account" is durable until the account is added again | `test_removed_account_stays_removed_until_the_trader_adds_it_again` |
+| Cross-user isolation (another user's disconnect, reconnect flag and context) | `test_disconnect_and_reconnect_are_per_user` |
+| Concurrent hydration and disconnect (deterministic interleaving, plus 12 randomized rounds with heartbeats) | `test_disconnect_waits_for_an_in_flight_hydration_and_wins`, `test_concurrent_hydration_heartbeats_and_disconnect_always_end_disconnected` |
+| Concurrent heartbeats and removal | `test_concurrent_heartbeats_and_removal_always_end_removed` |
+| Database fingerprints (all app tables) unchanged by ordinary reads: three rounds of `/auth/me`, workspaces, connectors, status, journal, payout | in the first four tests above |
+| Upgrade keeps existing disconnects and removals; idempotent | `test_schema_upgrade_keeps_existing_disconnects_and_removals` |
+
+Updated tests:
+
+- `test_fundingpips_e2e.py::test_disconnect_then_reconnect_recovers_without_losing_history` now requires the
+  explicit reconnect before the extension resumes.
+- `test_fundingpips_e2e.py::test_unlink_and_relink_does_not_replay_old_close_alerts_and_the_next_close_alerts_once`
+  now relinks explicitly. Re-pairing the extension happens automatically at sign-in, so it is not a reconnect.
+  "No replayed alerts" is still asserted.
+- `test_ingestion_phase2.py`: `/auth/me` asserts *no* hydration; the hydration unit test uses the
+  single-transaction shape.
+- `frontend/src/accountSwitcher.test.js`: the add-account form sends `reconnect=true`; the sign-in relink does not.
+
+## Compatibility
+
+- **A trader who disconnected or removed an account but keeps the extension running.** Each poll's heartbeat,
+  trade and link call is answered 409, and nothing is stored. The extension is unchanged (no publication). It logs a
+  console warning and keeps unsynced closed trades queued, so they sync after the trader reconnects.
+- **Reconnecting.** The "add account" form (new page) or `POST /connectors/{type}/connect`. A tab still running
+  the previous page sends the form without `reconnect`. Re-adding a *previously removed or disconnected* account
+  from such a tab fails ("Could not connect this account right now.") until the page is reloaded. New accounts
+  are unaffected.
+- **Disconnects already undone by the defect** cannot be told apart from real reconnects. Those connectors
+  stay connected; only disconnects and removals still in effect at upgrade are preserved.
+- **Legacy-only users** are listed exactly as before. Their canonical rows are created at the next sign-in
+  instead of on the next page load.
+- **Hydration no longer flips an existing `disconnected` lifecycle row** to `connected`, and the startup
+  backfill no longer reactivates inactive canonical rows.
+- **Response shapes are unchanged.** The 409 body is new, and so is the `skipped` field in the hydration result
+  (internal).
+- **Performance.** Account upserts take a per-(user, connector) advisory transaction lock, so concurrent
+  writes for the same trader and connector serialize. Writes for different traders do not.
+- **Deploy-time writes.** The first start adds two nullable columns and runs the two marker backfills. These
+  are production schema and data writes and need the founder's deployment authorization.
+
+## Rollback
+
+1. Revert the merge commit on `main`; Railway and Vercel redeploy from `main`.
+2. No migration needs undoing. The two columns are nullable and ignored by the previous code, and no data is
+   deleted. The markers stay in the database and are honoured again if this change is redeployed.
+3. After a rollback the defect returns: `GET /auth/me` and automatic writers can reconnect disconnected
+   accounts. Pause authenticated QA again until the change is restored.
+4. The new page's `reconnect=true` query parameter is ignored by the previous backend.
+
+## Production acceptance (requires separate founder authorization)
+
+1. Use a designated test or owner identity only, and confirm the deployed SHA read-only.
+2. Record that identity's `/auth/me` account list.
+3. If authorized, disconnect or remove one test account and reload several times. It must stay absent, and the
+   connector must stay disconnected.
+4. Sign in again; it must still be absent.
+5. Reconnect explicitly through "add account" and confirm it returns with its history.
+6. Stop on any unexpected change.
