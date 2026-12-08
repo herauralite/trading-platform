@@ -4,7 +4,7 @@
 
 **Components:**
 - **Backend #202** (`fix/extension-ingest-provenance`, includes #199). Accepts heartbeats that say where each figure came from. Withholds what a v1.2 heartbeat can't vouch for.
-- **Extension #203** (`fix/legacy-position-telemetry`, includes #202). Sends those sources and never sends a guessed size, type or position count. When it can't read the position count it sends `hasPositions` and `openPositionCount` as explicit `null` (the compatibility guard, §1).
+- **Extension #203** (`fix/legacy-position-telemetry`, includes #202). Sends those sources and never sends a guessed size, type or position count. When it can't read the position count, or the rows it parsed don't match that count, it sends `hasPositions` as explicit `null` (the compatibility guard, §1).
 
 Neither change alters the database schema.
 
@@ -20,24 +20,33 @@ Neither change alters the database schema.
 | Without #202 | **#203 with the guard** | **Safe, older display.** No stored position is closed by a heartbeat that didn't see the positions. The dashboard shows the older behaviour (an unknown size reads $10K; sources are ignored), as it does for v1.2 today. |
 
 **The compatibility guard (on #203).**
-- When the page shows no position count, the extension sends `hasPositions: null, openPositionCount: null` and lists no positions.
-- A backend with #202 reads those nulls as unknown.
+- **Unknown count.** When the page shows no position count, the extension sends `hasPositions: null, openPositionCount: null` and lists no positions.
+- **Partial list.** When the page shows a count but the parsed rows don't match it (for example 2 open positions reported, 1 row parsed), the extension sends `hasPositions: null` with the count it read and the rows it parsed.
+- A backend with #202 reads `hasPositions: null` as unknown. It updates the listed rows and reconciles nothing, because the snapshot isn't complete.
 - A backend without #202 declares both fields non-nullable (`bool = False`, `int = 0`), so it **refuses that heartbeat with 422 and changes nothing**. The extension logs the refusal, keeps any pending trade notifications for the next poll, and carries on. The account shows as stale until a heartbeat with a known count arrives.
-- Heartbeats that did see the count (including a real zero) are accepted by either backend, and they close only positions that are really gone.
+- Complete heartbeats (the count read and every row parsed, including a confirmed zero with no rows) are accepted by either backend, and they close only positions that are really gone.
 - Closed-trade posts use only fields the older backend already accepts as null.
-- **Before the guard,** #203 left both fields out. The older backend then defaulted them to `false`/`0` and marked every stored open position closed.
+- **Before the guard,** #203 left both fields out when the count was unknown; the older backend then defaulted them to `false`/`0` and marked every stored open position closed. And it sent a partial list with `hasPositions: true`; the older backend then closed every stored position missing from that list.
 
 **Evidence** (local live stack, synthetic account; `scripts/qa/extension_backend_compat_check.py` on #203):
 
-| Backend | Heartbeat with explicit nulls | Stored open position afterwards | Same heartbeat with the fields left out (pre-guard) |
-|---|---|---|---|
-| main `a193f9e` (without #202) | **422, refused** | **still active** | 200, **position closed** |
-| #203 head (with #202) | 200, accepted as unknown | still active | not applicable |
+Each case uses its own synthetic account. 20/20 checks pass on each backend.
+
+| Case (stored → heartbeat) | main `a193f9e` (without #202) | #203 head (with #202) |
+|---|---|---|
+| Unknown count: 1 stored → explicit nulls, no rows | **422, refused**; position still active | 200; position still active |
+| Partial list: 2 stored → `hasPositions: null`, count 2, 1 row | **422, refused**; both still active | 200; both still active |
+| Complete list: 2 stored → count 1, 1 row (one really closed) | 200; the unlisted one closed, the listed one active | same |
+| Confirmed zero: 2 stored → `false`, count 0, no rows | 200; both closed | same |
+| *Pre-guard, unknown:* fields left out (INFO) | 200; **position closed** | 200; still active |
+| *Pre-guard, partial:* `hasPositions: true`, count 2, 1 row (INFO) | 200; **the unlisted position closed** | 200; both still active |
 
 - The full updated extension in Chromium against main's backend: extension runtime 7/7 (heartbeats with a seen count are accepted, live figures shown).
 - **Only builds that contain the guard may ever be distributed.** No #203 build has been distributed, so no unguarded copy exists outside development.
 
 **What the guard does not do.** It does not make the older backend honest about provenance: on it, an updated user sees the older (guessed) display again. That is the reason to keep #202 deployed, not a safety risk to stored data.
+
+**Remaining limit (both backends).** The guard checks the parsed rows against the count the page shows. If the page's own count and its rows agree but are both out of date (for example while the broker's list re-renders), the heartbeat is treated as complete. Any backend, #202 included, then reconciles against it. The same was true of v1.2. The next complete heartbeat reopens nothing that was closed in error, so this stays a known limit, not a safety claim.
 
 **Order:** upgrade the backend first, then the extension. A backend rollback no longer has to wait for users to revert the extension (§5).
 
@@ -154,7 +163,7 @@ Accounts still sending v1.2 heartbeats are visible as `extensionUpgradeRequired:
 **If users already run the updated extension**
 - No extension rollback is needed first.
 - Unpacked copies can't be reverted or switched off remotely, and the plan doesn't assume they can.
-- With the guard, their heartbeats are either refused (count unknown) or correct (count seen), so stored positions are safe.
+- With the guard, their heartbeats are either refused (count unknown or rows incomplete) or complete, so stored positions are safe.
 - They see the older display until the backend returns.
 - Tell users that the dashboard figures return to the earlier behaviour for a while.
 
