@@ -38,6 +38,7 @@ DEFAULT_TIMEZONE = "UTC"
 TIMEZONE_CHANGE_INTERVAL = timedelta(days=7)
 QUIZ_REWARD = {"daily": 20, "weekly": 60}
 PRACTICE_BONUS = 75
+RISK_REVIEWED = "reviewed"   # sent with "risk" only by the trader's own "View risk limits" flow
 
 
 class Action(BaseModel):
@@ -182,6 +183,12 @@ async def profile(conn, owner, action=None, tz: str | None = None, now: datetime
     What the stored state would become (a first profile, the linked/imported milestones, the browser's
     time zone) is shown as it would be, and stored by the trader's next action, which applies the same
     steps under a row lock before the action itself."""
+    if action and action.kind == "risk" and action.value != RISK_REVIEWED:
+        # The risk-limits review counts only when the trader asked for it: the "View risk limits" flow sends
+        # RISK_REVIEWED. Pages still running the earlier script post "risk" whenever the dashboard meters scroll
+        # into view; such a post only reads, so a tab left open across the deploy can't record a review or store
+        # anything else (milestones, time zone) on the trader's behalf.
+        action = None
     now = now or datetime.now(timezone.utc)
     params = {"owner": owner}
     initial = {"turtle": starting_colorway(owner), "xp": 0, "shuffleCount": 0, "skin": "moss"}

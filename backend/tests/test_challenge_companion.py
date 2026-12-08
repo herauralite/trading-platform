@@ -36,8 +36,8 @@ def test_profile_challenges(monkeypatch):
                     "CREATE TABLE mtapi_closed_positions (connection_id INT)",
                     "CREATE TABLE trading_accounts (user_id TEXT, is_active BOOLEAN)",
                     companion.SCHEMA, companion.SCHEMA,
-                    "INSERT INTO users VALUES ('101'), ('202')",
-                    "INSERT INTO mtapi_connections VALUES (1, '101')",
+                    "INSERT INTO users VALUES ('101'), ('202'), ('303')",
+                    "INSERT INTO mtapi_connections VALUES (1, '101'), (2, '303')",
                     "INSERT INTO mtapi_closed_positions VALUES (1)",
                 ]:
                     await c.execute(text(sql))
@@ -115,6 +115,36 @@ def test_profile_challenges(monkeypatch):
                 hid = await http.post(path + "?tz=America/Los_Angeles", headers=alice, json={"kind": "hide", "value": "true", "revision": current["revision"]})
                 assert hid.status_code == 200 and hid.json()["timezone"] == "America/Los_Angeles", hid.text
                 assert (await read(alice))["timezone"] == "America/Los_Angeles"
+
+                # Risk-limits review. carol has a linked account, so a first action would also store +25 XP.
+                carol = {"Authorization": "Bearer " + create_session_token("303")}
+                def carols():
+                    return [(r, p) for o, r, p in rows if o == "303"]
+                c0 = await read(carol)
+                assert c0["xp"] == 25 and c0["revision"] == 0
+                # A tab still running the earlier script posts "risk" (no marker) whenever the meters scroll into view:
+                # it is answered like a read and stores nothing, with or without a goal or a time zone.
+                for query in ("", "?tz=America/Los_Angeles"):
+                    old = await http.post(path + query, headers=carol, json={"kind": "risk", "value": "", "revision": 0})
+                    assert old.status_code == 200 and old.json()["revision"] == 0 and "riskDay" not in old.json(), old.text
+                rows = await stored(); assert carols() == []
+                goal = (await act(c0, "goal", "risk", headers=carol)).json()
+                assert goal["revision"] == 1 and goal["xp"] == 25
+                rows = await stored(); before_risk = carols()
+                old = await http.post(path, headers=carol, json={"kind": "risk", "revision": 1})
+                assert old.status_code == 200 and "riskDay" not in old.json()
+                rows = await stored(); assert carols() == before_risk
+                # The trader's explicit review: two racing posts (double tap, two tabs) record it once.
+                race = await asyncio.gather(act(goal, "risk", "reviewed", headers=carol), act(goal, "risk", "reviewed", headers=carol))
+                assert sorted(r.status_code for r in race) == [200, 409]
+                recorded = next(r for r in race if r.status_code == 200).json()
+                today = companion.learning_day(datetime.now(timezone.utc), "UTC").isoformat()
+                assert recorded["riskDay"] == today and recorded["revision"] == 2 and recorded["xp"] == 25   # no reward attached
+                # Reviewing again the same day changes nothing: no new revision.
+                again = await act(recorded, "risk", "reviewed", headers=carol)
+                assert again.status_code == 200 and again.json()["revision"] == 2
+                rows = await stored(); [(rev, kept)] = carols()
+                assert rev == 2 and kept["riskDay"] == today and kept["xp"] == 25
         finally:
             await db.dispose()
             async with admin.begin() as c:

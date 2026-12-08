@@ -19,7 +19,7 @@ function companion (extra = {}) {
     goal: 'risk', riskDay: '2026-12-01', quizzes: { daily: quiz('2026-12-02'), weekly: quiz('2026-11-30') }, timezone: 'UTC', ...extra }
 }
 
-async function mount ({ active }) {
+async function mount ({ active, respond }) {
   const dom = new JSDOM(`<!doctype html><body>
     <nav><button class="bnav-item" data-page="dash"></button></nav>
     <section id="challengeBlock"><div class="meter-bar"></div></section>
@@ -30,8 +30,10 @@ async function mount ({ active }) {
   let token = 'session-a'
   w.getSessionToken = () => token
   w.authFetch = async (url, opts = {}) => {
-    requests.push({ url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null })
-    return { ok: true, status: 200, json: async () => companion() }
+    const req = { url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null }
+    requests.push(req)
+    const data = respond ? await respond(req) : companion()
+    return { ok: true, status: 200, json: async () => data }
   }
   const observers = []
   w.Element.prototype.scrollIntoView = () => {}
@@ -81,6 +83,7 @@ test('"View risk limits" records today’s review once, when the limits are on s
   const posts = requests.filter((r) => r.method === 'POST')
   assert.equal(posts.length, 1)
   assert.equal(posts[0].body.kind, 'risk')
+  assert.equal(posts[0].body.value, 'reviewed')                        // the marker the backend requires to record it
   assert.match(posts[0].url, /^\/challenges\/companion\?tz=/)
 })
 
@@ -94,4 +97,70 @@ test('a session change in another tab clears the view and reads again only on th
   $('#page-challenges').classList.add('active')
   for (let i = 0; i < 5; i++) await tick()
   assert.deepEqual(requests.map((r) => r.method), ['GET', 'GET'])
+})
+
+
+test('a pending risk review does not survive a session change, in this tab or another', async () => {
+  for (const via of ['storage', 'same-tab']) {
+    const { w, requests, setToken, seeDashboard, $ } = await mount({ active: true })
+    $('[data-review-risk]').click()
+    $('#page-challenges').classList.remove('active')
+    setToken('session-b')
+    if (via === 'storage') w.dispatchEvent(new w.Event('storage'))
+    seeDashboard()
+    for (let i = 0; i < 5; i++) await tick()
+    assert.deepEqual(requests.filter((r) => r.method === 'POST'), [], via)
+  }
+})
+
+test('a review click left unfulfilled expires: seeing the meters much later records nothing', async () => {
+  const { w, requests, seeDashboard, $ } = await mount({ active: true })
+  w.document.querySelector('#challengeBlock').innerHTML = ''           // the limits aren't on screen yet
+  $('[data-review-risk]').click()
+  $('#page-challenges').classList.remove('active')
+  seeDashboard()
+  const now = w.Date.now(); w.Date.now = () => now + 3 * 60 * 1000
+  w.document.querySelector('#challengeBlock').innerHTML = '<div class="meter-bar"></div>'
+  seeDashboard()
+  for (let i = 0; i < 5; i++) await tick()
+  assert.deepEqual(requests.filter((r) => r.method === 'POST'), [])
+})
+
+test('a delayed read never replaces a newer action result or another account', async () => {
+  let release
+  const respond = (req) => {
+    if (req.method === 'POST') return companion({ revision: 4, hide: true })
+    if (release === undefined) return companion()                      // the first read answers at once
+    return new Promise((r) => { release = () => r(companion({ revision: 3 })) })
+  }
+  const { w, requests, setToken, $ } = await mount({ active: true, respond })
+  release = null
+  w.dispatchEvent(new w.Event('focus'))                                // a read starts and is slow
+  await tick()
+  const box = $('[data-hide]'); box.checked = true
+  box.dispatchEvent(new w.Event('change', { bubbles: true }))          // the trader acts meanwhile
+  for (let i = 0; i < 5; i++) await tick()
+  release()                                                            // the old read arrives last
+  for (let i = 0; i < 5; i++) await tick()
+  $('[data-hide]').checked = false
+  $('[data-hide]').dispatchEvent(new w.Event('change', { bubbles: true }))
+  for (let i = 0; i < 5; i++) await tick()
+  const posts = requests.filter((r) => r.method === 'POST')
+  assert.equal(posts.at(-1).body.revision, 4)                          // built on the action's answer, not the stale read
+})
+
+test('a read for one account that answers after a switch to another is not shown', async () => {
+  let release = null
+  const respond = (req) => release === undefined ? companion()
+    : new Promise((r) => { release = () => r(companion({ goal: 'payout' })) })
+  release = undefined
+  const { w, setToken, $ } = await mount({ active: true, respond })
+  assert.ok($('[data-review-risk]'))
+  release = null
+  w.dispatchEvent(new w.Event('focus'))                                // account A's read is slow
+  await tick()
+  setToken('session-b')                                                // signed in as B in this tab
+  release()
+  for (let i = 0; i < 5; i++) await tick()
+  assert.ok($('[data-review-risk]'), 'the late answer for account A was not rendered')
 })

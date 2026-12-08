@@ -91,8 +91,10 @@
     .quest .quiz-miss:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
   `;
   document.head.append(style);
-  // riskReview: set only by the trader's own "View risk limits" click; the dashboard view then records today's review once.
-  let state, wardrobeOpen=false, busy=false, session='', openPanel='', riskReview=false;
+  // riskReview: set only by the trader's own "View risk limits" click, for that session and a short while; the dashboard
+  // view then records today's review once. A sign-out, another account or a stale click records nothing.
+  const REVIEW_WINDOW_MS=2*60*1000;
+  let state, wardrobeOpen=false, busy=false, session='', openPanel='', riskReview=null;
   const browserZone=()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch{return '';}};
   const milestones = [
     ['Link your first account',25,'Connect a trading account'],
@@ -218,7 +220,7 @@
   let sequence=0;
   async function load(){
     const seq=++sequence, token=getSessionToken();
-    if(session!==token){state=null;root.replaceChildren();trying=null;openPanel='';wardrobeOpen=false;}
+    if(session!==token){state=null;root.replaceChildren();trying=null;openPanel='';wardrobeOpen=false;riskReview=null;}
     session=token;
     if(!token){notice.textContent='';return;}
     try{
@@ -248,6 +250,8 @@
       }
       const data=await res.json();
       if(getSessionToken()!==token){await load();return false;}
+      // The action's answer is the newest state: a read that started while it was in flight is older; drop it.
+      ++sequence;
       state=data;notice.textContent='';render();return true;
     }catch{fail();return false;}
     finally{busy=false;root.removeAttribute('aria-busy');}
@@ -294,7 +298,7 @@
     const pick=e.target.closest('[data-goal-id]');
     if(pick){openPanel='goal';await act('goal',pick.dataset.goalId);return;}
     if(e.target.closest('[data-review-risk]')){
-      riskReview=true;
+      riskReview={session,until:Date.now()+REVIEW_WINDOW_MS};
       document.querySelector('.bnav-item[data-page=dash]').click();
       const block=document.querySelector('#challengeBlock');
       if(block)block.scrollIntoView({block:'center'});
@@ -319,8 +323,10 @@
     new IntersectionObserver(entries=>{
       // Only after the trader asked to review their limits: viewing or monitoring the dashboard alone records nothing.
       if(!riskReview||!entries.some(e=>e.isIntersecting)||!block.querySelector('.meter-bar'))return;
-      riskReview=false;
-      if(state?.goal==='risk' && state.riskDay!==periodKey('daily'))act('risk');
+      const intent=riskReview;riskReview=null;
+      if(intent.session!==session||getSessionToken()!==session||Date.now()>intent.until)return;
+      // "reviewed" marks the trader's own request; the backend answers a bare "risk" (an older page) as a read.
+      if(state?.goal==='risk' && state.riskDay!==periodKey('daily'))act('risk','reviewed');
     },{threshold:.25}).observe(block);
   }
   function refresh(){if(page.classList.contains('active')&&!busy)load();}
@@ -330,7 +336,7 @@
   window.addEventListener('storage',()=>{
     if(getSessionToken()===session)return;
     if(page.classList.contains('active'))load();
-    else{state=null;riskReview=false;root.replaceChildren();}
+    else{state=null;riskReview=null;root.replaceChildren();}
   });
   refresh();
 })();
