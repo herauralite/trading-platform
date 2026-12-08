@@ -116,7 +116,8 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 | P1 | API TLS hardening | TLS 1.2 minimum and TLS 1.3 enabled. Fresh external scan verified TLS 1.2/1.3 only on all four API edge addresses and a valid hostname certificate. Authenticated integration checks and independently verified second-network identity remain open. | Work + owner |
 | P1 | Safari certificate warning / reputation | Cause unconfirmed; do not infer categorization is the cause. Capture affected hostname, issuer, dates, error and network without bypassing warning. Check authoritative reputation/category and request accurate SaaS/IT categorization only if warranted and authorized. | Owner device + Work / provider |
 | P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. Local real-API acceptance of #190/#191/#193/#194 passed 2026-12-04 and found the #196 defects below. | Work + designated test session |
-| P1 | Guardian reliability and financial integrity (#199/#202/#203, #173) | Final acceptance corrections 2026-12-07, all on main `a193f9e`. Order: #199 `2614f1b` (PASS), then #202 `06d3d46` (HOLD), then #203 `2daae97` (HOLD); #173 `af95521` is independent (HOLD). Backend deploy (N, D), extension acceptance (A) and distribution (P) each need separate founder authorization, per `docs/rollout/extension-provenance-upgrade-plan.md` on #202. Never run a backend without #202 under the #203 extension. | Claude Code (temporary review cover: ChatGPT) + owner |
+| P1 | Guardian reliability and financial integrity (#199/#202/#203, #173) | Closeout 2026-12-07 on main `a193f9e`. #199 `2614f1b` PASS, eligible for founder merge approval once the production QA plan (PA-014 below) is safe. #202 `eb68e78` HOLD: the merge deploys, so it cannot be authorized until gates G1–G4 hold (user notice sent first). #203 `ac1e464` HOLD: it sends explicit nulls for unknown positions, so on a backend without #202 the heartbeat fails with a 422 and positions are left alone. #173 `49470f0` HOLD for re-review: the sub-cent net comparison is added. Deploy (N, D), extension acceptance (A, which needs its own ingestion scope) and distribution (P) each need separate founder authorization; see `docs/rollout/extension-provenance-upgrade-plan.md` on #202. Unpacked extensions are never assumed to be remotely revertible. | Claude Code (temporary review cover: ChatGPT) + owner |
+| P1 | PA-014 production QA writes | Opening the dashboard could write companion state: GET `/challenges/companion` wrote rows, the storage listener loaded companion state outside Challenges, and an observer automatically POSTed the risk action. Fix in draft #225 `c77e308` (GET is read-only; a POST happens only after a click). Until #225 is merged and deployed, authenticated production observation stays paused and no Challenges visits are made. | Claude Code + owner review |
 | P1 | Live transport recovery | Local real-browser polling fix passed; production outage/recovery and truthfulness still open. SSE-specific gate not applicable unless implemented. | Work + disposable authorized tab |
 | P1 | Telegram / Mini App | Real sign-in, /status, /accounts, /alerts, Mini App parity and supported notification delivery; designated test bot/chat and identities. | Work + owner |
 | P1 | Extension v1.2 | 7/7 local Chromium QA-copy checks reported; production build against actual authorized demo broker session remains open. | Claude + owner |
@@ -157,6 +158,60 @@ At the start of each session read this roadmap, AGENTS.md, current main and rele
 Keep this document concise and current; detailed test evidence lives in the corresponding PR/runbook, not private chat-only state. Do not publish credentials, user identifiers, sensitive account data or screenshots containing personal information.
 
 ## 6. Progress log
+
+### 2026-12-07, Guardian closeout and production acceptance preparation
+
+Responds to the #173 review (7506849095), the #202 rollout comment (7506656693) and the PA-014 finding. Nothing was merged, deployed, written to production, published or switched on. Every run used local loopback PostgreSQL and synthetic identities only.
+
+- **#173, `49470f0` (HOLD, ready for re-review).**
+  - **Storage:** fees are kept to sub-cent precision (NUMERIC columns, read as Decimal).
+  - **Change:** fee rows count as already inside trade results only when the debits, the credits **and the separately rounded nets** all match at the cent.
+  - **Regression:** rows net `-1.00`, trades net `-0.98`. The difference is `-0.02` (`-0.016` unrounded), so the day start stays unconfirmed. This case fails on `af95521`.
+  - Backend 738 passed, 5 skipped. Hosted CI green. Kept separate from #199.
+- **#202, `eb68e78` (HOLD).**
+  - The plan now states that a merge to main deploys.
+  - Step 0 gates, all required before the #202 merge can be authorized:
+    - G1: the user notice has been sent and its lead time (proposed ≥48h) has passed;
+    - G2: deployment controls are verified read-only, with Railway deployment `c75f3033…` at `a193f9e` recorded;
+    - G3: rollback has been rehearsed on paper;
+    - G4: the guarded #203 head exists.
+  - Rollback is a redeploy of the recorded deployment. Unpacked extensions are not assumed to be remotely revertible, and only guarded builds may ever be distributed.
+- **#203, `ac1e464` (HOLD).** Merges #202 and adds the compatibility guard: an unknown position count is sent as an explicit `null`.
+  - On main the heartbeat is rejected with a 422 and positions stay active.
+  - If the fields were left out instead, main's defaults would close every active position.
+  - `scripts/qa/extension_backend_compat_check.py` passes 4/4 against both backends.
+  - Extension unit tests 19/19; runtime 7/7 against both backends.
+  - This **supersedes** the earlier finding that #203 needs #202 first: an old backend under the #203 extension is now safe, showing the older figures.
+- **PA-014, draft #225 `c77e308` (new; for owner review).**
+  - **Causes found:**
+    - GET `/challenges/companion` inserted and updated rows (the initial profile, milestone XP, the time zone, the revision);
+    - a `storage` event loaded companion state while another page was active;
+    - an IntersectionObserver automatically POSTed the risk action.
+  - **Fix:**
+    - GET opens a read-only connection and works out its answer in memory;
+    - the time zone is stored only through an explicit action;
+    - the risk action fires only after a click on "Review risk";
+    - a session change outside Challenges clears state without loading.
+  - **Evidence:**
+    - backend 694 passed, 5 skipped (the read-only regression fails on main);
+    - `frontend/src/challengesReadOnly.test.js` 4/4 (all fail on main);
+    - CDP request-stage check `scripts/qa/companion_readonly_check.mjs` 5/5 (main 4/5). With every companion method blocked it saw zero attempts across reload, focus, visibility, a storage event and scrolling to the meters. With GET allowed it saw no POST and revision 0.
+  - Hosted CI green on all four heads (#173, #202, #203, #225). Discipline unchanged and no flag touched.
+- **Supplemental findings (documentation only; no code, no invented definitions).**
+  - **Day boundaries differ by surface:**
+    - the API Daily P&L tile is a calendar day in the dashboard's time zone, and its subtitle already names the date and zone;
+    - the legacy dashboard's "Closed trades today" is the browser's local calendar day;
+    - the extension's daily-loss opening balance resets at the **UTC** date;
+    - the firm's trading day (reset time and zone) is used only for the daily-loss row, which asks for it when it is missing.
+    - Labels that just say "Today" and the extension's UTC reset should name their boundary; to be fixed in a separate scoped change.
+  - **Opening credit and fees:** stay in the #173 reconciliation workstream; estimated and unconfirmed statuses are kept.
+  - **Qualifying trading days:**
+    - the API progress path computes none;
+    - the legacy count (`COUNT(DISTINCT closed_at::date)`) uses closed trades and the database's date, against hardcoded phase tables.
+    - An accurate API calculation needs firm rules verified in writing (what counts as a trading day, and which day boundary). **Not computable until then; no definition invented.**
+  - **API limit-alert disclosures:** present on main, #199 and #203 ("Limit alerts: not available for this account").
+  - **PA-001:** P1, INCONCLUSIVE; waits for Grokbot's authorized reproduction, with no speculation before then.
+- Unchanged: production Discipline stays off; #186 stays restricted; Rankings (#216) and public release are NO-GO; Neon F1 is INCONCLUSIVE; F3 is HOLD; extension acceptance is BLOCKED.
 
 ### 2026-12-07, Guardian final acceptance corrections
 
