@@ -118,6 +118,7 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 | P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. Local real-API acceptance of #190/#191/#193/#194 passed 2026-12-04 and found the #196 defects below. | Work + designated test session |
 | P1 | Guardian reliability and financial integrity (#199/#202/#203, #173) | #199 synchronized with main `e9cfe0d` (#225) by a normal merge: head `f8c676b`, one resolved conflict in the frontend test list, all checks re-run (Dec 8); awaiting separate founder merge approval. #173 `49470f0`: fee-precision finding resolved within the reviewed scope (Dec 8). #202 `1a3c39e` HOLD: gates G1–G4 accepted in principle; the merge deploys, so it cannot be authorized until they hold (user notice sent first). #203 `b11fc5f` HOLD: unknown counts and partial position lists are sent with `hasPositions: null`, so a backend without #202 answers 422 and leaves stored positions alone; complete and confirmed-zero snapshots still reconcile (20/20 on each backend). Deploy (N, D), extension acceptance (A, which needs its own ingestion scope) and distribution (P) each need separate founder authorization; see `docs/rollout/extension-provenance-upgrade-plan.md` on #202. Unpacked extensions are never assumed to be remotely revertible. | Claude Code (temporary review cover: ChatGPT) + owner |
 | P1 | PA-014 production QA writes / authenticated acceptance | #225 merged and deployed (main `e9cfe0d`): Vercel and Railway at the merge SHA, 4/4 main workflows, public readiness 9/9, no 5xx in the bounded log sample (checkpoint 7524546950). Infrastructure and public acceptance PASS; authenticated functional acceptance PENDING. Dashboard read paths reviewed on loopback (Dec 8): no user-data change from the dashboard's GETs or a real browser session, but sign-in writes, and GET `/auth/me` can write for identities with legacy FundingPips rows (see 2026-12-08 log). Authenticated acceptance needs a founder-authorized scope with a designated synthetic or owner test identity; requirements listed in the log. | Owner authorization + Claude Code |
+| P1 | FundingPips account lifecycle integrity | Found Dec 8: `GET /auth/me` (page load, auth polling) ran legacy hydration that reactivated explicitly disconnected FundingPips accounts and reconnected the connector. Sign-in, the startup backfill, extension heartbeats/trades/link and the sign-in relink did the same, and so did "Remove account". The disconnect was not atomic. Correction in draft #226 `9e6a482`: durable disconnect/removal markers, a guard in the shared writers (409), explicit reconnect only, one locked disconnect transaction, read-only `/auth/me`. 12/12 new PostgreSQL regressions (11 fail on `e9cfe0d`); hosted CI 6/6 green at `9e6a482` (pytest-postgres 709 passed, 2 skipped). Merge and deployment need founder authorization. Until deployed, authenticated QA must not disconnect or remove accounts, and must expect `/auth/me` to write for legacy rows. | Claude Code + owner |
 | P1 | Live transport recovery | Local real-browser polling fix passed; production outage/recovery and truthfulness still open. SSE-specific gate not applicable unless implemented. | Work + disposable authorized tab |
 | P1 | Telegram / Mini App | Real sign-in, /status, /accounts, /alerts, Mini App parity and supported notification delivery; designated test bot/chat and identities. | Work + owner |
 | P1 | Extension v1.2 | 7/7 local Chromium QA-copy checks reported; production build against actual authorized demo broker session remains open. | Claude + owner |
@@ -158,6 +159,47 @@ At the start of each session read this roadmap, AGENTS.md, current main and rele
 Keep this document concise and current; detailed test evidence lives in the corresponding PR/runbook, not private chat-only state. Do not publish credentials, user identifiers, sensitive account data or screenshots containing personal information.
 
 ## 6. Progress log
+
+### 2026-12-08, FundingPips account lifecycle integrity (#226)
+
+Responds to the independent review that confirmed the reconnection finding. No merge, deployment, production write, extension publication or flag change. #199 stays at `f8c676b` (mergeable, unchanged), awaiting its own decision.
+
+- **Finding (P1).** These paths undid the trader's explicit FundingPips disconnect, or "Remove account":
+  - `GET /auth/me`, through the legacy hydration and the legacy fallback listing;
+  - Telegram legacy and OIDC sign-in;
+  - the startup backfill;
+  - extension heartbeats, trades and link calls;
+  - the sign-in relink.
+
+  All of them ended in the shared account upsert. The disconnect ran in two unlocked transactions.
+- **Correction, draft #226 at `9e6a482`.**
+  - Markers: `connector_lifecycle.user_disconnected_at` and `trading_accounts.user_removed_at`, carried over for disconnects and removals still in effect at upgrade.
+  - The shared writers refuse to reactivate (409, rolled back) or reconnect.
+  - Only `explicit_reconnect` clears the markers. It is set by `link-account?reconnect=true` (add-account form only), `/connectors/{type}/connect` and the provider connect routes, for the signed-in user and that connector.
+  - The disconnect is one transaction under a per-(user, connector) advisory lock shared with account writes and hydration.
+  - `GET /auth/me` is read only, and legacy-only accounts are still listed. Hydration (sign-in) and the startup backfill only create missing rows.
+- **Verification.**
+  - `test_fundingpips_lifecycle_integrity_db.py` passes 12/12 on PostgreSQL, synthetic identities. On `e9cfe0d` 11 fail, including heartbeats reactivating disconnected and removed accounts, and lost races.
+  - It covers:
+    - legacy-only, existing canonical and disconnected accounts;
+    - repeated `/auth/me`;
+    - sign-in after disconnect;
+    - authorized reconnection;
+    - "Remove account";
+    - cross-user isolation;
+    - concurrent hydration, heartbeats and disconnect or removal;
+    - the upgrade;
+    - all-table fingerprints around ordinary reads.
+  - Backend 706 passed, 5 skipped; frontend 167/167 plus flows. The #225 mixed-version check passes 14/14.
+  - On the loopback stack, the original reproduction now holds, and dashboard reads write nothing for 4 identities.
+  - Hosted CI: 6/6 green at `9e6a482` (pytest-postgres 709 passed, 2 skipped).
+- **Compatibility.**
+  - An extension still running after a disconnect gets 409s, and nothing is stored; queued trades sync after reconnect.
+  - A tab running the previous page cannot re-add a previously removed account until it is reloaded.
+  - Disconnects already undone by the defect stay connected.
+  - Deploy-time writes: two nullable columns plus the marker carry-over.
+- **Rollback.** Revert the merge commit. The columns are nullable and need no migration rollback; the defect returns.
+- **Authenticated acceptance impact.** Until #226 is deployed, authenticated QA must not use disconnect or "Remove account", and must count `GET /auth/me` as a possible write for identities with legacy FundingPips rows.
 
 ### 2026-12-08, #225 deployed; #199 synchronized; dashboard read-path review
 
