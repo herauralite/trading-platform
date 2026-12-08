@@ -175,6 +175,35 @@ test('a missing position count is sent as an explicit null, and an explicitly re
 })
 
 
+test('a partial position list is sent with hasPositions null and the read count; complete and zero snapshots are unchanged', async () => {
+  const extension = loadExtension(async () => ok())
+  const row = (symbol) => `${symbol}\nBuy\n1.00\n1.1000\n-12.50\n`
+  // Two open positions reported, one row parsed: partial.
+  extension.usePage('Balance 100000.00\nEquity 99987.50\nProfit -12.50\nOpen Positions\n2\n' + row('EURUSD'))
+  await extension.poll()
+  const partial = JSON.parse(JSON.stringify(extension.payloads[0]))
+  assert.ok('hasPositions' in partial)
+  assert.equal(partial.hasPositions, null)
+  assert.equal(partial.openPositionCount, 2)
+  assert.deepEqual(partial.positions.map((p) => p.symbol), ['EURUSD'])
+  // Both rows parsed: complete, sent as before.
+  extension.usePage('Balance 100000.00\nEquity 99975.00\nProfit -25.00\nOpen Positions\n2\n' + row('EURUSD') + row('GBPUSD'))
+  await extension.poll()
+  assert.equal(extension.payloads[1].hasPositions, true)
+  assert.equal(extension.payloads[1].openPositionCount, 2)
+  assert.equal(extension.payloads[1].positions.length, 2)
+  // Zero reported and no rows: a confirmed flat account, sent as before.
+  extension.usePage('Balance 100000.00\nEquity 100000.00\nProfit 0.00\nOpen Positions\n0\n')
+  await extension.poll()
+  assert.equal(extension.payloads[2].hasPositions, false)
+  assert.equal(extension.payloads[2].openPositionCount, 0)
+  // Zero reported but a row parsed: inconsistent, so not a confirmed zero either.
+  extension.usePage('Balance 100000.00\nEquity 99987.50\nProfit -12.50\nOpen Positions\n0\n' + row('EURUSD'))
+  await extension.poll()
+  assert.equal(extension.payloads[3].hasPositions, null)
+})
+
+
 test('unobserved account size and ambiguous Master labels do not create trading rules', async () => {
   const extension = loadExtension(async () => ok())
   extension.useAccountPage('Master\nAccount 7654321\nBalance 25000.00\nEquity 25000.00\n')

@@ -307,6 +307,10 @@ function extractData(config) {
   // null as unknown. An older backend rejects null (422) and keeps its stored positions; were the fields left out it
   // would default them to false/0 and mark every stored open position closed.
   if (openPositionCount === undefined) return { profit, balance, equity, hasPositions: null, openPositionCount: null, positions };
+  // A count that the parsed rows do not match is a partial snapshot (a row the pattern missed, or one still rendering).
+  // hasPositions is then sent as null: an older backend rejects it (422) instead of reading the listed rows as complete
+  // and closing every stored position missing from them; a backend with #202 keeps the count and reconciles nothing.
+  if (openPositionCount !== positions.length) return { profit, balance, equity, hasPositions: null, openPositionCount, positions };
   return { profit, balance, equity, hasPositions: openPositionCount > 0, openPositionCount, positions };
 }
 
