@@ -171,7 +171,7 @@ def fee_trade(uid, t, net, swap):
     return closed(uid, f"Q{uid}", t, net=net, commission=0.0, swap=float(swap), profit=float(D(net) - D(swap)))
 
 
-async def fee_progress(ctx, monkeypatch, *, trades, ledgers, balance, extra_sql=None, profile=None):
+async def fee_progress(ctx, monkeypatch, *, trades, ledgers, balance, extra_sql=None, profile=None, before_put=None, after_put=None):
     from tests.test_history_import import until_settled
     monkeypatch.setenv("TALITRADE_MT_API_INITIAL_BACKFILL_DAYS", "7")
     monkeypatch.setenv("TALITRADE_ACCOUNT_SETUP_ENABLED", "true")
@@ -191,8 +191,12 @@ async def fee_progress(ctx, monkeypatch, *, trades, ledgers, balance, extra_sql=
     if extra_sql:
         async with ctx.db.begin() as conn:
             await conn.execute(text(extra_sql), {"cid": cid, "t0": created + DAY_MS})
+    if before_put:
+        await before_put(cid)
     put = await ctx.http.put(f"/account-setup/connections/{cid}", headers=auth(ALICE), json={"base_version": 0, "save_id": "save-fee-0001", "profile": profile or FEE_EVAL})
     assert put.status_code == 200, put.text
+    if after_put:
+        await after_put(cid)
     body = (await ctx.http.get(f"{P}/{cid}/progress", params={"tz": "UTC"}, headers=auth(ALICE))).json()
     return body, {x["id"]: x for x in body["rows"]}
 
@@ -454,4 +458,185 @@ def test_unresolved_fee_rows_leave_a_static_drawdown_measured_from_the_broker_ba
         assert body["reconciliation"]["fee_entries"]["status"] == "unresolved"
         dd = r["overall_drawdown"]
         assert dd["measurable"] and dd["reference"] == {"kind": "starting_size", "amount": "100000.00", "at": None} and dd["used"] == "0.00", dd
+    run_db(ctx, scenario)
+
+
+# ───────── fee rows across today's firm reset: the rebuilt start of day ─────────
+# Reset a whole hour 6-7 hours ago (UTC), so a trade can open and close after it. One trade closed before the
+# reset (net -50.00, swap -1.00), one after (net +200.00, swap -3.00). Balance 100,150.00 = 100,000 - 50 + 200.
+# Over the account's history the SWAP rows always total the trades' swaps (-4.00, status in_trade_results);
+# only when they were booked differs. Rebuilt start of day 99,950.00 if the rows restate the fees at close; if
+# the broker booked each swap as it accrued, 99,947.00 (the -3.00 for today's trade was charged before the reset).
+def _reset_clock():
+    now = datetime.now(timezone.utc)
+    hour = (now.hour - 6) % 24
+    reset, _ = pg.last_reset(now, pg.zone("UTC"), f"{hour:02d}:00")
+    return f"{hour:02d}:00", int(reset.timestamp() * 1000), pg.firm_day(reset, pg.zone("UTC"))
+
+
+HOUR_MS = 3_600_000
+SWAPS_ACROSS_RESET = {
+    "matched": lambda r: [(-1, r - 3 * HOUR_MS - 60_000), (-3, r + 30 * 60_000)],    # each swap booked on its trade's own day
+    "booked before reset": lambda r: [(-4, r - 2 * HOUR_MS)],                          # today's trade's swap charged before the reset
+    "booked after reset": lambda r: [(-4, r + 30 * 60_000)],                           # yesterday's trade's swap charged after it
+}
+
+
+def _daily_profile(hhmm, daily):
+    return {**FEE_EVAL, "firmRules": {**FEE_EVAL["firmRules"], **daily, "dailyReset": hhmm, "dailyResetZone": "UTC"},
+            "done": {"basics": True, "phase": True, "firm": True}}
+
+
+async def _across_reset(ctx, monkeypatch, case, daily, *, before=None, after=None):
+    hhmm, r, day = _reset_clock()
+    trades = lambda now: [fee_trade("y1", r - 3 * HOUR_MS, "-50.00", "-1.00"), fee_trade("t1", r + HOUR_MS, "200.00", "-3.00")]
+    ledgers = lambda now: [{"id": f"SW{i}", "comment": "", "amount": a, "timestamp": t, "type": "SWAP"}
+                           for i, (a, t) in enumerate(SWAPS_ACROSS_RESET[case](r))]
+
+    async def pilot(cid):
+        from app.services.matchtrader_api import config as mt_config
+        monkeypatch.setenv(mt_config.FIRM_RESET_PILOT_VAR, f"{cid}:{ALICE}")
+        if before:
+            await before(cid, day)
+
+    body, rows = await fee_progress(ctx, monkeypatch, trades=trades, ledgers=ledgers, balance=100150.00,
+                                    profile=_daily_profile(hhmm, daily), before_put=pilot,
+                                    after_put=(lambda cid: after(cid, day)) if after else None)
+    assert body["reconciliation"]["fee_entries"]["status"] == "in_trade_results", body["reconciliation"]   # globally matched in every case
+    assert body["reconciliation"]["difference"] == "0.00"
+    return body, rows, day
+
+
+def _confirmed(row):
+    return row.get("status") in ("within", "near", "breached", "limit_reached")
+
+
+@pytest.mark.parametrize("case", list(SWAPS_ACROSS_RESET))
+def test_start_of_day_balance_rebuilt_across_a_reset_needs_todays_fees_attributed(ctx, monkeypatch, case):
+    """Counted from the start-of-day balance (5 % of it): confirmed only when the swap rows booked since the reset
+    equal the swaps inside the trades closed since it. Otherwise no limit can be set from a balance that may be
+    off by the difference: unavailable, with the reason and the amounts, never a limit status."""
+    async def scenario():
+        _, r, _ = await _across_reset(ctx, monkeypatch, case, {"dailyLoss": {"value": "5", "unit": "percent", "base": "sod_balance"}})
+        d = r["daily_loss"]
+        if case == "matched":
+            assert d["measurable"] and d["reference"] == {"kind": "sod_balance", "amount": "99950.00"} and _confirmed(d), d
+            assert "fee_attribution" not in d
+        else:
+            assert not d["measurable"] and not _confirmed(d) and "can't tell which day" in d["reason"], d
+            fa = d["fee_attribution"]
+            assert fa["fee_status"] == "in_trade_results" and fa["in_trade_results_since_reset"] == "-3.00", fa
+            assert fa["rows_amount_since_reset"] == ("0.00" if case == "booked before reset" else "-4.00"), fa
+        # Unrelated figures stay as they were: the phase target is the broker balance against the starting size.
+        assert r["phase_target"]["current"] == "150.00" and r["phase_target"]["status"] != "unconfirmed", r["phase_target"]
+    run_db(ctx, scenario)
+
+
+@pytest.mark.parametrize("case", list(SWAPS_ACROSS_RESET))
+def test_loss_counted_from_todays_trade_results_is_unconfirmed_when_fees_cant_be_attributed(ctx, monkeypatch, case):
+    """A fixed limit (5 % of the starting size) counted from the start-of-day balance: the limit stands, but the
+    loss is today's trade results, whose fees may already have moved the balance before the reset. Shown, never
+    as a settled status."""
+    async def scenario():
+        _, r, _ = await _across_reset(ctx, monkeypatch, case, {"dailyLoss": {"value": "5", "unit": "percent", "base": "starting"}, "dailyFrom": "sod_balance"})
+        d = r["daily_loss"]
+        assert d["measurable"] and d["limit"] == "5000.00", d
+        if case == "matched":
+            assert _confirmed(d) and "fee_attribution" not in d, d
+        else:
+            assert d["status"] == "unconfirmed" and "can't tell which day" in d["unconfirmed_reason"] and d["fee_attribution"], d
+    run_db(ctx, scenario)
+
+
+@pytest.mark.parametrize("case", list(SWAPS_ACROSS_RESET))
+def test_higher_of_opening_balance_or_equity_rebuilt_from_history_is_an_estimate_when_fees_cant_be_attributed(ctx, monkeypatch, case):
+    """Nothing open across the reset: the opening equity was the balance, rebuilt from history. Verified (and
+    alert-eligible) only when today's fees are attributed; otherwise an estimate: room shown, no percentage,
+    no breach, no alert. The worker then records an estimate for the day, not a verified reference."""
+    async def scenario():
+        _, r, day = await _across_reset(ctx, monkeypatch, case, {"dailyLoss": {"value": "5", "unit": "percent", "base": "sod_higher"}})
+        d = r["daily_loss"]
+        ref = d["reference"]
+        assert ref["opening_balance"] == "99950.00" and ref["positions_open_at_reset"] == 0, ref
+        if case == "matched":
+            assert ref["status"] == "verified" and ref["source"] == "history_no_open_positions" and d["alert_eligible"] is True and _confirmed(d), d
+        else:
+            assert ref["status"] == "estimated" and ref["estimate_reason"] == "fee_attribution" and ref["fee_attribution"], ref
+            assert d["status"] == "estimated" and d["ratio_percent"] is None and d["alert_eligible"] is False, d
+        cid = (await q(ctx, "SELECT id FROM mtapi_connections WHERE user_id = :u", u=ALICE))[0][0]
+        from app.services.matchtrader_api import reference
+        assert await reference.record_after_pass(ctx.store, cid, force=True) == ("verified" if case == "matched" else "estimated")
+        stored = await q(ctx, "SELECT status FROM mtapi_firm_day_references WHERE connection_id = :id AND firm_day = :d", id=cid, d=day)
+        assert stored == [("verified" if case == "matched" else "estimated",)], stored
+    run_db(ctx, scenario)
+
+
+def test_a_stored_verified_reference_never_lifts_an_unattributed_day_above_an_estimate(ctx, monkeypatch):
+    """A verified record the worker made earlier in the day (before the swap row arrived) is not taken over the
+    estimate. The record itself is not downgraded (the store never downgrades a verified day); the page caps it."""
+    async def stored_verified(cid, day):
+        async with ctx.db.begin() as conn:
+            await conn.execute(text("""INSERT INTO mtapi_firm_day_references (connection_id, firm_day, status, source, opening_balance, opening_equity,
+                                       baseline, positions_open_at_reset, computed_at) VALUES (:id, :d, 'verified', 'history_no_open_positions',
+                                       99950, 99950, 99950, 0, NOW())"""), {"id": cid, "d": day})
+
+    async def scenario():
+        _, r, day = await _across_reset(ctx, monkeypatch, "booked before reset", {"dailyLoss": {"value": "5", "unit": "percent", "base": "sod_higher"}},
+                                        after=stored_verified)
+        d = r["daily_loss"]
+        assert d["reference"]["status"] == "estimated" and d["reference"]["recorded_at"] and not d["reference"].get("from_record"), d["reference"]
+        assert d["alert_eligible"] is False and not _confirmed(d), d
+        assert (await q(ctx, "SELECT status FROM mtapi_firm_day_references WHERE firm_day = :d", d=day)) == [("verified",)]
+    run_db(ctx, scenario)
+
+
+@pytest.mark.parametrize("figures, verified", [
+    ({"opening_balance": "99947.00", "opening_equity": "99947.00"}, True),   # the firm's own balance: independent of the rebuild
+    ({"opening_equity": "99947.00"}, False),                               # equity only: the higher-of still rests on the rebuilt balance
+], ids=["firm balance and equity", "firm equity only"])
+def test_firm_figures_keep_an_unattributed_day_verified_only_when_they_include_the_balance(ctx, monkeypatch, figures, verified):
+    async def firm(cid, day):
+        put = await ctx.http.put(f"{P}/{cid}/firm-day-reference", headers=auth(ALICE), json={"firm_day": day.isoformat(), **figures, "firm_shown_at": "reset"})
+        assert put.status_code == 200, put.text
+
+    async def scenario():
+        _, r, _ = await _across_reset(ctx, monkeypatch, "booked before reset", {"dailyLoss": {"value": "5", "unit": "percent", "base": "sod_higher"}},
+                                      after=firm)
+        d = r["daily_loss"]
+        ref = d["reference"]
+        assert ref["source"] == "firm_record" and ref["fee_attribution"], ref
+        if verified:
+            assert ref["status"] == "verified" and ref["amount"] == "99947.00" and _confirmed(d) and d["alert_eligible"] is True, d
+        else:
+            assert ref["status"] == "estimated" and ref["estimate_reason"] == "fee_attribution" and d["alert_eligible"] is False and not _confirmed(d), d
+    run_db(ctx, scenario)
+
+
+@pytest.mark.parametrize("firm_equity", [True, False], ids=["firm opening equity", "no firm figure"])
+def test_start_of_day_equity_keeps_the_firms_figure_and_drops_only_the_rebuilt_opening(ctx, monkeypatch, firm_equity):
+    """Counted from start-of-day equity: the loss is current equity against the opening equity, not today's
+    trade results. With the firm's opening equity entered, it stays measured and verified; only the rebuilt
+    opening balance is withheld. Without it, the rebuilt balance can't stand in for the opening equity, and with
+    no reading near the reset the row asks for the firm's figure."""
+    async def firm(cid, day):
+        put = await ctx.http.put(f"{P}/{cid}/firm-day-reference", headers=auth(ALICE),
+                                 json={"firm_day": day.isoformat(), "opening_equity": "99947.00", "firm_shown_at": "reset"})
+        assert put.status_code == 200, put.text
+
+    async def no_samples(cid, day):
+        async with ctx.db.begin() as conn:
+            await conn.execute(text("DELETE FROM mtapi_balance_samples WHERE connection_id = :id"), {"id": cid})
+        if firm_equity:
+            await firm(cid, day)
+
+    async def scenario():
+        _, r, _ = await _across_reset(ctx, monkeypatch, "booked before reset", {"dailyLoss": {"value": "5", "unit": "percent", "base": "sod_equity"}},
+                                      after=no_samples)
+        d = r["daily_loss"]
+        if firm_equity:
+            assert d["measurable"] and _confirmed(d), d
+            assert d["reference"]["source"] == "firm_record" and d["reference"]["status"] == "verified" and d["reference"]["opening_balance"] is None, d
+            assert d["used"] == "0.00" and d["fee_attribution"], d                      # 100,150 equity against 99,947 opening
+        else:
+            assert not d["measurable"] and d["status_label"] == "Needs opening equity", d
     run_db(ctx, scenario)

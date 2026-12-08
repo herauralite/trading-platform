@@ -290,6 +290,10 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
                COUNT(DISTINCT position_id) FILTER (WHERE close_time >= :f0 AND close_time <= :cut) AS f_positions,
                COALESCE(SUM(net_profit) FILTER (WHERE close_time >= :f0 AND close_time <= :cut), 0) AS f_net,
                COUNT(*) FILTER (WHERE close_time >= :f0 AND close_time <= :cut AND net_profit IS NULL) AS f_unvalued,
+               COALESCE(SUM(LEAST(COALESCE(commission, 0), 0) + LEAST(COALESCE(swap, 0), 0))
+                        FILTER (WHERE close_time >= :f0 AND close_time <= :cut), 0) AS f_fee_debits,
+               COALESCE(SUM(GREATEST(COALESCE(commission, 0), 0) + GREATEST(COALESCE(swap, 0), 0))
+                        FILTER (WHERE close_time >= :f0 AND close_time <= :cut), 0) AS f_fee_credits,
                COUNT(*) AS a_entries, COUNT(DISTINCT position_id) AS a_positions, COALESCE(SUM(net_profit), 0) AS a_net,
                COUNT(*) FILTER (WHERE net_profit IS NULL) AS a_unvalued, MAX(close_time) AS a_last,
                COALESCE(SUM(COALESCE(commission, 0) + COALESCE(swap, 0)), 0) AS a_fees,
@@ -304,7 +308,8 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
     f.day = {**pick("d"), "date": local_day(now, tz)[0], "start": d0, "end": d1}
     f.all_trades = pick("a")
     if f0:
-        f.firm_day = {**pick("f"), "start": f0, "cut": cut}
+        f.firm_day = {**pick("f"), "start": f0, "cut": cut,
+                      "trade_fee_debits": D(agg["f_fee_debits"]) or Decimal(0), "trade_fee_credits": D(agg["f_fee_credits"]) or Decimal(0)}
 
     rows = (await conn.execute(text(f"""SELECT external_id, entry_type, amount, entry_time FROM mtapi_ledgers
                                          WHERE connection_id = :id AND (entry_type IS NULL OR UPPER(entry_type) NOT IN ('CLOSE_POSITION', 'COMMISSION', 'SWAP'))
@@ -314,12 +319,19 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
     # Fee rows as one total (no row cap): however many there are, they never crowd real cash out of the list above.
     fee = (await conn.execute(text("""SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total, MIN(entry_time) AS first, MAX(entry_time) AS last,
                                               COALESCE(SUM(amount) FILTER (WHERE amount < 0), 0) AS debits,
-                                              COALESCE(SUM(amount) FILTER (WHERE amount > 0), 0) AS credits
-                                       FROM mtapi_ledgers WHERE connection_id = :id AND UPPER(entry_type) IN ('COMMISSION', 'SWAP')"""), params)).mappings().first()
+                                              COALESCE(SUM(amount) FILTER (WHERE amount > 0), 0) AS credits,
+                                              COUNT(*) FILTER (WHERE entry_time >= :f0 AND entry_time <= :cut) AS f_n,
+                                              COALESCE(SUM(amount) FILTER (WHERE amount < 0 AND entry_time >= :f0 AND entry_time <= :cut), 0) AS f_debits,
+                                              COALESCE(SUM(amount) FILTER (WHERE amount > 0 AND entry_time >= :f0 AND entry_time <= :cut), 0) AS f_credits
+                                       FROM mtapi_ledgers WHERE connection_id = :id AND UPPER(entry_type) IN ('COMMISSION', 'SWAP')"""),
+                             {**params, "f0": f0 or datetime.max.replace(tzinfo=timezone.utc), "cut": cut})).mappings().first()
     f.fees = {"rows": int(fee["n"] or 0), "ledger": D(fee["total"]) or Decimal(0), "first": fee["first"], "last": fee["last"],
               "trades": D(agg["a_fees"]) or Decimal(0), "unproven": int(agg["a_fees_unproven"] or 0),
               "ledger_debits": D(fee["debits"]) or Decimal(0), "ledger_credits": D(fee["credits"]) or Decimal(0),
               "trade_debits": D(agg["a_fee_debits"]) or Decimal(0), "trade_credits": D(agg["a_fee_credits"]) or Decimal(0)}
+    if f.firm_day is not None:
+        f.firm_day.update(fee_rows=int(fee["f_n"] or 0), fee_row_debits=D(fee["f_debits"]) or Decimal(0),
+                          fee_row_credits=D(fee["f_credits"]) or Decimal(0))
 
     daily_base = (fr.get("dailyLoss") or {}).get("base")
     uses_opening_equity = daily_base == "sod_equity" or (daily_base == "starting" and fr.get("dailyFrom") == "sod_equity")
@@ -465,6 +477,43 @@ def fee_check(f: Facts) -> tuple[dict | None, dict | None]:
         if status != "unmatched":
             return summary, None
     return summary, {"id": None, "type": FEE_RESIDUAL_TYPE, "amount": left, "at": fees["last"], "first_at": fees["first"], "fee_residual": True}
+
+
+def fee_attribution(f: Facts) -> dict | None:
+    """Whether the fees booked since today's reset can be attributed to today, for the figures rebuilt from
+    today's trade results (the start-of-day balance is the broker balance less today's trade results and
+    cash). None when they can; otherwise what is known, for the row to show.
+
+    The COMMISSION/SWAP rows carry no position id. The broker may book a trade's fee as a row before the
+    trade closes (an overnight swap on the day it accrues) and then report the trade's net result, fee
+    included, on the day it closes; or the rows may only restate the fee at close. Matching totals over
+    the account's whole history don't say which: they agree either way. The two readings give the same
+    start of day only when the rows booked since the reset equal the fees inside the trades closed since
+    the reset, charges and credits each in whole cents. Otherwise the opening balance, and the loss counted
+    from today's trade results, could be off by the difference, so neither is confirmed. With no fee rows at
+    all there is nothing to attribute. When the trades carry no fee breakdown (``insufficient_evidence``) any
+    fee row or closed trade since the reset leaves it open."""
+    fees, fd = f.fees, f.firm_day
+    if not fees or not fees.get("rows") or not fd:
+        return None
+    cents = lambda key: (fd.get(key) or Decimal(0)).quantize(CENT, rounding=ROUND_HALF_UP)
+    rows = int(fd.get("fee_rows") or 0)
+    rd, rc, td, tc = cents("fee_row_debits"), cents("fee_row_credits"), cents("trade_fee_debits"), cents("trade_fee_credits")
+    summary, _ = fee_check(f)
+    evidence = (summary or {}).get("status") != "insufficient_evidence"
+    if evidence and rd == td and rc == tc:
+        return None
+    if not evidence and not rows and not fd.get("entries"):
+        return None
+    return {"rows_since_reset": rows, "rows_amount_since_reset": money(rd + rc),
+            "in_trade_results_since_reset": money(td + tc) if evidence else None,
+            "difference": money((rd + rc) - (td + tc)) if evidence else None,
+            "fee_status": (summary or {}).get("status")}
+
+
+FEE_ATTRIBUTION_WHY = ("Commission or swap entries booked since today's reset don't match the fees inside the trades closed since "
+                       "the reset, so TaliTrade can't tell which day they belong to. Today's opening balance and the loss counted "
+                       "from today's trade results can't be confirmed.")
 
 
 def _kind(entry: dict) -> str:
@@ -994,7 +1043,8 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     unknown_today = [c for c in cash.unknown if fd["start"] <= c["at"] <= cut]
     ledg = f.ledgers.covers(fd["start"], cut)
     sod = None
-    if ledg == "verified" and not f.cash_truncated and not unknown_today:
+    attribution = fee_attribution(f)
+    if ledg == "verified" and not f.cash_truncated and not unknown_today and attribution is None:
         sod = f.balance - fd["net"] - flow_sum(cash_today)
     opening = sod
     estimate = None
@@ -1010,7 +1060,7 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
             # Charges already affect observed broker equity. They are not transfers.
             unknown = [c for c in moves if _kind(c) == "other" and c["type"] not in ("SWAP", "COMMISSION")]
             unknown_today = [c for c in unknown if fd["start"] <= c["at"] <= cut]
-            if ledg == "verified" and not any(_kind(c) == "other" for c in moves if c["at"] >= fd["start"]):
+            if ledg == "verified" and attribution is None and not any(_kind(c) == "other" for c in moves if c["at"] >= fd["start"]):
                 sod = f.balance - fd["net"] - flow_sum(cash_today)
                 opening = sod
         if ledg != "verified" or unknown_today or ("session_moves" not in rs and f.cash_truncated):
@@ -1048,6 +1098,9 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
             return unavailable(row, "This limit is a percent of your starting size, which is not saved.", ACT_SIZE())
         if unknown_today:
             return unavailable(row, "A balance entry TaliTrade doesn't recognise was booked since the reset, so today's start-of-day balance can't be confirmed.")
+        if attribution is not None and missing == "sod_balance":
+            row["fee_attribution"] = attribution
+            return unavailable(row, FEE_ATTRIBUTION_WHY, label="Unconfirmed")
         return unavailable(row, "This limit is a percent of today's start-of-day balance, which needs today's deposits and withdrawals imported.",
                            ACT_IMPORT() if ledg == "not_imported" else None)
     remaining = limit + room_delta if counted_from == "sod_equity" else limit - used
@@ -1075,6 +1128,14 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
         # The loss itself is trade results only, but the entry may be a fee charged against today's limit.
         unconfirm(row, "unknown_type")
         unexplained(row, unknown_today, f)
+    elif attribution is not None and counted_from != "sod_equity":
+        # Counted from today's trade results: whether the fees booked since the reset belong in them is open.
+        row["fee_attribution"] = attribution
+        unconfirm(row, FEE_ATTRIBUTION_WHY)
+    elif attribution is not None:
+        # Equity-based: the loss is current equity against the opening equity (the firm's figure or a reading),
+        # independent of today's trade results. Only the rebuilt opening balance is withheld (above).
+        row["fee_attribution"] = attribution
     return row
 
 
@@ -1130,13 +1191,23 @@ def opening_reference(f: Facts, fr: dict, opening_balance: Decimal, cash_list: l
     """The reference shown: what the sync worker recorded for this firm day, unless the stored data
     now supports a stronger one (firm figures entered since, say). Firm figures always win."""
     ref = compute_reference(f, fr, opening_balance, cash_list)
+    attribution = fee_attribution(f)
+    # The firm's own opening balance stands on its own; anything else here rests on the rebuilt opening balance.
+    firm_balance = ref["source"] == "firm_record" and (ref.get("firm_entered") or {}).get("balance") is not None
+    ceiling = "estimated" if attribution is not None and not firm_balance else "verified"
     st = (f.reset or {}).get("stored")
     if st:
         ref["recorded_at"] = iso(st["recorded_at"])
-        if ref["source"] != "firm_record" and REF_RANK.get(st["status"], 0) > REF_RANK[ref["status"]]:
+        if (ref["source"] != "firm_record" and REF_RANK.get(st["status"], 0) > REF_RANK[ref["status"]]
+                and REF_RANK.get(st["status"], 0) <= REF_RANK[ceiling]):
             ref.update(status=st["status"], source=st["source"], at=iso(st["at"]), gap_seconds=st["gap_seconds"],
                        opening_balance=money(st["opening_balance"]), opening_equity=money(st["opening_equity"]), amount=money(st["amount"]),
                        positions_open_at_reset=st["positions_open_at_reset"], from_record=True)
+    if attribution is not None:
+        ref["fee_attribution"] = attribution
+        if ceiling == "estimated" and ref["status"] == "verified":
+            # Rebuilt from today's trade results, whose fees can't be attributed to today: an estimate.
+            ref.update(status="estimated", estimate_reason="fee_attribution")
     if ref["reset_uncertain"] and ref["status"] == "verified":
         # The firm's reset instant itself is uncertain today: whatever the reference rests on, it's an estimate.
         ref.update(status="estimated", estimate_reason="reset_uncertain")
