@@ -3686,6 +3686,16 @@ function setBar(idx,pct,used,limit,remaining,chips){
 }
 
 // MAIN STATUS POLL
+// The account size the current update reports, else UNKNOWN: never an assumed $10K, and never the size stored
+// with the linked account. That stored value has no provenance: the extension's automatic link writes whatever a
+// heartbeat carried, including v1.2's default of 10,000, so it can't be shown as this account's confirmed size.
+// The payout card uses the same rule (the update's own size), so the header and the card agree.
+function reportedAccountSize(acct){
+  if(!acct||['unknown','estimated','stale'].includes(acct.accountSizeSource)) return null;
+  const n=Number(acct.accountSize);
+  return Number.isFinite(n)&&n>0?n:null;
+}
+
 async function fetchStatus(){
   if(!taliSessionAccepted) return;   // nothing to show before sign-in or while the stored session is being checked
   const requestSeq=++statusFetchSeq;
@@ -3756,10 +3766,7 @@ async function fetchStatus(){
     const oc=document.getElementById('onboardCard');
     if(oc)oc.style.display='none';
     const{balance,equity,profit,accountType,accountSize,accountId:liveAcctId,accountLabel:liveAcctLabel,riskPerTradeIdea:ri,dailyLoss:dl,overallLoss:ol,alerts}=acct;
-    // Account size: as reported, else as linked; otherwise UNKNOWN (never an assumed $10K).
-    const linkedSize=Number(ACCOUNTS[activeAcct]?.accountSize);
-    const sz=['unknown','estimated','stale'].includes(acct.accountSizeSource)?null:
-      Number(accountSize)>0?Number(accountSize):linkedSize>0?linkedSize:null;
+    const sz=reportedAccountSize(acct);
     const cachedTrades=tradesCache[activeAcct]||[];
     const inferredBalance=inferBalanceFromTrades(cachedTrades, sz);
     const fallbackBalance=balance ?? acctBalances[activeAcct] ?? inferredBalance;
