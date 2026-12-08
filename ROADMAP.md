@@ -118,7 +118,7 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 | P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. Local real-API acceptance of #190/#191/#193/#194 passed 2026-12-04 and found the #196 defects below. | Work + designated test session |
 | P1 | Guardian reliability and financial integrity (#199/#202/#203, #173) | #199 synchronized with main `e9cfe0d` (#225) by a normal merge: head `f8c676b`, one resolved conflict in the frontend test list, all checks re-run (Dec 8); awaiting separate founder merge approval. #173 `49470f0`: fee-precision finding resolved within the reviewed scope (Dec 8). #202 `1a3c39e` HOLD: gates G1–G4 accepted in principle; the merge deploys, so it cannot be authorized until they hold (user notice sent first). #203 `b11fc5f` HOLD: unknown counts and partial position lists are sent with `hasPositions: null`, so a backend without #202 answers 422 and leaves stored positions alone; complete and confirmed-zero snapshots still reconcile (20/20 on each backend). Deploy (N, D), extension acceptance (A, which needs its own ingestion scope) and distribution (P) each need separate founder authorization; see `docs/rollout/extension-provenance-upgrade-plan.md` on #202. Unpacked extensions are never assumed to be remotely revertible. | Claude Code (temporary review cover: ChatGPT) + owner |
 | P1 | PA-014 production QA writes / authenticated acceptance | #225 merged and deployed (main `e9cfe0d`): Vercel and Railway at the merge SHA, 4/4 main workflows, public readiness 9/9, no 5xx in the bounded log sample (checkpoint 7524546950). Infrastructure and public acceptance PASS; authenticated functional acceptance PENDING. Dashboard read paths reviewed on loopback (Dec 8): no user-data change from the dashboard's GETs or a real browser session, but sign-in writes, and GET `/auth/me` can write for identities with legacy FundingPips rows (see 2026-12-08 log). Authenticated acceptance needs a founder-authorized scope with a designated synthetic or owner test identity; requirements listed in the log. | Owner authorization + Claude Code |
-| P1 | FundingPips account lifecycle integrity | Found Dec 8: `GET /auth/me` (page load, auth polling) ran legacy hydration that reactivated explicitly disconnected FundingPips accounts and reconnected the connector. Sign-in, the startup backfill, extension heartbeats/trades/link and the sign-in relink did the same, and so did "Remove account". The disconnect was not atomic. Correction in draft #226 `9e6a482`: durable disconnect/removal markers, a guard in the shared writers (409), explicit reconnect only, one locked disconnect transaction, read-only `/auth/me`. 12/12 new PostgreSQL regressions (11 fail on `e9cfe0d`); hosted CI 6/6 green at `9e6a482` (pytest-postgres 709 passed, 2 skipped). Merge and deployment need founder authorization. Until deployed, authenticated QA must not disconnect or remove accounts, and must expect `/auth/me` to write for legacy rows. | Claude Code + owner |
+| P1 | FundingPips account lifecycle integrity (#226; integration prerequisite for #199) | Found Dec 8: `GET /auth/me`, sign-in, extension writes and "Remove account" paths undid explicit FundingPips disconnects and removals. Supplement (from the #199 preflight HOLD): the startup legacy backfill, which runs on every deployment and restart with no user signed in, restored disconnected legacy accounts and overwrote canonical details with stale legacy data. A legacy id owned by another user aborted startup. This predates #199; no production change has been established. Correction in draft #226 `254efb6`: disconnect/removal markers, a guard in the shared writers (409), explicit reconnect only, atomic locked disconnect and account writes, read-only `/auth/me`, and an idempotent startup backfill that creates missing rows only and skips disconnected, removed and other-owner accounts. A refused sync is not retried. 17/17 PostgreSQL regressions (15 fail on `e9cfe0d`, 3 on the previous head `9e6a482`); backend 711 passed, 5 skipped; hosted CI 6/6 green at `254efb6` (pytest-postgres 714 passed, 2 skipped). Merging and deploying need founder authorization. Proposed order: #226 deployed and verified first, then #199 integration. Until then authenticated QA must not disconnect or remove accounts, and must count `/auth/me` as a possible write for legacy rows. | Claude Code + owner |
 | P1 | Live transport recovery | Local real-browser polling fix passed; production outage/recovery and truthfulness still open. SSE-specific gate not applicable unless implemented. | Work + disposable authorized tab |
 | P1 | Telegram / Mini App | Real sign-in, /status, /accounts, /alerts, Mini App parity and supported notification delivery; designated test bot/chat and identities. | Work + owner |
 | P1 | Extension v1.2 | 7/7 local Chromium QA-copy checks reported; production build against actual authorized demo broker session remains open. | Claude + owner |
@@ -159,6 +159,51 @@ At the start of each session read this roadmap, AGENTS.md, current main and rele
 Keep this document concise and current; detailed test evidence lives in the corresponding PR/runbook, not private chat-only state. Do not publish credentials, user identifiers, sensitive account data or screenshots containing personal information.
 
 ## 6. Progress log
+
+### 2026-12-08, #226 supplement: restarts and deployments
+
+Responds to the #199 acceptance preflight HOLD (checkpoints 7526147908 and 7526157284). No merge, deployment, production read or write, extension publication or flag change. #199 is unchanged at `f8c676b`; its engineering PASS stands and its integration is on HOLD.
+
+- **Finding (P1, pre-existing on `e9cfe0d` and in #199).** `_run_schema_steps` runs the legacy backfill on every deployment and restart. It upserted every active `prop_accounts` row, which:
+  - restored disconnected legacy accounts, for any user and without sign-in;
+  - overwrote verified canonical label, size and phase with stale legacy values;
+  - set the connector back to connected.
+
+  Found while extending the fix:
+  - a legacy id owned by another user aborted startup (`AccountOwnershipError`, so the process exits on every deployment);
+  - a failure between the account write and the connector-state write left a half-migrated account;
+  - a refused sync run retried as transient.
+- **Correction (#226 `254efb6`, on top of `9e6a482`).**
+  - The backfill creates missing rows only, one transaction per account. It skips disconnected, removed and other-owner accounts and logs counts only. Any other error still fails startup, as before.
+  - `upsert_trading_account` writes the row and its connector state atomically.
+  - A refused sync run fails as non-transient.
+  - No auth or connector architecture refactor: the two shared writers stay the single choke point.
+- **Evidence.** 17/17 PostgreSQL tests with synthetic identities. The startup tests use the real schema steps, schema lock and startup-step wrapper.
+  - New tests cover:
+    - repeated startups after disconnect and removal, with a whole-database fingerprint unchanged over 3 more restarts;
+    - stale legacy metadata;
+    - an ownership collision;
+    - partial-failure rollback and retry;
+    - background sync after disconnect.
+  - Against older code:
+    - **`e9cfe0d`: 15 fail.** The restart restores `FP-RS-B` and overwrites the label with `Old label`, the collision aborts startup, and heartbeats are accepted after a disconnect. Three tests are not comparable there.
+    - **`9e6a482`: 3 fail** (the three supplement gaps).
+  - Two tests only confirm behaviour main already had.
+  - Suites: backend 711 passed, 5 skipped; frontend 167/167 and flows 118 + 98 + 106. The #225 companion tests are unchanged.
+  - Hosted CI: 6/6 green at `254efb6` (pytest-postgres 714 passed, 2 skipped).
+- **Remaining limitations.**
+  - Disconnects already undone by the defect stay connected.
+  - Old tabs cannot re-add a previously removed account until reloaded.
+  - An extension running after a disconnect gets 409s.
+  - The first start adds two nullable columns and marker backfills, which are production writes under deployment authorization.
+- **Integration dependency.** Proposed order:
+  1. founder authorization;
+  2. merge and deploy #226;
+  3. verify read-only (deployed SHA, public readiness);
+  4. only then integrate #199 and resume authenticated acceptance within its authorized scope.
+
+  After #226 is deployed, deployments no longer reconnect accounts, so authenticated acceptance can proceed under its existing conditions.
+- **Rollback.** Revert the #226 merge commit; the columns are nullable and need no migration rollback. The defect, including the startup path, returns, so #199 integration and authenticated QA would pause again.
 
 ### 2026-12-08, FundingPips account lifecycle integrity (#226)
 
