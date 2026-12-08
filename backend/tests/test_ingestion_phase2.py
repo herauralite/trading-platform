@@ -1493,8 +1493,9 @@ def test_fundingpips_hydration_backfills_legacy_accounts_and_lifecycle(monkeypat
         def begin(self):
             return FakeBegin()
 
-    async def fake_upsert_trading_account(payload, *, conn=None):
+    async def fake_upsert_trading_account(payload, *, conn=None, insert_only=False):
         assert conn is not None   # same transaction as the reads
+        assert insert_only        # creates missing rows only, never overwrites
         captured_upserts.append(payload)
         return {"id": 77, "external_account_id": payload["external_account_id"]}
 

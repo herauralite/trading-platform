@@ -79,6 +79,21 @@ transient and retried.
     block startup. It logs counts only.
   - Each account is migrated in its own transaction. Any other error still fails the startup step, as
     before, and the next start retries cleanly.
+- **Startup selection is only a candidate list (review follow-up 1).**
+  - Each candidate is re-checked inside its own transaction, under the user's FundingPips lifecycle lock
+    (the legacy row must still be active), and created with an atomic insert-only statement
+    (`INSERT … ON CONFLICT (account_key) DO NOTHING`).
+  - A canonical row created by another process after the selection is never overwritten.
+  - A legacy-only account removed after the selection is skipped.
+  - Sign-in hydration uses the same insert-only path, so an id owned by another user no longer fails sign-in
+    (403 before this change).
+- **Removal and linking are serialized (review follow-up 2).**
+  - "Remove account" now takes the same lifecycle lock as linking, hydration, the backfill and disconnect,
+    and writes in the same order: lock, then `trading_accounts`, then `prop_accounts`. The inverse row-lock
+    order that could deadlock is gone; PostgreSQL reported `deadlock detected` on the previous head.
+  - Removing a **legacy-only** account also records the removal in an inactive canonical row
+    (`user_removed_at` set, `compat_source: prop_accounts_removal`). The extension's automatic link call
+    therefore cannot bring it back; only the add-account form (`reconnect=true`) can.
 - **One transaction per account write.** `upsert_trading_account` writes the account row and its connector
   state in one transaction, so a failure leaves neither.
 - **Background sync.** A sync run refused because the trader disconnected fails as non-transient
@@ -106,23 +121,25 @@ transient and retried.
 | `POST /extension/data`, `/extension/trade`, `/ingest/*`, background ingest | reactivate | 409 / `ConnectorDisconnectedError` |
 | `POST /auth/link-account` without `reconnect` (extension link, sign-in relink) | reactivate legacy and canonical rows | 409, nothing written |
 | `POST /auth/link-account?reconnect=true` ("add account" form) | — | explicit reconnect |
+| `POST /auth/accounts/{id}/deactivate` ("Remove account") | legacy row first, then canonical, no shared lock (inverse order to linking: deadlock); a legacy-only removal left no marker | lifecycle lock, canonical then legacy (same order as linking); legacy-only removal records an inactive canonical marker |
 | `POST /connectors/{type}/connect`, provider connect routes | connect | explicit reconnect (unchanged behaviour) |
 | `upsert_connector_lifecycle` from sync and provider jobs | could set a disconnected connector back to connected | no change while disconnected |
 
 ## Regression coverage
 
 `backend/tests/test_fundingpips_lifecycle_integrity_db.py` runs against PostgreSQL with synthetic identities
-555-0101/0102/0103. It has 17 tests and passes 17/17. The startup tests run the real `_run_schema_steps` under
+555-0101/0102/0103. It has 24 tests and passes 24/24. The startup tests run the real `_run_schema_steps` under
 the real schema lock and startup-step wrapper.
 
-**Before and after.** The same 17 tests were run against older code. Column checks were made schema-tolerant
+**Before and after.** The first 17 tests were run against `e9cfe0d` and `9e6a482`, and the 7 interleaving tests against `254efb6`. Column checks were made schema-tolerant
 so that the old schema fails on behaviour rather than on missing columns.
 
 | Code | Result | Failures |
 |---|---|---|
 | main `e9cfe0d` | 15 fail, 2 pass | See list below. |
 | previous #226 head `9e6a482` | 3 fail, 14 pass | Ownership collision aborts startup (`StartupStepFailed`). A backfill failure leaves a half-written account (`{'FP-PF-C': (True, False)}`). A refused sync run is `retrying`. |
-| this head | 17 pass | — |
+| `254efb6` (review follow-ups) | 7 of the 8 tests selected by name fail. The 1 pass is the existing ownership-collision test, which the name filter also caught. | 5 on behaviour: the backfill overwrote the newer row with `Legacy`; a legacy-only removal came back active (`{'FP-SEL-2': (True, False)}`); `DeadlockDetectedError` on link then removal; the randomized mix failed in round 0; sign-in returned 403 on the ownership collision. 2 are not comparable, because they pause at hooks that don't exist there (`_backfill_insert`, the lock in the removal route). |
+| this head | 24 pass | — |
 
 Behavioural failures on `e9cfe0d`:
 
@@ -160,6 +177,12 @@ reconnect test both pass on `e9cfe0d`.
 | Cross-user ownership collision at startup: never reassigned, startup completes, other users still migrated | `test_startup_never_reassigns_an_account_owned_by_another_user_and_still_migrates_the_rest` |
 | Partial transaction failure (disconnect; startup backfill): full rollback, then a clean retry | `test_partial_failures_roll_back_completely_and_the_next_attempt_completes` |
 | Background sync after disconnect: nothing written, no reconnect, no retry | `test_background_sync_after_disconnect_neither_reconnects_nor_retries` |
+| Startup backfill vs. a canonical row created after its selection (deterministic pause) | `test_startup_backfill_never_overwrites_a_canonical_row_created_after_its_selection` |
+| Legacy-only removal between startup selection and execution; then automatic relink refused, explicit reconnect restores | `test_legacy_only_account_removed_after_startup_selection_stays_removed` |
+| Removal waits for an in-flight migration that holds the lock, then wins | `test_removal_waits_for_an_in_flight_startup_migration_and_wins` |
+| Link then removal, and removal then link, of the same account: both finish, no deadlock, removal holds | `test_link_then_removal_of_the_same_account_serialize_without_deadlock`, `test_removal_then_link_of_the_same_account_serialize_without_deadlock` |
+| Concurrent backfill, link, removal, hydration and heartbeat (10 rounds): no deadlock, always removed | `test_concurrent_link_removal_migration_and_heartbeats_never_deadlock_and_end_removed` |
+| Sign-in with a legacy id owned by another user: completes, never reassigned | `test_sign_in_skips_a_legacy_account_id_owned_by_another_user` |
 | #225 read-only companion safeguards | unchanged: `test_challenge_companion.py`, `frontend/src/challengesReadOnly.test.js` (in the suites below) |
 
 Updated tests:
@@ -197,6 +220,51 @@ Updated tests:
 - **Deploy-time writes.** The first start adds two nullable columns and runs the two marker backfills. These
   are production schema and data writes and need the founder's deployment authorization.
 
+## Deployment safety
+
+**What the first start writes.**
+- Two nullable columns, with no default: `connector_lifecycle.user_disconnected_at` and
+  `trading_accounts.user_removed_at`, both via `ADD COLUMN IF NOT EXISTS`.
+- Two marker carry-over `UPDATE`s. They set a marker only on connectors still disconnected by the trader and
+  on extension accounts still removed (canonical and legacy rows both inactive).
+- The startup backfill then creates only missing canonical rows.
+- All of this is idempotent and runs on every start under the existing cross-instance schema lock, so one
+  instance at a time. Nothing is deleted.
+
+**Database locking.**
+- Each `ADD COLUMN` is a catalog-only change. It takes a brief `ACCESS EXCLUSIVE` lock on the table, which
+  waits for in-flight transactions on that table and holds back new ones meanwhile, normally milliseconds.
+  Deploy at a quiet time.
+- The carry-over `UPDATE`s lock only the rows they change.
+- Lifecycle locks are transaction-scoped advisory locks (`pg_advisory_xact_lock`, two-key form, class
+  `0x7A11C0`), one per (user, connector). They are released at commit or rollback, compatible with PgBouncer
+  transaction mode, and separate from the one-key startup schema lock.
+- Writers for different traders never wait on each other. The backfill takes one user lock per candidate
+  for a single short transaction.
+- Every writer that takes more than one lock acquires them in the same order: lifecycle lock, then
+  `trading_accounts`, then `prop_accounts`. Removal takes its locks in sorted order.
+
+**Mixed old and new backend during cutover.** This applies if the platform keeps the previous instance
+serving until the new one is healthy.
+- The old code ignores the new columns, so during the overlap it behaves exactly as production does today.
+  It is not a regression, but there is no protection yet:
+  - an old-instance `GET /auth/me`, sign-in or heartbeat can still undo a disconnect or removal;
+  - a disconnect or removal made on the old instance sets no marker.
+- After cutover:
+  - Disconnects and removals made on the new code are durable.
+  - One made on the old instance during the overlap is recorded the next time the carry-over runs (any later
+    start), provided it is still in effect. Until then it is protected no better than today.
+  - A removed account that an old instance reactivated during the overlap stays visible (active, but with its
+    marker). The new code refuses its automatic writes (409), and the trader can remove it again or re-add it.
+  - The old page sends no `reconnect` flag; see the compatibility notes above.
+- To shorten the window: deploy at a quiet time and avoid authenticated QA during the cutover. An optional
+  restart after cutover re-runs the carry-over; that is an operational action needing authorization.
+
+**Backups (separate operational prerequisite).** Before the deploy, the owner should confirm that a recent,
+restorable PostgreSQL backup or snapshot exists. The change is additive, and rollback does not need a
+restore, but the first start writes production schema and data. This PR does not provision, change or
+inspect backups.
+
 ## Rollback
 
 1. Revert the merge commit on `main`; Railway and Vercel redeploy from `main`.
@@ -207,6 +275,15 @@ Updated tests:
 4. The new page's `reconnect=true` query parameter is ignored by the previous backend.
 
 ## Production acceptance (requires separate founder authorization)
+
+Limitations that still apply after deployment:
+- **Sign-in is not side-effect-free.** It still legitimately migrates a user's not-yet-migrated legacy
+  accounts, creating canonical rows and a lifecycle row. Ordinary reads (`GET /auth/me` and the dashboard)
+  write nothing, but not every authenticated identity can be treated as side-effect-free.
+- **The founder's conditional authenticated acceptance scope is unchanged.** A designated identity is
+  write-free at sign-in only if it has no unmigrated legacy rows. That cannot be shown without database
+  access, so either accept the sign-in migration writes explicitly in the scope, or use a synthetic identity.
+
 
 1. Use a designated test or owner identity only, and confirm the deployed SHA read-only.
 2. Record that identity's `/auth/me` account list.

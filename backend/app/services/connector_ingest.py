@@ -567,18 +567,24 @@ async def ensure_connector_tables() -> None:
         """))
 
 
-async def upsert_trading_account(account: dict[str, Any], *, conn=None) -> dict[str, Any]:
+async def upsert_trading_account(account: dict[str, Any], *, conn=None, insert_only: bool = False) -> dict[str, Any] | None:
     """Create or update one trading account and mark its connector connected.
 
     Refuses (ConnectorDisconnectedError, nothing written) to activate an account whose connector the user
     explicitly disconnected, or an account the user removed, unless the caller runs inside
     `explicit_reconnect(user, connector)`; there it clears those markers. With `conn`, the account row is
     written in the caller's transaction (the caller then owns the commit). The account row and the connector
-    state are written in one transaction, so a failure leaves neither."""
+    state are written in one transaction, so a failure leaves neither.
+
+    `insert_only=True` (legacy migration: startup backfill, sign-in hydration) only creates a missing row: if
+    any row already has this account key (this user's or, never reassigned, another user's), nothing is
+    written and None is returned. The check and the insert are one atomic statement."""
     if conn is None:
         async with engine.begin() as own:
-            return await upsert_trading_account(account, conn=own)
-    row = await _upsert_trading_account_row(conn, account)
+            return await upsert_trading_account(account, conn=own, insert_only=insert_only)
+    row = await _upsert_trading_account_row(conn, account, insert_only=insert_only)
+    if row is None:
+        return None
     user_id = _normalize_user_id(account.get("user_id"))
     if user_id:
         await upsert_connector_lifecycle(
@@ -593,7 +599,7 @@ async def upsert_trading_account(account: dict[str, Any], *, conn=None) -> dict[
     return row
 
 
-async def _upsert_trading_account_row(conn, account: dict[str, Any]) -> dict[str, Any]:
+async def _upsert_trading_account_row(conn, account: dict[str, Any], *, insert_only: bool = False) -> dict[str, Any] | None:
     connector_type = _normalize_connector(account.get("connector_type") or account.get("source_connector"))
     user_id = _normalize_user_id(account.get("user_id"))
     external_account_id = str(account.get("external_account_id") or "").strip()
@@ -619,8 +625,21 @@ async def _upsert_trading_account_row(conn, account: dict[str, Any]) -> dict[str
         "authorized": authorized,
         "metadata": json.dumps(account.get("metadata") or {}),
     }
-    # The ON CONFLICT row lock serializes this with "Remove account" on the same row; a removal that
-    # committed first is seen here and the update is refused below.
+    if insert_only:
+        row = (await conn.execute(text("""
+            INSERT INTO trading_accounts (
+                account_key, user_id, connector_type, broker_name, external_account_id,
+                display_label, account_type, account_size, is_active, metadata
+            ) VALUES (
+                :account_key, :user_id, :connector_type, :broker_name, :external_account_id,
+                :display_label, :account_type, :account_size, :is_active, CAST(:metadata AS jsonb)
+            )
+            ON CONFLICT (account_key) DO NOTHING
+            RETURNING *
+        """), params)).mappings().first()
+        return dict(row) if row else None
+    # "Remove account" takes the same lifecycle lock; the ON CONFLICT row lock also serializes this with any
+    # other write to the row. A removal that committed first is seen here and the update is refused below.
     row = (await conn.execute(text("""
         INSERT INTO trading_accounts (
             account_key, user_id, connector_type, broker_name, external_account_id,

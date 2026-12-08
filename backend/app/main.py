@@ -46,6 +46,8 @@ from app.services.connector_ingest import (
     ConnectorDisconnectedError,
     disconnect_connector,
     explicit_reconnect,
+    lock_connector_lifecycle,
+    compute_account_key,
 )
 from app.services.connector_catalog import (
     CONNECTOR_CATALOG,
@@ -958,27 +960,41 @@ async def backfill_legacy_prop_accounts_to_trading_accounts():
         """))
         rows = result.mappings().all()
 
-    # Each account is its own transaction: a failure rolls back only that account, and the next startup
-    # retries it (only missing rows are created, so repeated startups are idempotent). Two expected data
-    # conditions are skipped instead of aborting startup: the trader disconnected the connector or removed
-    # the account, or the account id already belongs to another user (never reassigned). Any other error
-    # still fails the startup step.
-    created = skipped_disconnected = skipped_ownership = 0
+    # The selection above is only a candidate list. Each candidate is re-checked and created in its own
+    # transaction under the user's FundingPips lifecycle lock (the lock disconnect, "Remove account", linking
+    # and hydration take), with an atomic insert-only write: a row another process created meanwhile is never
+    # overwritten, an account removed or disconnected meanwhile is skipped, and an id owned by another user is
+    # never reassigned. A failure rolls back only that account; the next startup retries it. Any error other
+    # than these expected skips still fails the startup step.
+    created = skipped = 0
     for row in rows:
         try:
-            await _backfill_one_legacy_account(row)
-            created += 1
-        except ConnectorDisconnectedError:
-            skipped_disconnected += 1
-        except AccountOwnershipError:
-            skipped_ownership += 1
+            if await _backfill_one_legacy_account(row):
+                created += 1
+            else:
+                skipped += 1
+        except (ConnectorDisconnectedError, AccountOwnershipError):
+            skipped += 1
     if rows:
-        logger.info("Legacy account backfill: created=%s skipped_disconnected=%s skipped_ownership_conflict=%s",
-                    created, skipped_disconnected, skipped_ownership)
+        logger.info("Legacy account backfill: candidates=%s created=%s skipped=%s", len(rows), created, skipped)
 
 
-async def _backfill_one_legacy_account(row):
-    await upsert_trading_account({
+async def _backfill_one_legacy_account(row) -> bool:
+    """True when the canonical row was created; False when it is no longer eligible."""
+    from app.core.database import engine
+    uid = row["telegram_user_id"]
+    async with engine.begin() as conn:
+        await lock_connector_lifecycle(conn, uid, "fundingpips_extension")
+        still_active = (await conn.execute(text(
+            "SELECT 1 FROM prop_accounts WHERE telegram_user_id = :uid AND account_id = :acct AND is_active = TRUE"),
+            {"uid": uid, "acct": row["account_id"]})).first()
+        if not still_active:
+            return False
+        return await _backfill_insert(conn, row) is not None
+
+
+async def _backfill_insert(conn, row):
+    return await upsert_trading_account({
         "user_id": row["telegram_user_id"],
         "connector_type": "fundingpips_extension",
         "broker_name": row["broker"],
@@ -987,7 +1003,7 @@ async def _backfill_one_legacy_account(row):
         "account_type": row["account_type"],
         "account_size": row["account_size"],
         "metadata": {"compat_source": "prop_accounts_backfill"},
-    })
+    }, conn=conn, insert_only=True)
 
 
 def verify_telegram_auth(data: dict) -> tuple[bool, str]:
@@ -1854,11 +1870,29 @@ async def deactivate_account(account_id: str, session_user_id: str = Depends(get
     resolved_uid = str(session_user_id).strip()
     from app.core.database import engine
     async with engine.begin() as conn:
-        updated = await conn.execute(text("UPDATE prop_accounts SET is_active = FALSE, is_primary = FALSE WHERE telegram_user_id = :uid AND account_id = :acct_id AND is_active = TRUE"), {"uid": resolved_uid, "acct_id": account_id})
+        # Same lock and the same order as linking (db_link_account), hydration and the startup backfill:
+        # lifecycle lock(s), then trading_accounts, then prop_accounts. Locks are taken in sorted order.
+        connectors = {"fundingpips_extension"} | {r[0] for r in (await conn.execute(text(
+            "SELECT DISTINCT connector_type FROM trading_accounts WHERE user_id = :uid AND external_account_id = :acct_id"),
+            {"uid": resolved_uid, "acct_id": account_id})).all()}
+        for connector in sorted(connectors):
+            await lock_connector_lifecycle(conn, resolved_uid, connector)
         # user_removed_at keeps the removal until the trader adds the account again (see upsert_trading_account).
         canonical = await conn.execute(text("UPDATE trading_accounts SET is_active = FALSE, user_removed_at = NOW(), updated_at = NOW() WHERE user_id = :uid AND external_account_id = :acct_id AND is_active = TRUE"), {"uid": resolved_uid, "acct_id": account_id})
+        updated = await conn.execute(text("UPDATE prop_accounts SET is_active = FALSE, is_primary = FALSE WHERE telegram_user_id = :uid AND account_id = :acct_id AND is_active = TRUE"), {"uid": resolved_uid, "acct_id": account_id})
         if not updated.rowcount and not canonical.rowcount:
             return JSONResponse(status_code=404, content={"detail": "Account not found"})
+        if updated.rowcount:
+            # A legacy-only account has no canonical row to carry the removal: record it in an inactive
+            # canonical row, so the extension's automatic link cannot restore it (only the add-account form can).
+            await conn.execute(text("""
+                INSERT INTO trading_accounts (account_key, user_id, connector_type, broker_name, external_account_id,
+                                              display_label, account_type, account_size, is_active, user_removed_at, metadata)
+                SELECT :key, pa.telegram_user_id, 'fundingpips_extension', COALESCE(pa.broker, 'fundingpips'), pa.account_id,
+                       pa.label, pa.account_type, pa.account_size, FALSE, NOW(), '{"compat_source": "prop_accounts_removal"}'::jsonb
+                FROM prop_accounts pa WHERE pa.telegram_user_id = :uid AND pa.account_id = :acct_id
+                ON CONFLICT (account_key) DO NOTHING
+            """), {"key": compute_account_key("fundingpips_extension", resolved_uid, account_id), "uid": resolved_uid, "acct_id": account_id})
         await conn.execute(text("WITH first_account AS (SELECT MIN(id) AS id FROM prop_accounts WHERE telegram_user_id = :uid AND is_active = TRUE) UPDATE prop_accounts SET is_primary = TRUE WHERE id = (SELECT id FROM first_account)"), {"uid": resolved_uid})
     accounts = await db_get_user_accounts(resolved_uid)
     return {"ok": True, "accounts": accounts, "deactivated_account_id": account_id}

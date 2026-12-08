@@ -99,7 +99,7 @@ async def hydrate_fundingpips_canonical_state(
                 continue
             if str(row.get("broker") or "fundingpips").strip().lower() != "fundingpips":
                 continue
-            await upsert_trading_account(
+            created = await upsert_trading_account(
                 {
                     "user_id": normalized_uid,
                     "connector_type": FUNDINGPIPS_CONNECTOR_TYPE,
@@ -115,7 +115,10 @@ async def hydrate_fundingpips_canonical_state(
                     },
                 },
                 conn=conn,
+                insert_only=True,   # never overwrites a row created meanwhile, never reassigns another user's id
             )
+            if created is None:
+                continue
             result["created_trading_accounts"] += 1
             created_at = row.get("created_at")
             if isinstance(created_at, datetime):

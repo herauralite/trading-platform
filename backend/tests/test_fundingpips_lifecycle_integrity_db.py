@@ -643,3 +643,168 @@ def test_background_sync_after_disconnect_neither_reconnects_nor_retries(ctx, mo
         assert (await ctx.q("SELECT status FROM connector_sync_runs WHERE id = :i", i=queued["id"]))[0]["status"] == "failed"
         assert run_row["id"] != queued["id"]
     run(ctx, scenario)
+
+
+# ── deterministic interleavings: startup selection vs. later writes; removal vs. linking ─────────────────
+# Each test pauses one operation at a fixed point inside (or just before) its transaction, starts the other,
+# checks whether it is blocked, then releases. Both operations must finish (no deadlock) with the user's
+# choice intact.
+
+def pause_at(monkeypatch, module, name):
+    """Wrap module.name so the first call stops (after doing its work when after=True) until released."""
+    inside, release = asyncio.Event(), asyncio.Event()
+    real = getattr(module, name)
+
+    async def paused(*args, **kwargs):
+        if not inside.is_set():
+            inside.set()
+            await release.wait()
+        return await real(*args, **kwargs)
+    monkeypatch.setattr(module, name, paused)
+    return inside, release
+
+
+def pause_after(monkeypatch, module, name):
+    inside, release = asyncio.Event(), asyncio.Event()
+    real = getattr(module, name)
+
+    async def paused(*args, **kwargs):
+        result = await real(*args, **kwargs)
+        if not inside.is_set():
+            inside.set()
+            await release.wait()
+        return result
+    monkeypatch.setattr(module, name, paused)
+    return inside, release
+
+
+async def blocked(task, seconds=0.5):
+    await asyncio.sleep(seconds)
+    return not task.done()
+
+
+def test_startup_backfill_never_overwrites_a_canonical_row_created_after_its_selection(ctx, monkeypatch):
+    async def scenario():
+        await ctx.legacy_account(ALICE, "FP-SEL-1")          # stale legacy data: 100000, "Legacy"
+        inside, release = pause_at(monkeypatch, main, "_backfill_one_legacy_account")
+        backfill = asyncio.create_task(main.backfill_legacy_prop_accounts_to_trading_accounts())
+        await inside.wait()                                  # FP-SEL-1 selected as a candidate; nothing written yet
+        tok = await ctx.pair(ALICE)                          # meanwhile the extension creates the canonical row
+        current = heartbeat("FP-SEL-1", accountSize=200000, accountLabel="FP 200K", accountType="2_step_phase2")
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=current)).status_code == 200
+        created = await account_details(ctx, ALICE)
+        release.set()
+        await backfill
+        assert await account_details(ctx, ALICE) == created  # not overwritten with the stale legacy values
+        assert created[0]["display_label"] == "FP 200K" and created[0]["size"].startswith("200000")
+    run(ctx, scenario)
+
+
+def test_legacy_only_account_removed_after_startup_selection_stays_removed(ctx, monkeypatch):
+    async def scenario():
+        await ctx.legacy_account(ALICE, "FP-SEL-2")
+        inside, release = pause_at(monkeypatch, main, "_backfill_one_legacy_account")
+        backfill = asyncio.create_task(main.backfill_legacy_prop_accounts_to_trading_accounts())
+        await inside.wait()
+        assert (await ctx.http.post("/auth/accounts/FP-SEL-2/deactivate", headers=session(ALICE))).status_code == 200
+        release.set()
+        await backfill
+        assert await ctx.canonical(ALICE) == {"FP-SEL-2": (False, True)}   # removal recorded, not migrated as active
+        assert await ctx.listed(ALICE) == []
+        # Nothing automatic restores it; the add-account form (explicit reconnect) does.
+        tok = await ctx.pair(ALICE)
+        res = await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat("FP-SEL-2"))
+        assert res.status_code == 409 and res.json()["code"] == "account_removed"
+        assert (await ctx.http.post("/auth/link-account", params={"account_id": "FP-SEL-2"}, headers=session(ALICE))).status_code == 409
+        await ctx.sign_in_legacy(ALICE)
+        await restart(ctx)
+        assert await ctx.canonical(ALICE) == {"FP-SEL-2": (False, True)} and await ctx.prop(ALICE) == {"FP-SEL-2": False}
+        res = await ctx.http.post("/auth/link-account", params={"account_id": "FP-SEL-2", "reconnect": "true"}, headers=session(ALICE))
+        assert res.status_code == 200, res.text
+        assert await ctx.canonical(ALICE) == {"FP-SEL-2": (True, False)} and await ctx.prop(ALICE) == {"FP-SEL-2": True}
+    run(ctx, scenario)
+
+
+def test_removal_waits_for_an_in_flight_startup_migration_and_wins(ctx, monkeypatch):
+    async def scenario():
+        await ctx.legacy_account(ALICE, "FP-SEL-3")
+        inside, release = pause_at(monkeypatch, main, "_backfill_insert")   # holds the lock, eligibility re-checked
+        backfill = asyncio.create_task(main.backfill_legacy_prop_accounts_to_trading_accounts())
+        await inside.wait()
+        removal = asyncio.create_task(ctx.http.post("/auth/accounts/FP-SEL-3/deactivate", headers=session(ALICE)))
+        assert await blocked(removal)                        # waits on the shared lock
+        release.set()
+        await backfill
+        assert (await removal).status_code == 200
+        assert await ctx.canonical(ALICE) == {"FP-SEL-3": (False, True)} and await ctx.prop(ALICE) == {"FP-SEL-3": False}
+        assert await ctx.listed(ALICE) == []
+    run(ctx, scenario)
+
+
+def test_link_then_removal_of_the_same_account_serialize_without_deadlock(ctx, monkeypatch):
+    async def scenario():
+        await ctx.pair(ALICE)
+        assert (await ctx.http.post("/auth/link-account", params={"account_id": "FP-LR-1"}, headers=session(ALICE))).status_code == 200
+        # The link is paused after its canonical write (row and lifecycle lock held), before its legacy write.
+        inside, release = pause_after(monkeypatch, main, "upsert_trading_account")
+        link = asyncio.create_task(ctx.http.post("/auth/link-account", params={"account_id": "FP-LR-1", "label": "Relinked"}, headers=session(ALICE)))
+        await inside.wait()
+        removal = asyncio.create_task(ctx.http.post("/auth/accounts/FP-LR-1/deactivate", headers=session(ALICE)))
+        assert await blocked(removal)
+        release.set()
+        results = await asyncio.wait_for(asyncio.gather(link, removal, return_exceptions=True), timeout=20)
+        assert [getattr(r, "status_code", r) for r in results] == [200, 200], results
+        assert await ctx.canonical(ALICE) == {"FP-LR-1": (False, True)} and await ctx.prop(ALICE) == {"FP-LR-1": False}
+    run(ctx, scenario)
+
+
+def test_removal_then_link_of_the_same_account_serialize_without_deadlock(ctx, monkeypatch):
+    async def scenario():
+        await ctx.pair(ALICE)
+        assert (await ctx.http.post("/auth/link-account", params={"account_id": "FP-LR-2"}, headers=session(ALICE))).status_code == 200
+        # The removal is paused right after taking its lock, before any row write.
+        inside, release = pause_after(monkeypatch, main, "lock_connector_lifecycle")
+        removal = asyncio.create_task(ctx.http.post("/auth/accounts/FP-LR-2/deactivate", headers=session(ALICE)))
+        await inside.wait()
+        link = asyncio.create_task(ctx.http.post("/auth/link-account", params={"account_id": "FP-LR-2"}, headers=session(ALICE)))
+        assert await blocked(link)
+        release.set()
+        results = await asyncio.wait_for(asyncio.gather(removal, link, return_exceptions=True), timeout=20)
+        assert [getattr(r, "status_code", r) for r in results] == [200, 409], results   # the automatic relink is refused
+        assert await ctx.canonical(ALICE) == {"FP-LR-2": (False, True)} and await ctx.prop(ALICE) == {"FP-LR-2": False}
+    run(ctx, scenario)
+
+
+def test_concurrent_link_removal_migration_and_heartbeats_never_deadlock_and_end_removed(ctx):
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        for i in range(10):
+            acct = f"FP-MIX-{i}"
+            await ctx.legacy_account(ALICE, acct)
+            results = await asyncio.wait_for(asyncio.gather(
+                main.backfill_legacy_prop_accounts_to_trading_accounts(),
+                ctx.http.post("/auth/link-account", params={"account_id": acct}, headers=session(ALICE)),
+                ctx.http.post(f"/auth/accounts/{acct}/deactivate", headers=session(ALICE)),
+                fundingpips_hydration.hydrate_fundingpips_canonical_state(ALICE, trigger="auth_telegram"),
+                ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(acct)),
+                return_exceptions=True), timeout=30)
+            assert not [r for r in results if isinstance(r, Exception)], (i, results)
+            assert results[2].status_code == 200, i
+            assert {results[1].status_code, results[4].status_code} <= {200, 409}, i
+            assert await ctx.canonical(ALICE, acct) == {acct: (False, True)}, i
+            assert (await ctx.prop(ALICE))[acct] is False, i
+    run(ctx, scenario)
+
+
+def test_sign_in_skips_a_legacy_account_id_owned_by_another_user(ctx):
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat("FP-OWN-S"))).status_code == 200
+        alice = await account_details(ctx, ALICE)
+        await ctx.legacy_account(BOB, "FP-OWN-S")
+        await ctx.legacy_account(BOB, "FP-OWN-T")
+        await ctx.sign_in_legacy(BOB)                        # completes; the conflicting id is not migrated
+        await ctx.sign_in_oidc(BOB)
+        assert await account_details(ctx, ALICE) == alice
+        assert await ctx.canonical(BOB) == {"FP-OWN-T": (True, False)}
+    run(ctx, scenario)
