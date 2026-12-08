@@ -116,8 +116,8 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 | P1 | API TLS hardening | TLS 1.2 minimum and TLS 1.3 enabled. Fresh external scan verified TLS 1.2/1.3 only on all four API edge addresses and a valid hostname certificate. Authenticated integration checks and independently verified second-network identity remain open. | Work + owner |
 | P1 | Safari certificate warning / reputation | Cause unconfirmed; do not infer categorization is the cause. Capture affected hostname, issuer, dates, error and network without bypassing warning. Check authoritative reputation/category and request accurate SaaS/IT categorization only if warranted and authorized. | Owner device + Work / provider |
 | P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. Local real-API acceptance of #190/#191/#193/#194 passed 2026-12-04 and found the #196 defects below. | Work + designated test session |
-| P1 | Guardian reliability and financial integrity (#199/#202/#203, #173) | Closeout 2026-12-07 on main `a193f9e`. #199 `2614f1b` PASS, eligible for founder merge approval once the production QA plan (PA-014 below) is safe. #202 `eb68e78` HOLD: the merge deploys, so it cannot be authorized until gates G1–G4 hold (user notice sent first). #203 `ac1e464` HOLD: it sends explicit nulls for unknown positions, so on a backend without #202 the heartbeat fails with a 422 and positions are left alone. #173 `49470f0` HOLD for re-review: the sub-cent net comparison is added. Deploy (N, D), extension acceptance (A, which needs its own ingestion scope) and distribution (P) each need separate founder authorization; see `docs/rollout/extension-provenance-upgrade-plan.md` on #202. Unpacked extensions are never assumed to be remotely revertible. | Claude Code (temporary review cover: ChatGPT) + owner |
-| P1 | PA-014 production QA writes | Opening the dashboard could write companion state: GET `/challenges/companion` wrote rows, the storage listener loaded companion state outside Challenges, and an observer automatically POSTed the risk action. Fix in draft #225 `c77e308` (GET is read-only; a POST happens only after a click). Until #225 is merged and deployed, authenticated production observation stays paused and no Challenges visits are made. | Claude Code + owner review |
+| P1 | Guardian reliability and financial integrity (#199/#202/#203, #173) | Closeout 2026-12-07 on main `a193f9e`. #199 `2614f1b` PASS, eligible for founder merge approval once the production QA plan (PA-014 below) is safe. #173 `49470f0`: fee-precision finding resolved within the reviewed scope (Dec 8). #202 `1a3c39e` HOLD: gates G1–G4 accepted in principle; the merge deploys, so it cannot be authorized until they hold (user notice sent first). #203 `b11fc5f` HOLD: unknown counts and partial position lists are sent with `hasPositions: null`, so a backend without #202 answers 422 and leaves stored positions alone; complete and confirmed-zero snapshots still reconcile (20/20 on each backend). Deploy (N, D), extension acceptance (A, which needs its own ingestion scope) and distribution (P) each need separate founder authorization; see `docs/rollout/extension-provenance-upgrade-plan.md` on #202. Unpacked extensions are never assumed to be remotely revertible. | Claude Code (temporary review cover: ChatGPT) + owner |
+| P1 | PA-014 production QA writes | Opening the dashboard could write companion state: GET `/challenges/companion` wrote rows, the storage listener loaded companion state outside Challenges, and an observer automatically POSTed the risk action. Fix in draft #225 `632a31e`: GET is read-only, the risk review needs the trader's click and a `reviewed` marker, and an old tab's automatic risk post is answered as a read. Until the #225 backend is deployed, authenticated production observation stays paused unless every companion request is blocked at the request stage, and no Challenges visits are made. Procedure: `docs/qa-evidence/pa-014-companion-read-only/README.md` on #225. | Claude Code + owner review |
 | P1 | Live transport recovery | Local real-browser polling fix passed; production outage/recovery and truthfulness still open. SSE-specific gate not applicable unless implemented. | Work + disposable authorized tab |
 | P1 | Telegram / Mini App | Real sign-in, /status, /accounts, /alerts, Mini App parity and supported notification delivery; designated test bot/chat and identities. | Work + owner |
 | P1 | Extension v1.2 | 7/7 local Chromium QA-copy checks reported; production build against actual authorized demo broker session remains open. | Claude + owner |
@@ -158,6 +158,34 @@ At the start of each session read this roadmap, AGENTS.md, current main and rele
 Keep this document concise and current; detailed test evidence lives in the corresponding PR/runbook, not private chat-only state. Do not publish credentials, user identifiers, sensitive account data or screenshots containing personal information.
 
 ## 6. Progress log
+
+### 2026-12-08, final integration safeguards
+
+Responds to the Dec 8 independent review, which confirmed 24/24 hosted workflows passing and accepted #199 `2614f1b` (PASS unchanged), the #173 fee-precision fix at `49470f0`, and the #202 gates in principle. No merge, deployment, production write, extension publication or flag change.
+
+- **#203, `b11fc5f` (HOLD): partial position snapshots.**
+  - Reproduced on main's backend: a nonempty, incomplete list with `hasPositions: true` closes every unlisted stored position.
+  - The extension now sends `hasPositions: null` whenever the parsed rows don't match the page's count. Main answers 422 and changes nothing; #202 reconciles nothing.
+  - `extension_backend_compat_check.py` covers unknown, partial, complete and confirmed-zero cases, one synthetic account each: 20/20 on main and 20/20 on #203. Pre-guard partial on main: GBPUSD closed (INFO).
+  - Extension tests 20/20 (the new test fails on `ac1e464`); runtime check 7/7.
+  - Remaining limit, documented on #202 `1a3c39e`: a page whose count and rows are both out of date is treated as complete. A position closed that way is set active again by the next heartbeat that lists it.
+- **#225, `632a31e` (draft, owner review): deployment and session safety.**
+  - A `risk` post without `value: "reviewed"` is answered as a read. This is the shape tabs still running main's script send automatically; it now records no review, no milestone and no time zone.
+  - The review intent is bound to the session and expires after 2 minutes.
+  - A successful action invalidates any read that started while it was in flight.
+  - **Mixed-version matrix (loopback):**
+    - new page + new backend: no request while monitoring, nothing stored.
+    - old page + new backend: one preflight attempted while monitoring, nothing stored; the automatic risk post is answered as a read.
+    - new page + old backend: no request while monitoring, but opening Challenges stores (revision 0→1).
+    - So the backend half is what makes monitoring safe.
+  - Backend 694 passed, 5 skipped. Frontend 166/166, of which 8/8 in `challengesReadOnly.test.js`. `companion_mixed_version_check.py`: 14/14 new, 8/8 + INFO old.
+  - Two racing explicit reviews record once. A second review the same day creates no new revision. No XP is attached and no reward amounts changed.
+  - Safe production acceptance procedure documented on #225.
+- Hosted CI green on #202 `1a3c39e`, #203 `b11fc5f` and #225 `632a31e` (6/6 each).
+- **Remaining blockers.**
+  - Founder authorizations: #199 merge; #202 G1 user notice, then merge; #225 review and merge; extension acceptance ingestion scope (F3 HOLD; BLOCKED).
+  - Production observation stays paused unless request-stage blocking is applied, until the #225 backend is live.
+  - Unchanged: Discipline off, #186 restricted, Rankings (#216) and public release NO-GO, Neon F1 INCONCLUSIVE, PA-001 INCONCLUSIVE.
 
 ### 2026-12-07, Guardian closeout and production acceptance preparation
 
