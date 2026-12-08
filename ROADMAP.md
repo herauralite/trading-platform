@@ -116,8 +116,8 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 | P1 | API TLS hardening | TLS 1.2 minimum and TLS 1.3 enabled. Fresh external scan verified TLS 1.2/1.3 only on all four API edge addresses and a valid hostname certificate. Authenticated integration checks and independently verified second-network identity remain open. | Work + owner |
 | P1 | Safari certificate warning / reputation | Cause unconfirmed; do not infer categorization is the cause. Capture affected hostname, issuer, dates, error and network without bypassing warning. Check authoritative reputation/category and request accurate SaaS/IT categorization only if warranted and authorized. | Owner device + Work / provider |
 | P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. Local real-API acceptance of #190/#191/#193/#194 passed 2026-12-04 and found the #196 defects below. | Work + designated test session |
-| P1 | Guardian reliability and financial integrity (#199/#202/#203, #173) | Closeout 2026-12-07 on main `a193f9e`. #199 `2614f1b` PASS, eligible for founder merge approval once the production QA plan (PA-014 below) is safe. #173 `49470f0`: fee-precision finding resolved within the reviewed scope (Dec 8). #202 `1a3c39e` HOLD: gates G1–G4 accepted in principle; the merge deploys, so it cannot be authorized until they hold (user notice sent first). #203 `b11fc5f` HOLD: unknown counts and partial position lists are sent with `hasPositions: null`, so a backend without #202 answers 422 and leaves stored positions alone; complete and confirmed-zero snapshots still reconcile (20/20 on each backend). Deploy (N, D), extension acceptance (A, which needs its own ingestion scope) and distribution (P) each need separate founder authorization; see `docs/rollout/extension-provenance-upgrade-plan.md` on #202. Unpacked extensions are never assumed to be remotely revertible. | Claude Code (temporary review cover: ChatGPT) + owner |
-| P1 | PA-014 production QA writes | Opening the dashboard could write companion state: GET `/challenges/companion` wrote rows, the storage listener loaded companion state outside Challenges, and an observer automatically POSTed the risk action. Fix in draft #225 `632a31e`: GET is read-only, the risk review needs the trader's click and a `reviewed` marker, and an old tab's automatic risk post is answered as a read. Until the #225 backend is deployed, authenticated production observation stays paused unless every companion request is blocked at the request stage, and no Challenges visits are made. Procedure: `docs/qa-evidence/pa-014-companion-read-only/README.md` on #225. | Claude Code + owner review |
+| P1 | Guardian reliability and financial integrity (#199/#202/#203, #173) | #199 synchronized with main `e9cfe0d` (#225) by a normal merge: head `f8c676b`, one resolved conflict in the frontend test list, all checks re-run (Dec 8); awaiting separate founder merge approval. #173 `49470f0`: fee-precision finding resolved within the reviewed scope (Dec 8). #202 `1a3c39e` HOLD: gates G1–G4 accepted in principle; the merge deploys, so it cannot be authorized until they hold (user notice sent first). #203 `b11fc5f` HOLD: unknown counts and partial position lists are sent with `hasPositions: null`, so a backend without #202 answers 422 and leaves stored positions alone; complete and confirmed-zero snapshots still reconcile (20/20 on each backend). Deploy (N, D), extension acceptance (A, which needs its own ingestion scope) and distribution (P) each need separate founder authorization; see `docs/rollout/extension-provenance-upgrade-plan.md` on #202. Unpacked extensions are never assumed to be remotely revertible. | Claude Code (temporary review cover: ChatGPT) + owner |
+| P1 | PA-014 production QA writes / authenticated acceptance | #225 merged and deployed (main `e9cfe0d`): Vercel and Railway at the merge SHA, 4/4 main workflows, public readiness 9/9, no 5xx in the bounded log sample (checkpoint 7524546950). Infrastructure and public acceptance PASS; authenticated functional acceptance PENDING. Dashboard read paths reviewed on loopback (Dec 8): no user-data change from the dashboard's GETs or a real browser session, but sign-in writes, and GET `/auth/me` can write for identities with legacy FundingPips rows (see 2026-12-08 log). Authenticated acceptance needs a founder-authorized scope with a designated synthetic or owner test identity; requirements listed in the log. | Owner authorization + Claude Code |
 | P1 | Live transport recovery | Local real-browser polling fix passed; production outage/recovery and truthfulness still open. SSE-specific gate not applicable unless implemented. | Work + disposable authorized tab |
 | P1 | Telegram / Mini App | Real sign-in, /status, /accounts, /alerts, Mini App parity and supported notification delivery; designated test bot/chat and identities. | Work + owner |
 | P1 | Extension v1.2 | 7/7 local Chromium QA-copy checks reported; production build against actual authorized demo broker session remains open. | Claude + owner |
@@ -158,6 +158,40 @@ At the start of each session read this roadmap, AGENTS.md, current main and rele
 Keep this document concise and current; detailed test evidence lives in the corresponding PR/runbook, not private chat-only state. Do not publish credentials, user identifiers, sensitive account data or screenshots containing personal information.
 
 ## 6. Progress log
+
+### 2026-12-08, #225 deployed; #199 synchronized; dashboard read-path review
+
+Responds to checkpoint 7524546950. No merge, deployment, production write or flag change; #202 and #203 stay restricted; public release and production Discipline stay NO-GO.
+
+- **#225 milestone.** Merged and deployed at main `e9cfe0d`: 4/4 main workflows, Vercel and Railway at the merge SHA, public readiness 9/9, no 5xx in the bounded sample. Infrastructure and public acceptance PASS. Authenticated functional acceptance is still pending.
+- **#199 synchronized, head `f8c676b`** (normal merge of `e9cfe0d` into `2614f1b`).
+  - One conflict, in the `frontend/package.json` test list. Resolved as main's 27 entries plus `guardianDataIntegrity.test.js` and `analyticsIntegrity.test.js`: 29, no duplicates, nothing missing, every file present. The rest of the file is identical to main.
+  - The #225 files are byte-identical to main.
+  - Tests: backend 722 passed, 5 skipped (loopback PostgreSQL); frontend `npm test` 180/180, of which `challengesReadOnly` 8/8 and Guardian/analytics 12/12; `test:flow`, preview, QA-page and extension suites green.
+  - #225 at runtime on this head: `companion_mixed_version_check.py` 14/14; `companion_readonly_check.mjs` 5/5.
+  - Hosted CI: 6/6 green at `f8c676b` (node-test, pytest, pytest-postgres, 2× gitleaks, Vercel preview); GitHub reports mergeable.
+- **Dashboard read-path review** (static review plus loopback measurement; fingerprints of all 37 tables before and after).
+  - Synthetic identities owner, ordinary, new and returning ran three rounds of every GET the dashboard issues: auth, accounts, workspaces, connectors, extension status/journal/payout/news, leaderboard, companion, account setup and MatchTrader cards. The ten per-connection MatchTrader reads ran against a synthetic connection. No table changed.
+  - A real browser dashboard session (boot, polling, opening Challenges) also changed no table.
+  - Market reads only select stored rows; the background worker writes them.
+- **Writes that remain, which authenticated QA must account for:**
+  - **Sign-in** (`POST /auth/telegram`, `/auth/telegram/oidc`): updates the `users` row (`last_seen_at`, profile) and the login rate-limit bucket.
+    - In Chrome with the TaliTrade extension installed, sign-in also mints an extension token (`integration_tokens` insert, prior tokens revoked).
+    - It also re-links FundingPips accounts stored in that browser (`/auth/link-account`).
+  - **GET `/auth/me`** (page boot, and every 10 s while no account is linked) runs the legacy FundingPips hydration. For an identity with active `prop_accounts` but no active canonical row, it inserts or reactivates `trading_accounts` and sets the connector to `connected`.
+    - Measured: after `POST /connectors/fundingpips_extension/disconnect`, one `GET /auth/me` restored the account and the connector. That route deactivates canonical rows but not `prop_accounts`.
+    - The shipped dashboard does not call that route, and the behaviour predates #199 (also on main).
+    - Recorded as a finding, not fixed here.
+  - **Explicit actions:** Sync, connect, backfill, firm-day reference, account setup, "View risk limits" (records one review a day) and Challenges answers.
+  - **Operational only:** request logs go to stdout (Railway), not the database. Rate-limit buckets cover only login, link, extension-token and connect POSTs. `integration_tokens.last_used_at` is touched only by extension tokens (at most every refresh interval).
+- **Remaining authenticated acceptance requirements.**
+  - Founder authorization naming the identity and the scope.
+  - The identity is a designated test or owner identity: no real customer data, and no legacy FundingPips rows without canonical rows (or the hydration write accepted in advance).
+  - Use a browser profile without the extension, or extension acceptance falls under F3.
+  - Accept or avoid the sign-in write.
+  - Observe without explicit actions.
+  - Compare the identity's revision and account state before and after.
+  - Stop on any unexpected write.
 
 ### 2026-12-08, final integration safeguards
 
