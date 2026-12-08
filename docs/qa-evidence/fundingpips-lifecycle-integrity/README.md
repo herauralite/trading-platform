@@ -20,6 +20,29 @@ the trader doing anything:
 - **The disconnect itself was not atomic.** It ran in two transactions with no lock, so a heartbeat or
   hydration running at the same moment could win the race.
 
+**Supplement (2026-12-08, after the #199 acceptance preflight HOLD): backend restarts and deployments.**
+`_run_schema_steps` runs `backfill_legacy_prop_accounts_to_trading_accounts` on every deployment and restart,
+with no user signed in. On `e9cfe0d` it upserted every active `prop_accounts` row. That did three things:
+
+- it restored legacy accounts the trader had disconnected;
+- it overwrote verified canonical details (label, size, phase) with stale legacy values;
+- it set the connector back to `connected`.
+
+So deploying anything, #199 included, could reconnect disconnected legacy accounts for any user. This
+predates #199, and no production account change has been established; production data was not inspected.
+
+Two further startup weaknesses were found while extending the fix:
+
+- **An ownership collision blocks every deployment.** A legacy row whose account id already belongs to
+  another user raised `AccountOwnershipError` and aborted the startup step. Startup failure exits the
+  process, so every deployment would fail until the data changed.
+- **A failure could leave a half-written account.** The account row committed before the connector-state
+  write, so a failure in between left an account with no lifecycle state. The next startup then saw the
+  row as already migrated.
+
+Separately, a background sync run whose account write was refused after a disconnect was treated as
+transient and retried.
+
 ## What changes
 
 - **Two durable markers.**
@@ -48,6 +71,18 @@ the trader doing anything:
 - **`GET /auth/me` is read only.** It no longer runs hydration. Legacy-only accounts are still listed, with
   `source_model: prop_accounts_compat`, so nothing previously connected is hidden. The fallback never lists
   what the trader disconnected or removed.
+- **Restarts and deployments.**
+  - The startup backfill creates only missing rows, so repeated startups are idempotent and never rewrite
+    canonical details.
+  - It skips accounts whose connector the trader disconnected or that the trader removed.
+  - It skips, and never reassigns, an account id owned by another user, so one user's legacy data cannot
+    block startup. It logs counts only.
+  - Each account is migrated in its own transaction. Any other error still fails the startup step, as
+    before, and the next start retries cleanly.
+- **One transaction per account write.** `upsert_trading_account` writes the account row and its connector
+  state in one transaction, so a failure leaves neither.
+- **Background sync.** A sync run refused because the trader disconnected fails as non-transient
+  (`connector_disconnected`) and is not retried. Its status writes leave the disconnected connector unchanged.
 - **Hydration** (sign-in only) and the **startup backfill** now only *create* missing rows:
   - a canonical row for an active legacy account that has no canonical row at all;
   - a lifecycle row when there is none.
@@ -66,7 +101,8 @@ the trader doing anything:
 |---|---|---|
 | `GET /auth/me` (page boot, auth polling) | hydration: create and reactivate | read only |
 | `POST /auth/telegram`, `POST /auth/telegram/oidc` | hydration: create and reactivate, connector set to connected | creates missing rows only; nothing for a disconnected connector |
-| Startup `backfill_legacy_prop_accounts_to_trading_accounts` | upsert of every active legacy row (reactivates) | creates missing rows only; skips disconnected |
+| Startup `backfill_legacy_prop_accounts_to_trading_accounts` (every deployment and restart, via `_run_schema_steps`) | upsert of every active legacy row: reactivates, reconnects, overwrites canonical details; an ownership collision aborts startup | creates missing rows only, one transaction each; skips disconnected, removed and other-owner ids; idempotent |
+| Background `connector_sync_worker_loop` | refused write retried as transient | fails once, no retry; lifecycle unchanged |
 | `POST /extension/data`, `/extension/trade`, `/ingest/*`, background ingest | reactivate | 409 / `ConnectorDisconnectedError` |
 | `POST /auth/link-account` without `reconnect` (extension link, sign-in relink) | reactivate legacy and canonical rows | 409, nothing written |
 | `POST /auth/link-account?reconnect=true` ("add account" form) | — | explicit reconnect |
@@ -76,8 +112,35 @@ the trader doing anything:
 ## Regression coverage
 
 `backend/tests/test_fundingpips_lifecycle_integrity_db.py` runs against PostgreSQL with synthetic identities
-555-0101/0102/0103. It has 12 tests and passes 12/12. On `e9cfe0d` 11 fail; behavioural failures there
-include extension heartbeats reactivating a disconnected account and a removed one.
+555-0101/0102/0103. It has 17 tests and passes 17/17. The startup tests run the real `_run_schema_steps` under
+the real schema lock and startup-step wrapper.
+
+**Before and after.** The same 17 tests were run against older code. Column checks were made schema-tolerant
+so that the old schema fails on behaviour rather than on missing columns.
+
+| Code | Result | Failures |
+|---|---|---|
+| main `e9cfe0d` | 15 fail, 2 pass | See list below. |
+| previous #226 head `9e6a482` | 3 fail, 14 pass | Ownership collision aborts startup (`StartupStepFailed`). A backfill failure leaves a half-written account (`{'FP-PF-C': (True, False)}`). A refused sync run is `retrying`. |
+| this head | 17 pass | — |
+
+Behavioural failures on `e9cfe0d`:
+
+- a restart restores the disconnected legacy account: `{'FP-RS-B': (True, False)}`;
+- a restart replaces the verified label with `Old label`;
+- an ownership collision aborts startup;
+- heartbeats return 200 after a disconnect;
+- a removed account is reactivated;
+- a background sync run writes after a disconnect;
+- `/auth/me` hydrates on read.
+
+Three tests are not comparable on `e9cfe0d` because they need hooks or columns that main does not have:
+- the hydration interleaving test (a hook main lacks);
+- the schema-upgrade test (the new columns);
+- the disconnect half of the partial-failure test (main has no `user_disconnect` write).
+
+Tests that only confirm behaviour main already had: the existing-canonical read test and the connect-route
+reconnect test both pass on `e9cfe0d`.
 
 | Scenario | Test |
 |---|---|
@@ -92,6 +155,12 @@ include extension heartbeats reactivating a disconnected account and a removed o
 | Concurrent heartbeats and removal | `test_concurrent_heartbeats_and_removal_always_end_removed` |
 | Database fingerprints (all app tables) unchanged by ordinary reads: three rounds of `/auth/me`, workspaces, connectors, status, journal, payout | in the first four tests above |
 | Upgrade keeps existing disconnects and removals; idempotent | `test_schema_upgrade_keeps_existing_disconnects_and_removals` |
+| Repeated backend startups after disconnect and removal; backfill idempotent for migrated accounts (whole-database fingerprint unchanged over 3 more restarts) | `test_repeated_startups_keep_disconnects_and_removals_and_create_only_missing_rows` |
+| Stale legacy metadata never overwrites verified canonical details (restarts, both sign-ins, hydration, dashboard reads) | `test_startup_sign_in_and_reads_never_overwrite_canonical_account_details_with_stale_legacy_data` |
+| Cross-user ownership collision at startup: never reassigned, startup completes, other users still migrated | `test_startup_never_reassigns_an_account_owned_by_another_user_and_still_migrates_the_rest` |
+| Partial transaction failure (disconnect; startup backfill): full rollback, then a clean retry | `test_partial_failures_roll_back_completely_and_the_next_attempt_completes` |
+| Background sync after disconnect: nothing written, no reconnect, no retry | `test_background_sync_after_disconnect_neither_reconnects_nor_retries` |
+| #225 read-only companion safeguards | unchanged: `test_challenge_companion.py`, `frontend/src/challengesReadOnly.test.js` (in the suites below) |
 
 Updated tests:
 
@@ -123,6 +192,8 @@ Updated tests:
   (internal).
 - **Performance.** Account upserts take a per-(user, connector) advisory transaction lock, so concurrent
   writes for the same trader and connector serialize. Writes for different traders do not.
+- **Restarts.** A legacy account id that is owned by another user is now skipped with a log count instead of
+  failing startup. Startup still fails on any unexpected database error.
 - **Deploy-time writes.** The first start adds two nullable columns and runs the two marker backfills. These
   are production schema and data writes and need the founder's deployment authorization.
 

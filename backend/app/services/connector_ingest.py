@@ -573,12 +573,12 @@ async def upsert_trading_account(account: dict[str, Any], *, conn=None) -> dict[
     Refuses (ConnectorDisconnectedError, nothing written) to activate an account whose connector the user
     explicitly disconnected, or an account the user removed, unless the caller runs inside
     `explicit_reconnect(user, connector)`; there it clears those markers. With `conn`, the account row is
-    written in the caller's transaction (the caller then owns the commit)."""
+    written in the caller's transaction (the caller then owns the commit). The account row and the connector
+    state are written in one transaction, so a failure leaves neither."""
     if conn is None:
         async with engine.begin() as own:
-            row = await _upsert_trading_account_row(own, account)
-    else:
-        row = await _upsert_trading_account_row(conn, account)
+            return await upsert_trading_account(account, conn=own)
+    row = await _upsert_trading_account_row(conn, account)
     user_id = _normalize_user_id(account.get("user_id"))
     if user_id:
         await upsert_connector_lifecycle(
@@ -1243,6 +1243,16 @@ async def execute_connector_sync_run(run_id: int, *, worker_id: str = SYNC_WORKE
         )
         return row
     except Exception as exc:
+        if isinstance(exc, ConnectorDisconnectedError):
+            # The trader disconnected the connector (or removed the account) while the run was queued: the
+            # run fails without retrying, and nothing it would have written is stored.
+            exc = ConnectorSyncError(
+                "Connector was disconnected by the user",
+                code="connector_disconnected",
+                category="configuration",
+                transient=False,
+                status_detail="The connector was disconnected. Reconnect it to sync again.",
+            )
         sync_error = exc if isinstance(exc, ConnectorSyncError) else ConnectorSyncError(
             f"Unexpected sync execution failure: {exc}",
             code="unexpected_exception",

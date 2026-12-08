@@ -484,3 +484,162 @@ def test_schema_upgrade_keeps_existing_disconnects_and_removals(ctx):
         assert await ctx.listed(BOB) == []
         assert await ctx.listed(CAROL) == [("FP-OLD-3", "trading_accounts")]
     run(ctx, scenario)
+
+
+# ── backend restarts and deployments ─────────────────────────────────────────
+# Every deployment and restart runs the startup schema steps, including the legacy backfill, with no user
+# signed in. They must respect disconnects and removals, create only missing rows, never rewrite canonical
+# account details from stale legacy rows, and never let one user's legacy data block startup.
+
+async def restart(c):
+    """The real startup sequence (lifespan): every schema step under the cross-instance schema lock."""
+    from app.core import health, schema_lock
+    health.startup_state.reset()
+    async with schema_lock.startup_schema_lock():
+        await main._run_schema_steps(health.run_startup_step)
+    assert health.startup_state.failed_step is None
+
+
+async def account_details(c, user):
+    rows = await c.q("""SELECT external_account_id, user_id, broker_name, display_label, account_type, account_size::text AS size,
+                               is_active, user_removed_at IS NOT NULL AS removed, metadata::text AS metadata, updated_at
+                        FROM trading_accounts WHERE user_id = :u ORDER BY 1""", u=user)
+    return rows
+
+
+def test_repeated_startups_keep_disconnects_and_removals_and_create_only_missing_rows(ctx):
+    async def scenario():
+        await ctx.legacy_account(ALICE, "FP-RS-A")      # legacy-only, never signed in since the migration
+        await ctx.legacy_account(BOB, "FP-RS-B")        # legacy-only; disconnected without signing in again
+        assert (await ctx.http.post(f"/connectors/{FP}/disconnect", headers=session(BOB))).status_code == 200
+        await ctx.legacy_account(CAROL, "FP-RS-C")      # migrated at sign-in, then removed
+        await ctx.sign_in_legacy(CAROL)
+        assert (await ctx.http.post("/auth/accounts/FP-RS-C/deactivate", headers=session(CAROL))).status_code == 200
+
+        await restart(ctx)                              # deployment
+        assert await ctx.canonical(ALICE) == {"FP-RS-A": (True, False)}
+        assert await ctx.lifecycle(ALICE) == ("connected", True, False)
+        assert await ctx.canonical(BOB) == {} and await ctx.lifecycle(BOB) == ("disconnected", False, True)
+        assert await ctx.canonical(CAROL) == {"FP-RS-C": (False, True)}
+        first = await ctx.fingerprint()
+
+        for _ in range(3):                              # restarts and redeployments: nothing more is written
+            await restart(ctx)
+            assert await ctx.fingerprint() == first
+        assert await ctx.listed(ALICE) == [("FP-RS-A", "trading_accounts")]
+        assert await ctx.listed(BOB) == [] and await ctx.listed(CAROL) == []
+        assert await ctx.prop(BOB) == {"FP-RS-B": True} and await ctx.prop(CAROL) == {"FP-RS-C": False}
+    run(ctx, scenario)
+
+
+def test_startup_sign_in_and_reads_never_overwrite_canonical_account_details_with_stale_legacy_data(ctx):
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        verified = heartbeat("FP-VER-1", accountSize=200000, accountLabel="FP 200K", accountType="2_step_phase2")
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=verified)).status_code == 200
+        # An older legacy row for the same account, with stale size, label and phase.
+        await ctx.exec("""INSERT INTO prop_accounts (telegram_user_id, account_id, broker, account_type, account_size, label, is_active)
+                          VALUES (:u, 'FP-VER-1', 'fundingpips', '2_step_phase1', 50000, 'Old label', TRUE)
+                          ON CONFLICT (telegram_user_id, account_id) DO UPDATE
+                          SET account_type = '2_step_phase1', account_size = 50000, label = 'Old label', is_active = TRUE""", u=ALICE)
+        before = await account_details(ctx, ALICE)
+        assert before[0]["size"].startswith("200000") and before[0]["display_label"] == "FP 200K"
+        snapshot = (await ctx.fingerprint())["trading_accounts"]
+
+        for _ in range(2):
+            await restart(ctx)
+        await ctx.sign_in_legacy(ALICE)
+        await ctx.sign_in_oidc(ALICE)
+        await fundingpips_hydration.hydrate_fundingpips_canonical_state(ALICE, trigger="auth_telegram")
+        await read_dashboard(ctx, ALICE)
+
+        assert await account_details(ctx, ALICE) == before
+        assert (await ctx.fingerprint())["trading_accounts"] == snapshot
+    run(ctx, scenario)
+
+
+def test_startup_never_reassigns_an_account_owned_by_another_user_and_still_migrates_the_rest(ctx):
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat("FP-OWN-1"))).status_code == 200
+        alice_before = await account_details(ctx, ALICE)
+        await ctx.legacy_account(BOB, "FP-OWN-1")       # the same account id in another user's legacy data
+        await ctx.legacy_account(BOB, "FP-OWN-B")
+        await ctx.legacy_account(CAROL, "FP-OWN-C")
+
+        await restart(ctx)                              # completes; the conflicting row is skipped
+        assert await account_details(ctx, ALICE) == alice_before
+        assert await ctx.canonical(BOB) == {"FP-OWN-B": (True, False)}
+        assert await ctx.canonical(CAROL) == {"FP-OWN-C": (True, False)}
+        after = await ctx.fingerprint()
+        await restart(ctx)
+        assert await ctx.fingerprint() == after
+        assert ("FP-OWN-B", "trading_accounts") in await ctx.listed(BOB)
+        assert await ctx.listed(ALICE) == [("FP-OWN-1", "trading_accounts")]
+    run(ctx, scenario)
+
+
+def test_partial_failures_roll_back_completely_and_the_next_attempt_completes(ctx, monkeypatch):
+    from app.core.health import StartupStepFailed
+    real_lifecycle = connector_ingest.upsert_connector_lifecycle
+    failing = {"user": None, "disconnect": False}
+
+    async def flaky_lifecycle(user_id, connector_type, **kwargs):
+        if user_id == failing["user"] or (failing["disconnect"] and kwargs.get("user_disconnect")):
+            raise RuntimeError("synthetic failure after the account write")
+        return await real_lifecycle(user_id, connector_type, **kwargs)
+    monkeypatch.setattr(connector_ingest, "upsert_connector_lifecycle", flaky_lifecycle)
+
+    async def scenario():
+        # Disconnect: the accounts are deactivated before the lifecycle write; a failure there undoes both.
+        tok = await ctx.pair(ALICE)
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat("FP-PF-A"))).status_code == 200
+        before = await ctx.fingerprint()
+        failing["disconnect"] = True
+        with pytest.raises(RuntimeError):
+            await ctx.http.post(f"/connectors/{FP}/disconnect", headers=session(ALICE))
+        assert await ctx.fingerprint() == before
+        assert await ctx.canonical(ALICE) == {"FP-PF-A": (True, False)} and await ctx.lifecycle(ALICE) == ("connected", True, False)
+        failing["disconnect"] = False
+        assert (await ctx.http.post(f"/connectors/{FP}/disconnect", headers=session(ALICE))).status_code == 200
+        assert await ctx.lifecycle(ALICE) == ("disconnected", False, True)
+
+        # Startup backfill: one account failing after its row was written leaves no half-written account,
+        # startup reports the failure, and the next startup migrates it exactly once.
+        await ctx.legacy_account(BOB, "FP-PF-B")
+        await ctx.legacy_account(CAROL, "FP-PF-C")
+        failing["user"] = CAROL
+        with pytest.raises(StartupStepFailed):
+            await restart(ctx)
+        assert await ctx.canonical(CAROL) == {} and await ctx.lifecycle(CAROL) is None
+        failing["user"] = None
+        await restart(ctx)
+        assert await ctx.canonical(BOB) == {"FP-PF-B": (True, False)}
+        assert await ctx.canonical(CAROL) == {"FP-PF-C": (True, False)} and await ctx.lifecycle(CAROL) == ("connected", True, False)
+        assert await ctx.canonical(ALICE) == {"FP-PF-A": (False, False)}   # the disconnect still holds
+    run(ctx, scenario)
+
+
+def test_background_sync_after_disconnect_neither_reconnects_nor_retries(ctx, monkeypatch):
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat("FP-BG-1"))).status_code == 200
+        # A sync run queued before the disconnect, then executed by the background worker after it.
+        run_row = await connector_ingest.enqueue_connector_sync_run(ALICE, FP, trigger="manual")
+        assert (await ctx.http.post(f"/connectors/{FP}/disconnect", headers=session(ALICE))).status_code == 200
+        before = {k: v for k, v in (await ctx.fingerprint()).items() if k != "connector_sync_runs"}
+        await connector_ingest.run_connector_sync_once(worker_id="qa-worker")
+        assert {k: v for k, v in (await ctx.fingerprint()).items() if k != "connector_sync_runs"} == before
+        assert await ctx.lifecycle(ALICE) == ("disconnected", False, True)
+        assert await ctx.canonical(ALICE) == {"FP-BG-1": (False, False)}
+
+        # A provider sync whose account write is refused fails without retrying (TradeLocker path).
+        async def refused(_run):
+            raise connector_ingest.ConnectorDisconnectedError("tradelocker_api", "TL-1")
+        monkeypatch.setattr(connector_ingest, "_perform_connector_sync", refused)
+        queued = await connector_ingest.enqueue_connector_sync_run(ALICE, "tradelocker_api", trigger="manual")
+        result = await connector_ingest.run_connector_sync_once(worker_id="qa-worker")
+        assert result["status"] == "failed", result
+        assert (await ctx.q("SELECT status FROM connector_sync_runs WHERE id = :i", i=queued["id"]))[0]["status"] == "failed"
+        assert run_row["id"] != queued["id"]
+    run(ctx, scenario)

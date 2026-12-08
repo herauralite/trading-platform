@@ -958,11 +958,23 @@ async def backfill_legacy_prop_accounts_to_trading_accounts():
         """))
         rows = result.mappings().all()
 
+    # Each account is its own transaction: a failure rolls back only that account, and the next startup
+    # retries it (only missing rows are created, so repeated startups are idempotent). Two expected data
+    # conditions are skipped instead of aborting startup: the trader disconnected the connector or removed
+    # the account, or the account id already belongs to another user (never reassigned). Any other error
+    # still fails the startup step.
+    created = skipped_disconnected = skipped_ownership = 0
     for row in rows:
         try:
             await _backfill_one_legacy_account(row)
+            created += 1
         except ConnectorDisconnectedError:
-            continue
+            skipped_disconnected += 1
+        except AccountOwnershipError:
+            skipped_ownership += 1
+    if rows:
+        logger.info("Legacy account backfill: created=%s skipped_disconnected=%s skipped_ownership_conflict=%s",
+                    created, skipped_disconnected, skipped_ownership)
 
 
 async def _backfill_one_legacy_account(row):
