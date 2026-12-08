@@ -496,18 +496,26 @@ def fee_attribution(f: Facts) -> dict | None:
     fees, fd = f.fees, f.firm_day
     if not fees or not fees.get("rows") or not fd:
         return None
-    cents = lambda key: (fd.get(key) or Decimal(0)).quantize(CENT, rounding=ROUND_HALF_UP)
+    raw = lambda key: fd.get(key) or Decimal(0)
+    cent = lambda value: value.quantize(CENT, rounding=ROUND_HALF_UP)
     rows = int(fd.get("fee_rows") or 0)
-    rd, rc, td, tc = cents("fee_row_debits"), cents("fee_row_credits"), cents("trade_fee_debits"), cents("trade_fee_credits")
+    # As in fee_check: the charges, the credits and the net must each agree in whole cents, every one rounded from the
+    # stored (unrounded) amounts. Charges and credits that round alike can still net to a different cent
+    # (-1.004/+0.006 against -0.996/+0.014: -1.00/+0.01 both ways, but net -1.00 against -0.98).
+    rows_net = cent(raw("fee_row_debits") + raw("fee_row_credits"))
+    trades_net = cent(raw("trade_fee_debits") + raw("trade_fee_credits"))
     summary, _ = fee_check(f)
     evidence = (summary or {}).get("status") != "insufficient_evidence"
-    if evidence and rd == td and rc == tc:
+    if (evidence and cent(raw("fee_row_debits")) == cent(raw("trade_fee_debits"))
+            and cent(raw("fee_row_credits")) == cent(raw("trade_fee_credits")) and rows_net == trades_net):
         return None
     if not evidence and not rows and not fd.get("entries"):
         return None
-    return {"rows_since_reset": rows, "rows_amount_since_reset": money(rd + rc),
-            "in_trade_results_since_reset": money(td + tc) if evidence else None,
-            "difference": money((rd + rc) - (td + tc)) if evidence else None,
+    return {"rows_since_reset": rows, "rows_amount_since_reset": money(rows_net),
+            "in_trade_results_since_reset": money(trades_net) if evidence else None,
+            "difference": money(rows_net - trades_net) if evidence else None,
+            # The difference before rounding, as stored (sub-cent amounts are kept), so a cent-level mismatch shows its source.
+            "unrounded_difference": str((raw("fee_row_debits") + raw("fee_row_credits")) - (raw("trade_fee_debits") + raw("trade_fee_credits"))) if evidence else None,
             "fee_status": (summary or {}).get("status")}
 
 

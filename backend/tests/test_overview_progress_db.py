@@ -640,3 +640,54 @@ def test_start_of_day_equity_keeps_the_firms_figure_and_drops_only_the_rebuilt_o
         else:
             assert not d["measurable"] and d["status_label"] == "Needs opening equity", d
     run_db(ctx, scenario)
+
+
+# Sub-cent fees. The broker's commission and swap amounts are stored as given (NUMERIC, parsed as Decimal), so a
+# window's charges and credits can each round to the same cent while their net does not. Over the account's history
+# the rows and the trades agree exactly (charges -2.000, credits +0.020: in_trade_results); only the day differs.
+#   today's trade carries commission -0.996, swap +0.014 (net fee -0.982 -> -0.98)
+#   "same day":  today's rows -0.996/+0.014, yesterday's -1.004/+0.006: the rows since the reset restate today's trade.
+#   "swapped":   today's rows -1.004/+0.006 (net -0.998 -> -1.00): charges -1.00 and credits +0.01 round alike both ways,
+#                but the nets differ by 0.02 (0.016 unrounded).
+SUBCENT_ROWS = {
+    "same day": (("-0.996", "0.014"), ("-1.004", "0.006")),
+    "swapped": (("-1.004", "0.006"), ("-0.996", "0.014")),
+}
+
+
+@pytest.mark.parametrize("case", list(SUBCENT_ROWS))
+def test_sub_cent_fees_whose_signs_round_alike_but_whose_net_differs_leave_the_start_of_day_unconfirmed(ctx, monkeypatch, case):
+    hhmm, r, _ = _reset_clock()
+    (today_c, today_s), (yday_c, yday_s) = SUBCENT_ROWS[case]
+
+    def trade(uid, t, net, commission, swap):
+        profit = D(net) - D(commission) - D(swap)
+        return closed(uid, f"Q{uid}", t, net=net, commission=float(commission), swap=float(swap), profit=float(profit))
+
+    trades = lambda now: [trade("y1", r - 3 * HOUR_MS, "-50.00", "-1.004", "0.006"), trade("t1", r + HOUR_MS, "200.00", "-0.996", "0.014")]
+    ledgers = lambda now: [
+        {"id": "YC", "comment": "", "amount": float(yday_c), "timestamp": r - 3 * HOUR_MS - 60_000, "type": "COMMISSION"},
+        {"id": "YS", "comment": "", "amount": float(yday_s), "timestamp": r - 3 * HOUR_MS - 60_000, "type": "SWAP"},
+        {"id": "TC", "comment": "", "amount": float(today_c), "timestamp": r + 30 * 60_000, "type": "COMMISSION"},
+        {"id": "TS", "comment": "", "amount": float(today_s), "timestamp": r + 30 * 60_000, "type": "SWAP"}]
+
+    async def pilot(cid):
+        from app.services.matchtrader_api import config as mt_config
+        monkeypatch.setenv(mt_config.FIRM_RESET_PILOT_VAR, f"{cid}:{ALICE}")
+
+    async def scenario():
+        body, rows = await fee_progress(ctx, monkeypatch, trades=trades, ledgers=ledgers, balance=100150.00, before_put=pilot,
+                                        profile=_daily_profile(hhmm, {"dailyLoss": {"value": "5", "unit": "percent", "base": "sod_balance"}}))
+        # The storage contract: sub-cent amounts are kept as the broker sent them, not rounded on the way in.
+        stored = await q(ctx, "SELECT commission, swap FROM mtapi_closed_positions WHERE uid = 't1'")
+        assert stored == [(D("-0.996"), D("0.014"))], stored
+        assert (await q(ctx, "SELECT amount FROM mtapi_ledgers WHERE external_id = 'TC'")) == [(D(today_c),)]
+        assert body["reconciliation"]["fee_entries"]["status"] == "in_trade_results", body["reconciliation"]
+        d = rows["daily_loss"]
+        if case == "same day":
+            assert d["measurable"] and d["reference"] == {"kind": "sod_balance", "amount": "99950.00"} and _confirmed(d), d
+        else:
+            assert not d["measurable"] and not _confirmed(d) and "can't tell which day" in d["reason"], d
+            fa = d["fee_attribution"]
+            assert (fa["rows_amount_since_reset"], fa["in_trade_results_since_reset"], fa["difference"], fa["unrounded_difference"]) ==                    ("-1.00", "-0.98", "-0.02", "-0.016"), fa
+    run_db(ctx, scenario)
