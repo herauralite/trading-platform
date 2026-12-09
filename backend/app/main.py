@@ -43,6 +43,11 @@ from app.services.connector_ingest import (
     upsert_connector_lifecycle,
     upsert_trading_account,
     AccountOwnershipError,
+    ConnectorDisconnectedError,
+    disconnect_connector,
+    explicit_reconnect,
+    lock_connector_lifecycle,
+    compute_account_key,
 )
 from app.services.connector_catalog import (
     CONNECTOR_CATALOG,
@@ -58,6 +63,7 @@ from app.services.account_workspace import (
 from app.services.fundingpips_hydration import hydrate_fundingpips_canonical_state
 from app.services import live_status
 from app.services.fundingpips_connector import (
+    CONNECTOR_TYPE as FUNDINGPIPS_PROP_CONNECTOR,
     connect_fundingpips_prop_firm,
     FundingPipsAuthError,
     FundingPipsAccountDiscoveryError,
@@ -73,6 +79,7 @@ from app.services.mt5_bridge import (
 )
 from app.services.provider_onboarding import (
     PUBLIC_API_BETA_CONNECTORS,
+    TRADINGVIEW_CONNECTOR,
     connect_alpaca_api_account,
     connect_tradelocker_api_account,
     create_public_api_beta_connection,
@@ -585,6 +592,17 @@ async def db_get_user_accounts(telegram_user_id: str) -> list:
                           FROM canonical_accounts ca
                           WHERE ca.account_id = pa.account_id
                       )
+                      -- never list what the user explicitly disconnected or removed
+                      AND NOT EXISTS (
+                          SELECT 1 FROM connector_lifecycle cl
+                          WHERE cl.user_id = pa.telegram_user_id AND cl.connector_type = 'fundingpips_extension'
+                            AND cl.user_disconnected_at IS NOT NULL
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM trading_accounts tr
+                          WHERE tr.user_id = pa.telegram_user_id AND tr.connector_type = 'fundingpips_extension'
+                            AND tr.external_account_id = pa.account_id AND tr.user_removed_at IS NOT NULL
+                      )
                 )
                 SELECT *
                 FROM (
@@ -882,8 +900,21 @@ async def db_get_connectors_overview(telegram_user_id: str) -> list:
 
 async def db_link_account(telegram_user_id: str, account_id: str, account_type: str = None,
                            account_size: int = None, label: str = None, broker: str = "fundingpips"):
+    """Link (or re-link) an extension account. The canonical row is written first, in the same transaction, so
+    a refusal (ConnectorDisconnectedError: the user disconnected or removed it, and this is not their explicit
+    reconnect) leaves the legacy row untouched too."""
     from app.core.database import engine
     async with engine.begin() as conn:
+        await upsert_trading_account({
+            "user_id": telegram_user_id,
+            "connector_type": "fundingpips_extension",
+            "broker_name": broker,
+            "external_account_id": account_id,
+            "display_label": label,
+            "account_type": account_type,
+            "account_size": account_size,
+            "metadata": {"compat_source": "prop_accounts"},
+        }, conn=conn)
         await conn.execute(text("""
             INSERT INTO prop_accounts (telegram_user_id, account_id, broker, account_type, account_size, label)
             VALUES (:uid, :acct_id, :broker, :acct_type, :acct_size, :label)
@@ -913,39 +944,66 @@ async def db_link_account(telegram_user_id: str, account_id: str, account_type: 
                     AND COALESCE(p2.is_primary, FALSE) = TRUE
               )
         """), {"uid": telegram_user_id, "acct_id": account_id})
-    await upsert_trading_account({
-        "user_id": telegram_user_id,
-        "connector_type": "fundingpips_extension",
-        "broker_name": broker,
-        "external_account_id": account_id,
-        "display_label": label,
-        "account_type": account_type,
-        "account_size": account_size,
-        "metadata": {"compat_source": "prop_accounts"},
-    })
 
 
 async def backfill_legacy_prop_accounts_to_trading_accounts():
+    """Startup: give legacy-only accounts their canonical row. Only rows that do not exist yet are created;
+    an existing canonical row (active or not) is left as it is, and a disconnected connector is skipped."""
     from app.core.database import engine
     async with engine.connect() as conn:
         result = await conn.execute(text("""
-            SELECT telegram_user_id, account_id, broker, account_type, account_size, label
-            FROM prop_accounts
-            WHERE is_active = TRUE
+            SELECT pa.telegram_user_id, pa.account_id, pa.broker, pa.account_type, pa.account_size, pa.label
+            FROM prop_accounts pa
+            WHERE pa.is_active = TRUE
+              AND NOT EXISTS (SELECT 1 FROM trading_accounts ta WHERE ta.user_id = pa.telegram_user_id
+                              AND ta.connector_type = 'fundingpips_extension' AND ta.external_account_id = pa.account_id)
         """))
         rows = result.mappings().all()
 
+    # The selection above is only a candidate list. Each candidate is re-checked and created in its own
+    # transaction under the user's FundingPips lifecycle lock (the lock disconnect, "Remove account", linking
+    # and hydration take), with an atomic insert-only write: a row another process created meanwhile is never
+    # overwritten, an account removed or disconnected meanwhile is skipped, and an id owned by another user is
+    # never reassigned. A failure rolls back only that account; the next startup retries it. Any error other
+    # than these expected skips still fails the startup step.
+    created = skipped = 0
     for row in rows:
-        await upsert_trading_account({
-            "user_id": row["telegram_user_id"],
-            "connector_type": "fundingpips_extension",
-            "broker_name": row["broker"],
-            "external_account_id": row["account_id"],
-            "display_label": row["label"],
-            "account_type": row["account_type"],
-            "account_size": row["account_size"],
-            "metadata": {"compat_source": "prop_accounts_backfill"},
-        })
+        try:
+            if await _backfill_one_legacy_account(row):
+                created += 1
+            else:
+                skipped += 1
+        except (ConnectorDisconnectedError, AccountOwnershipError):
+            skipped += 1
+    if rows:
+        logger.info("Legacy account backfill: candidates=%s created=%s skipped=%s", len(rows), created, skipped)
+
+
+async def _backfill_one_legacy_account(row) -> bool:
+    """True when the canonical row was created; False when it is no longer eligible."""
+    from app.core.database import engine
+    uid = row["telegram_user_id"]
+    async with engine.begin() as conn:
+        await lock_connector_lifecycle(conn, uid, "fundingpips_extension")
+        still_active = (await conn.execute(text(
+            "SELECT 1 FROM prop_accounts WHERE telegram_user_id = :uid AND account_id = :acct AND is_active = TRUE"),
+            {"uid": uid, "acct": row["account_id"]})).first()
+        if not still_active:
+            return False
+        return await _backfill_insert(conn, row) is not None
+
+
+async def _backfill_insert(conn, row):
+    return await upsert_trading_account({
+        "user_id": row["telegram_user_id"],
+        "connector_type": "fundingpips_extension",
+        "broker_name": row["broker"],
+        "external_account_id": row["account_id"],
+        "display_label": row["label"],
+        "account_type": row["account_type"],
+        "account_size": row["account_size"],
+        "metadata": {"compat_source": "prop_accounts_backfill"},
+    }, conn=conn, insert_only=True)
 
 
 def verify_telegram_auth(data: dict) -> tuple[bool, str]:
@@ -1443,6 +1501,15 @@ async def limit_ingest_body_size(request: Request, call_next):
     return await call_next(request)
 
 
+@app.exception_handler(ConnectorDisconnectedError)
+async def connector_disconnected_handler(request: Request, exc: ConnectorDisconnectedError):
+    # The user disconnected this connector or removed this account; only their explicit reconnect restores it.
+    logger.info("write refused after explicit disconnect: %s %s reason=%s", request.method, request.url.path, exc.reason)
+    detail = ("This account was removed. Add it again to reconnect it." if exc.reason == "account_removed"
+              else "This connector was disconnected. Reconnect it to resume.")
+    return JSONResponse(status_code=409, content={"detail": detail, "code": exc.reason, "reconnect_required": True})
+
+
 @app.exception_handler(AccountOwnershipError)
 async def account_ownership_error_handler(request: Request, exc: AccountOwnershipError):
     logger.warning("ownership denied at storage layer: %s %s", request.method, request.url.path)
@@ -1729,7 +1796,8 @@ async def get_me(session_user_id: str = Depends(get_required_telegram_user_id)):
         user = dict(result.mappings().first() or {})
     if not user:
         return JSONResponse(status_code=404, content={"detail": "User not found"})
-    await hydrate_fundingpips_canonical_state(resolved_uid, trigger="auth_me")
+    # Read only: legacy-only accounts are listed by db_get_user_accounts without writing anything;
+    # canonical rows for them are created at sign-in (hydrate_fundingpips_canonical_state).
     accounts = await db_get_user_accounts(resolved_uid)
     return {"user": user, "accounts": accounts}
 
@@ -1763,14 +1831,22 @@ async def link_account(
     account_size: int = None,
     label: str = None,
     broker: str = "fundingpips",
+    reconnect: bool = False,
 ):
+    """`reconnect=true` is sent only by the trader's own "add account" form: it may restore an account they
+    removed or a connector they disconnected. Automatic callers (sign-in relink, the extension) never send it,
+    and get 409 for what the trader disconnected or removed."""
     resolved_uid = str(session_user_id).strip()
     if not str(account_id or "").strip():
         return JSONResponse(status_code=400, content={"detail": "account_id is required"})
     await auth_rate_limit.check_user(resolved_uid, auth_rate_limit.ACCOUNT_LINK)
     # An account id can be claimed only if nobody else already owns it.
     account_id = await ingest_auth.authorize_account_write(resolved_uid, account_id)
-    await db_link_account(resolved_uid, account_id, account_type, account_size, label, broker)
+    if reconnect:
+        with explicit_reconnect(resolved_uid, "fundingpips_extension"):
+            await db_link_account(resolved_uid, account_id, account_type, account_size, label, broker)
+    else:
+        await db_link_account(resolved_uid, account_id, account_type, account_size, label, broker)
     accounts = await db_get_user_accounts(resolved_uid)
     logger.info("Account linked via /auth/link-account user=%s account=%s", resolved_uid, account_id)
     return {"ok": True, "accounts": accounts}
@@ -1794,10 +1870,29 @@ async def deactivate_account(account_id: str, session_user_id: str = Depends(get
     resolved_uid = str(session_user_id).strip()
     from app.core.database import engine
     async with engine.begin() as conn:
+        # Same lock and the same order as linking (db_link_account), hydration and the startup backfill:
+        # lifecycle lock(s), then trading_accounts, then prop_accounts. Locks are taken in sorted order.
+        connectors = {"fundingpips_extension"} | {r[0] for r in (await conn.execute(text(
+            "SELECT DISTINCT connector_type FROM trading_accounts WHERE user_id = :uid AND external_account_id = :acct_id"),
+            {"uid": resolved_uid, "acct_id": account_id})).all()}
+        for connector in sorted(connectors):
+            await lock_connector_lifecycle(conn, resolved_uid, connector)
+        # user_removed_at keeps the removal until the trader adds the account again (see upsert_trading_account).
+        canonical = await conn.execute(text("UPDATE trading_accounts SET is_active = FALSE, user_removed_at = NOW(), updated_at = NOW() WHERE user_id = :uid AND external_account_id = :acct_id AND is_active = TRUE"), {"uid": resolved_uid, "acct_id": account_id})
         updated = await conn.execute(text("UPDATE prop_accounts SET is_active = FALSE, is_primary = FALSE WHERE telegram_user_id = :uid AND account_id = :acct_id AND is_active = TRUE"), {"uid": resolved_uid, "acct_id": account_id})
-        canonical = await conn.execute(text("UPDATE trading_accounts SET is_active = FALSE, updated_at = NOW() WHERE user_id = :uid AND external_account_id = :acct_id AND is_active = TRUE"), {"uid": resolved_uid, "acct_id": account_id})
         if not updated.rowcount and not canonical.rowcount:
             return JSONResponse(status_code=404, content={"detail": "Account not found"})
+        if updated.rowcount:
+            # A legacy-only account has no canonical row to carry the removal: record it in an inactive
+            # canonical row, so the extension's automatic link cannot restore it (only the add-account form can).
+            await conn.execute(text("""
+                INSERT INTO trading_accounts (account_key, user_id, connector_type, broker_name, external_account_id,
+                                              display_label, account_type, account_size, is_active, user_removed_at, metadata)
+                SELECT :key, pa.telegram_user_id, 'fundingpips_extension', COALESCE(pa.broker, 'fundingpips'), pa.account_id,
+                       pa.label, pa.account_type, pa.account_size, FALSE, NOW(), '{"compat_source": "prop_accounts_removal"}'::jsonb
+                FROM prop_accounts pa WHERE pa.telegram_user_id = :uid AND pa.account_id = :acct_id
+                ON CONFLICT (account_key) DO NOTHING
+            """), {"key": compute_account_key("fundingpips_extension", resolved_uid, account_id), "uid": resolved_uid, "acct_id": account_id})
         await conn.execute(text("WITH first_account AS (SELECT MIN(id) AS id FROM prop_accounts WHERE telegram_user_id = :uid AND is_active = TRUE) UPDATE prop_accounts SET is_primary = TRUE WHERE id = (SELECT id FROM first_account)"), {"uid": resolved_uid})
     accounts = await db_get_user_accounts(resolved_uid)
     return {"ok": True, "accounts": accounts, "deactivated_account_id": account_id}
@@ -1992,8 +2087,14 @@ async def connector_config_clear(connector_type: str, session_user_id: str = Dep
 
 @app.post("/connectors/{connector_type}/connect")
 async def connector_connect(connector_type: str, payload: ConnectorActionRequest, session_user_id: str = Depends(get_required_telegram_user_id)):
+    """The user's explicit (re)connect: it may restore what they disconnected for this connector."""
     resolved_uid = str(session_user_id).strip()
     normalized = normalize_connector_type(connector_type)
+    with explicit_reconnect(resolved_uid, normalized):
+        return await _connector_connect(resolved_uid, normalized, payload)
+
+
+async def _connector_connect(resolved_uid: str, normalized: str, payload: "ConnectorActionRequest"):
     provider_state = "connected"; lifecycle_is_connected = True; trading_account = None
     if payload.external_account_id:
         trading_account = await upsert_trading_account({
@@ -2076,10 +2177,8 @@ async def connector_sync_runs(connector_type: str, limit: int = 10, session_user
 async def connector_disconnect(connector_type: str, session_user_id: str = Depends(get_required_telegram_user_id)):
     resolved_uid = str(session_user_id).strip()
     normalized = normalize_connector_type(connector_type)
-    from app.core.database import engine
-    async with engine.begin() as conn:
-        await conn.execute(text("UPDATE trading_accounts SET is_active = FALSE, updated_at = NOW() WHERE user_id = :uid AND connector_type = :connector"), {"uid": resolved_uid, "connector": normalized})
-    lifecycle = await upsert_connector_lifecycle(user_id=resolved_uid, connector_type=normalized, status="disconnected", is_connected=False, last_activity_at=datetime.now(timezone.utc), metadata={"action": "disconnect"})
+    # Durable: ingest, sync, hydration and sign-in cannot undo it; only an explicit connect does.
+    lifecycle = await disconnect_connector(resolved_uid, normalized)
     return {"ok": True, "connector": lifecycle}
 
 
@@ -2104,7 +2203,8 @@ async def create_tradingview_webhook_connection(payload: TradingViewConnectionCr
     display_label = str(payload.display_label or "").strip()
     if not display_label:
         raise HTTPException(status_code=400, detail="display_label is required")
-    connection = await create_tradingview_connection(user_id=resolved_uid, display_label=display_label, account_alias=payload.account_alias)
+    with explicit_reconnect(resolved_uid, TRADINGVIEW_CONNECTOR):
+        connection = await create_tradingview_connection(user_id=resolved_uid, display_label=display_label, account_alias=payload.account_alias)
     return {"ok": True, "provider": "tradingview_webhook", "connection": {"id": connection["id"], "display_label": connection["display_label"], "activation_state": connection["activation_state"], "created_at": connection["created_at"], "last_event_at": connection.get("last_event_at"), "webhook_token_hint": connection["webhook_token_hint"], "webhook_url": f"{APP_BASE_URL}/webhooks/tradingview/{connection['webhook_token']}", "webhook_secret_hint": connection["webhook_token_hint"]}}
 
 
@@ -2117,7 +2217,8 @@ async def create_public_api_beta_provider_connection(provider_type: str, payload
     display_label = str(payload.display_label or "").strip()
     if not display_label:
         raise HTTPException(status_code=400, detail="display_label is required")
-    connection = await create_public_api_beta_connection(user_id=resolved_uid, connector_type=normalized_provider, display_label=display_label, environment=payload.environment, account_alias=payload.account_alias)
+    with explicit_reconnect(resolved_uid, normalized_provider):
+        connection = await create_public_api_beta_connection(user_id=resolved_uid, connector_type=normalized_provider, display_label=display_label, environment=payload.environment, account_alias=payload.account_alias)
     return {"ok": True, "provider": normalized_provider, "connection": connection, "status": "awaiting_secure_auth"}
 
 
@@ -2129,7 +2230,8 @@ async def connect_alpaca_public_api_provider(payload: AlpacaApiConnectRequest, s
     if not label:
         raise HTTPException(status_code=400, detail="label is required")
     try:
-        result = await connect_alpaca_api_account(user_id=resolved_uid, label=label, environment=payload.environment, api_key=payload.api_key, api_secret=payload.api_secret)
+        with explicit_reconnect(resolved_uid, "alpaca_api"):
+            result = await connect_alpaca_api_account(user_id=resolved_uid, label=label, environment=payload.environment, api_key=payload.api_key, api_secret=payload.api_secret)
     except AlpacaCredentialValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"ok": True, "provider": "alpaca_api", "status": result["provider_state"], "environment": result["environment"], "validation_state": "account_verified", "validation_error": result.get("validation_error"), "account": {"id": result["account"]["id"], "display_label": result["account"]["display_label"], "environment": result["account"]["environment"], "provider_state": result["provider_state"], "validation_state": "account_verified", "last_validated_at": result["account"]["last_validated_at"], "summary": result["account"].get("account_summary") or {}}}
@@ -2143,7 +2245,8 @@ async def connect_tradelocker_public_api_provider(payload: TradeLockerApiConnect
     if not label:
         raise HTTPException(status_code=400, detail="label is required")
     try:
-        result = await connect_tradelocker_api_account(user_id=resolved_uid, label=label, base_url=payload.base_url, account_id=payload.account_id, email=payload.email, password=payload.password, server=payload.server, environment=payload.environment)
+        with explicit_reconnect(resolved_uid, "tradelocker_api"):
+            result = await connect_tradelocker_api_account(user_id=resolved_uid, label=label, base_url=payload.base_url, account_id=payload.account_id, email=payload.email, password=payload.password, server=payload.server, environment=payload.environment)
     except TradeLockerAuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
@@ -2167,12 +2270,13 @@ async def connect_fundingpips_prop_firm_provider(
         raise HTTPException(status_code=400, detail="email and password are required")
 
     try:
-        result = await connect_fundingpips_prop_firm(
-            user_id=resolved_uid,
-            email=email,
-            password=password,
-            label=label,
-        )
+        with explicit_reconnect(resolved_uid, FUNDINGPIPS_PROP_CONNECTOR):
+            result = await connect_fundingpips_prop_firm(
+                user_id=resolved_uid,
+                email=email,
+                password=password,
+                label=label,
+            )
     except FundingPipsAuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except FundingPipsAccountDiscoveryError as exc:

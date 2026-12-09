@@ -1,4 +1,6 @@
 import asyncio
+import contextlib
+import contextvars
 from datetime import datetime, timezone, timedelta
 from typing import Any
 import hashlib
@@ -65,6 +67,57 @@ class ConnectorSyncError(RuntimeError):
 
 class AccountOwnershipError(PermissionError):
     """Raised when a write targets a trading account that belongs to a different user."""
+
+
+class ConnectorDisconnectedError(PermissionError):
+    """A write would reconnect what the user explicitly disconnected or removed.
+
+    The user's own disconnect (POST /connectors/{type}/disconnect) and account removal
+    (POST /auth/accounts/{id}/deactivate) are durable: ingest, heartbeats, background sync,
+    legacy hydration and sign-in cannot undo them. Only an explicit reconnect action, run
+    inside `explicit_reconnect(...)`, clears them. The whole write is rolled back."""
+
+    def __init__(self, connector_type: str, external_account_id: str | None = None, *, reason: str = "connector_disconnected"):
+        self.connector_type = connector_type
+        self.external_account_id = external_account_id
+        self.reason = reason            # "connector_disconnected" | "account_removed"
+        super().__init__(f"{reason}: {connector_type}{'/' + external_account_id if external_account_id else ''}")
+
+
+# (user_id, connector_type) pairs the current request may reconnect. Set only by the explicit
+# connect / link routes, for the signed-in user; a ContextVar so it never leaks between requests.
+_RECONNECT_AUTHORIZED: contextvars.ContextVar[frozenset] = contextvars.ContextVar("connector_reconnect_authorized", default=frozenset())
+_LIFECYCLE_LOCK_CLASS = 0x7A11C0  # advisory-lock key space for (user, connector) lifecycle changes
+
+
+@contextlib.contextmanager
+def explicit_reconnect(user_id: str, connector_type: str):
+    """Marks the code inside as the user's own explicit (re)connect action for this connector."""
+    key = (_normalize_user_id(user_id), _normalize_connector(connector_type))
+    token = _RECONNECT_AUTHORIZED.set(_RECONNECT_AUTHORIZED.get() | {key})
+    try:
+        yield
+    finally:
+        _RECONNECT_AUTHORIZED.reset(token)
+
+
+def reconnect_authorized(user_id: str, connector_type: str) -> bool:
+    return (_normalize_user_id(user_id), _normalize_connector(connector_type)) in _RECONNECT_AUTHORIZED.get()
+
+
+async def lock_connector_lifecycle(conn, user_id: str, connector_type: str) -> None:
+    """Serializes disconnects with writes that could reactivate accounts of the same user+connector
+    (held until the transaction ends). PostgreSQL only; other dialects are single-writer test setups."""
+    if conn.dialect.name == "postgresql":
+        await conn.execute(text("SELECT pg_advisory_xact_lock(:cls, hashtext(:k))"),
+                           {"cls": _LIFECYCLE_LOCK_CLASS, "k": f"{_normalize_user_id(user_id)}|{_normalize_connector(connector_type)}"})
+
+
+async def connector_user_disconnected(conn, user_id: str, connector_type: str) -> bool:
+    row = (await conn.execute(text("""
+        SELECT user_disconnected_at FROM connector_lifecycle WHERE user_id = :u AND connector_type = :c
+    """), {"u": _normalize_user_id(user_id), "c": _normalize_connector(connector_type)})).first()
+    return bool(row and row[0] is not None)
 
 
 def _normalize_connector(value: str | None) -> str:
@@ -135,6 +188,15 @@ async def ensure_connector_tables() -> None:
         await conn.execute(text("ALTER TABLE connector_lifecycle ADD COLUMN IF NOT EXISTS last_error TEXT"))
         await conn.execute(text("ALTER TABLE connector_lifecycle ADD COLUMN IF NOT EXISTS last_error_at TIMESTAMPTZ"))
         await conn.execute(text("CREATE INDEX IF NOT EXISTS connector_lifecycle_user_idx ON connector_lifecycle(user_id)"))
+        # Set only by the user's explicit disconnect; cleared only by an explicit reconnect (see explicit_reconnect).
+        await conn.execute(text("ALTER TABLE connector_lifecycle ADD COLUMN IF NOT EXISTS user_disconnected_at TIMESTAMPTZ"))
+        # A connector the user disconnected before this column existed, and that is still disconnected, keeps that choice.
+        await conn.execute(text("""
+            UPDATE connector_lifecycle
+            SET user_disconnected_at = COALESCE(last_disconnected_at, updated_at, NOW())
+            WHERE user_disconnected_at IS NULL AND status = 'disconnected' AND is_connected = FALSE
+              AND metadata->>'action' = 'disconnect'
+        """))
         await conn.execute(text("""
             CREATE TABLE IF NOT EXISTS connector_sync_runs (
                 id BIGSERIAL PRIMARY KEY,
@@ -204,6 +266,21 @@ async def ensure_connector_tables() -> None:
             )
         """))
         await conn.execute(text("ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS account_key TEXT"))
+        # Set only by the user's "Remove account"; cleared only by an explicit reconnect of that account.
+        await conn.execute(text("ALTER TABLE trading_accounts ADD COLUMN IF NOT EXISTS user_removed_at TIMESTAMPTZ"))
+        # An extension account removed before this column existed (only "Remove account" sets prop_accounts
+        # inactive) and still inactive keeps that choice.
+        await conn.execute(text("""
+            DO $$ BEGIN
+                IF to_regclass('prop_accounts') IS NOT NULL THEN
+                    UPDATE trading_accounts ta
+                    SET user_removed_at = COALESCE(ta.updated_at, NOW())
+                    WHERE ta.user_removed_at IS NULL AND ta.is_active = FALSE AND ta.connector_type = 'fundingpips_extension'
+                      AND EXISTS (SELECT 1 FROM prop_accounts pa WHERE pa.telegram_user_id = ta.user_id
+                                  AND pa.account_id = ta.external_account_id AND pa.is_active = FALSE);
+                END IF;
+            END $$
+        """))
         await conn.execute(text("""
             CREATE TABLE IF NOT EXISTS mt5_bridge_accounts (
                 id BIGSERIAL PRIMARY KEY,
@@ -490,11 +567,50 @@ async def ensure_connector_tables() -> None:
         """))
 
 
-async def upsert_trading_account(account: dict[str, Any]) -> dict[str, Any]:
+async def upsert_trading_account(account: dict[str, Any], *, conn=None, insert_only: bool = False) -> dict[str, Any] | None:
+    """Create or update one trading account and mark its connector connected.
+
+    Refuses (ConnectorDisconnectedError, nothing written) to activate an account whose connector the user
+    explicitly disconnected, or an account the user removed, unless the caller runs inside
+    `explicit_reconnect(user, connector)`; there it clears those markers. With `conn`, the account row is
+    written in the caller's transaction (the caller then owns the commit). The account row and the connector
+    state are written in one transaction, so a failure leaves neither.
+
+    `insert_only=True` (legacy migration: startup backfill, sign-in hydration) only creates a missing row: if
+    any row already has this account key (this user's or, never reassigned, another user's), nothing is
+    written and None is returned. The check and the insert are one atomic statement."""
+    if conn is None:
+        async with engine.begin() as own:
+            return await upsert_trading_account(account, conn=own, insert_only=insert_only)
+    row = await _upsert_trading_account_row(conn, account, insert_only=insert_only)
+    if row is None:
+        return None
+    user_id = _normalize_user_id(account.get("user_id"))
+    if user_id:
+        await upsert_connector_lifecycle(
+            user_id=user_id,
+            connector_type=row["connector_type"],
+            status="connected",
+            is_connected=True,
+            last_activity_at=datetime.now(timezone.utc),
+            metadata={"source": "upsert_trading_account"},
+            conn=conn,
+        )
+    return row
+
+
+async def _upsert_trading_account_row(conn, account: dict[str, Any], *, insert_only: bool = False) -> dict[str, Any] | None:
     connector_type = _normalize_connector(account.get("connector_type") or account.get("source_connector"))
     user_id = _normalize_user_id(account.get("user_id"))
     external_account_id = str(account.get("external_account_id") or "").strip()
     account_key = compute_account_key(connector_type, user_id, external_account_id)
+    authorized = bool(user_id) and reconnect_authorized(user_id, connector_type)
+    activating = bool(account.get("is_active", True))
+
+    if user_id:
+        await lock_connector_lifecycle(conn, user_id, connector_type)
+        if activating and not authorized and await connector_user_disconnected(conn, user_id, connector_type):
+            raise ConnectorDisconnectedError(connector_type, external_account_id)
 
     params = {
         "account_key": account_key,
@@ -505,10 +621,11 @@ async def upsert_trading_account(account: dict[str, Any]) -> dict[str, Any]:
         "display_label": account.get("display_label"),
         "account_type": account.get("account_type"),
         "account_size": account.get("account_size"),
-        "is_active": account.get("is_active", True),
+        "is_active": activating,
+        "authorized": authorized,
         "metadata": json.dumps(account.get("metadata") or {}),
     }
-    async with engine.begin() as conn:
+    if insert_only:
         row = (await conn.execute(text("""
             INSERT INTO trading_accounts (
                 account_key, user_id, connector_type, broker_name, external_account_id,
@@ -517,31 +634,40 @@ async def upsert_trading_account(account: dict[str, Any]) -> dict[str, Any]:
                 :account_key, :user_id, :connector_type, :broker_name, :external_account_id,
                 :display_label, :account_type, :account_size, :is_active, CAST(:metadata AS jsonb)
             )
-            ON CONFLICT (account_key)
-            DO UPDATE SET
-                user_id = COALESCE(trading_accounts.user_id, EXCLUDED.user_id),
-                broker_name = COALESCE(EXCLUDED.broker_name, trading_accounts.broker_name),
-                display_label = COALESCE(EXCLUDED.display_label, trading_accounts.display_label),
-                account_type = COALESCE(EXCLUDED.account_type, trading_accounts.account_type),
-                account_size = COALESCE(EXCLUDED.account_size, trading_accounts.account_size),
-                is_active = EXCLUDED.is_active,
-                metadata = trading_accounts.metadata || EXCLUDED.metadata,
-                updated_at = NOW()
+            ON CONFLICT (account_key) DO NOTHING
             RETURNING *
         """), params)).mappings().first()
-        # Defense in depth: ownership is immutable once set. If the row belongs to someone
-        # else, abort so the whole upsert rolls back and nothing downstream is written.
-        if user_id and row["user_id"] and str(row["user_id"]) != user_id:
-            raise AccountOwnershipError("trading account belongs to a different user")
-    if user_id:
-        await upsert_connector_lifecycle(
-            user_id=user_id,
-            connector_type=connector_type,
-            status="connected",
-            is_connected=True,
-            last_activity_at=datetime.now(timezone.utc),
-            metadata={"source": "upsert_trading_account"},
+        return dict(row) if row else None
+    # "Remove account" takes the same lifecycle lock; the ON CONFLICT row lock also serializes this with any
+    # other write to the row. A removal that committed first is seen here and the update is refused below.
+    row = (await conn.execute(text("""
+        INSERT INTO trading_accounts (
+            account_key, user_id, connector_type, broker_name, external_account_id,
+            display_label, account_type, account_size, is_active, metadata
+        ) VALUES (
+            :account_key, :user_id, :connector_type, :broker_name, :external_account_id,
+            :display_label, :account_type, :account_size, :is_active, CAST(:metadata AS jsonb)
         )
+        ON CONFLICT (account_key)
+        DO UPDATE SET
+            user_id = COALESCE(trading_accounts.user_id, EXCLUDED.user_id),
+            broker_name = COALESCE(EXCLUDED.broker_name, trading_accounts.broker_name),
+            display_label = COALESCE(EXCLUDED.display_label, trading_accounts.display_label),
+            account_type = COALESCE(EXCLUDED.account_type, trading_accounts.account_type),
+            account_size = COALESCE(EXCLUDED.account_size, trading_accounts.account_size),
+            is_active = EXCLUDED.is_active,
+            user_removed_at = CASE WHEN CAST(:authorized AS boolean) AND EXCLUDED.is_active THEN NULL
+                                   ELSE trading_accounts.user_removed_at END,
+            metadata = trading_accounts.metadata || EXCLUDED.metadata,
+            updated_at = NOW()
+        RETURNING *
+    """), params)).mappings().first()
+    # Defense in depth: ownership is immutable once set. If the row belongs to someone
+    # else, abort so the whole upsert rolls back and nothing downstream is written.
+    if user_id and row["user_id"] and str(row["user_id"]) != user_id:
+        raise AccountOwnershipError("trading account belongs to a different user")
+    if activating and row.get("user_removed_at") is not None:
+        raise ConnectorDisconnectedError(connector_type, external_account_id, reason="account_removed")
     return dict(row)
 
 
@@ -1136,6 +1262,16 @@ async def execute_connector_sync_run(run_id: int, *, worker_id: str = SYNC_WORKE
         )
         return row
     except Exception as exc:
+        if isinstance(exc, ConnectorDisconnectedError):
+            # The trader disconnected the connector (or removed the account) while the run was queued: the
+            # run fails without retrying, and nothing it would have written is stored.
+            exc = ConnectorSyncError(
+                "Connector was disconnected by the user",
+                code="connector_disconnected",
+                category="configuration",
+                transient=False,
+                status_detail="The connector was disconnected. Reconnect it to sync again.",
+            )
         sync_error = exc if isinstance(exc, ConnectorSyncError) else ConnectorSyncError(
             f"Unexpected sync execution failure: {exc}",
             code="unexpected_exception",
@@ -1246,6 +1382,18 @@ async def enqueue_connector_sync_run(
     return await create_connector_sync_run(user_id, connector_type, trigger=trigger, metadata=metadata)
 
 
+async def disconnect_connector(user_id: str, connector_type: str) -> dict[str, Any]:
+    """The user's explicit disconnect: deactivates the connector's accounts and records the disconnect as
+    durable, in one transaction serialized with any write that could reactivate them."""
+    async with engine.begin() as conn:
+        await lock_connector_lifecycle(conn, user_id, connector_type)
+        await conn.execute(text("UPDATE trading_accounts SET is_active = FALSE, updated_at = NOW() WHERE user_id = :uid AND connector_type = :connector"),
+                           {"uid": _normalize_user_id(user_id), "connector": _normalize_connector(connector_type)})
+        return await upsert_connector_lifecycle(user_id, connector_type, status="disconnected", is_connected=False,
+                                                last_activity_at=datetime.now(timezone.utc), metadata={"action": "disconnect"},
+                                                user_disconnect=True, conn=conn)
+
+
 async def upsert_connector_lifecycle(
     user_id: str,
     connector_type: str,
@@ -1256,7 +1404,19 @@ async def upsert_connector_lifecycle(
     last_activity_at: datetime | None = None,
     error: str | None = None,
     metadata: dict[str, Any] | None = None,
+    user_disconnect: bool = False,
+    conn=None,
 ) -> dict[str, Any]:
+    """Upsert the connector's lifecycle row.
+
+    `user_disconnect=True` only from the user's own disconnect: it records the disconnect as durable.
+    While that is recorded, every other update is skipped (the current row is returned unchanged) unless
+    the caller runs inside `explicit_reconnect(user, connector)`, which clears it."""
+    if conn is None:
+        async with engine.begin() as own:
+            return await upsert_connector_lifecycle(
+                user_id, connector_type, status=status, is_connected=is_connected, last_sync_at=last_sync_at,
+                last_activity_at=last_activity_at, error=error, metadata=metadata, user_disconnect=user_disconnect, conn=own)
     normalized_connector = _normalize_connector(connector_type)
     normalized_user = _normalize_user_id(user_id)
     if not normalized_user:
@@ -1279,30 +1439,41 @@ async def upsert_connector_lifecycle(
         "last_error": error,
         "last_error_at": now if error else None,
         "metadata": json.dumps(metadata or {}),
+        "user_disconnect": bool(user_disconnect),
+        "authorized": reconnect_authorized(normalized_user, normalized_connector),
     }
-    async with engine.begin() as conn:
-        row = (await conn.execute(text("""
-            INSERT INTO connector_lifecycle (
-                user_id, connector_type, status, is_connected, last_connected_at,
-                last_disconnected_at, last_sync_at, last_activity_at, last_error, last_error_at, metadata
-            ) VALUES (
-                :user_id, :connector_type, :status, :is_connected, :last_connected_at,
-                :last_disconnected_at, :last_sync_at, :last_activity_at, :last_error, :last_error_at, CAST(:metadata AS jsonb)
-            )
-            ON CONFLICT (user_id, connector_type)
-            DO UPDATE SET
-                status = EXCLUDED.status,
-                is_connected = EXCLUDED.is_connected,
-                last_connected_at = COALESCE(EXCLUDED.last_connected_at, connector_lifecycle.last_connected_at),
-                last_disconnected_at = COALESCE(EXCLUDED.last_disconnected_at, connector_lifecycle.last_disconnected_at),
-                last_sync_at = COALESCE(EXCLUDED.last_sync_at, connector_lifecycle.last_sync_at),
-                last_activity_at = COALESCE(EXCLUDED.last_activity_at, connector_lifecycle.last_activity_at),
-                last_error = EXCLUDED.last_error,
-                last_error_at = COALESCE(EXCLUDED.last_error_at, connector_lifecycle.last_error_at),
-                metadata = connector_lifecycle.metadata || EXCLUDED.metadata,
-                updated_at = NOW()
-            RETURNING *
-        """), params)).mappings().first()
+    row = (await conn.execute(text("""
+        INSERT INTO connector_lifecycle (
+            user_id, connector_type, status, is_connected, last_connected_at,
+            last_disconnected_at, last_sync_at, last_activity_at, last_error, last_error_at, metadata, user_disconnected_at
+        ) VALUES (
+            :user_id, :connector_type, :status, :is_connected, :last_connected_at,
+            :last_disconnected_at, :last_sync_at, :last_activity_at, :last_error, :last_error_at, CAST(:metadata AS jsonb),
+            CASE WHEN CAST(:user_disconnect AS boolean) THEN NOW() END
+        )
+        ON CONFLICT (user_id, connector_type)
+        DO UPDATE SET
+            status = EXCLUDED.status,
+            is_connected = EXCLUDED.is_connected,
+            last_connected_at = COALESCE(EXCLUDED.last_connected_at, connector_lifecycle.last_connected_at),
+            last_disconnected_at = COALESCE(EXCLUDED.last_disconnected_at, connector_lifecycle.last_disconnected_at),
+            last_sync_at = COALESCE(EXCLUDED.last_sync_at, connector_lifecycle.last_sync_at),
+            last_activity_at = COALESCE(EXCLUDED.last_activity_at, connector_lifecycle.last_activity_at),
+            last_error = EXCLUDED.last_error,
+            last_error_at = COALESCE(EXCLUDED.last_error_at, connector_lifecycle.last_error_at),
+            metadata = connector_lifecycle.metadata || EXCLUDED.metadata,
+            user_disconnected_at = CASE
+                WHEN CAST(:user_disconnect AS boolean) THEN NOW()
+                WHEN CAST(:authorized AS boolean) AND EXCLUDED.status <> 'disconnected' THEN NULL
+                ELSE connector_lifecycle.user_disconnected_at END,
+            updated_at = NOW()
+        WHERE connector_lifecycle.user_disconnected_at IS NULL
+           OR CAST(:user_disconnect AS boolean) OR CAST(:authorized AS boolean)
+        RETURNING *
+    """), params)).mappings().first()
+    if row is None:   # an explicit disconnect is recorded and this is not an explicit reconnect: nothing changes
+        row = (await conn.execute(text("SELECT * FROM connector_lifecycle WHERE user_id = :user_id AND connector_type = :connector_type"),
+                                  params)).mappings().first()
     return dict(row)
 
 
