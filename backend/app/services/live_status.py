@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-HEARTBEAT_FIELDS = ("extensionUpgradeRequired", "profit", "balance", "equity", "accountType", "accountSize", "accountTypeSource", "accountSizeSource", "accountLabel", "isMaster",
+HEARTBEAT_FIELDS = ("discardedFutureTimestamp", "extensionUpgradeRequired", "profit", "balance", "equity", "accountType", "accountSize", "accountTypeSource", "accountSizeSource", "accountLabel", "isMaster",
                     "hasPositions", "openPositionCount", "positions", "positionsReconciled", "riskPerTradeIdea", "dailyLoss",
                     "overallLoss", "alerts", "timestamp")
 
@@ -36,7 +36,7 @@ async def persist_heartbeat(*, trading_account_id: int, user_id: str, data: dict
     async with (_engine().begin() if conn is None else nullcontext(conn)) as conn:
         await conn.execute(text("""
             UPDATE trading_accounts
-            SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('last_heartbeat', CAST(:hb AS jsonb))
+            SET metadata = (COALESCE(metadata, '{}'::jsonb) - 'clock_warning_at') || jsonb_build_object('last_heartbeat', CAST(:hb AS jsonb))
             WHERE id = :id AND user_id = :uid
         """), {"hb": json.dumps(hb, default=str), "id": trading_account_id, "uid": str(user_id)})
 
@@ -47,7 +47,7 @@ async def load_active_heartbeats(user_id: str, account_ids: list[str] | None = N
     The keys are the authorized, active account set (read from the database on every call, so a disconnect
     handled by any replica is seen immediately); the value is the stored last heartbeat, if any."""
     sql = """
-        SELECT external_account_id, metadata->'last_heartbeat' AS hb
+        SELECT external_account_id, metadata->'last_heartbeat' AS hb, metadata->>'clock_warning_at' AS warning
         FROM trading_accounts
         WHERE user_id = :uid AND is_active = TRUE
     """
@@ -59,6 +59,9 @@ async def load_active_heartbeats(user_id: str, account_ids: list[str] | None = N
         rows = (await conn.execute(text(sql), params)).mappings().all()
     out: dict[str, dict[str, Any] | None] = {}
     for row in rows:
+        if row["warning"]:
+            out[str(row["external_account_id"])] = {"clockWarning": True, "received_at": row["warning"]}
+            continue
         hb = row["hb"]
         if isinstance(hb, str):
             hb = json.loads(hb)

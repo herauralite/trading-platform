@@ -3798,8 +3798,8 @@ async function fetchStatus(){
 
     // ── Overview cards ─────────────────────────────────────────────────────────
     const positionCount=Number.isInteger(acct.openPositionCount)&&acct.openPositionCount>=0
-      ?acct.openPositionCount:(acct.hasPositions===false&&acct.positionsReconciled!==false?0:null);
-    const reportedOnly=acct.positionsReconciled===false&&positionCount!==null;
+      ?acct.openPositionCount:(acct.hasPositions===false&&acct.positionsReconciled===true?0:null);
+    const reportedOnly=acct.positionsReconciled!==true&&positionCount!==null;
     overviewState.status={
       balance:fallbackBalance,
       balanceSub:balanceSource==='estimated'?'Estimated from trade history':balanceSource==='last_known'?'Last known balance':balanceSource==='none'?'Balance not reported':sz!=null?'Start '+usd(sz):'Starting size not confirmed',
@@ -3808,7 +3808,7 @@ async function fetchStatus(){
       equitySub:profit!=null?'Floating '+pnl(profit):'Including floating P&L',
       equityTone:'txt-blue',
       syncVal:isStale?'Stale':'Live',
-      syncSub:isStale?('Last update '+feedAge+' · sync offline'):('Received '+taliFeedClock(acct.freshness)+(Number.isFinite(acct.freshness?.client_timestamp_age_seconds)?' · client timestamp '+Math.floor(acct.freshness.client_timestamp_age_seconds)+'s ago':'')),
+      syncSub:acct.clockWarning?'Sync paused · check device time and automatic clock settings':isStale?('Last update '+feedAge+' · sync offline'):('Received '+taliFeedClock(acct.freshness)+(Number.isFinite(acct.freshness?.client_timestamp_age_seconds)?' · client timestamp '+Math.floor(acct.freshness.client_timestamp_age_seconds)+'s ago':'')),
       syncTone:isStale?'txt-orange':'txt-green',
       positionsVal:positionCount===null?'—':String(positionCount),
       positionsSub:positionCount===null?'Open positions unavailable':reportedOnly?'Page count · stored positions unconfirmed':isStale?('at last update ('+feedAge+')'):(positionCount>0?'position(s) open':'No open positions'),
@@ -3830,7 +3830,8 @@ async function fetchStatus(){
     document.getElementById('footerAcct').textContent=fullLabel;
     document.getElementById('riskMeta').textContent=fullLabel;
     document.getElementById('sgRulesSub').textContent=fullLabel;
-    if(isStale){ statusEl.textContent='stale · last update '+feedAge; statusEl.style.color='var(--orange)'; }
+    if(acct.clockWarning){ statusEl.textContent='Sync paused · check device clock'; statusEl.style.color='var(--orange)'; }
+    else if(isStale){ statusEl.textContent='stale · last update '+feedAge; statusEl.style.color='var(--orange)'; }
     else { statusEl.textContent='live · '+typeStr; statusEl.style.color='var(--blue)'; }
 
     // ── Account ID fields ──────────────────────────────────────────────────────

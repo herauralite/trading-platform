@@ -2684,7 +2684,7 @@ account_data_store: dict = {}
 
 def get_live_account(account_id: str) -> dict:
     acct = account_data_store.get(account_id, {})
-    if not acct:
+    if not acct or acct.get("clockWarning"):
         return {}
     age = account_age_seconds(acct)
     return {} if age is not None and age > ACCOUNT_DATA_TTL_SECONDS else acct
@@ -2729,8 +2729,13 @@ async def sync_live_accounts(user_id: str, account_ids: list[str] | None = None)
             continue
         if current and str(current.get("last_updated") or "") >= received:
             continue
+        observation = observed_time(hb.get("timestamp"))
+        receipt = observed_time(hb.get("received_at"))
+        if observation and receipt and observation > receipt + timedelta(seconds=30):
+            hb = {"clockWarning": True, "received_at": hb["received_at"]}
         hb = ExtensionData.discard_legacy_scrape_defaults(hb)
-        account_data_store[aid] = {**{k: v for k, v in hb.items() if k != "received_at"}, "accountId": aid,
+        account_data_store[aid] = {**{k: v for k, v in hb.items() if k not in ("received_at", "discardedFutureTimestamp")}, "accountId": aid,
+                                   "positionsReconciled": hb.get("positionsReconciled") is True,
                                    "closedTrades": [], "telegramUserId": user_id, "_owner": user_id,
                                    "last_updated": received}
     return active
@@ -3156,7 +3161,7 @@ async def heartbeat_transaction(user_id, account_id):
                 raise ConnectorDisconnectedError("fundingpips_extension", account_id, reason="account_removed")
             active = (await conn.execute(text("""
                 SELECT position_key, average_entry FROM positions
-                WHERE trading_account_id = :id AND is_active
+                WHERE trading_account_id = :id AND (is_active OR opened_at IS NOT NULL)
             """), {"id": row["id"]})).mappings().all()
         yield conn, (row["heartbeat"] if row else None) or {}, active
 
@@ -3164,6 +3169,23 @@ async def heartbeat_transaction(user_id, account_id):
 def observed_time(value):
     dt = parse_dt(value)
     return dt.replace(tzinfo=timezone.utc) if dt and dt.tzinfo is None else dt
+
+
+def heartbeat_disposition(observed, received, previous_view, untimed=False):
+    if observed is None:
+        return "accepted" if untimed and not previous_view else "missing_observation"
+    ahead = timedelta(seconds=30)
+    if not received - timedelta(seconds=ACCOUNT_DATA_TTL_SECONDS) <= observed <= received + ahead:
+        return "clock_window"
+    if observed == observed_time(previous_view.get("discardedFutureTimestamp")):
+        return "out_of_order"
+    previous = observed_time(previous_view.get("timestamp"))
+    receipt = observed_time(previous_view.get("received_at"))
+    if previous and receipt and previous > receipt + ahead:
+        if observed == previous or observed <= receipt + ahead:
+            return "recovery_wait"
+        previous = None
+    return "out_of_order" if previous and observed <= previous else "accepted"
 
 
 def scraped_position_keys(rows, active):
@@ -3182,6 +3204,14 @@ def scraped_position_keys(rows, active):
         key = compute_position_key(symbol, side, opened)
         if opened and not parse_dt(opened):
             return None, False
+        if opened:
+            instant = observed_time(opened)
+            prefix = key.rsplit("|", 1)[0] + "|"
+            equivalent = [old for old in reserved if old.startswith(prefix)
+                          and observed_time(old[len(prefix):]) == instant]
+            if len(equivalent) > 1:
+                return None, False
+            key = equivalent[0] if equivalent else prefix + instant.astimezone(timezone.utc).isoformat()
         if not opened:
             slots = [r for r in active if r["position_key"] == key or
                      (r["position_key"] or "").startswith(key + "#")]
@@ -3198,6 +3228,9 @@ def scraped_position_keys(rows, active):
                 return None, False
             matches = [r["position_key"] for r in slots if entry is None or r["average_entry"] == entry]
             if len(matches) > 1:
+                return None, False
+            if not matches and len(slots) == 1 and len(peers) == 1:
+                # A scale-in and a replacement cannot be distinguished by entry.
                 return None, False
             if matches:
                 key = matches[0]
@@ -3223,22 +3256,47 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
     notify_chat = resolve_telegram_chat_target(tg_uid)
     prev = {}
     current = False
+    disposition = "missing_account"
     if account_id != "unknown":
         async with heartbeat_transaction(tg_uid, account_id) as (conn, prev, active):
             received = datetime.now(timezone.utc)
             observed = observed_time(data.timestamp)
-            previous = observed_time(prev.get("timestamp"))
-            # Untimed clients may initialize an empty view, but cannot replace a stored observation.
-            current = (not prev and data.timestamp is None) or (
-                observed is not None
-                and received - timedelta(seconds=ACCOUNT_DATA_TTL_SECONDS) <= observed <= received + timedelta(seconds=30)
-                and (previous is None or observed > previous))
+            disposition = heartbeat_disposition(observed, received, prev, data.timestamp is None)
+            current = disposition == "accepted"
+            if disposition == "clock_window":
+                if not prev:
+                    await db_link_account(tg_uid, account_id, conn=conn)
+                await conn.execute(text("""
+                    UPDATE trading_accounts SET metadata = coalesce(metadata, '{}'::jsonb)
+                        || jsonb_build_object('clock_warning_at', CAST(:receipt AS text))
+                    WHERE user_id = :uid AND account_key = :key
+                """), {"uid": tg_uid, "key": compute_account_key("fundingpips_extension", tg_uid, account_id),
+                       "receipt": received.isoformat()})
             if current:
                 connector_account_payload = {"user_id": tg_uid, "connector_type": "fundingpips_extension", "broker_name": "fundingpips", "external_account_id": account_id, "display_label": data.accountLabel, "account_type": data.accountType, "account_size": data.accountSize, "account_size_source": data.accountSizeSource, "metadata": {"source": "legacy_extension", "latest_account_size_source": data.accountSizeSource, "latest_account_type_source": data.accountTypeSource}}
                 normalized_account = await upsert_trading_account(connector_account_payload, conn=conn)
-                keys, identifiable = scraped_position_keys(data.positions, active)
                 contradictory = (data.hasPositions is False and (data.openPositionCount not in (None, 0) or data.positions)) or (
                     data.hasPositions is True and data.openPositionCount == 0)
+                groups = {}
+                malformed = False
+                for position in data.positions:
+                    if not isinstance(position, dict) or not all(isinstance(value, str) for value in
+                            (position.get("symbol") or position.get("instrument"), position.get("direction") or position.get("side"))):
+                        malformed = True
+                        continue
+                    group = compute_position_key(position.get("symbol") or position.get("instrument"),
+                                                 position.get("direction") or position.get("side"))
+                    groups.setdefault(group, []).append(position)
+                keys, safe_rows, identifiable = [], [], not malformed
+                for group_rows in groups.values():
+                    group_keys, distinct = scraped_position_keys(group_rows, active)
+                    identifiable = identifiable and distinct
+                    if group_keys is not None:
+                        keys.extend(group_keys)
+                        safe_rows.extend(group_rows)
+                if len(safe_rows) != len(data.positions):
+                    data = data.model_copy(update={"positions": safe_rows, "openPositionCount": None, "hasPositions": None})
+
                 if contradictory:
                     keys = None
                 reconcile = bool(keys is not None and identifiable and observed and
@@ -3252,6 +3310,13 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
                     await deactivate_missing_positions(trading_account_id=normalized_account["id"],
                                                       seen_position_keys=keys, allow_empty_snapshot=not keys, conn=conn)
                 heartbeat_view = {**data.model_dump(), "positionsReconciled": reconcile}
+                prior_time = observed_time(prev.get("timestamp"))
+                prior_receipt = observed_time(prev.get("received_at"))
+                discarded = prev.get("discardedFutureTimestamp")
+                if prior_time and prior_receipt and prior_time > prior_receipt + timedelta(seconds=30):
+                    discarded = prev["timestamp"]
+                if discarded and observed and observed < observed_time(discarded):
+                    heartbeat_view["discardedFutureTimestamp"] = discarded
                 await live_status.persist_heartbeat(trading_account_id=normalized_account["id"], user_id=tg_uid,
                                                     data=heartbeat_view, received_at=received, conn=conn)
                 await db_link_account(telegram_user_id=tg_uid, account_id=account_id, account_type=data.accountType,
@@ -3266,8 +3331,10 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
     if not tg_uid:
         logger.info("Extension heartbeat without telegramUserId account=%s", account_id)
 
+    alerts_fired = 0
     for alert in data.alerts if current else []:
         if prev_alerts.get(alert.get("type")) != alert.get("level"):
+            alerts_fired += 1
             await send_telegram(alert.get("message", "") + f"\n\n<i>Account: {account_id}</i>", chat_id=notify_chat)
 
     # Closed-trade alerts go through community_bot.deliver: receipt and send in one transaction.
@@ -3282,6 +3349,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
     from app.services import community_bot
     undelivered_closes = 0
     rejected_closes = 0
+    delivered_closes = 0
     telegram_configured = bool(os.getenv("TELEGRAM_BOT_TOKEN")) and bool(tg_uid)
     for ct in data.closedTrades:
         if not telegram_configured:
@@ -3293,8 +3361,9 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
         bal = ct.get("balanceAfter"); bal_line = f"Balance: ${bal:,.2f}\n" if bal else ""
         message = f"{icon} <b>Trade Closed</b>\nAccount: {account_id}\n{ct.get('symbol','?')} {ct.get('direction','?')} | <b>{'+'if pnl>=0 else ''}{pnl:.2f}</b>\n{bal_line}{usage_line}"
         try:
-            await community_bot.deliver(tg_uid, "closed_trade:" + closed_trade_fingerprint(account_id, ct), message,
+            delivered = await community_bot.deliver(tg_uid, "closed_trade:" + closed_trade_fingerprint(account_id, ct), message,
                                         require_subscription=False, parse_mode="HTML", settle_permanent_failures=True)
+            delivered_closes += int(bool(delivered))
         except community_bot.TelegramDeliveryRejected as exc:
             rejected_closes += 1
             logger.warning("Closed-trade alert permanently rejected by Telegram; not retried: error_code=%s", exc.error_code)
@@ -3311,12 +3380,19 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
         if prev_profit < 0 and curr_profit >= 0:
             await send_telegram(f"✅ <b>Position in Profit!</b>\nAccount: {account_id} | ${curr_profit:.2f}", chat_id=notify_chat)
 
+    acknowledgment = {"stateAccepted": current, "stateDisposition": disposition,
+                      "closedTradesSettled": len(data.closedTrades) - undelivered_closes if telegram_configured else 0,
+                      "closedTradesDelivered": delivered_closes,
+                      "closedTradesDisabled": 0 if telegram_configured else len(data.closedTrades),
+                      "rejected_closed_trades": rejected_closes}
     if undelivered_closes:
-        return JSONResponse(status_code=503, content={"detail": "Telegram delivery failed; resend to retry", "retryable": True,
+        return JSONResponse(status_code=503, content={**acknowledgment, "detail": "Telegram delivery failed; resend to retry", "retryable": True,
                                                       "undelivered_closed_trades": undelivered_closes,
                                                       "rejected_closed_trades": rejected_closes, "account": account_id})
+    if not current:
+        return {**acknowledgment, "status": "state_ignored", "account": account_id, "alerts_fired": 0}
     risk = data.riskPerTradeIdea or {}; daily = data.dailyLoss or {}; overall = data.overallLoss or {}
-    return {"status": "ok", "account": account_id, "balance": data.balance, "equity": data.equity, "tradeRisk": {"used": risk.get("combined"), "remaining": risk.get("remaining"), "pct": risk.get("pct")}, "dailyLoss": {"used": daily.get("used"), "remaining": daily.get("remaining"), "pct": daily.get("pct")}, "overallLoss": {"used": overall.get("used"), "remaining": overall.get("remaining"), "pct": overall.get("pct")}, "alerts_fired": len(data.alerts), "telegramLinked": bool(tg_uid), "rejected_closed_trades": rejected_closes}
+    return {**acknowledgment, "status": "ok", "account": account_id, "balance": data.balance, "equity": data.equity, "tradeRisk": {"used": risk.get("combined"), "remaining": risk.get("remaining"), "pct": risk.get("pct")}, "dailyLoss": {"used": daily.get("used"), "remaining": daily.get("remaining"), "pct": daily.get("pct")}, "overallLoss": {"used": overall.get("used"), "remaining": overall.get("remaining"), "pct": overall.get("pct")}, "alerts_fired": alerts_fired, "telegramLinked": bool(tg_uid), "rejected_closed_trades": rejected_closes}
 
 
 @app.post("/extension/trade")
@@ -3374,7 +3450,7 @@ async def extension_status(principal: Principal = Depends(ingest_auth.require_in
         acct = account_data_store.get(aid)
         if not acct or acct.get("_owner") != principal.user_id:
             continue
-        entry = {k: v for k, v in acct.items() if k != "_owner"}
+        entry = {k: v for k, v in acct.items() if k not in ("_owner", "discardedFutureTimestamp")}
         age = account_age_seconds(acct)
         entry["freshness"] = {"received_age_seconds": timestamp_age_seconds(acct.get("last_updated")),
                               "client_timestamp_age_seconds": timestamp_age_seconds(acct.get("timestamp")),

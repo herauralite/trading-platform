@@ -901,3 +901,53 @@ def test_freshness_and_unreconciled_count_survive_rehydration(ctx):
         main.account_data_store[ACCT_A]["timestamp"] = (prior - timedelta(seconds=60)).isoformat()
         assert not main.get_live_account(ACCT_A)
     run(ctx, scenario)
+
+
+def test_clock_rejection_warning_restart_and_notification_retry(ctx):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        bad = heartbeat(closedTrades=[CLOSE], timestamp=(datetime.now(timezone.utc) + timedelta(hours=3)).isoformat())
+        ctx.telegram_failures = 1
+        async def send(packet):
+            return await ctx.http.post("/extension/data", headers=bearer(token), json=packet)
+        first = await send(bad)
+        assert first.status_code == 503 and first.json()["stateAccepted"] is False
+        second = (await send(bad)).json()
+        assert second["stateDisposition"] == "clock_window" and "balance" not in second
+        assert second["closedTradesSettled"] == 1
+        assert (await send(bad)).json()["closedTradesSettled"] == 1
+        assert len(await _receipts(ctx)) == 1
+        main.account_data_store.clear()
+        status = (await ctx.http.get("/extension/status", headers=session(ALICE))).json()
+        assert ACCT_A not in status["accounts"] and status["stale_accounts"][ACCT_A]["clockWarning"]
+        assert (await send(heartbeat())).json()["stateAccepted"]
+        status = (await ctx.http.get("/extension/status", headers=session(ALICE))).json()
+        assert ACCT_A in status["accounts"] and ACCT_A not in status["stale_accounts"]
+    run(ctx, scenario)
+
+
+def test_persisted_future_clock_correction_cannot_reopen_from_replay(ctx):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        async def send(packet):
+            return (await ctx.http.post("/extension/data", headers=bearer(token), json=packet)).json()
+        now = datetime.now(timezone.utc)
+        future = now + timedelta(hours=3)
+        poisoned = heartbeat(timestamp=future.isoformat())
+        assert (await send(heartbeat()))["stateAccepted"]
+        async with ctx.db.begin() as conn:
+            await conn.execute(text("""UPDATE trading_accounts SET metadata = jsonb_set(
+                jsonb_set(metadata, '{last_heartbeat,timestamp}', to_jsonb(CAST(:stamp AS text))),
+                '{last_heartbeat,received_at}', to_jsonb(CAST(:receipt AS text)))"""),
+                {"stamp": future.isoformat(), "receipt": (now - timedelta(minutes=1)).isoformat()})
+        main.account_data_store.clear()
+        status = (await ctx.http.get("/extension/status", headers=session(ALICE))).json()
+        assert status["stale_accounts"][ACCT_A]["clockWarning"]
+        delayed = heartbeat(timestamp=(now - timedelta(seconds=45)).isoformat())
+        assert (await send(delayed))["stateDisposition"] == "recovery_wait"
+        flat = heartbeat(timestamp=now.isoformat(), positions=[], hasPositions=False, openPositionCount=0)
+        assert (await send(flat))["stateAccepted"]
+        assert (await send(flat))["stateDisposition"] == "out_of_order"
+        assert (await send(poisoned))["stateAccepted"] is False
+        assert await ctx.q("SELECT 1 FROM positions WHERE is_active") == []
+    run(ctx, scenario)
