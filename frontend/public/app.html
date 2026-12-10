@@ -1512,7 +1512,11 @@ function applyUserToTopbar(user) {
     document.getElementById('profileHandle').textContent = user.username ? '@' + user.username : '';
     document.getElementById('profileSignOut').onclick = (e) => {
       e.stopPropagation();
-      clearStoredSession();
+      positionRecoveryByAccount.clear();
+      localStorage.removeItem(TALI_USER_KEY);
+      localStorage.removeItem(TALI_SESSION_TOKEN_KEY);
+      if (window.TaliMatchTrader) TaliMatchTrader.reset();   // drop API account data, timers and in-flight requests
+      sessionStorage.removeItem(TALI_TG_DONE_KEY);
       sessionStorage.removeItem(TALI_AUTH_STATE_KEY);
       sessionStorage.removeItem(TALI_AUTH_NONCE_KEY);
       sessionStorage.removeItem(TALI_AUTH_FLOW_KEY);
