@@ -951,3 +951,32 @@ def test_persisted_future_clock_correction_cannot_reopen_from_replay(ctx):
         assert (await send(poisoned))["stateAccepted"] is False
         assert await ctx.q("SELECT 1 FROM positions WHERE is_active") == []
     run(ctx, scenario)
+
+
+@pytest.mark.parametrize("offset,paused", [(-600, False), (600, True)])
+def test_clock_attempt_keeps_accepted_history_and_freshness(ctx, offset, paused):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        now = datetime.now(timezone.utc)
+        async def send(stamp, balance, **fields):
+            packet = heartbeat(timestamp=stamp.isoformat(), balance=balance, **fields)
+            return (await ctx.http.post("/extension/data", headers=bearer(token), json=packet)).json()
+        async def status():
+            return (await ctx.http.get("/extension/status", headers=session(ALICE))).json()
+        assert (await send(now, 100250, accountSizeSource="reported"))["stateAccepted"]
+        original = (await status())["accounts"][ACCT_A]
+        ack = await send(now + timedelta(seconds=offset), 900000, **({"accountSizeSource": "reported"} if paused else {"riskPerTradeIdea": {}}))
+        for cold in (False, True):
+            if cold:
+                main.account_data_store.clear()
+            body = await status()
+            account = body["stale_accounts" if paused else "accounts"][ACCT_A]
+            assert account["balance"] == original["balance"]
+            assert account["last_updated"] == original["last_updated"]
+            fresh = account["freshness"]
+            assert fresh["accepted_observation_at"] == original["timestamp"]
+            assert fresh["accepted_received_at"] == original["last_updated"]
+            assert bool(fresh["clock_warning_at"]) == paused
+            assert fresh["last_attempt_at"] > fresh["accepted_received_at"]
+        assert ack["stateAccepted"] is False and ack["telegramLinked"] is True
+    run(ctx, scenario)

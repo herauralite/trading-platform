@@ -261,13 +261,16 @@ test('a clock-rejected legacy account shows a device warning until a fresh heart
   const w = await boot(api)
   try {
     api.live = false
-    api.statusFields = { clockWarning: true, balance: null, equity: null }
+    w.openAcctSheet()
+    api.statusFields = { clockWarning: true, balance: 9700, equity: 9600 }
     await w.fetchStatus()
     assert.match(w.document.getElementById('tb-status').textContent, /check device clock/i)
     assert.match(w.document.getElementById('ovSyncSub').textContent, /check device time/i)
+    assert.match(w.document.querySelector('.as-acct.active-acct .as-acct-sub').textContent, /sync paused/i)
     api.live = true
     api.statusFields = {}
     await w.fetchStatus()
     assert.doesNotMatch(w.document.getElementById('tb-status').textContent, /clock/i)
+    assert.match(w.document.querySelector('.as-acct.active-acct .as-acct-sub').textContent, /live · syncing/i)
   } finally { w.close() }
 })
