@@ -1,6 +1,7 @@
 """P0 security regression tests: ingestion, extension and journal routes must be
 authenticated and scoped to accounts the caller owns."""
 import asyncio
+from datetime import datetime, timezone
 import os
 
 import httpx
@@ -161,7 +162,7 @@ def call(method, path, *, headers=None, json=None, content=None):
 
 
 def heartbeat(account=ALICE_ACCT, **extra):
-    return {"accountId": account, "accountType": "2_step_master", "accountSize": 10000, "balance": 10100, "equity": 10090,
+    return {"accountId": account, "timestamp": datetime.now(timezone.utc).isoformat(), "accountType": "2_step_master", "accountSize": 10000, "balance": 10100, "equity": 10090,
             "positions": [{"symbol": "US30", "side": "buy"}], "hasPositions": True, "alerts": [], "closedTrades": [], **extra}
 
 
