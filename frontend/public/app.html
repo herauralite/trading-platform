@@ -2000,6 +2000,7 @@ document.getElementById('btnProfile').addEventListener('click',()=>{
 // ── ACCOUNT SWITCHER ──────────────────────────────────────────────────────────
 let acctBalances={};
 let tradesCache={};
+let pausedExtensionAccounts=new Set();
 let liveAccountsCache={};  // stores last-seen data for all accounts, for the sheet
 const HISTORY_PAGE_SIZE=20;
 const historyState={
@@ -2364,6 +2365,8 @@ function renderAcctSheet(){
     let subTxt;
     if(isApi){
       subTxt='<span style="color:var(--t2)">'+escapeHtml(TaliMatchTrader.sheetSubtitle(id))+'</span>';
+    } else if(pausedExtensionAccounts.has(id)){
+      subTxt='<span style="color:var(--orange)">Sync paused · check device clock</span>';
     } else if(isActive){
       subTxt='<span style="color:var(--blue)">Live · syncing</span>';
     } else if(lastSeen){
@@ -3737,7 +3740,9 @@ async function fetchStatus(){
     if(liveAcct&&payoutAwaitingUpdate===activeAcct){ payoutAwaitingUpdate=null; fetchPayout(); }
     const feedAge=taliFeedAgeLabel(acct&&acct.freshness);
     // Track all accounts received (live ones) for sheet display
+    pausedExtensionAccounts=new Set(Object.keys(data.stale_accounts||{}).filter(id=>data.stale_accounts[id].clockWarning));
     if(data.accounts) Object.assign(liveAccountsCache, data.accounts);
+    if(document.getElementById('acct-sheet').classList.contains('open')) renderAcctSheet();
     const statusEl=document.getElementById('tb-status');
     if(!acct){
       // Check if we ever had data for this account
@@ -3802,16 +3807,16 @@ async function fetchStatus(){
     const reportedOnly=acct.positionsReconciled!==true&&positionCount!==null;
     overviewState.status={
       balance:fallbackBalance,
-      balanceSub:balanceSource==='estimated'?'Estimated from trade history':balanceSource==='last_known'?'Last known balance':balanceSource==='none'?'Balance not reported':sz!=null?'Start '+usd(sz):'Starting size not confirmed',
+      balanceSub:acct.clockWarning&&balance!=null?'Last accepted balance · stale':balanceSource==='estimated'?'Estimated from trade history':balanceSource==='last_known'?'Last known balance':balanceSource==='none'?'Balance not reported':sz!=null?'Start '+usd(sz):'Starting size not confirmed',
       balanceTone:'txt-green',
       equity:resolvedEquity,
-      equitySub:profit!=null?'Floating '+pnl(profit):'Including floating P&L',
+      equitySub:acct.clockWarning&&equity!=null?'Last accepted equity · stale':profit!=null?'Floating '+pnl(profit):'Including floating P&L',
       equityTone:'txt-blue',
       syncVal:isStale?'Stale':'Live',
       syncSub:acct.clockWarning?'Sync paused · check device time and automatic clock settings':isStale?('Last update '+feedAge+' · sync offline'):('Received '+taliFeedClock(acct.freshness)+(Number.isFinite(acct.freshness?.client_timestamp_age_seconds)?' · client timestamp '+Math.floor(acct.freshness.client_timestamp_age_seconds)+'s ago':'')),
       syncTone:isStale?'txt-orange':'txt-green',
       positionsVal:positionCount===null?'—':String(positionCount),
-      positionsSub:positionCount===null?'Open positions unavailable':reportedOnly?'Page count · stored positions unconfirmed':isStale?('at last update ('+feedAge+')'):(positionCount>0?'position(s) open':'No open positions'),
+      positionsSub:positionCount===null?(acct.positions?.length&&acct.positionsReconciled===false?'Partial observation · stored positions unconfirmed':'Open positions unavailable'):reportedOnly?'Page count · stored positions unconfirmed':isStale?('at last update ('+feedAge+')'):(positionCount>0?'position(s) open':'No open positions'),
       positionsTone:acct.hasPositions?'txt-blue':'txt-dim'
     };
     const riskPcts=[ri?.pct,dl?.pct,ol?.pct].filter(v=>typeof v==='number');

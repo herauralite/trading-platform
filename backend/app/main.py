@@ -2684,7 +2684,7 @@ account_data_store: dict = {}
 
 def get_live_account(account_id: str) -> dict:
     acct = account_data_store.get(account_id, {})
-    if not acct or acct.get("clockWarning"):
+    if not acct or acct.get("clockWarning") or (acct.get("last_attempt_at") and not acct.get("last_updated")):
         return {}
     age = account_age_seconds(acct)
     return {} if age is not None and age > ACCOUNT_DATA_TTL_SECONDS else acct
@@ -2722,12 +2722,13 @@ async def sync_live_accounts(user_id: str, account_ids: list[str] | None = None)
         if not hb:
             continue
         received = live_status.received_at_naive_utc(hb)
-        if not received:
+        attempted = hb.get("last_attempt_at") or received
+        if not attempted:
             continue
         current = account_data_store.get(aid)
         if current and current.get("_owner") not in (None, user_id):
             continue
-        if current and str(current.get("last_updated") or "") >= received:
+        if current and str(current.get("last_attempt_at") or current.get("last_updated") or "") >= attempted:
             continue
         observation = observed_time(hb.get("timestamp"))
         receipt = observed_time(hb.get("received_at"))
@@ -3175,12 +3176,16 @@ def heartbeat_disposition(observed, received, previous_view, untimed=False):
     if observed is None:
         return "accepted" if untimed and not previous_view else "missing_observation"
     ahead = timedelta(seconds=30)
-    if not received - timedelta(seconds=ACCOUNT_DATA_TTL_SECONDS) <= observed <= received + ahead:
-        return "clock_window"
-    if observed == observed_time(previous_view.get("discardedFutureTimestamp")):
-        return "out_of_order"
     previous = observed_time(previous_view.get("timestamp"))
     receipt = observed_time(previous_view.get("received_at"))
+    ttl = timedelta(seconds=ACCOUNT_DATA_TTL_SECONDS)
+    trusted = previous and receipt and receipt - ttl <= previous <= receipt + ahead
+    if observed == observed_time(previous_view.get("discardedFutureTimestamp")):
+        return "out_of_order"
+    if trusted and observed <= previous and (observed == previous or previous >= received - ttl):
+        return "out_of_order"
+    if not received - ttl <= observed <= received + ahead:
+        return "clock_window"
     if previous and receipt and previous > receipt + ahead:
         if observed == previous or observed <= receipt + ahead:
             return "recovery_wait"
@@ -3263,15 +3268,18 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
             observed = observed_time(data.timestamp)
             disposition = heartbeat_disposition(observed, received, prev, data.timestamp is None)
             current = disposition == "accepted"
-            if disposition == "clock_window":
-                if not prev:
+            if not current:
+                warning = disposition == "clock_window"
+                if warning and not prev:
                     await db_link_account(tg_uid, account_id, conn=conn)
                 await conn.execute(text("""
                     UPDATE trading_accounts SET metadata = coalesce(metadata, '{}'::jsonb)
-                        || jsonb_build_object('clock_warning_at', CAST(:receipt AS text))
+                        || jsonb_build_object('last_attempt_at', CAST(:receipt AS text))
+                        || CASE WHEN :warning THEN jsonb_build_object('clock_warning_at', CAST(:receipt AS text))
+                                ELSE '{}'::jsonb END
                     WHERE user_id = :uid AND account_key = :key
                 """), {"uid": tg_uid, "key": compute_account_key("fundingpips_extension", tg_uid, account_id),
-                       "receipt": received.isoformat()})
+                       "receipt": received.isoformat(), "warning": warning})
             if current:
                 connector_account_payload = {"user_id": tg_uid, "connector_type": "fundingpips_extension", "broker_name": "fundingpips", "external_account_id": account_id, "display_label": data.accountLabel, "account_type": data.accountType, "account_size": data.accountSize, "account_size_source": data.accountSizeSource, "metadata": {"source": "legacy_extension", "latest_account_size_source": data.accountSizeSource, "latest_account_type_source": data.accountTypeSource}}
                 normalized_account = await upsert_trading_account(connector_account_payload, conn=conn)
@@ -3324,7 +3332,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
         if current:
             received_iso = received.replace(tzinfo=None).isoformat()
             cached = account_data_store.get(account_id, {})
-            if cached.get("_owner") != tg_uid or received_iso >= cached.get("last_updated", ""):
+            if cached.get("_owner") != tg_uid or received_iso >= (cached.get("last_attempt_at") or cached.get("last_updated") or ""):
                 account_data_store[account_id] = {**heartbeat_view, "telegramUserId": tg_uid,
                                                   "_owner": tg_uid, "last_updated": received_iso}
     prev_alerts = {a.get("type"): a.get("level") for a in (prev.get("alerts") or [])}
@@ -3380,7 +3388,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
         if prev_profit < 0 and curr_profit >= 0:
             await send_telegram(f"✅ <b>Position in Profit!</b>\nAccount: {account_id} | ${curr_profit:.2f}", chat_id=notify_chat)
 
-    acknowledgment = {"stateAccepted": current, "stateDisposition": disposition,
+    acknowledgment = {"telegramLinked": bool(tg_uid), "stateAccepted": current, "stateDisposition": disposition,
                       "closedTradesSettled": len(data.closedTrades) - undelivered_closes if telegram_configured else 0,
                       "closedTradesDelivered": delivered_closes,
                       "closedTradesDisabled": 0 if telegram_configured else len(data.closedTrades),
@@ -3392,7 +3400,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
     if not current:
         return {**acknowledgment, "status": "state_ignored", "account": account_id, "alerts_fired": 0}
     risk = data.riskPerTradeIdea or {}; daily = data.dailyLoss or {}; overall = data.overallLoss or {}
-    return {**acknowledgment, "status": "ok", "account": account_id, "balance": data.balance, "equity": data.equity, "tradeRisk": {"used": risk.get("combined"), "remaining": risk.get("remaining"), "pct": risk.get("pct")}, "dailyLoss": {"used": daily.get("used"), "remaining": daily.get("remaining"), "pct": daily.get("pct")}, "overallLoss": {"used": overall.get("used"), "remaining": overall.get("remaining"), "pct": overall.get("pct")}, "alerts_fired": alerts_fired, "telegramLinked": bool(tg_uid), "rejected_closed_trades": rejected_closes}
+    return {**acknowledgment, "status": "ok", "account": account_id, "balance": data.balance, "equity": data.equity, "tradeRisk": {"used": risk.get("combined"), "remaining": risk.get("remaining"), "pct": risk.get("pct")}, "dailyLoss": {"used": daily.get("used"), "remaining": daily.get("remaining"), "pct": daily.get("pct")}, "overallLoss": {"used": overall.get("used"), "remaining": overall.get("remaining"), "pct": overall.get("pct")}, "alerts_fired": alerts_fired, "rejected_closed_trades": rejected_closes}
 
 
 @app.post("/extension/trade")
@@ -3452,7 +3460,11 @@ async def extension_status(principal: Principal = Depends(ingest_auth.require_in
             continue
         entry = {k: v for k, v in acct.items() if k not in ("_owner", "discardedFutureTimestamp")}
         age = account_age_seconds(acct)
-        entry["freshness"] = {"received_age_seconds": timestamp_age_seconds(acct.get("last_updated")),
+        entry["freshness"] = {"accepted_observation_at": acct.get("timestamp"),
+                              "accepted_received_at": acct.get("last_updated"),
+                              "clock_warning_at": acct.get("clock_warning_at"),
+                              "last_attempt_at": acct.get("last_attempt_at") or acct.get("last_updated"),
+                              "received_age_seconds": timestamp_age_seconds(acct.get("last_updated")),
                               "client_timestamp_age_seconds": timestamp_age_seconds(acct.get("timestamp")),
                               "last_updated": acct.get("last_updated"), "age_seconds": None if age is None else round(age),
                               "ttl_seconds": ACCOUNT_DATA_TTL_SECONDS, "state": "live" if get_live_account(aid) else "stale"}
