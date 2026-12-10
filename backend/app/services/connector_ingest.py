@@ -163,8 +163,39 @@ def compute_position_key(symbol: str | None, side: str | None, opened_at: Any = 
     return f"{(symbol or '').upper()}|{(side or '').lower()}|{opened_part}"
 
 
+class _OwnTransactions:
+    """Runs each startup statement in its own transaction.
+
+    DDL takes strong table locks even when there is nothing to change (ALTER TABLE: ACCESS EXCLUSIVE, CREATE
+    INDEX: SHARE) and keeps them until its transaction ends. During a deploy or restart the previous instance
+    is still serving, and its requests lock several of the same tables in their own order, so a startup
+    transaction that holds one table while waiting for the next deadlocks with them. One statement per
+    transaction means startup never waits for a lock while holding another. Every statement is idempotent: a
+    startup that stops half way is completed by the next one (the schema lock admits one instance at a time)."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    async def execute(self, statement, params=None):
+        async with self._conn.begin():
+            return await self._conn.execute(statement, params)
+
+    @contextlib.asynccontextmanager
+    async def together(self):
+        """One transaction for statements live requests must see all or none of. Keep it to ONE existing
+        table, or to statements without strong locks (UPDATE, DELETE)."""
+        async with self._conn.begin():
+            yield self._conn
+
+
+@contextlib.asynccontextmanager
+async def _own_transactions():
+    async with engine.connect() as conn:
+        yield _OwnTransactions(conn)
+
+
 async def ensure_connector_tables() -> None:
-    async with engine.begin() as conn:
+    async with _own_transactions() as conn:
         await conn.execute(text("""
             CREATE TABLE IF NOT EXISTS connector_lifecycle (
                 id SERIAL PRIMARY KEY,
@@ -457,18 +488,19 @@ async def ensure_connector_tables() -> None:
         await conn.execute(text("ALTER TABLE positions ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ DEFAULT NOW()"))
         await conn.execute(text("ALTER TABLE positions ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ"))
         # Ensure position_key is always present so ON CONFLICT target is deterministic.
-        await conn.execute(text("""
-            UPDATE positions
-            SET position_key = CONCAT(
-                COALESCE(UPPER(symbol), 'UNKNOWN'),
-                '|',
-                COALESCE(LOWER(side), 'unknown'),
-                '|',
-                COALESCE(to_char(opened_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.USOF'), CONCAT('legacy-', id::text))
-            )
-            WHERE position_key IS NULL
-        """))
-        await conn.execute(text("ALTER TABLE positions ALTER COLUMN position_key SET NOT NULL"))
+        async with conn.together() as tx:
+            await tx.execute(text("""
+                UPDATE positions
+                SET position_key = CONCAT(
+                    COALESCE(UPPER(symbol), 'UNKNOWN'),
+                    '|',
+                    COALESCE(LOWER(side), 'unknown'),
+                    '|',
+                    COALESCE(to_char(opened_at, 'YYYY-MM-DD\"T\"HH24:MI:SS.USOF'), CONCAT('legacy-', id::text))
+                )
+                WHERE position_key IS NULL
+            """))
+            await tx.execute(text("ALTER TABLE positions ALTER COLUMN position_key SET NOT NULL"))
         # Neutralize legacy uniqueness that conflicts with position_key identity.
         await conn.execute(text("ALTER TABLE positions DROP CONSTRAINT IF EXISTS positions_trading_account_id_symbol_side_key"))
         await conn.execute(text("DROP INDEX IF EXISTS positions_trading_account_id_symbol_side_key"))
@@ -497,8 +529,9 @@ async def ensure_connector_tables() -> None:
         # 2) Create/repair indexes & constraints needed by new logic.
         await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS trading_accounts_account_key_uq ON trading_accounts(account_key)"))
         await conn.execute(text("CREATE INDEX IF NOT EXISTS account_snapshots_account_time_idx ON account_snapshots(trading_account_id, snapshot_time DESC)"))
-        await conn.execute(text("DROP INDEX IF EXISTS positions_account_position_key_uq"))
-        await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS positions_account_position_key_uq ON positions(trading_account_id, position_key)"))
+        async with conn.together() as tx:   # ingest's ON CONFLICT needs this index: never commit without it
+            await tx.execute(text("DROP INDEX IF EXISTS positions_account_position_key_uq"))
+            await tx.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS positions_account_position_key_uq ON positions(trading_account_id, position_key)"))
 
         # 3) Backfill + dedupe/rewire logic once all referenced tables exist.
         rows = (await conn.execute(text("""
@@ -516,55 +549,56 @@ async def ensure_connector_tables() -> None:
                 "account_key": compute_account_key(row["connector_type"], row["user_id"], row["external_account_id"]),
             })
 
-        await conn.execute(text("""
-            WITH ranked AS (
-                SELECT id, account_key,
-                       ROW_NUMBER() OVER (PARTITION BY account_key ORDER BY updated_at DESC, id DESC) AS rn,
-                       MAX(id) OVER (PARTITION BY account_key) AS keep_id
-                FROM trading_accounts
-                WHERE account_key IS NOT NULL
-            )
-            UPDATE account_snapshots s
-            SET trading_account_id = r.keep_id
-            FROM ranked r
-            WHERE s.trading_account_id = r.id AND r.rn > 1
-        """))
-        await conn.execute(text("""
-            WITH ranked AS (
-                SELECT id, account_key,
-                       ROW_NUMBER() OVER (PARTITION BY account_key ORDER BY updated_at DESC, id DESC) AS rn,
-                       MAX(id) OVER (PARTITION BY account_key) AS keep_id
-                FROM trading_accounts
-                WHERE account_key IS NOT NULL
-            )
-            UPDATE positions p
-            SET trading_account_id = r.keep_id
-            FROM ranked r
-            WHERE p.trading_account_id = r.id AND r.rn > 1
-        """))
-        await conn.execute(text("""
-            WITH ranked AS (
-                SELECT id, account_key,
-                       ROW_NUMBER() OVER (PARTITION BY account_key ORDER BY updated_at DESC, id DESC) AS rn,
-                       MAX(id) OVER (PARTITION BY account_key) AS keep_id
-                FROM trading_accounts
-                WHERE account_key IS NOT NULL
-            )
-            UPDATE connector_events e
-            SET trading_account_id = r.keep_id
-            FROM ranked r
-            WHERE e.trading_account_id = r.id AND r.rn > 1
-        """))
-        await conn.execute(text("""
-            DELETE FROM trading_accounts t
-            USING (
-                SELECT id,
-                       ROW_NUMBER() OVER (PARTITION BY account_key ORDER BY updated_at DESC, id DESC) AS rn
-                FROM trading_accounts
-                WHERE account_key IS NOT NULL
-            ) d
-            WHERE t.id = d.id AND d.rn > 1
-        """))
+        async with conn.together() as tx:   # rewire, then delete: rows only, no strong lock
+            await tx.execute(text("""
+                WITH ranked AS (
+                    SELECT id, account_key,
+                           ROW_NUMBER() OVER (PARTITION BY account_key ORDER BY updated_at DESC, id DESC) AS rn,
+                           MAX(id) OVER (PARTITION BY account_key) AS keep_id
+                    FROM trading_accounts
+                    WHERE account_key IS NOT NULL
+                )
+                UPDATE account_snapshots s
+                SET trading_account_id = r.keep_id
+                FROM ranked r
+                WHERE s.trading_account_id = r.id AND r.rn > 1
+            """))
+            await tx.execute(text("""
+                WITH ranked AS (
+                    SELECT id, account_key,
+                           ROW_NUMBER() OVER (PARTITION BY account_key ORDER BY updated_at DESC, id DESC) AS rn,
+                           MAX(id) OVER (PARTITION BY account_key) AS keep_id
+                    FROM trading_accounts
+                    WHERE account_key IS NOT NULL
+                )
+                UPDATE positions p
+                SET trading_account_id = r.keep_id
+                FROM ranked r
+                WHERE p.trading_account_id = r.id AND r.rn > 1
+            """))
+            await tx.execute(text("""
+                WITH ranked AS (
+                    SELECT id, account_key,
+                           ROW_NUMBER() OVER (PARTITION BY account_key ORDER BY updated_at DESC, id DESC) AS rn,
+                           MAX(id) OVER (PARTITION BY account_key) AS keep_id
+                    FROM trading_accounts
+                    WHERE account_key IS NOT NULL
+                )
+                UPDATE connector_events e
+                SET trading_account_id = r.keep_id
+                FROM ranked r
+                WHERE e.trading_account_id = r.id AND r.rn > 1
+            """))
+            await tx.execute(text("""
+                DELETE FROM trading_accounts t
+                USING (
+                    SELECT id,
+                           ROW_NUMBER() OVER (PARTITION BY account_key ORDER BY updated_at DESC, id DESC) AS rn
+                    FROM trading_accounts
+                    WHERE account_key IS NOT NULL
+                ) d
+                WHERE t.id = d.id AND d.rn > 1
+            """))
 
 
 async def upsert_trading_account(account: dict[str, Any], *, conn=None, insert_only: bool = False) -> dict[str, Any] | None:

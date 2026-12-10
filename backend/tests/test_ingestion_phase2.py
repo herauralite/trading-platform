@@ -257,6 +257,9 @@ def test_ensure_connector_tables_fresh_db_ordering(monkeypatch):
             return []
 
     class FakeConn:
+        def begin(self):
+            return FakeBegin()
+
         async def execute(self, stmt, params=None):
             sql = str(stmt)
             executed_sql.append(sql)
@@ -277,6 +280,8 @@ def test_ensure_connector_tables_fresh_db_ordering(monkeypatch):
     class FakeEngine:
         def begin(self):
             return FakeBegin()
+
+        connect = begin
 
     monkeypatch.setattr(ci, "engine", FakeEngine())
     asyncio.run(ci.ensure_connector_tables())
@@ -354,6 +359,9 @@ def test_ensure_connector_tables_drops_legacy_position_uniqueness(monkeypatch):
             return []
 
     class FakeConn:
+        def begin(self):
+            return FakeBegin()
+
         async def execute(self, stmt, params=None):
             sql = str(stmt)
             executed_sql.append(sql)
@@ -369,6 +377,8 @@ def test_ensure_connector_tables_drops_legacy_position_uniqueness(monkeypatch):
     class FakeEngine:
         def begin(self):
             return FakeBegin()
+
+        connect = begin
 
     monkeypatch.setattr(ci, "engine", FakeEngine())
     asyncio.run(ci.ensure_connector_tables())
