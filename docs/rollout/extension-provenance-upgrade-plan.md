@@ -46,9 +46,13 @@ Each case uses its own synthetic account. 20/20 checks pass on each backend.
 - The full updated extension in Chromium against main's backend: extension runtime 7/7 (heartbeats with a seen count are accepted, live figures shown).
 - **Only builds that contain the guard may ever be distributed.** No #203 build has been distributed, so no unguarded copy exists outside development.
 
-**Position identity.** Both shipped scrapers send symbol, side, volume, entry price and floating profit without an opening timestamp or broker ticket. Equal symbol/side/entry rows cannot establish two identities, even when floating profit differs. #202 withholds ambiguous position writes and deactivation. It can keep distinguishable same-symbol legs matched by their entry prices across reordering. Multiple unkeyed same-symbol legs in a packet still withhold destructive reconciliation. A later unambiguous complete list or confirmed zero can reconcile.
+**Position identity.** The v1.2 and draft #203 scrapers send symbol, side, volume, entry price and floating profit without an opening timestamp or broker ticket. Equal symbol/side/entry rows cannot establish two identities, even when floating profit differs. #202 withholds ambiguous position writes and deactivation. It can keep distinguishable same-symbol legs matched by their entry prices across reordering. Multiple unkeyed same-symbol legs in a packet still withhold destructive reconciliation. A later unambiguous complete list or confirmed zero can reconcile.
 
 **Delivery order.** #202 serializes the observation check and state writes using the existing PostgreSQL lifecycle lock. The durable heartbeat stores the client scrape timestamp across workers and restarts. Older and equal samples do not replace newer state. An untimed packet can initialize a view with unknown positions. Samples beyond the 120-second live window or more than 30 seconds ahead of server time are ignored for state writes. Queued closed-trade delivery can retry independently. The client timestamp orders scrapes, not broker events. A fresh scrape can still see an internally consistent but stale page, and clock differences across clients limit ordering. Server receipt time measures arrival only.
+
+**Browser ordering check.** A disposable Chromium page running the published content scripts reproduced timestamp inversion on v1.2 and #203 `b11fc5f`. Two overlapping polls scraped one and two positions. Releasing the second storage read first emitted the two-position heartbeat first; the older list then carried a later client timestamp. Run `scripts/qa/poll_observation_probe.py CONTENT_JS --chromium BROWSER --expect inversion`. A local #203 prototype captures the timestamp at extraction and serializes polls with a finally-released guard; use `--expect serialized` for that variant. This covers one tab. Independent tabs, clock skew and stale broker DOM remain possible.
+
+**Installed v1.2.** Recognized legacy heartbeats can update listed positions but cannot close omitted positions, including when the reported count matches the list. Such positions may remain active too long; delayed listed rows can still update or reopen a position. A later corrected client with trustworthy ordering is needed to reconcile. The dashboard labels unreconciled counts as page-reported. Client timestamp age and receipt age are exposed separately; effective age uses the older reading. An untimed initial view has receipt age only. Neither clock verifies when the broker observed a change.
 
 **Rollback decision.** Before distribution, test the exact rollback baseline against unknown, partial, zero, duplicate, reordered and delayed data. After distribution, a provider rollback alone reintroduces the false-close/reopen risks on already-installed clients. Keep G3/G4 open until a separately approved contingency addresses that exposure. Prefer a forward fix; rollback needs explicit founder risk acceptance and operator availability.
 
@@ -105,7 +109,7 @@ Notice text (proposed):
 | D5 | Positions unchanged | The founder's open positions shown before and after the deploy are the same, with none closed by the deploy. |
 | D6 | Observation window | Error rate and response times hold at baseline for the agreed window (proposed: 60 minutes). |
 
-If any check fails, follow §5 (backend rollback). No updated extension has been distributed at this point.
+If a check fails, stop and assess §5 with the founder before choosing rollback or a forward fix. No updated extension has been distributed at this point.
 
 ### Step 3: Accept the extension (Authorization A, after Step 2 passes)
 **Evidence already collected locally (loopback API, local PostgreSQL, synthetic FundingPips page, FundingPips never contacted):**
@@ -158,7 +162,7 @@ Accounts still sending v1.2 heartbeats are visible as `extensionUpgradeRequired:
 **When:** a Step 2 check fails, or #202 causes a regression.
 
 **How**
-1. Redeploy the known-good deployment recorded in G2, with no settings change.
+1. Stop progression and distribution. Confirm the fallback identities in G2 and identify which client versions remain installed. The accepted #199 baseline permits duplicate/delayed observations to close or reopen positions. A provider rollback cannot undo writes or recall unpacked clients. If the founder accepts this exposure and authorizes R-B, redeploy the recorded pair without settings or database changes. Otherwise keep the rollout halted and seek authorization for a forward fix.
 2. There are no schema changes to undo. Rows written while #202 was live may hold nulls (balance, equity), which the earlier code already accepts.
 3. Verify D1, D2 and D6 against the old SHA.
 

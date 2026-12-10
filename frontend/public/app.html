@@ -3798,7 +3798,8 @@ async function fetchStatus(){
 
     // ── Overview cards ─────────────────────────────────────────────────────────
     const positionCount=Number.isInteger(acct.openPositionCount)&&acct.openPositionCount>=0
-      ?acct.openPositionCount:(acct.hasPositions===false?0:null);
+      ?acct.openPositionCount:(acct.hasPositions===false&&acct.positionsReconciled!==false?0:null);
+    const reportedOnly=acct.positionsReconciled===false&&positionCount!==null;
     overviewState.status={
       balance:fallbackBalance,
       balanceSub:balanceSource==='estimated'?'Estimated from trade history':balanceSource==='last_known'?'Last known balance':balanceSource==='none'?'Balance not reported':sz!=null?'Start '+usd(sz):'Starting size not confirmed',
@@ -3807,10 +3808,10 @@ async function fetchStatus(){
       equitySub:profit!=null?'Floating '+pnl(profit):'Including floating P&L',
       equityTone:'txt-blue',
       syncVal:isStale?'Stale':'Live',
-      syncSub:isStale?('Last update '+feedAge+' · sync offline'):('Updated '+taliFeedClock(acct.freshness)),
+      syncSub:isStale?('Last update '+feedAge+' · sync offline'):('Received '+taliFeedClock(acct.freshness)+(Number.isFinite(acct.freshness?.client_timestamp_age_seconds)?' · client timestamp '+Math.floor(acct.freshness.client_timestamp_age_seconds)+'s ago':'')),
       syncTone:isStale?'txt-orange':'txt-green',
       positionsVal:positionCount===null?'—':String(positionCount),
-      positionsSub:positionCount===null?'Open positions unavailable':isStale?('at last update ('+feedAge+')'):(positionCount>0?'position(s) open':'No open positions'),
+      positionsSub:positionCount===null?'Open positions unavailable':reportedOnly?'Page count · stored positions unconfirmed':isStale?('at last update ('+feedAge+')'):(positionCount>0?'position(s) open':'No open positions'),
       positionsTone:acct.hasPositions?'txt-blue':'txt-dim'
     };
     const riskPcts=[ri?.pct,dl?.pct,ol?.pct].filter(v=>typeof v==='number');
@@ -3819,7 +3820,7 @@ async function fetchStatus(){
       syncSub:overviewState.status.syncSub,
       syncTone:overviewState.status.syncTone,
       lastSyncLabel:acct.last_sync?('Synced '+prettyRelativeFromIso(acct.last_sync)):overviewState.status.syncSub,
-      positionsSummary:positionCount===null?'Open positions unavailable':String(positionCount)+' open',
+      positionsSummary:positionCount===null?'Open positions unavailable':reportedOnly?positionCount+' reported · stored count unconfirmed':String(positionCount)+' open',
       riskSummary:maxRisk==null?'No risk telemetry':Math.round(maxRisk)+'% of rule limits used'
     };
     renderOverviewCards();

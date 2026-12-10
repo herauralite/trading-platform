@@ -2686,23 +2686,18 @@ def get_live_account(account_id: str) -> dict:
     acct = account_data_store.get(account_id, {})
     if not acct:
         return {}
-    last_updated = acct.get("last_updated")
-    if not last_updated:
-        return acct
-    try:
-        age = (datetime.utcnow() - datetime.fromisoformat(last_updated)).total_seconds()
-        if age > ACCOUNT_DATA_TTL_SECONDS:
-            return {}
-    except Exception:
-        pass
-    return acct
+    age = account_age_seconds(acct)
+    return {} if age is not None and age > ACCOUNT_DATA_TTL_SECONDS else acct
+
+
+def timestamp_age_seconds(value):
+    instant = observed_time(value)
+    return max(0.0, (datetime.now(timezone.utc) - instant).total_seconds()) if instant else None
 
 
 def account_age_seconds(acct: dict) -> float | None:
-    try:
-        return max(0.0, (datetime.utcnow() - datetime.fromisoformat(acct["last_updated"])).total_seconds())
-    except Exception:
-        return None
+    ages = (timestamp_age_seconds(acct.get("last_updated")), timestamp_age_seconds(acct.get("timestamp")))
+    return max((age for age in ages if age is not None), default=None)
 
 
 async def sync_live_accounts(user_id: str, account_ids: list[str] | None = None) -> set[str]:
@@ -3104,7 +3099,9 @@ def has_complete_position_snapshot(data: ExtensionData) -> bool:
     count = data.openPositionCount
     listed = len(data.positions)
     if data.hasPositions is False:
-        return listed == 0 and count in (None, 0)
+        return listed == 0 and count == 0
+    if data.hasPositions is None and "hasPositions" in data.model_fields_set:
+        return False
     return count is not None and count == listed and (count > 0 or data.hasPositions is None)
 
 
@@ -3240,23 +3237,30 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
                 connector_account_payload = {"user_id": tg_uid, "connector_type": "fundingpips_extension", "broker_name": "fundingpips", "external_account_id": account_id, "display_label": data.accountLabel, "account_type": data.accountType, "account_size": data.accountSize, "account_size_source": data.accountSizeSource, "metadata": {"source": "legacy_extension", "latest_account_size_source": data.accountSizeSource, "latest_account_type_source": data.accountTypeSource}}
                 normalized_account = await upsert_trading_account(connector_account_payload, conn=conn)
                 keys, identifiable = scraped_position_keys(data.positions, active)
+                contradictory = (data.hasPositions is False and (data.openPositionCount not in (None, 0) or data.positions)) or (
+                    data.hasPositions is True and data.openPositionCount == 0)
+                if contradictory:
+                    keys = None
+                reconcile = bool(keys is not None and identifiable and observed and
+                                 not data.extensionUpgradeRequired and has_complete_position_snapshot(data))
                 if keys is None or observed is None:
                     data = data.model_copy(update={"positions": [], "hasPositions": None, "openPositionCount": None})
                 await ingest_account_snapshot({**connector_account_payload, "timestamp": data.timestamp or datetime.now(timezone.utc).isoformat(), "balance": data.balance, "equity": data.equity, "drawdown": (data.overallLoss or {}).get("used"), "risk_used": (data.dailyLoss or {}).get("used"), "source_metadata": {"legacy_route": "/extension/data", "has_positions": data.hasPositions, "open_position_count": data.openPositionCount}}, conn=conn)
                 for pos, explicit_key in zip(data.positions, keys or []):
                     await ingest_position({**connector_account_payload, "position_key": explicit_key, "symbol": pos.get("symbol") or pos.get("instrument") or "unknown", "side": pos.get("direction") or pos.get("side"), "size": pos.get("volume") or pos.get("size"), "average_entry": pos.get("entryPrice") or pos.get("openPrice"), "unrealized_pnl": pos.get("pnl", pos.get("profit")), "stop_loss": pos.get("stopLoss"), "take_profit": pos.get("takeProfit"), "opened_at": pos.get("openedAt"), "source_metadata": {"legacy_route": "/extension/data"}}, conn=conn)
-                if identifiable and observed and has_complete_position_snapshot(data):
+                if reconcile:
                     await deactivate_missing_positions(trading_account_id=normalized_account["id"],
                                                       seen_position_keys=keys, allow_empty_snapshot=not keys, conn=conn)
+                heartbeat_view = {**data.model_dump(), "positionsReconciled": reconcile}
                 await live_status.persist_heartbeat(trading_account_id=normalized_account["id"], user_id=tg_uid,
-                                                    data=data.model_dump(), received_at=received, conn=conn)
+                                                    data=heartbeat_view, received_at=received, conn=conn)
                 await db_link_account(telegram_user_id=tg_uid, account_id=account_id, account_type=data.accountType,
                                       account_size=data.accountSize, label=data.accountLabel, conn=conn)
         if current:
             received_iso = received.replace(tzinfo=None).isoformat()
             cached = account_data_store.get(account_id, {})
             if cached.get("_owner") != tg_uid or received_iso >= cached.get("last_updated", ""):
-                account_data_store[account_id] = {**data.model_dump(), "telegramUserId": tg_uid,
+                account_data_store[account_id] = {**heartbeat_view, "telegramUserId": tg_uid,
                                                   "_owner": tg_uid, "last_updated": received_iso}
     prev_alerts = {a.get("type"): a.get("level") for a in (prev.get("alerts") or [])}
     if not tg_uid:
@@ -3372,7 +3376,9 @@ async def extension_status(principal: Principal = Depends(ingest_auth.require_in
             continue
         entry = {k: v for k, v in acct.items() if k != "_owner"}
         age = account_age_seconds(acct)
-        entry["freshness"] = {"last_updated": acct.get("last_updated"), "age_seconds": None if age is None else round(age),
+        entry["freshness"] = {"received_age_seconds": timestamp_age_seconds(acct.get("last_updated")),
+                              "client_timestamp_age_seconds": timestamp_age_seconds(acct.get("timestamp")),
+                              "last_updated": acct.get("last_updated"), "age_seconds": None if age is None else round(age),
                               "ttl_seconds": ACCOUNT_DATA_TTL_SECONDS, "state": "live" if get_live_account(aid) else "stale"}
         (live if entry["freshness"]["state"] == "live" else stale)[aid] = entry
     return {"accounts": live, "count": len(live), "stale_accounts": stale}

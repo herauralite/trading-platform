@@ -823,7 +823,7 @@ def test_unkeyed_scraped_legs_do_not_invent_completeness(ctx, guarded):
         # Distinct display legs alone do not prove that an unrelated position is gone.
         assert await send([first, second]) == distinct
         assert await send([second, first, other]) == distinct
-        assert await send([second]) == {42100: distinct[42100]}
+        assert await send([second]) == ({42100: distinct[42100]} if guarded else distinct)
     run(ctx, scenario)
 
 
@@ -857,4 +857,47 @@ def test_stale_observation_cannot_close_reopen_or_replace_new_state(ctx, concurr
         row = (await ctx.q("SELECT metadata->'last_heartbeat'->>'balance' AS balance FROM trading_accounts"))[0]
         assert float(row["balance"]) == 12000
         assert main.account_data_store[ACCT_A]["balance"] == 12000
+    run(ctx, scenario)
+
+def test_failed_heartbeat_transaction_keeps_previous_view_and_can_retry(ctx, monkeypatch):
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        async def post(payload):
+            return await ctx.http.post("/extension/data", headers=bearer(tok), json=payload)
+        assert (await post(heartbeat())).status_code == 200
+        cached = dict(main.account_data_store[ACCT_A])
+        flat = heartbeat(positions=[], hasPositions=False, openPositionCount=0, balance=90000)
+        async def fail_after_heartbeat(*args, **kwargs):
+            raise RuntimeError("synthetic failure after persisted heartbeat")
+        with monkeypatch.context() as patch:
+            patch.setattr(main, "db_link_account", fail_after_heartbeat)
+            with pytest.raises(RuntimeError, match="synthetic failure"):
+                await post(flat)
+        assert main.account_data_store[ACCT_A] == cached
+        assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
+        assert not await ctx.q("SELECT 1 FROM account_snapshots WHERE balance=90000")
+        assert (await ctx.q("SELECT metadata->'last_heartbeat'->>'timestamp' AS ts FROM trading_accounts"))[0]["ts"] == cached["timestamp"]
+        assert (await post(flat)).status_code == 200
+        assert not await ctx.q("SELECT 1 FROM positions WHERE is_active")
+        assert main.account_data_store[ACCT_A]["balance"] == 90000
+    run(ctx, scenario)
+
+
+def test_freshness_and_unreconciled_count_survive_rehydration(ctx):
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        first = {"symbol":"EURUSD", "direction":"Buy", "volume":1, "openPrice":1.1}
+        prior = datetime.now(timezone.utc) - timedelta(seconds=90)
+        sample = heartbeat(timestamp=prior.isoformat(), positions=[first, {**first, "openPrice":1.2}], openPositionCount=2)
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=sample)).status_code == 200
+        main.account_data_store.clear()
+        entry = (await ctx.http.get("/extension/status", headers=bearer(tok))).json()["accounts"][ACCT_A]
+        assert entry["openPositionCount"] == 2 and entry["positionsReconciled"] is False
+        fresh = entry["freshness"]
+        assert fresh["received_age_seconds"] < 15
+        assert fresh["client_timestamp_age_seconds"] >= 90
+        assert fresh["age_seconds"] >= 90
+        # A recent receipt cannot extend liveness beyond the client's timestamp window.
+        main.account_data_store[ACCT_A]["timestamp"] = (prior - timedelta(seconds=60)).isoformat()
+        assert not main.get_live_account(ACCT_A)
     run(ctx, scenario)

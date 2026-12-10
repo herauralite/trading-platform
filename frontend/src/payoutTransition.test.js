@@ -23,7 +23,7 @@ function fakeApi() {
   const api = { live: true, balance: 9850, payoutCalls: 0, holdPayout: null }
   const heartbeat = () => ({ accountId: ACCT, accountType: 'evaluation', accountSize: 10000, balance: api.balance, equity: api.balance,
     profit: 0, hasPositions: false, openPositionCount: 0, last_updated: new Date().toISOString().slice(0, 19),
-    freshness: { age_seconds: api.age??(api.live ? 5 : 600), ttl_seconds: 120 } })
+    freshness: { age_seconds: api.age??(api.live ? 5 : 600), ttl_seconds: 120 }, ...api.statusFields })
   const payout = () => api.live
     ? { inputs_available: true, is_master: false, label: '2-Step Phase 1', account_size: 10000, balance: api.balance,
         profit_pct: Math.round((api.balance - 10000) / 100 * 100) / 100, profit_usd: api.balance - 10000, target_pct: 8, target_usd: 800,
@@ -219,5 +219,19 @@ test('late journal success and failure leave the selected account intact', async
       await pending
       assert.equal(entries.textContent, 'B journal')
     }
+  } finally { w.close() }
+})
+
+test('served dashboard identifies a reported count when ledger reconciliation was withheld', async () => {
+  const api = fakeApi()
+  api.statusFields = { hasPositions: true, openPositionCount: 2, positionsReconciled: false,
+    freshness: { last_updated: '2026-12-10T10:00:00Z', age_seconds: 90, ttl_seconds: 120,
+      received_age_seconds: 1, client_timestamp_age_seconds: 90 } }
+  const w = await boot(api)
+  try {
+    await w.fetchStatus()
+    assert.equal(w.document.getElementById('ovPositions').textContent, '2')
+    assert.equal(w.document.getElementById('ovPositionsSub').textContent, 'Page count · stored positions unconfirmed')
+    assert.match(w.document.getElementById('ovSyncSub').textContent, /Received .*client timestamp 90s ago/)
   } finally { w.close() }
 })
