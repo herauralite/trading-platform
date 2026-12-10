@@ -2731,6 +2731,7 @@ async def sync_live_accounts(user_id: str, account_ids: list[str] | None = None)
             continue
         hb = ExtensionData.discard_legacy_scrape_defaults(hb)
         account_data_store[aid] = {**{k: v for k, v in hb.items() if k != "received_at"}, "accountId": aid,
+                                   "positionsReconciled": hb.get("positionsReconciled") is True,
                                    "closedTrades": [], "telegramUserId": user_id, "_owner": user_id,
                                    "last_updated": received}
     return active

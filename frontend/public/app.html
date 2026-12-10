@@ -3798,8 +3798,8 @@ async function fetchStatus(){
 
     // ── Overview cards ─────────────────────────────────────────────────────────
     const positionCount=Number.isInteger(acct.openPositionCount)&&acct.openPositionCount>=0
-      ?acct.openPositionCount:(acct.hasPositions===false&&acct.positionsReconciled!==false?0:null);
-    const reportedOnly=acct.positionsReconciled===false&&positionCount!==null;
+      ?acct.openPositionCount:(acct.hasPositions===false&&acct.positionsReconciled===true?0:null);
+    const reportedOnly=acct.positionsReconciled!==true&&positionCount!==null;
     overviewState.status={
       balance:fallbackBalance,
       balanceSub:balanceSource==='estimated'?'Estimated from trade history':balanceSource==='last_known'?'Last known balance':balanceSource==='none'?'Balance not reported':sz!=null?'Start '+usd(sz):'Starting size not confirmed',

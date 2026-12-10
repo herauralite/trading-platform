@@ -235,3 +235,23 @@ test('served dashboard identifies a reported count when ledger reconciliation wa
     assert.match(w.document.getElementById('ovSyncSub').textContent, /Received .*client timestamp 90s ago/)
   } finally { w.close() }
 })
+
+
+test('a pre-cutover heartbeat displays a reported count until reconciliation is explicit', async () => {
+  const api = fakeApi()
+  api.statusFields = { hasPositions: true, openPositionCount: 2 }
+  const w = await boot(api)
+  const text = id => w.document.getElementById(id).textContent
+  try {
+    await w.fetchStatus()
+    assert.equal(text('ovPositions'), '2')
+    assert.match(text('ovPositionsSub'), /stored positions unconfirmed/)
+    api.statusFields = { hasPositions: false, openPositionCount: null }
+    await w.fetchStatus()
+    assert.equal(text('ovPositions'), '—')
+    api.statusFields = { hasPositions: false, openPositionCount: 0, positionsReconciled: true }
+    await w.fetchStatus()
+    assert.equal(text('ovPositions'), '0')
+    assert.equal(text('ovPositionsSub'), 'No open positions')
+  } finally { w.close() }
+})

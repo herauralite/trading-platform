@@ -86,3 +86,21 @@ def test_restart_quarantines_predeployment_heartbeat(monkeypatch):
     restored = main.account_data_store["qa"]
     assert restored["extensionUpgradeRequired"]
     assert restored["balance"] is restored["openPositionCount"] is None
+
+
+@pytest.mark.parametrize("extra,expected", [({}, False), ({"positionsReconciled": False}, False),
+                                          ({"positionsReconciled": True}, True)])
+def test_rehydrated_position_count_requires_explicit_reconciliation(monkeypatch, extra, expected):
+    import asyncio
+    from app import main
+
+    async def rows(*args):
+        return {"qa": {"received_at": "2026-12-10T10:00:00Z", "hasPositions": True,
+                       "openPositionCount": 2, **extra}}
+
+    monkeypatch.setattr(main.live_status, "load_active_heartbeats", rows)
+    monkeypatch.setattr(main, "account_data_store", {})
+    asyncio.run(main.sync_live_accounts("1", ["qa"]))
+    account = main.account_data_store["qa"]
+    assert account["openPositionCount"] == 2
+    assert account["positionsReconciled"] is expected
