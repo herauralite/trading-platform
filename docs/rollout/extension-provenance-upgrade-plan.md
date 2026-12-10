@@ -10,6 +10,8 @@ Neither change alters the database schema.
 
 **How the extension reaches users today:** it is loaded unpacked (Developer mode), not from the Chrome Web Store. It never updates itself. Every installed copy stays at whatever folder the user loaded until that user reloads a new one. Expect v1.2 and the new extension to run side by side for as long as any user hasn't upgraded.
 
+**Engineering checkpoint after #199.** [Consolidated scoped acceptance](https://github.com/herauralite/trading-platform/pull/205#issuecomment-7578865428) covers the production predecessor. G1 is outstanding. Separate notice authorization, delivery to all affected users and at least 48 hours of lead time are required before deployment approval. G2 and G3 require a window-specific control check, an available rollback operator and a paper rehearsal against both recorded deployments. G4 refers to guarded #203 at `b11fc5f87507b194d534e1e7e26937df43d5458f`. Recheck its exact SHA and passing checks, and repeat the guarded client matrix on the intended backend and rollback baseline. Keep #203 on HOLD until #202 is deployed and independently verified. Its eventual acceptance and distribution need separate authorization.
+
 ## 1. Which combinations are safe
 
 | Backend | Extension | Result |
@@ -78,7 +80,7 @@ These losses are deliberate. Showing v1.2's guessed figures as confirmed is the 
 | # | Gate | Pass condition |
 |---|---|---|
 | G1 | **User notice sent** (Authorization N) | Every affected user (anyone with an extension-linked account) has received the notice below, and the agreed lead time has passed (proposed: at least 48 hours). |
-| G2 | **Deployment controls verified** (read-only) | The provider settings confirm which service deploys `main` and that `main` is the only auto-deploying branch. The current known-good deployment is recorded (the reported baseline is Railway deployment `c75f3033…` at `a193f9e`; re-check it on the day). The person who can redeploy it is named and available during the window. |
+| G2 | **Deployment controls verified** (read-only) | The provider settings confirm which service deploys `main` and that `main` is the only auto-deploying branch. The current known-good deployment is recorded (the accepted #199 baseline is main `a847ae0b226436411f6335d06b6c61471111de23`, Railway `c7a33544-7670-49f4-9567-2d595484818f` and Vercel `dpl_7DUS4dqZ77m75BcCpjbhcTCeRZzv`; re-check both providers, production branch controls and rollback eligibility on the day). The person who can redeploy it is named and available during the window. |
 | G3 | **Rollback rehearsed on paper** | §5 is read against the recorded deployment. The rollback is a redeploy of that deployment, with no settings change. |
 | G4 | **The guarded #203 head exists** | §1's guard is committed and green on #203, even though it is not distributed yet. |
 
@@ -86,10 +88,10 @@ Notice text (proposed):
 
 > We're changing how TaliTrade reads your FundingPips account, so it never shows a guessed figure as confirmed. From [date], until you install the updated TaliTrade extension, your dashboard will not show balance, equity or loss limits for extension-linked accounts, and **Telegram loss-limit alerts from the extension will stop**. Trade notifications continue. Please watch your limits on FundingPips directly from [date] until you've upgraded. Upgrade instructions will follow.
 
-### Step 1: Merge #199, then #202 (Authorization M, one per PR; each one deploys)
-1. Merge #199 at its authorized exact head. It deploys. Run D1, D2 and D6 for it.
+### Step 1: Merge #202 only after G1–G4 and founder authorization (#199 already deployed)
+1. Verify the accepted #199 predecessor and the recorded rollback targets still match production.
 2. Merge #202 at its authorized exact head, inside the announced window. It deploys.
-3. #203 may merge at any time after #202. Merging it distributes nothing (see Step 4).
+3. Keep #203 on HOLD until independent verification of the deployed #202 backend is complete. Obtain separate founder authorization before advancing #203 or distributing its build.
 
 ### Step 2: Verify the deployed backend
 **Verification is read-only. Use no synthetic production writes.**
