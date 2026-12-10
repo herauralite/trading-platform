@@ -10,6 +10,8 @@ Neither change alters the database schema.
 
 **How the extension reaches users today:** it is loaded unpacked (Developer mode), not from the Chrome Web Store. It never updates itself. Every installed copy stays at whatever folder the user loaded until that user reloads a new one. Expect v1.2 and the new extension to run side by side for as long as any user hasn't upgraded.
 
+**Engineering checkpoint after #199.** [Consolidated scoped acceptance](https://github.com/herauralite/trading-platform/pull/205#issuecomment-7578865428) covers the production predecessor. G1 is outstanding. Separate notice authorization, delivery to all affected users and at least 48 hours of lead time are required before deployment approval. G2 and G3 require a window-specific control check, an available rollback operator and a paper rehearsal against both recorded deployments. G4 refers to guarded #203 at `b11fc5f87507b194d534e1e7e26937df43d5458f`. Recheck its exact SHA and passing checks, and repeat the guarded client matrix on the intended backend and rollback baseline. Keep #203 on HOLD until #202 is deployed and independently verified. Its eventual acceptance and distribution need separate authorization.
+
 ## 1. Which combinations are safe
 
 | Backend | Extension | Result |
@@ -17,14 +19,14 @@ Neither change alters the database schema.
 | Without #202 (today) | v1.2 (today) | Current behaviour. Guessed figures (a $10K default size, a `2step_master` default type, derived losses) can appear as if observed. |
 | **#202** | **v1.2** | **Safe, reduced.** The heartbeat is accepted. Anything v1.2 may have defaulted or derived is withheld. Details in §2 and in `docs/qa-evidence/extension-v12-compatibility/README.md`. |
 | **#202** | **#203** | **Full.** Observed figures are shown with their source; unknown ones say "not confirmed". |
-| Without #202 | **#203 with the guard** | **Safe, older display.** No stored position is closed by a heartbeat that didn't see the positions. The dashboard shows the older behaviour (an unknown size reads $10K; sources are ignored), as it does for v1.2 today. |
+| Without #202 | **#203 with the guard** | **Partial protection.** Explicit-null guarded packets are rejected. Count-matching duplicates and delayed packets can still close or reopen positions and replace newer readings. The dashboard shows the older behaviour (an unknown size reads $10K; sources are ignored), as it does for v1.2 today. |
 
 **The compatibility guard (on #203).**
 - **Unknown count.** When the page shows no position count, the extension sends `hasPositions: null, openPositionCount: null` and lists no positions.
 - **Partial list.** When the page shows a count but the parsed rows don't match it (for example 2 open positions reported, 1 row parsed), the extension sends `hasPositions: null` with the count it read and the rows it parsed.
 - A backend with #202 reads `hasPositions: null` as unknown. It updates the listed rows and reconciles nothing, because the snapshot isn't complete.
 - A backend without #202 declares both fields non-nullable (`bool = False`, `int = 0`), so it **refuses that heartbeat with 422 and changes nothing**. The extension logs the refusal, keeps any pending trade notifications for the next poll, and carries on. The account shows as stale until a heartbeat with a known count arrives.
-- Complete heartbeats (the count read and every row parsed, including a confirmed zero with no rows) are accepted by either backend, and they close only positions that are really gone.
+- Complete heartbeats (the count read and every row parsed, including a confirmed zero with no rows) are accepted by either backend, and may reconcile stored positions. The older backend cannot distinguish a count-matching ambiguous list or a delayed flat reading from a current complete observation.
 - Closed-trade posts use only fields the older backend already accepts as null.
 - **Before the guard,** #203 left both fields out when the count was unknown; the older backend then defaulted them to `false`/`0` and marked every stored open position closed. And it sent a partial list with `hasPositions: true`; the older backend then closed every stored position missing from that list.
 
@@ -44,11 +46,15 @@ Each case uses its own synthetic account. 20/20 checks pass on each backend.
 - The full updated extension in Chromium against main's backend: extension runtime 7/7 (heartbeats with a seen count are accepted, live figures shown).
 - **Only builds that contain the guard may ever be distributed.** No #203 build has been distributed, so no unguarded copy exists outside development.
 
-**What the guard does not do.** It does not make the older backend honest about provenance: on it, an updated user sees the older (guessed) display again. That is the reason to keep #202 deployed, not a safety risk to stored data.
+**Position identity.** The v1.2 and draft #203 scrapers send symbol, side, volume, entry price and floating profit without an opening timestamp or broker ticket. Equal symbol/side/entry rows cannot establish two identities, even when floating profit differs. #202 withholds ambiguous position writes and deactivation. It can keep distinguishable same-symbol legs matched by their entry prices across reordering. Multiple unkeyed same-symbol legs in a packet still withhold destructive reconciliation. A later unambiguous complete list or confirmed zero can reconcile.
 
-**Remaining limit (both backends).** The guard checks the parsed rows against the count the page shows. If the page's own count and its rows agree but are both out of date (for example while the broker's list re-renders), the heartbeat is treated as complete. Any backend, #202 included, then reconciles against it. The same was true of v1.2. On both backends, the next heartbeat that lists such a position marks it active again and clears its close time (the position upsert sets `is_active = TRUE, closed_at = NULL`). So the effect is a temporary false close, not a lasting one. It stays a known limit, not a safety claim.
+**Delivery order.** #202 serializes the observation check and state writes using the existing PostgreSQL lifecycle lock. The durable heartbeat stores the client scrape timestamp across workers and restarts. Older and equal samples do not replace newer state. An untimed packet can initialize a view with unknown positions. Samples beyond the 120-second live window or more than 30 seconds ahead of server time are ignored for state writes. Queued closed-trade delivery can retry independently. The client timestamp orders scrapes, not broker events. A fresh scrape can still see an internally consistent but stale page, and clock differences across clients limit ordering. Server receipt time measures arrival only.
 
-**Order:** upgrade the backend first, then the extension. A backend rollback no longer has to wait for users to revert the extension (§5).
+**Browser ordering check.** A disposable Chromium page running the published content scripts reproduced timestamp inversion on v1.2 and #203 `b11fc5f`. Two overlapping polls scraped one and two positions. Releasing the second storage read first emitted the two-position heartbeat first; the older list then carried a later client timestamp. Run `scripts/qa/poll_observation_probe.py CONTENT_JS --chromium BROWSER --expect inversion`. A local #203 prototype captures the timestamp at extraction and serializes polls with a finally-released guard; use `--expect serialized` for that variant. This covers one tab. Independent tabs, clock skew and stale broker DOM remain possible.
+
+**Installed v1.2.** Recognized legacy heartbeats can update listed positions but cannot close omitted positions, including when the reported count matches the list. Such positions may remain active too long; delayed listed rows can still update or reopen a position. A later corrected client with trustworthy ordering is needed to reconcile. The dashboard labels unreconciled counts as page-reported. Client timestamp age and receipt age are exposed separately; effective age uses the older reading. An untimed initial view has receipt age only. Neither clock verifies when the broker observed a change.
+
+**Rollback decision.** Before distribution, test the exact rollback baseline against unknown, partial, zero, duplicate, reordered and delayed data. After distribution, a provider rollback alone reintroduces the false-close/reopen risks on already-installed clients. Keep G3/G4 open until a separately approved contingency addresses that exposure. Prefer a forward fix; rollback needs explicit founder risk acceptance and operator availability.
 
 ## 2. What v1.2 users lose while they wait to upgrade
 
@@ -78,7 +84,7 @@ These losses are deliberate. Showing v1.2's guessed figures as confirmed is the 
 | # | Gate | Pass condition |
 |---|---|---|
 | G1 | **User notice sent** (Authorization N) | Every affected user (anyone with an extension-linked account) has received the notice below, and the agreed lead time has passed (proposed: at least 48 hours). |
-| G2 | **Deployment controls verified** (read-only) | The provider settings confirm which service deploys `main` and that `main` is the only auto-deploying branch. The current known-good deployment is recorded (the reported baseline is Railway deployment `c75f3033…` at `a193f9e`; re-check it on the day). The person who can redeploy it is named and available during the window. |
+| G2 | **Deployment controls verified** (read-only) | The provider settings confirm which service deploys `main` and that `main` is the only auto-deploying branch. The current known-good deployment is recorded (the accepted #199 baseline is main `a847ae0b226436411f6335d06b6c61471111de23`, Railway `c7a33544-7670-49f4-9567-2d595484818f` and Vercel `dpl_7DUS4dqZ77m75BcCpjbhcTCeRZzv`; re-check both providers, production branch controls and rollback eligibility on the day). The person who can redeploy it is named and available during the window. |
 | G3 | **Rollback rehearsed on paper** | §5 is read against the recorded deployment. The rollback is a redeploy of that deployment, with no settings change. |
 | G4 | **The guarded #203 head exists** | §1's guard is committed and green on #203, even though it is not distributed yet. |
 
@@ -86,10 +92,10 @@ Notice text (proposed):
 
 > We're changing how TaliTrade reads your FundingPips account, so it never shows a guessed figure as confirmed. From [date], until you install the updated TaliTrade extension, your dashboard will not show balance, equity or loss limits for extension-linked accounts, and **Telegram loss-limit alerts from the extension will stop**. Trade notifications continue. Please watch your limits on FundingPips directly from [date] until you've upgraded. Upgrade instructions will follow.
 
-### Step 1: Merge #199, then #202 (Authorization M, one per PR; each one deploys)
-1. Merge #199 at its authorized exact head. It deploys. Run D1, D2 and D6 for it.
+### Step 1: Merge #202 only after G1–G4 and founder authorization (#199 already deployed)
+1. Verify the accepted #199 predecessor and the recorded rollback targets still match production.
 2. Merge #202 at its authorized exact head, inside the announced window. It deploys.
-3. #203 may merge at any time after #202. Merging it distributes nothing (see Step 4).
+3. Keep #203 on HOLD until independent verification of the deployed #202 backend is complete. Obtain separate founder authorization before advancing #203 or distributing its build.
 
 ### Step 2: Verify the deployed backend
 **Verification is read-only. Use no synthetic production writes.**
@@ -103,7 +109,7 @@ Notice text (proposed):
 | D5 | Positions unchanged | The founder's open positions shown before and after the deploy are the same, with none closed by the deploy. |
 | D6 | Observation window | Error rate and response times hold at baseline for the agreed window (proposed: 60 minutes). |
 
-If any check fails, follow §5 (backend rollback). No updated extension has been distributed at this point.
+If a check fails, stop and assess §5 with the founder before choosing rollback or a forward fix. No updated extension has been distributed at this point.
 
 ### Step 3: Accept the extension (Authorization A, after Step 2 passes)
 **Evidence already collected locally (loopback API, local PostgreSQL, synthetic FundingPips page, FundingPips never contacted):**
@@ -156,14 +162,14 @@ Accounts still sending v1.2 heartbeats are visible as `extensionUpgradeRequired:
 **When:** a Step 2 check fails, or #202 causes a regression.
 
 **How**
-1. Redeploy the known-good deployment recorded in G2, with no settings change.
+1. Stop progression and distribution. Confirm the fallback identities in G2 and identify which client versions remain installed. The accepted #199 baseline permits duplicate/delayed observations to close or reopen positions. A provider rollback cannot undo writes or recall unpacked clients. If the founder accepts this exposure and authorizes R-B, redeploy the recorded pair without settings or database changes. Otherwise keep the rollout halted and seek authorization for a forward fix.
 2. There are no schema changes to undo. Rows written while #202 was live may hold nulls (balance, equity), which the earlier code already accepts.
 3. Verify D1, D2 and D6 against the old SHA.
 
 **If users already run the updated extension**
-- No extension rollback is needed first.
+- Assess installed client versions and obtain authorization for the documented exposure before reverting the backend.
 - Unpacked copies can't be reverted or switched off remotely, and the plan doesn't assume they can.
-- With the guard, their heartbeats are either refused (count unknown or rows incomplete) or complete, so stored positions are safe.
+- The guard rejects some unknown or partial packets on the rollback backend. It cannot protect against count-matching ambiguous or delayed observations.
 - They see the older display until the backend returns.
 - Tell users that the dashboard figures return to the earlier behaviour for a while.
 
@@ -173,4 +179,4 @@ Accounts still sending v1.2 heartbeats are visible as `extensionUpgradeRequired:
 - A real Telegram delivery for an extension limit alert (A4 may stay unobserved).
 - Chrome Web Store review.
 - Any production write made in order to test.
-- Remote revert of unpacked extensions (not possible; the guard makes it unnecessary for data safety).
+- Remote revert of unpacked extensions (unavailable).

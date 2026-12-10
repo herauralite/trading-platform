@@ -162,6 +162,8 @@ def test_extension_trade_compatibility(monkeypatch):
 
 
 def test_extension_data_compatibility_and_stale_cleanup(monkeypatch):
+    from contextlib import nullcontext
+    monkeypatch.setattr(main_mod, "heartbeat_transaction", lambda *_: nullcontext((None, {}, [])))
     calls = {"upsert": 0, "snapshot": 0, "position": 0, "deactivate": []}
 
     async def _noop(*a, **k):
@@ -169,19 +171,19 @@ def test_extension_data_compatibility_and_stale_cleanup(monkeypatch):
     monkeypatch.setattr(main_mod.live_status, "persist_heartbeat", _noop)
     monkeypatch.setattr(main_mod.live_status, "load_active_heartbeats", _noop)
 
-    async def fake_upsert(payload):
+    async def fake_upsert(payload, **kwargs):
         calls["upsert"] += 1
         return {"id": 99}
 
-    async def fake_snapshot(payload):
+    async def fake_snapshot(payload, **kwargs):
         calls["snapshot"] += 1
         return True
 
-    async def fake_position(payload):
+    async def fake_position(payload, **kwargs):
         calls["position"] += 1
         return "US30|buy|na"
 
-    async def fake_deactivate(trading_account_id, seen_position_keys, allow_empty_snapshot=False):
+    async def fake_deactivate(trading_account_id, seen_position_keys, allow_empty_snapshot=False, **kwargs):
         calls["deactivate"].append({
             "trading_account_id": trading_account_id,
             "seen": seen_position_keys,
@@ -200,6 +202,7 @@ def test_extension_data_compatibility_and_stale_cleanup(monkeypatch):
 
     resp = post_json_auth("/extension/data", {
         "accountId": "1917136",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "accountType": "2_step_master",
         "accountSize": 10000,
         "balance": 10125,
@@ -215,6 +218,7 @@ def test_extension_data_compatibility_and_stale_cleanup(monkeypatch):
 
     resp2 = post_json_auth("/extension/data", {
         "accountId": "1917136",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "accountType": "2_step_master",
         "accountSize": 10000,
         "balance": 10125,
@@ -257,6 +261,9 @@ def test_ensure_connector_tables_fresh_db_ordering(monkeypatch):
             return []
 
     class FakeConn:
+        def begin(self):
+            return FakeBegin()
+
         async def execute(self, stmt, params=None):
             sql = str(stmt)
             executed_sql.append(sql)
@@ -277,6 +284,8 @@ def test_ensure_connector_tables_fresh_db_ordering(monkeypatch):
     class FakeEngine:
         def begin(self):
             return FakeBegin()
+
+        connect = begin
 
     monkeypatch.setattr(ci, "engine", FakeEngine())
     asyncio.run(ci.ensure_connector_tables())
@@ -354,6 +363,9 @@ def test_ensure_connector_tables_drops_legacy_position_uniqueness(monkeypatch):
             return []
 
     class FakeConn:
+        def begin(self):
+            return FakeBegin()
+
         async def execute(self, stmt, params=None):
             sql = str(stmt)
             executed_sql.append(sql)
@@ -369,6 +381,8 @@ def test_ensure_connector_tables_drops_legacy_position_uniqueness(monkeypatch):
     class FakeEngine:
         def begin(self):
             return FakeBegin()
+
+        connect = begin
 
     monkeypatch.setattr(ci, "engine", FakeEngine())
     asyncio.run(ci.ensure_connector_tables())
@@ -905,9 +919,8 @@ def test_auth_me_requires_authenticated_session(monkeypatch):
     hydrated = []
 
     async def fake_hydrate(uid, *, trigger):
-        # /auth/me also runs the FundingPips canonical backfill (added after this test was written).
-        # That module holds its own reference to the database engine, so without this stub the test
-        # tried to open a real PostgreSQL connection. The identity it is called with is asserted below.
+        # /auth/me used to run the FundingPips canonical backfill; it is read only now. The stub stays to
+        # prove it is never called.
         hydrated.append((uid, trigger))
         return {}
 
@@ -928,7 +941,7 @@ def test_auth_me_requires_authenticated_session(monkeypatch):
     auth = asyncio.run(_run("/auth/me", headers={"Authorization": f"Bearer {token}"}))
     assert auth.status_code == 200
     assert auth.json()["user"]["telegram_user_id"] == "123"
-    assert hydrated == [("123", "auth_me")]   # the backfill runs for the session's user, not a client-supplied id
+    assert hydrated == []   # GET /auth/me is read only: no backfill for anyone, whatever the query string claims
 
 
 def test_authenticated_ingest_manual_routes_use_session_user(monkeypatch):
@@ -1035,7 +1048,8 @@ def test_db_link_account_mirrors_legacy_to_canonical(monkeypatch):
         def begin(self):
             return FakeBegin()
 
-    async def fake_upsert(payload):
+    async def fake_upsert(payload, *, conn=None):
+        assert conn is not None   # canonical row is written in the same transaction as the legacy row
         captured.update(payload)
         return {"id": 1}
 
@@ -1214,6 +1228,15 @@ def test_connector_connect_sync_disconnect_flow(monkeypatch):
     monkeypatch.setattr(main_mod, "enqueue_connector_sync_run", fake_enqueue)
     monkeypatch.setattr(main_mod, "get_connector_lifecycle", fake_get_lifecycle)
 
+    async def fake_disconnect(user_id, connector_type):
+        # disconnect_connector deactivates the accounts and records the disconnect in one transaction
+        # (covered against PostgreSQL in test_fundingpips_lifecycle_integrity_db.py)
+        captured["trading_accounts_sql"].append(("UPDATE trading_accounts SET is_active = FALSE", {"uid": user_id}))
+        captured["upserts"].append({"connector_type": connector_type, "status": "disconnected", "user_id": user_id})
+        return {"connector_type": connector_type, "status": "disconnected", "is_connected": False}
+
+    monkeypatch.setattr(main_mod, "disconnect_connector", fake_disconnect)
+
     async def _run(path, payload=None):
         transport = httpx.ASGITransport(app=app)
         token = create_session_token("flow-1")
@@ -1229,6 +1252,7 @@ def test_connector_connect_sync_disconnect_flow(monkeypatch):
     assert disconnect.status_code == 200
     assert captured["upserts"][0]["status"] == "connected"
     assert captured["upserts"][1]["status"] == "disconnected"
+    assert captured["upserts"][1]["user_id"] == "flow-1"
     assert captured["enqueues"][0]["connector_type"] == "fundingpips_extension"
     assert any("UPDATE trading_accounts" in sql for sql, _ in captured["trading_accounts_sql"])
 
@@ -1437,10 +1461,12 @@ def test_mt5_config_validation_requires_bridge_fields(monkeypatch):
 
 
 def test_fundingpips_hydration_backfills_legacy_accounts_and_lifecycle(monkeypatch):
+    """Sign-in hydration creates the missing canonical row (FundingPips legacy rows only) in one transaction.
+    The guards it relies on are covered against PostgreSQL in test_fundingpips_lifecycle_integrity_db.py."""
     from app.services import fundingpips_hydration as hydration_mod
 
     captured_upserts = []
-    captured_lifecycle = []
+    captured_sql = {"legacy_query": None}
 
     class FakeResult:
         def __init__(self, rows):
@@ -1452,7 +1478,8 @@ def test_fundingpips_hydration_backfills_legacy_accounts_and_lifecycle(monkeypat
         def all(self):
             return self._rows
 
-    captured_sql = {"legacy_query": None}
+        def first(self):
+            return self._rows[0] if self._rows else None
 
     class FakeConn:
         async def execute(self, stmt, params=None):
@@ -1460,28 +1487,16 @@ def test_fundingpips_hydration_backfills_legacy_accounts_and_lifecycle(monkeypat
             if "FROM prop_accounts" in sql:
                 captured_sql["legacy_query"] = sql
                 return FakeResult([
-                    {
-                        "account_id": "1917136",
-                        "broker": "fundingpips",
-                        "account_type": "2_step_master",
-                        "account_size": 10000,
-                        "label": "Legacy FundingPips",
-                        "created_at": datetime(2026, 4, 1, tzinfo=timezone.utc),
-                    },
-                    {
-                        "account_id": "OTHER-1",
-                        "broker": "otherbroker",
-                        "account_type": "phase1",
-                        "account_size": 5000,
-                        "label": "Non FundingPips",
-                        "created_at": datetime(2026, 4, 2, tzinfo=timezone.utc),
-                    },
+                    {"account_id": "1917136", "broker": "fundingpips", "account_type": "2_step_master", "account_size": 10000,
+                     "label": "Legacy FundingPips", "created_at": datetime(2026, 4, 1, tzinfo=timezone.utc)},
+                    {"account_id": "OTHER-1", "broker": "otherbroker", "account_type": "phase1", "account_size": 5000,
+                     "label": "Non FundingPips", "created_at": datetime(2026, 4, 2, tzinfo=timezone.utc)},
                 ])
-            if "FROM trading_accounts" in sql:
+            if "FROM trading_accounts" in sql or "FROM connector_lifecycle" in sql:
                 return FakeResult([])
             raise AssertionError(f"Unexpected SQL: {sql}")
 
-    class FakeConnect:
+    class FakeBegin:
         async def __aenter__(self):
             return FakeConn()
 
@@ -1489,42 +1504,39 @@ def test_fundingpips_hydration_backfills_legacy_accounts_and_lifecycle(monkeypat
             return False
 
     class FakeEngine:
-        def connect(self):
-            return FakeConnect()
+        def begin(self):
+            return FakeBegin()
 
-    async def fake_upsert_trading_account(payload):
+    async def fake_upsert_trading_account(payload, *, conn=None, insert_only=False):
+        assert conn is not None   # same transaction as the reads
+        assert insert_only        # creates missing rows only, never overwrites
         captured_upserts.append(payload)
         return {"id": 77, "external_account_id": payload["external_account_id"]}
 
-    async def fake_get_lifecycle(user_id, connector_type):
-        assert user_id == "hydration-user"
-        assert connector_type == "fundingpips_extension"
+    async def no_lock(conn, user_id, connector_type):
         return None
 
-    async def fake_upsert_lifecycle(**kwargs):
-        captured_lifecycle.append(kwargs)
-        return kwargs
+    async def not_disconnected(conn, user_id, connector_type):
+        return False
 
     monkeypatch.setattr(hydration_mod, "engine", FakeEngine())
     monkeypatch.setattr(hydration_mod, "upsert_trading_account", fake_upsert_trading_account)
-    monkeypatch.setattr(hydration_mod, "get_connector_lifecycle", fake_get_lifecycle)
-    monkeypatch.setattr(hydration_mod, "upsert_connector_lifecycle", fake_upsert_lifecycle)
+    monkeypatch.setattr(hydration_mod, "lock_connector_lifecycle", no_lock)
+    monkeypatch.setattr(hydration_mod, "connector_user_disconnected", not_disconnected)
 
     result = asyncio.run(
-        hydration_mod.hydrate_fundingpips_canonical_state("hydration-user", trigger="auth_me")
+        hydration_mod.hydrate_fundingpips_canonical_state("hydration-user", trigger="auth_telegram")
     )
 
     assert "LOWER(COALESCE(broker, 'fundingpips')) = 'fundingpips'" in (captured_sql["legacy_query"] or "")
     assert result["legacy_account_count"] == 2
     assert result["created_trading_accounts"] == 1
     assert result["connector_lifecycle_updated"] is True
-    assert len(captured_upserts) == 1
-    assert captured_upserts[0]["connector_type"] == "fundingpips_extension"
-    assert captured_upserts[0]["external_account_id"] == "1917136"
-    assert captured_lifecycle[0]["status"] == "connected"
+    assert [u["external_account_id"] for u in captured_upserts] == ["1917136"]
+    assert all(u["connector_type"] == "fundingpips_extension" for u in captured_upserts)
 
 
-def test_auth_me_hydrates_legacy_accounts_before_listing(monkeypatch):
+def test_auth_me_lists_accounts_without_hydrating(monkeypatch):
     calls = []
 
     async def fake_hydrate(uid: str, *, trigger: str):
@@ -1570,7 +1582,7 @@ def test_auth_me_hydrates_legacy_accounts_before_listing(monkeypatch):
 
     response = asyncio.run(_run())
     assert response.status_code == 200
-    assert calls == [("123", "auth_me")]
+    assert calls == []   # GET /auth/me is read only: hydration runs at sign-in, never on a read
     assert response.json()["accounts"][0]["source_model"] == "trading_accounts"
 
 

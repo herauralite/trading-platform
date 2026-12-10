@@ -10,6 +10,7 @@ Only display fields are stored; the page URL, Telegram id and queued close notif
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
 from datetime import datetime, timezone
 from typing import Any
@@ -17,7 +18,7 @@ from typing import Any
 from sqlalchemy import text
 
 HEARTBEAT_FIELDS = ("extensionUpgradeRequired", "profit", "balance", "equity", "accountType", "accountSize", "accountTypeSource", "accountSizeSource", "accountLabel", "isMaster",
-                    "hasPositions", "openPositionCount", "positions", "riskPerTradeIdea", "dailyLoss",
+                    "hasPositions", "openPositionCount", "positions", "positionsReconciled", "riskPerTradeIdea", "dailyLoss",
                     "overallLoss", "alerts", "timestamp")
 
 
@@ -30,9 +31,9 @@ def sanitize(data: dict[str, Any]) -> dict[str, Any]:
     return {k: data.get(k) for k in HEARTBEAT_FIELDS}
 
 
-async def persist_heartbeat(*, trading_account_id: int, user_id: str, data: dict[str, Any], received_at: datetime) -> None:
+async def persist_heartbeat(*, trading_account_id: int, user_id: str, data: dict[str, Any], received_at: datetime, conn=None) -> None:
     hb = {**sanitize(data), "received_at": received_at.astimezone(timezone.utc).isoformat()}
-    async with _engine().begin() as conn:
+    async with (_engine().begin() if conn is None else nullcontext(conn)) as conn:
         await conn.execute(text("""
             UPDATE trading_accounts
             SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('last_heartbeat', CAST(:hb AS jsonb))

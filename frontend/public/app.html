@@ -2715,6 +2715,9 @@ async function submitBrokerApiAccountFlow(){
   try{
     const params=new URLSearchParams({account_id:accountId,label,account_type:accountType});
     if(accountSizeRaw)params.set('account_size',String(accountSize));
+    // The trader typed this account in: their explicit reconnect, which may restore an account they removed
+    // or a connector they disconnected. Automatic links (sign-in relink, the extension) never send it.
+    params.set('reconnect','true');
     const res=await authFetch('/auth/link-account?'+params.toString(),{method:'POST'});
     if(!res.ok) throw new Error('Could not connect this account right now.');
     const data=await res.json();
@@ -2826,8 +2829,11 @@ function cacheBalance(id,bal){
 // A row whose |P&L| exceeds the account size is a scraper error (a close price read as P&L) and is left out.
 // Only a KNOWN size can say that: with no size the row is kept (a $10K default used to drop real large trades).
 function tradeLooksPlausible(t){
-  const size=Number(t?.accountSize)>0?Number(t.accountSize):Number(ACCOUNTS[activeAcct]?.accountSize)>0?Number(ACCOUNTS[activeAcct].accountSize):null;
+  const size=reportedAccountSize(t);
   return size==null||Math.abs(Number(t?.pnl)||0)<=size;
+}
+function exclusionNote(count){
+  return count?' · '+count+' left out (P&L larger than the account)':'';
 }
 // The trader's own calendar day (this browser's time zone), as YYYY-MM-DD.
 function localDayKey(value){
@@ -2912,6 +2918,7 @@ const dashboardState={
 };
 let statusFetchSeq=0;
 let analyticsFetchSeq=0;
+let journalFetchSeq=0;
 let payoutFetchSeq=0;
 let newsFetchSeq=0;
 
@@ -3791,7 +3798,8 @@ async function fetchStatus(){
 
     // ── Overview cards ─────────────────────────────────────────────────────────
     const positionCount=Number.isInteger(acct.openPositionCount)&&acct.openPositionCount>=0
-      ?acct.openPositionCount:(acct.hasPositions===false?0:null);
+      ?acct.openPositionCount:(acct.hasPositions===false&&acct.positionsReconciled!==false?0:null);
+    const reportedOnly=acct.positionsReconciled===false&&positionCount!==null;
     overviewState.status={
       balance:fallbackBalance,
       balanceSub:balanceSource==='estimated'?'Estimated from trade history':balanceSource==='last_known'?'Last known balance':balanceSource==='none'?'Balance not reported':sz!=null?'Start '+usd(sz):'Starting size not confirmed',
@@ -3800,10 +3808,10 @@ async function fetchStatus(){
       equitySub:profit!=null?'Floating '+pnl(profit):'Including floating P&L',
       equityTone:'txt-blue',
       syncVal:isStale?'Stale':'Live',
-      syncSub:isStale?('Last update '+feedAge+' · sync offline'):('Updated '+taliFeedClock(acct.freshness)),
+      syncSub:isStale?('Last update '+feedAge+' · sync offline'):('Received '+taliFeedClock(acct.freshness)+(Number.isFinite(acct.freshness?.client_timestamp_age_seconds)?' · client timestamp '+Math.floor(acct.freshness.client_timestamp_age_seconds)+'s ago':'')),
       syncTone:isStale?'txt-orange':'txt-green',
       positionsVal:positionCount===null?'—':String(positionCount),
-      positionsSub:positionCount===null?'Open positions unavailable':isStale?('at last update ('+feedAge+')'):(positionCount>0?'position(s) open':'No open positions'),
+      positionsSub:positionCount===null?'Open positions unavailable':reportedOnly?'Page count · stored positions unconfirmed':isStale?('at last update ('+feedAge+')'):(positionCount>0?'position(s) open':'No open positions'),
       positionsTone:acct.hasPositions?'txt-blue':'txt-dim'
     };
     const riskPcts=[ri?.pct,dl?.pct,ol?.pct].filter(v=>typeof v==='number');
@@ -3812,7 +3820,7 @@ async function fetchStatus(){
       syncSub:overviewState.status.syncSub,
       syncTone:overviewState.status.syncTone,
       lastSyncLabel:acct.last_sync?('Synced '+prettyRelativeFromIso(acct.last_sync)):overviewState.status.syncSub,
-      positionsSummary:positionCount===null?'Open positions unavailable':String(positionCount)+' open',
+      positionsSummary:positionCount===null?'Open positions unavailable':reportedOnly?positionCount+' reported · stored count unconfirmed':String(positionCount)+' open',
       riskSummary:maxRisk==null?'No risk telemetry':Math.round(maxRisk)+'% of rule limits used'
     };
     renderOverviewCards();
@@ -4138,6 +4146,7 @@ function renderPayoutAwaitingUpdate(){
 }
 
 function renderPayout(ev){
+  document.getElementById('payoutCountdownCard').replaceChildren();
   window._lastPayoutEvent=ev; // store for cycle reset / manual date retry
   // reveal skeleton → real
   const sp=document.getElementById('skelPayout'),rp=document.getElementById('payoutHero');
@@ -4272,7 +4281,7 @@ function renderPayout(ev){
     phaseSec.style.display='none';
 
     // render countdown card
-    renderPayoutCountdown(
+    if(allPassed && p.eligible===true && (p.reward_cycle||ev.reward_cycle)) renderPayoutCountdown(
       payoutCycleDays,
       p.first_trade_date||ev.first_trade_date||null,
       p.last_reward_date||lastPayoutDate||null,
@@ -4871,6 +4880,7 @@ function passesHistoryFilter(t){
   return iso>=localDayKey(cutoff);
 }
 function resetHistoryState(clearRows=false){
+  historyState.excluded=0;
   historyState.offset=0;
   historyState.hasMore=true;
   historyState.loading=false;
@@ -4907,7 +4917,8 @@ async function loadHistoryPage(reset=false){
   if(!activeAcct||historyState.loading)return;
   if((window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct))) return TaliMatchTrader.loadHistoryPage(reset);   // cursor paging over imported entries
   if(reset){
-    historyState.offset=0;
+    historyState.excluded=0;
+  historyState.offset=0;
     historyState.rows=[];
     historyState.hasMore=true;
     historyState.error=null;
@@ -4924,6 +4935,7 @@ async function loadHistoryPage(reset=false){
     if(rid!==historyState.reqId||historyState.accountId!==activeAcct)return;
     const page=data.trades||[];
     const chunk=page.filter(tradeLooksPlausible);
+    historyState.excluded=(historyState.excluded||0)+page.length-chunk.length;
     const keys=new Set(historyState.rows.map(tradeKey));
     for(const t of chunk){const k=tradeKey(t);if(!keys.has(k)){historyState.rows.push(t);keys.add(k);}}
     // Paging follows what the SERVER returned: counting only the kept rows re-requested part of the page and,
@@ -4973,7 +4985,7 @@ function renderHistoryPanel(){
   const meta=document.getElementById('recentTradesMeta');
   if(!host)return;
   const filtered=historyState.rows.filter(passesHistoryFilter);
-  if(meta) meta.textContent='';
+  if(meta) meta.textContent=exclusionNote(historyState.excluded).replace(/^ · /,'');
   const rows=filtered.map(t=>{
     const pnlVal=Number(t.pnl)||0;
     const cls=pnlVal>0?'win':pnlVal<0?'loss':'flat';
@@ -5004,16 +5016,20 @@ function renderHistoryPanel(){
 
 // JOURNAL
 async function fetchJournal(){
+  const requestSeq=++journalFetchSeq;
+  const requestedAcct=activeAcct;
+  const isCurrent=()=>requestSeq===journalFetchSeq&&requestedAcct===activeAcct;
   if(!activeAcct||!hasLinkedAccounts()){
     renderNoAccountState('journal');
     return;
   }
   if((window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct))) return TaliMatchTrader.renderJournal();   // imported, read-only entries
   try{
-    let trades=await fetchAllTrades(activeAcct);
+    const rows=await fetchAllTrades(requestedAcct);
+    if(!isCurrent()) return;
     // Same corrupt-pnl guard as fetchAnalytics — filter out close-price-as-pnl rows
-    trades=trades.filter(tradeLooksPlausible);
-    document.getElementById('journalMeta').textContent=trades.length+' trades';
+    const trades=rows.filter(tradeLooksPlausible);
+    document.getElementById('journalMeta').textContent=trades.length+' trades'+exclusionNote(rows.length-trades.length);
     const el=document.getElementById('journalEntries');
     if(!trades.length){el.innerHTML='<div style="text-align:center;padding:48px;color:var(--t3);font-size:12px;line-height:2"><svg style="display:block;margin:0 auto 10px;opacity:.4" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>No trades logged yet</div>';return;}
     const winIco='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>';
@@ -5034,7 +5050,9 @@ async function fetchJournal(){
         </div>
       </div>`;
     }).join('');
-  }catch(e){document.getElementById('journalEntries').innerHTML='<div style="text-align:center;padding:20px;color:var(--red);font-size:12px">Error loading journal</div>';}
+  }catch(e){
+    if(!isCurrent()) return;
+    document.getElementById('journalEntries').innerHTML='<div style="text-align:center;padding:20px;color:var(--red);font-size:12px">Error loading journal</div>';}
 }
 
 // ANALYTICS

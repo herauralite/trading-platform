@@ -19,7 +19,7 @@ function load(accounts = {}, active = 'A') {
   const ctx = { ACCOUNTS: accounts, activeAcct: active, Date, Number, Math,
     historyState: { filter: 'all', datePreset: 'all', customStart: '', customEnd: '' } }
   vm.createContext(ctx)
-  vm.runInContext(slice('// A row whose |P&L| exceeds', '// An ESTIMATE of the balance') +
+  vm.runInContext(slice('function reportedAccountSize(', 'async function fetchStatus(') + slice('// A row whose |P&L| exceeds', '// An ESTIMATE of the balance') +
     slice('function tradeDateISO(', 'function resetHistoryState(') +
     ';this.api={tradeLooksPlausible,localDayKey,passesHistoryFilter};', ctx)
   return ctx
@@ -46,7 +46,12 @@ test('the custom date range uses the trader\'s day', () => {
 test('a large trade is kept when the account size is unknown; an implausible one is left out when it is known', () => {
   assert.equal(load({ A: { accountSize: null } }).api.tradeLooksPlausible({ pnl: 12000 }), true)   // was dropped ($10K default)
   assert.equal(load({ A: { accountSize: 200000 } }).api.tradeLooksPlausible({ pnl: 12000 }), true)
-  assert.equal(load({ A: { accountSize: 10000 } }).api.tradeLooksPlausible({ pnl: 20345 }), false)
+  assert.equal(load({ A: { accountSize: 10000 } }).api.tradeLooksPlausible({ pnl: 20345, accountSize: 10000 }), false)
+  const linked = load({ A: { accountSize: 5000 } }).api
+  assert.equal(linked.tradeLooksPlausible({ pnl: 7000 }), true)
+  for (const accountSizeSource of ['unknown', 'stale', 'estimated']) {
+    assert.equal(linked.tradeLooksPlausible({ pnl: 7000, accountSize: 5000, accountSizeSource }), true)
+  }
   assert.equal(load({}).api.tradeLooksPlausible({ pnl: -500, accountSize: 10000 }), true)
 })
 
