@@ -160,6 +160,10 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 ## 6. Progress log
 
+### 2026-12-10, #227 PostgreSQL 18 verification
+
+Engineering PASS at `bd20c1d` on isolated PostgreSQL 18.7: 38/38 startup and lifecycle tests, recovery from all 247 injected startup interruptions, and all three atomic groups roll back completely. The cross-table deadlock is resolved. #227 opens two narrow deadlocks, shown only on synthetic pre-migration data, with no production path found in the code; see the #227 description. #226 public acceptance is now a scoped PASS. Codex owns #199, which stays on HOLD. #227 awaits founder authorization.
+
 ### 2026-12-09, startup lock-order fix (draft #227)
 
 Founder-requested correction of the restart finding below. Draft [#227](https://github.com/herauralite/trading-platform/pull/227) at `bd20c1d`, based on main `a7efb97`. No merge, deployment, production restart or authenticated QA; #199 unchanged.
