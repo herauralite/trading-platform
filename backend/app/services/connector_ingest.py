@@ -1739,13 +1739,13 @@ async def _perform_fundingpips_external_probe(run: dict[str, Any], config_row: d
     }
 
 
-async def ingest_account_snapshot(payload: dict[str, Any]) -> bool:
-    account = await upsert_trading_account(payload)
+async def ingest_account_snapshot(payload: dict[str, Any], *, conn=None) -> bool:
+    account = await upsert_trading_account(payload, conn=conn) if conn is not None else await upsert_trading_account(payload)
     snapshot_time = _parse_dt(payload.get("timestamp")) or datetime.now(timezone.utc)
     account_user_id = _normalize_user_id(account.get("user_id") or payload.get("user_id"))
     connector_type = _normalize_connector(payload.get("connector_type") or account.get("connector_type"))
-    async with engine.begin() as conn:
-        latest = (await conn.execute(text("""
+    async with (engine.begin() if conn is None else contextlib.nullcontext(conn)) as db:
+        latest = (await db.execute(text("""
             SELECT snapshot_time, balance, equity, drawdown, risk_used
             FROM account_snapshots
             WHERE trading_account_id = :aid
@@ -1764,7 +1764,7 @@ async def ingest_account_snapshot(payload: dict[str, Any]) -> bool:
             if within_window and unchanged:
                 return False
 
-        await conn.execute(text("""
+        await db.execute(text("""
             INSERT INTO account_snapshots (
                 trading_account_id, snapshot_time, balance, equity, drawdown, risk_used, source_metadata
             ) VALUES (
@@ -1787,13 +1787,13 @@ async def ingest_account_snapshot(payload: dict[str, Any]) -> bool:
             is_connected=True,
             last_sync_at=snapshot_time,
             last_activity_at=snapshot_time,
-            metadata={"source": "ingest_account_snapshot"},
+            metadata={"source": "ingest_account_snapshot"}, conn=conn,
         )
     return True
 
 
-async def ingest_position(payload: dict[str, Any]) -> str:
-    account = await upsert_trading_account(payload)
+async def ingest_position(payload: dict[str, Any], *, conn=None) -> str:
+    account = await upsert_trading_account(payload, conn=conn) if conn is not None else await upsert_trading_account(payload)
     now = datetime.now(timezone.utc)
     position_key = payload.get("position_key") or compute_position_key(payload.get("symbol"), payload.get("side"), payload.get("opened_at"))
     params = {
@@ -1810,8 +1810,8 @@ async def ingest_position(payload: dict[str, Any]) -> str:
         "last_seen_at": now,
         "source_metadata": json.dumps(payload.get("source_metadata") or {}),
     }
-    async with engine.begin() as conn:
-        await conn.execute(text("""
+    async with (engine.begin() if conn is None else contextlib.nullcontext(conn)) as db:
+        await db.execute(text("""
             INSERT INTO positions (
                 trading_account_id, symbol, side, size, average_entry, unrealized_pnl,
                 stop_loss, take_profit, opened_at, position_key,
@@ -1840,14 +1840,14 @@ async def ingest_position(payload: dict[str, Any]) -> str:
     return position_key
 
 
-async def deactivate_missing_positions(trading_account_id: int, seen_position_keys: list[str], allow_empty_snapshot: bool = False) -> int:
+async def deactivate_missing_positions(trading_account_id: int, seen_position_keys: list[str], allow_empty_snapshot: bool = False, *, conn=None) -> int:
     seen_position_keys = [k for k in seen_position_keys if k]
     if not seen_position_keys and not allow_empty_snapshot:
         return 0
 
-    async with engine.begin() as conn:
+    async with (engine.begin() if conn is None else contextlib.nullcontext(conn)) as db:
         if seen_position_keys:
-            result = await conn.execute(text("""
+            result = await db.execute(text("""
                 UPDATE positions
                 SET is_active = FALSE,
                     closed_at = COALESCE(closed_at, NOW()),
@@ -1857,7 +1857,7 @@ async def deactivate_missing_positions(trading_account_id: int, seen_position_ke
                   AND (position_key IS NULL OR NOT (position_key = ANY(:keys)))
             """), {"aid": trading_account_id, "keys": seen_position_keys})
         else:
-            result = await conn.execute(text("""
+            result = await db.execute(text("""
                 UPDATE positions
                 SET is_active = FALSE,
                     closed_at = COALESCE(closed_at, NOW()),

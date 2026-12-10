@@ -51,16 +51,18 @@ def world(monkeypatch):
                 raise AccountOwnershipError("owned by someone else")
             existing.add(user_id)
 
-    async def upsert(payload):
+    from contextlib import nullcontext
+    monkeypatch.setattr(main_mod, "heartbeat_transaction", lambda *_: nullcontext((None, {}, [])))
+    async def upsert(payload, **kwargs):
         claim(payload.get("user_id"), payload.get("external_account_id"))
         w["writes"].append(("account", payload.get("user_id"), payload.get("external_account_id")))
         return {"id": 7, "external_account_id": payload.get("external_account_id"), "user_id": payload.get("user_id")}
 
-    async def snapshot(payload):
+    async def snapshot(payload, **kwargs):
         w["writes"].append(("snapshot", payload.get("user_id"), payload.get("external_account_id")))
         return True
 
-    async def position(payload):
+    async def position(payload, **kwargs):
         w["writes"].append(("position", payload.get("user_id"), payload.get("external_account_id")))
         return "US30|buy|na"
 

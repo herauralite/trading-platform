@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import hmac
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from html import escape
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -49,6 +49,7 @@ from app.services.connector_ingest import (
     disconnect_connector,
     explicit_reconnect,
     lock_connector_lifecycle,
+    connector_user_disconnected,
     compute_account_key,
 )
 from app.services.connector_catalog import (
@@ -897,12 +898,12 @@ async def db_get_connectors_overview(telegram_user_id: str) -> list:
 
 
 async def db_link_account(telegram_user_id: str, account_id: str, account_type: str = None,
-                           account_size: int = None, label: str = None, broker: str = "fundingpips"):
+                           account_size: int = None, label: str = None, broker: str = "fundingpips", *, conn=None):
     """Link (or re-link) an extension account. The canonical row is written first, in the same transaction, so
     a refusal (ConnectorDisconnectedError: the user disconnected or removed it, and this is not their explicit
     reconnect) leaves the legacy row untouched too."""
     from app.core.database import engine
-    async with engine.begin() as conn:
+    async with (engine.begin() if conn is None else nullcontext(conn)) as conn:
         await upsert_trading_account({
             "user_id": telegram_user_id,
             "connector_type": "fundingpips_extension",
@@ -3140,6 +3141,81 @@ def closed_trade_fingerprint(account_id: str, ct: dict) -> str:
     return hashlib.sha256(json.dumps({"account": account_id, **fields}, sort_keys=True, default=str).encode()).hexdigest()
 
 
+@asynccontextmanager
+async def heartbeat_transaction(user_id, account_id):
+    from app.core.database import engine
+    async with engine.begin() as conn:
+        # Share the disconnect/remove lock and hold it through the ordering check and all writes.
+        await lock_connector_lifecycle(conn, user_id, "fundingpips_extension")
+        if await connector_user_disconnected(conn, user_id, "fundingpips_extension"):
+            raise ConnectorDisconnectedError("fundingpips_extension", account_id)
+        row = (await conn.execute(text("""
+            SELECT id, user_removed_at, metadata->'last_heartbeat' AS heartbeat FROM trading_accounts
+            WHERE user_id = :uid AND account_key = :key
+        """), {"uid": user_id, "key": compute_account_key("fundingpips_extension", user_id, account_id)})).mappings().first()
+        active = []
+        if row:
+            if row["user_removed_at"] is not None:
+                raise ConnectorDisconnectedError("fundingpips_extension", account_id, reason="account_removed")
+            active = (await conn.execute(text("""
+                SELECT position_key, average_entry FROM positions
+                WHERE trading_account_id = :id AND is_active
+            """), {"id": row["id"]})).mappings().all()
+        yield conn, (row["heartbeat"] if row else None) or {}, active
+
+
+def observed_time(value):
+    dt = parse_dt(value)
+    return dt.replace(tzinfo=timezone.utc) if dt and dt.tzinfo is None else dt
+
+
+def scraped_position_keys(rows, active):
+    """Match unkeyed legs by entry within symbol/side. Ordinals only name established slots."""
+    keys = []
+    identifiable = True
+    reserved = {r["position_key"] for r in active if r["position_key"]}
+    for pos in rows:
+        if not isinstance(pos, dict):
+            return None, False
+        symbol = pos.get("symbol") or pos.get("instrument")
+        side = pos.get("direction") or pos.get("side")
+        if not symbol or not side:
+            return None, False
+        opened = pos.get("openedAt")
+        key = compute_position_key(symbol, side, opened)
+        if opened and not parse_dt(opened):
+            return None, False
+        if not opened:
+            slots = [r for r in active if r["position_key"] == key or
+                     (r["position_key"] or "").startswith(key + "#")]
+            entry = pos.get("entryPrice", pos.get("openPrice"))
+            peers = [p for p in rows if isinstance(p, dict) and not p.get("openedAt") and compute_position_key(
+                p.get("symbol") or p.get("instrument"), p.get("direction") or p.get("side")) == key]
+            if len(peers) > 1:
+                # Separate observations may be stored, but row order and entry price are not broker IDs.
+                identifiable = False
+            if len(peers) > 1 and (entry is None or sum(
+                    p.get("entryPrice", p.get("openPrice")) == entry for p in peers) != 1):
+                return None, False
+            if entry is None and len(slots) > 1:
+                return None, False
+            matches = [r["position_key"] for r in slots if entry is None or r["average_entry"] == entry]
+            if len(matches) > 1:
+                return None, False
+            if matches:
+                key = matches[0]
+            else:
+                base = key
+                ordinal = 1
+                while key in reserved or key in keys:
+                    ordinal += 1
+                    key = f"{base}#{ordinal}"
+        if key in keys:
+            return None, False
+        keys.append(key)
+    return keys, identifiable
+
+
 @app.post("/extension/data")
 async def receive_extension_data(data: ExtensionData, principal: Principal = Depends(ingest_auth.require_ingest_principal)):
     account_id  = str(data.accountId or "").strip() or "unknown"
@@ -3148,53 +3224,45 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
     if account_id != "unknown":
         account_id = await ingest_auth.authorize_account_write(tg_uid, account_id)
     notify_chat = resolve_telegram_chat_target(tg_uid)
-    if account_id != "unknown" and account_id not in account_data_store:
-        # After a restart (or on another replica) the previous state comes from the database, so alert
-        # transitions are compared with the real last heartbeat instead of firing again.
-        await hydrate_live_accounts(tg_uid, [account_id])
-    prev        = account_data_store.get(account_id, {})
-    if prev.get("_owner") not in (None, tg_uid):
-        prev = {}
-    prev_alerts = {a.get("type"): a.get("level") for a in (prev.get("alerts") or [])}
-    account_data_store[account_id] = {**data.dict(), "telegramUserId": tg_uid, "_owner": tg_uid, "last_updated": datetime.utcnow().isoformat()}
-
+    prev = {}
+    current = False
     if account_id != "unknown":
-        connector_account_payload = {"user_id": tg_uid, "connector_type": "fundingpips_extension", "broker_name": "fundingpips", "external_account_id": account_id, "display_label": data.accountLabel, "account_type": data.accountType, "account_size": data.accountSize, "account_size_source": data.accountSizeSource, "metadata": {"source": "legacy_extension", "latest_account_size_source": data.accountSizeSource, "latest_account_type_source": data.accountTypeSource}}
-        normalized_account = await upsert_trading_account(connector_account_payload)
-        await ingest_account_snapshot({**connector_account_payload, "timestamp": data.timestamp or datetime.now(timezone.utc).isoformat(), "balance": data.balance, "equity": data.equity, "drawdown": (data.overallLoss or {}).get("used"), "risk_used": (data.dailyLoss or {}).get("used"), "source_metadata": {"legacy_route": "/extension/data", "has_positions": data.hasPositions, "open_position_count": data.openPositionCount}})
-        seen_position_keys: list[str] = []
-        unkeyed_counts: dict[str, int] = {}
-        for pos in data.positions or []:
-            # The extension sends no open time or ticket, so two open positions on the same symbol and
-            # side would share one key and collapse into one row. Number repeats within the snapshot
-            # (the first keeps the plain key, so existing rows stay matched).
-            explicit_key = None
-            if not pos.get("openedAt"):
-                base_key = compute_position_key(pos.get("symbol") or pos.get("instrument") or "unknown", pos.get("direction") or pos.get("side"))
-                n = unkeyed_counts.get(base_key, 0)
-                unkeyed_counts[base_key] = n + 1
-                explicit_key = base_key if n == 0 else f"{base_key}#{n + 1}"
-            position_key = await ingest_position({**connector_account_payload, "position_key": explicit_key, "symbol": pos.get("symbol") or pos.get("instrument") or "unknown", "side": pos.get("direction") or pos.get("side"), "size": pos.get("volume") or pos.get("size"), "average_entry": pos.get("entryPrice") or pos.get("openPrice"), "unrealized_pnl": pos.get("pnl") or pos.get("profit"), "stop_loss": pos.get("stopLoss"), "take_profit": pos.get("takeProfit"), "opened_at": pos.get("openedAt"), "source_metadata": {"legacy_route": "/extension/data"}})
-            seen_position_keys.append(position_key)
-        # Duplicate keys can satisfy the row count while another position is missing.
-        if has_complete_position_snapshot(data) and len(set(seen_position_keys)) == len(seen_position_keys):
-            await deactivate_missing_positions(
-                trading_account_id=normalized_account["id"],
-                seen_position_keys=seen_position_keys,
-                allow_empty_snapshot=not seen_position_keys,
-            )
-        await live_status.persist_heartbeat(trading_account_id=normalized_account["id"], user_id=tg_uid, data=data.dict(), received_at=datetime.now(timezone.utc))
-
-    if tg_uid and account_id != "unknown":
-        try:
-            await db_link_account(telegram_user_id=tg_uid, account_id=account_id, account_type=data.accountType, account_size=data.accountSize, label=data.accountLabel)
-        except Exception as e:
-            logger.warning(f"Auto-link account failed: {e}")
-
+        async with heartbeat_transaction(tg_uid, account_id) as (conn, prev, active):
+            received = datetime.now(timezone.utc)
+            observed = observed_time(data.timestamp)
+            previous = observed_time(prev.get("timestamp"))
+            # Untimed clients may initialize an empty view, but cannot replace a stored observation.
+            current = (not prev and data.timestamp is None) or (
+                observed is not None
+                and received - timedelta(seconds=ACCOUNT_DATA_TTL_SECONDS) <= observed <= received + timedelta(seconds=30)
+                and (previous is None or observed > previous))
+            if current:
+                connector_account_payload = {"user_id": tg_uid, "connector_type": "fundingpips_extension", "broker_name": "fundingpips", "external_account_id": account_id, "display_label": data.accountLabel, "account_type": data.accountType, "account_size": data.accountSize, "account_size_source": data.accountSizeSource, "metadata": {"source": "legacy_extension", "latest_account_size_source": data.accountSizeSource, "latest_account_type_source": data.accountTypeSource}}
+                normalized_account = await upsert_trading_account(connector_account_payload, conn=conn)
+                keys, identifiable = scraped_position_keys(data.positions, active)
+                if keys is None or observed is None:
+                    data = data.model_copy(update={"positions": [], "hasPositions": None, "openPositionCount": None})
+                await ingest_account_snapshot({**connector_account_payload, "timestamp": data.timestamp or datetime.now(timezone.utc).isoformat(), "balance": data.balance, "equity": data.equity, "drawdown": (data.overallLoss or {}).get("used"), "risk_used": (data.dailyLoss or {}).get("used"), "source_metadata": {"legacy_route": "/extension/data", "has_positions": data.hasPositions, "open_position_count": data.openPositionCount}}, conn=conn)
+                for pos, explicit_key in zip(data.positions, keys or []):
+                    await ingest_position({**connector_account_payload, "position_key": explicit_key, "symbol": pos.get("symbol") or pos.get("instrument") or "unknown", "side": pos.get("direction") or pos.get("side"), "size": pos.get("volume") or pos.get("size"), "average_entry": pos.get("entryPrice") or pos.get("openPrice"), "unrealized_pnl": pos.get("pnl", pos.get("profit")), "stop_loss": pos.get("stopLoss"), "take_profit": pos.get("takeProfit"), "opened_at": pos.get("openedAt"), "source_metadata": {"legacy_route": "/extension/data"}}, conn=conn)
+                if identifiable and observed and has_complete_position_snapshot(data):
+                    await deactivate_missing_positions(trading_account_id=normalized_account["id"],
+                                                      seen_position_keys=keys, allow_empty_snapshot=not keys, conn=conn)
+                await live_status.persist_heartbeat(trading_account_id=normalized_account["id"], user_id=tg_uid,
+                                                    data=data.model_dump(), received_at=received, conn=conn)
+                await db_link_account(telegram_user_id=tg_uid, account_id=account_id, account_type=data.accountType,
+                                      account_size=data.accountSize, label=data.accountLabel, conn=conn)
+        if current:
+            received_iso = received.replace(tzinfo=None).isoformat()
+            cached = account_data_store.get(account_id, {})
+            if cached.get("_owner") != tg_uid or received_iso >= cached.get("last_updated", ""):
+                account_data_store[account_id] = {**data.model_dump(), "telegramUserId": tg_uid,
+                                                  "_owner": tg_uid, "last_updated": received_iso}
+    prev_alerts = {a.get("type"): a.get("level") for a in (prev.get("alerts") or [])}
     if not tg_uid:
         logger.info("Extension heartbeat without telegramUserId account=%s", account_id)
 
-    for alert in data.alerts:
+    for alert in data.alerts if current else []:
         if prev_alerts.get(alert.get("type")) != alert.get("level"):
             await send_telegram(alert.get("message", "") + f"\n\n<i>Account: {account_id}</i>", chat_id=notify_chat)
 
@@ -3233,7 +3301,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
                            type(exc).__name__, getattr(exc, "status_code", None), getattr(exc, "error_code", None))
 
     prev_profit = prev.get("profit"); curr_profit = data.profit
-    if curr_profit is not None and prev_profit is not None:
+    if current and curr_profit is not None and prev_profit is not None:
         if prev_profit - curr_profit >= 10:
             await send_telegram(f"📉 <b>Profit Drop</b>\nAccount: {account_id}\n${prev_profit:.2f} → ${curr_profit:.2f}  (-${prev_profit-curr_profit:.2f})", chat_id=notify_chat)
         if prev_profit < 0 and curr_profit >= 0:

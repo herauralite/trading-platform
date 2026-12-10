@@ -19,14 +19,14 @@ Neither change alters the database schema.
 | Without #202 (today) | v1.2 (today) | Current behaviour. Guessed figures (a $10K default size, a `2step_master` default type, derived losses) can appear as if observed. |
 | **#202** | **v1.2** | **Safe, reduced.** The heartbeat is accepted. Anything v1.2 may have defaulted or derived is withheld. Details in §2 and in `docs/qa-evidence/extension-v12-compatibility/README.md`. |
 | **#202** | **#203** | **Full.** Observed figures are shown with their source; unknown ones say "not confirmed". |
-| Without #202 | **#203 with the guard** | **Safe, older display.** No stored position is closed by a heartbeat that didn't see the positions. The dashboard shows the older behaviour (an unknown size reads $10K; sources are ignored), as it does for v1.2 today. |
+| Without #202 | **#203 with the guard** | **Partial protection.** Explicit-null guarded packets are rejected. Count-matching duplicates and delayed packets can still close or reopen positions and replace newer readings. The dashboard shows the older behaviour (an unknown size reads $10K; sources are ignored), as it does for v1.2 today. |
 
 **The compatibility guard (on #203).**
 - **Unknown count.** When the page shows no position count, the extension sends `hasPositions: null, openPositionCount: null` and lists no positions.
 - **Partial list.** When the page shows a count but the parsed rows don't match it (for example 2 open positions reported, 1 row parsed), the extension sends `hasPositions: null` with the count it read and the rows it parsed.
 - A backend with #202 reads `hasPositions: null` as unknown. It updates the listed rows and reconciles nothing, because the snapshot isn't complete.
 - A backend without #202 declares both fields non-nullable (`bool = False`, `int = 0`), so it **refuses that heartbeat with 422 and changes nothing**. The extension logs the refusal, keeps any pending trade notifications for the next poll, and carries on. The account shows as stale until a heartbeat with a known count arrives.
-- Complete heartbeats (the count read and every row parsed, including a confirmed zero with no rows) are accepted by either backend, and they close only positions that are really gone.
+- Complete heartbeats (the count read and every row parsed, including a confirmed zero with no rows) are accepted by either backend, and may reconcile stored positions. The older backend cannot distinguish a count-matching ambiguous list or a delayed flat reading from a current complete observation.
 - Closed-trade posts use only fields the older backend already accepts as null.
 - **Before the guard,** #203 left both fields out when the count was unknown; the older backend then defaulted them to `false`/`0` and marked every stored open position closed. And it sent a partial list with `hasPositions: true`; the older backend then closed every stored position missing from that list.
 
@@ -46,13 +46,11 @@ Each case uses its own synthetic account. 20/20 checks pass on each backend.
 - The full updated extension in Chromium against main's backend: extension runtime 7/7 (heartbeats with a seen count are accepted, live figures shown).
 - **Only builds that contain the guard may ever be distributed.** No #203 build has been distributed, so no unguarded copy exists outside development.
 
-**What the guard does not do.** It does not make the older backend honest about provenance: on it, an updated user sees the older (guessed) display again. That is the reason to keep #202 deployed, not a safety risk to stored data.
+**Position identity.** Both shipped scrapers send symbol, side, volume, entry price and floating profit without an opening timestamp or broker ticket. Equal symbol/side/entry rows cannot establish two identities, even when floating profit differs. #202 withholds ambiguous position writes and deactivation. It can keep distinguishable same-symbol legs matched by their entry prices across reordering. Multiple unkeyed same-symbol legs in a packet still withhold destructive reconciliation. A later unambiguous complete list or confirmed zero can reconcile.
 
-**Duplicate rows.** #202 also checks that the persisted position keys are distinct before reconciling. A repeated identifiable row can match the page count while omitting a real position. The older backend lacks this safeguard; the guarded extension checks the row count, so count-matching duplicates remain a rollback risk. Repeat this probe in the rollback rehearsal.
+**Delivery order.** #202 serializes the observation check and state writes using the existing PostgreSQL lifecycle lock. The durable heartbeat stores the client scrape timestamp across workers and restarts. Older and equal samples do not replace newer state. An untimed packet can initialize a view with unknown positions. Samples beyond the 120-second live window or more than 30 seconds ahead of server time are ignored for state writes. Queued closed-trade delivery can retry independently. The client timestamp orders scrapes, not broker events. A fresh scrape can still see an internally consistent but stale page, and clock differences across clients limit ordering. Server receipt time measures arrival only.
 
-**Remaining limit (both backends).** The guard checks the parsed rows against the count the page shows. If the page's own count and its rows agree but are both out of date (for example while the broker's list re-renders), the heartbeat is treated as complete. Any backend, #202 included, then reconciles against it. The same was true of v1.2. On both backends, the next heartbeat that lists such a position marks it active again and clears its close time (the position upsert sets `is_active = TRUE, closed_at = NULL`). So the effect is a temporary false close, not a lasting one. It stays a known limit, not a safety claim.
-
-**Order:** upgrade the backend first, then the extension. A backend rollback no longer has to wait for users to revert the extension (§5).
+**Rollback decision.** Before distribution, test the exact rollback baseline against unknown, partial, zero, duplicate, reordered and delayed data. After distribution, a provider rollback alone reintroduces the false-close/reopen risks on already-installed clients. Keep G3/G4 open until a separately approved contingency addresses that exposure. Prefer a forward fix; rollback needs explicit founder risk acceptance and operator availability.
 
 ## 2. What v1.2 users lose while they wait to upgrade
 
@@ -165,9 +163,9 @@ Accounts still sending v1.2 heartbeats are visible as `extensionUpgradeRequired:
 3. Verify D1, D2 and D6 against the old SHA.
 
 **If users already run the updated extension**
-- No extension rollback is needed first.
+- Assess installed client versions and obtain authorization for the documented exposure before reverting the backend.
 - Unpacked copies can't be reverted or switched off remotely, and the plan doesn't assume they can.
-- With the guard, their heartbeats are either refused (count unknown or rows incomplete) or complete, so stored positions are safe.
+- The guard rejects some unknown or partial packets on the rollback backend. It cannot protect against count-matching ambiguous or delayed observations.
 - They see the older display until the backend returns.
 - Tell users that the dashboard figures return to the earlier behaviour for a while.
 
@@ -177,4 +175,4 @@ Accounts still sending v1.2 heartbeats are visible as `extensionUpgradeRequired:
 - A real Telegram delivery for an extension limit alert (A4 may stay unobserved).
 - Chrome Web Store review.
 - Any production write made in order to test.
-- Remote revert of unpacked extensions (not possible; the guard makes it unnecessary for data safety).
+- Remote revert of unpacked extensions (unavailable).
