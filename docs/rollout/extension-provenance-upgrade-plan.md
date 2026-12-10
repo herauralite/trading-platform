@@ -193,7 +193,9 @@ Identical opening instants match existing offset-form keys. Multiple equivalent 
 
 A delayed packet at or before a still-fresh, receipt-validated accepted observation leaves the healthy account live. An exact duplicate of a trusted observation is ignored even after expiry. After the last accepted reading expires, a device continuing to report unusable old times can produce a clock warning. A warning retains the prior accepted heartbeat as historical. Accounts without an accepted heartbeat have no financial receipt or observation age. Diagnostic receipts track attempts separately and do not refresh financial values.
 
-**Outstanding policy.** Ambiguous groups and changed entries can leave stored positions active. Unrelated identifiable rows remain available. The conservative closure policy awaits founder disposition.
+**Position recovery.** Ambiguous groups and changed entries can leave stored positions active. The dashboard hides the count and shows “Refresh to sync positions”. FundingPips users refresh their broker tab with the extension enabled. A v1.2 installation that cannot establish reconciliation directs the user to check FundingPips until upgraded. Repeated dashboard reads and duplicate heartbeats cannot complete recovery. A later accepted, live heartbeat with explicit reconciliation restores the count, including zero.
+
+The FundingPips connector's manual sync reads stored account data or probes a configured endpoint. Neither commands a tab rescrape. Direct-provider accounts retain their existing provider-specific Sync Now flow. A new extension scrape observes the broker page as rendered. It cannot establish when the broker last updated its page.
 
 **Telegram cache limitation.** A process using its existing account cache without hydration can retain the last accepted figures until the freshness TTL expires. A rejected packet does not replace them with its financial values.
 

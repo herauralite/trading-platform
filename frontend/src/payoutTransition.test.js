@@ -222,7 +222,7 @@ test('late journal success and failure leave the selected account intact', async
   } finally { w.close() }
 })
 
-test('served dashboard identifies a reported count when ledger reconciliation was withheld', async () => {
+test('served dashboard requests a FundingPips refresh when ledger reconciliation was withheld', async () => {
   const api = fakeApi()
   api.statusFields = { hasPositions: true, openPositionCount: 2, positionsReconciled: false,
     freshness: { last_updated: '2026-12-10T10:00:00Z', age_seconds: 90, ttl_seconds: 120,
@@ -230,26 +230,30 @@ test('served dashboard identifies a reported count when ledger reconciliation wa
   const w = await boot(api)
   try {
     await w.fetchStatus()
-    assert.equal(w.document.getElementById('ovPositions').textContent, '2')
-    assert.equal(w.document.getElementById('ovPositionsSub').textContent, 'Page count · stored positions unconfirmed')
+    assert.equal(w.document.getElementById('ovPositions').textContent, 'Refresh to sync positions')
+    assert.match(w.document.getElementById('ovPositionsSub').textContent, /Refresh your FundingPips tab/)
     assert.match(w.document.getElementById('ovSyncSub').textContent, /Received .*client timestamp 90s ago/)
   } finally { w.close() }
 })
 
 
-test('a pre-cutover heartbeat displays a reported count until reconciliation is explicit', async () => {
+test('repeated dashboard refreshes preserve recovery until a reconciled heartbeat arrives', async () => {
   const api = fakeApi()
   api.statusFields = { hasPositions: true, openPositionCount: 2 }
   const w = await boot(api)
   const text = id => w.document.getElementById(id).textContent
   try {
     await w.fetchStatus()
-    assert.equal(text('ovPositions'), '2')
-    assert.match(text('ovPositionsSub'), /stored positions unconfirmed/)
+    assert.equal(text('ovPositions'), 'Refresh to sync positions')
+    assert.match(text('ovPositionsSub'), /FundingPips tab/)
+    await w.fetchStatus()
+    assert.equal(text('ovPositions'), 'Refresh to sync positions')
     api.statusFields = { hasPositions: false, openPositionCount: null }
     await w.fetchStatus()
-    assert.equal(text('ovPositions'), '—')
-    api.statusFields = { hasPositions: false, openPositionCount: 0, positionsReconciled: true }
+    assert.equal(text('ovPositions'), 'Refresh to sync positions')
+    const next = new Date(Date.now() + 1000).toISOString()
+    api.statusFields = { hasPositions: false, openPositionCount: 0, positionsReconciled: true,
+      timestamp:next, last_updated:next.slice(0,-1) }
     await w.fetchStatus()
     assert.equal(text('ovPositions'), '0')
     assert.equal(text('ovPositionsSub'), 'No open positions')
@@ -272,5 +276,41 @@ test('a clock-rejected legacy account shows a device warning until a fresh heart
     await w.fetchStatus()
     assert.doesNotMatch(w.document.getElementById('tb-status').textContent, /clock/i)
     assert.match(w.document.querySelector('.as-acct.active-acct .as-acct-sub').textContent, /live · syncing/i)
+  } finally { w.close() }
+})
+
+test('position recovery is account-specific and cannot clear on a cached read or a queued sync', async () => {
+  const api = fakeApi()
+  const w = await boot(api)
+  const read = () => w.document.getElementById('ovPositions').textContent
+  try {
+    const first = new Date().toISOString()
+    const next = new Date(Date.parse(first) + 1000).toISOString()
+    api.statusFields = { timestamp:first, last_updated:first, positionsReconciled:false, openPositionCount:2 }
+    await w.fetchStatus()
+    w.eval("ACCOUNTS[activeAcct].connectorType='fundingpips_extension'")
+    await w.triggerManualSync(ACCT)
+    await w.triggerManualSync(ACCT)
+    assert.equal(api.calls.filter(path => path.includes('/sync')).length, 0)
+    assert.equal(read(), 'Refresh to sync positions')
+    api.statusFields.positionsReconciled = true
+    await w.fetchStatus()
+    assert.equal(read(), 'Refresh to sync positions')
+    api.statusFields.last_updated = next
+    api.statusFields.timestamp = next
+    await w.fetchStatus()
+    assert.equal(read(), '2')
+    api.disconnected = true
+    await w.fetchStatus()
+    assert.equal(read(), 'Refresh to sync positions')
+    api.disconnected = false
+    await w.fetchStatus()
+    assert.equal(read(), 'Refresh to sync positions')
+    w.eval("activeAcct='other-extension-account'")
+    await w.fetchStatus()
+    assert.equal(read(), 'Refresh to sync positions')
+    w.eval("activeAcct='QA-LEGACY-0001'")
+    await w.fetchStatus()
+    assert.equal(read(), 'Refresh to sync positions')
   } finally { w.close() }
 })
