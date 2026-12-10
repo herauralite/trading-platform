@@ -2732,7 +2732,7 @@ async def sync_live_accounts(user_id: str, account_ids: list[str] | None = None)
         observation = observed_time(hb.get("timestamp"))
         receipt = observed_time(hb.get("received_at"))
         if observation and receipt and observation > receipt + timedelta(seconds=30):
-            hb = {"clockWarning": True, "received_at": hb["received_at"]}
+            hb = {**hb, "clockWarning": True}
         hb = ExtensionData.discard_legacy_scrape_defaults(hb)
         account_data_store[aid] = {**{k: v for k, v in hb.items() if k not in ("received_at", "discardedFutureTimestamp")}, "accountId": aid,
                                    "positionsReconciled": hb.get("positionsReconciled") is True,
