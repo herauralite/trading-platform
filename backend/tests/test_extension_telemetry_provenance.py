@@ -104,3 +104,35 @@ def test_rehydrated_position_count_requires_explicit_reconciliation(monkeypatch,
     account = main.account_data_store["qa"]
     assert account["openPositionCount"] == 2
     assert account["positionsReconciled"] is expected
+
+
+@pytest.mark.parametrize("offset,expected", [(-7200, False), (-121, False), (-120, True),
+                                            (30, True), (31, False), (7200, False)])
+def test_clock_window_boundaries(offset, expected):
+    from datetime import datetime, timedelta, timezone
+    from app.main import heartbeat_disposition
+    receipt = datetime.now(timezone.utc)
+    assert (heartbeat_disposition(receipt + timedelta(seconds=offset), receipt, {}) == "accepted") == expected
+
+
+def test_future_recovery_preserves_receipt_barrier_and_discarded_stamp():
+    from datetime import datetime, timedelta, timezone
+    from app.main import heartbeat_disposition
+    receipt = datetime.now(timezone.utc)
+    future = receipt + timedelta(hours=1)
+    prev = {"received_at": receipt.isoformat(), "timestamp": future.isoformat()}
+    now = receipt + timedelta(minutes=1)
+    assert heartbeat_disposition(receipt, now, prev) == "recovery_wait"
+    assert heartbeat_disposition(now, now, prev) == "accepted"
+    recovered = {"timestamp": now.isoformat(), "received_at": now.isoformat(),
+                 "discardedFutureTimestamp": future.isoformat()}
+    assert heartbeat_disposition(future, future, recovered) == "out_of_order"
+
+
+def test_equivalent_opening_times_match_existing_offset_key():
+    from app.main import scraped_position_keys
+    legacy = "ES|buy|2026-01-01T04:00:00-08:00"
+    row = {"symbol": "ES", "direction": "buy", "openedAt": "2026-01-01T12:00:00Z"}
+    slots = [{"position_key": legacy, "average_entry": 100}]
+    assert scraped_position_keys([row], slots) == ([legacy], True)
+    assert scraped_position_keys([row, {**row, "openedAt": legacy.split("|")[-1]}], slots) == (None, False)

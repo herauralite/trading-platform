@@ -180,3 +180,13 @@ Accounts still sending v1.2 heartbeats are visible as `extensionUpgradeRequired:
 - Chrome Web Store review.
 - Any production write made in order to test.
 - Remote revert of unpacked extensions (unavailable).
+
+### Device clock recovery and notification settlement
+
+The dashboard can report an account-specific clock warning to installed v1.2 users. Outside the inclusive server receipt window of 120 seconds behind to 30 seconds ahead, the account can establish its link and submit receipt-backed closed-trade notifications. Financial and position observations and limit alerts are withheld. Rejected numbers never become the live view. Check automatic device time and refresh FundingPips. Network delays can also put an observation outside the window.
+
+The heartbeat response reports stateAccepted and stateDisposition separately from closedTradesDelivered, closedTradesSettled, disabled delivery and permanent rejection. A retryable delivery failure returns 503 even if the state transaction committed. With the bot disabled the established queue behavior remains unchanged. A 2xx permits the legacy client to finish its queue attempt. It does not establish financial freshness.
+
+An accepted prior observation orders later packets. When a stored timestamp exceeds its own authenticated server receipt by more than the future allowance, the recovery barrier uses that receipt plus 30 seconds. A corrected client must advance beyond the barrier. The discarded timestamp stays in the heartbeat until a later accepted observation passes it. Missing receipt evidence leaves the ordinary ordering guard in place. Independent tabs and devices provide no shared broker sequence. Fresh-looking delayed or altered timestamps cannot establish broker freshness. Stable device skew is insufficient to enable balance, risk or position reconciliation.
+
+Identical opening instants match existing offset-form keys. Multiple equivalent stored keys or same-entry untimed rows are ambiguous. Other identifiable groups can still contribute positive observations. Repeated unkeyed legs, even at distinguishable entries, cannot prove that a missing unrelated row closed: both scrapers can count a duplicate while omitting an unreadable row. Missing positions stay active until a sufficiently complete and identifiable snapshot arrives. A changed entry on a single untimed slot can denote scale-in or replacement. Preserve the stored slot until better evidence arrives. Legacy linking remains in the lifecycle transaction so a failure rolls back the financial writes and the request can retry.

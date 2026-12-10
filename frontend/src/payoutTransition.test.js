@@ -255,3 +255,19 @@ test('a pre-cutover heartbeat displays a reported count until reconciliation is 
     assert.equal(text('ovPositionsSub'), 'No open positions')
   } finally { w.close() }
 })
+
+test('a clock-rejected legacy account shows a device warning until a fresh heartbeat arrives', async () => {
+  const api = fakeApi()
+  const w = await boot(api)
+  try {
+    api.live = false
+    api.statusFields = { clockWarning: true, balance: null, equity: null }
+    await w.fetchStatus()
+    assert.match(w.document.getElementById('tb-status').textContent, /check device clock/i)
+    assert.match(w.document.getElementById('ovSyncSub').textContent, /check device time/i)
+    api.live = true
+    api.statusFields = {}
+    await w.fetchStatus()
+    assert.doesNotMatch(w.document.getElementById('tb-status').textContent, /clock/i)
+  } finally { w.close() }
+})
