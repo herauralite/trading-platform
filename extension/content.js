@@ -502,10 +502,22 @@ function checkRules(data, config) {
 
 
 // ─── Main poll loop ───────────────────────────────────────────────────────────
+let pollInFlight = false;
 async function poll() {
+  if (pollInFlight) return;
+  pollInFlight = true;
+  try {
+    await pollOnce();
+  } finally {
+    pollInFlight = false;
+  }
+}
+
+async function pollOnce() {
   const config = detectAccountConfig();
   if (!config.accountId) return;
 
+  const observedAt = new Date().toISOString();
   const data = extractData(config);
   detectTradeEvents(data, config);
 
@@ -567,7 +579,7 @@ async function poll() {
       trailing:  config.trailingOverall,
     },
     alerts,
-    timestamp:       new Date().toISOString(),
+    timestamp:       observedAt,
     url:             window.location.href,
     telegramUserId,  // null if user hasn't linked Telegram yet
   };
