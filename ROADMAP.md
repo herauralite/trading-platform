@@ -567,7 +567,72 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 - **Release decision:** unchanged. Production Discipline NO-GO; public launch NO-GO; Neon revocation INCONCLUSIVE.
 - **Next executable tasks:** (1) Work: independent review of #192 and #196. (2) Owner: merge approval for #196 (production deploy), then Work verifies a stale legacy account in production shows "Waiting for a fresh account update". (3) Work: review #186 at its new head; Claude addresses findings. (4) Owner + Work: Neon provider evidence; TLS 1.2 minimum proposal; edge identity tests. (5) Claude: P2 UX completeness pass (analytics filters, history pagination, journal, settings) on the local stack.
 
-## #202 and #203 parallel integration checkpoint
+## Controlled rollout decision record — #202 and #203
+
+**Founder decision.** Engineering accepted. Freeze #202 at `30c44081439e95f5bb9fae78f5b9306464dfdc2f` and stacked #203 at `f806967cb2848676c6639aa7eff4f135e2b1ddab`. Accepted #199 main is `a847ae0b226436411f6335d06b6c61471111de23`. Claude reported 47/47 isolated runtime checks and 194/194 frontend tests. Four workflows and Vercel passed on each head. Final F3 withholds unsupported counts. Earlier references to page-reported counts and draft b11fc5f are historical. [Engineering acceptance](https://github.com/herauralite/trading-platform/pull/205#issuecomment-7601086678) · [Founder decision and preliminary controls](https://github.com/herauralite/trading-platform/pull/205#issuecomment-7601325573)
+
+| Gate | Prepared | Still required |
+|---|---|---|
+| G1 | Direct notice below, private coverage and receipt procedure | Separate recipient-access and sending approvals, delivery to every affected user, reconciliation and minimum lead time |
+| G2 | Recorded #199 pair and preliminary Railway/Vercel identities | Named on-duty operators, quiet window, current branch controls, proof of both rollback paths, bounded baseline and separate cutover approval |
+| G3 | Recovery decision procedure for zero, some or unknown installations | Operator walk-through, independent review of both scenarios, founder risk disposition and separate authority to execute recovery |
+| G4 | Guarded engineering source and four-pair rehearsal accepted in scope | Verified deployed backend, operational contingency, separately reviewed versioned artifact, founder-only acceptance and distribution approvals |
+
+**HOLD.** No cutover time is booked. The minimum 48-hour period has not started. Production Discipline and public release remain NO-GO.
+
+### G1 — direct-user notice, ready for approval and unsent
+
+> We’re preparing a change to how Guardian confirms readings from your FundingPips account. After the change, while you use TaliTrade Monitor v1.2, confirmed balance, equity, open P&L, risk readings and open-position counts will be temporarily unavailable. Extension-generated Telegram alerts for daily loss, overall loss and per-trade risk limits will be suspended. Closed-trade notifications can still arrive with reduced detail.
+>
+> Guardian keeps uncertain positions on record. A position you closed may still appear active or reflect an older observation. Please check open positions and risk limits directly in FundingPips. Refreshing the FundingPips tab alone cannot restore confirmed readings for v1.2. We’ll send separate instructions for the manual extension upgrade when it’s ready.
+>
+> Please reply to acknowledge receipt. We will allow at least 48 hours after the last affected user confirms receipt before making the change.
+
+**Reported public announcement.** The founder reports Grokbot posted on X. Permalink, verbatim copy and publication time in UTC are pending. Grokbot has been asked for all three, plus any edit or thread context. On receipt, verify the post against the report, retain the original wording alongside any discrepancies, and add the public evidence here. Escalate material discrepancies before direct delivery. Impressions, likes and follower counts do not identify confirmed affected-user recipients. [Founder report](https://github.com/herauralite/trading-platform/pull/205#issuecomment-7601749221) · [Evidence request](https://github.com/herauralite/trading-platform/pull/205#issuecomment-7601829102)
+
+**Private coverage and evidence procedure**
+
+1. Obtain founder approval for a named operator, named read-only account-link/contact source or minimized export, restricted ledger location/access and retention period. Proposed fields are stable internal user key, affected extension-link indicator, and verified consented private contact route. Include canonical and legacy-only FundingPips extension links, offline/inactive clients with an existing link and unknown versions. Exclude financial data, trade history, tokens, and message histories. Resolve ambiguous linkage with the authorized source owner. No audience has been enumerated.
+2. In private, reconcile source totals, deduplicate multiple accounts by stable user identity, and retain each user's coverage outcome. Do not merge different users solely because they share a contact address. Choose one verified private route per person. Keep identifiers and addresses out of GitHub; publish aggregates only.
+3. Obtain separate founder approval for this exact copy, named sender, channels, audience, delivery window, fallback/retry scope and any cost. Use an established consented private channel with a reply or authenticated acknowledgement mechanism. Record send UTC, template revision, private message ID, attempts and delivery state. Require an attributable reply or authenticated acknowledgement for this notice. A queued, provider-accepted, opened or bounced message stays unconfirmed without that evidence.
+4. Retry failures only within the approved scope. Resolve unavailable channels or missing acknowledgements through an approved private fallback. Hold cutover while any affected user lacks evidence. Record confirmation UTC, evidence reference and operator privately. Reconcile late/new links before scheduling and again immediately before cutover. A newly affected recipient needs notice and acknowledgement too.
+5. Record eligible users, unique recipients, confirmed, unresolved, latest confirmed receipt UTC and earliest eligible UTC. The clock starts only with complete coverage; earliest eligible time equals the latest confirmed affected-user receipt plus 48 hours. Recalculate on later receipts. Any materially revised notice goes back for approval and acknowledgement. Codex records aggregate evidence and requests a separate deployment decision.
+
+### G2 — window-specific cutover card
+
+Recorded #199 backend is Railway `c7a33544-7670-49f4-9567-2d595484818f`. Frontend is Vercel `dpl_7DUS4dqZ77m75BcCpjbhcTCeRZzv`. Both were recorded on main `a847ae0b226436411f6335d06b6c61471111de23`. Preliminary evidence recorded one backend and one database instance online, Railway readiness at /health/ready, no named Discipline flag, no pending Railway change and Railway rollback/redeploy available. Railway checkSuites was false. The Vercel production branch policy and rollback eligibility were unverified. Treat these as point-in-time observations.
+
+1. Codex owns the gate record. Name the Railway operator, Vercel operator, Git operator, independent verifier (ChatGPT Work), founder decision maker, and UTC window. One operator may cover multiple services if access and availability are verified. Record escalation contact and cutover/observation coverage privately.
+2. Before requesting deployment authority, verify G1 timing, G3 disposition, G4 engineering guard, both frozen heads, current main and CI, main-only production triggers, actual alias/service identities, both known-good artifacts and operator rollback privileges. Confirm the Discipline flag remains unset, recovery-point retention, no unrelated pending work or active incident, and capture a bounded HTTP/latency/error/readiness baseline with UTC start/end. Record limits and agreed stop thresholds before starting. Drift or unavailable recovery stops the window.
+3. Only on explicit founder approval for the exact #202 merge and its automatic deployments, advance #202 alone during the quiet window. Capture merge SHA, main CI (verify manually), both serving SHAs, Railway deployment ID and Vercel alias target. Leave #203 on HOLD.
+4. D1–D6: verify identities; public health/readiness, startup, schema lock/backfill, deadlocks and errors; aggregate extension ingress 2xx/422/5xx against baseline; approved founder-account disclosure and absence of unexpected position closures; stable errors/latency through the agreed window (proposed 60 minutes). A 2xx alone does not establish accepted state. Use only separately authorized account viewing or ingestion. Record restricted checks as pending when authority is absent. Request independent infrastructure verification and separately authorized public-only acceptance. Stop on drift, failed startup/readiness, material Guardian misreporting or severe regression.
+
+### G3 — recovery decision and operator actions
+
+**Trigger and triage.** Stop progression and distribution. Record UTC, symptomatic checks, serving pair, main CI, error trend and whether any #203 copies may be installed. Use authorized operational metadata. Preserve existing database state. Prefer a reviewed, tested forward fix with fresh founder authority when service impact allows.
+
+| Exposure at failure | Operator decision |
+|---|---|
+| Before any #203 installation | Keep v1.2 users on direct FundingPips monitoring. If a forward fix cannot recover within the approved window, present the exact #199 pair, expected data behavior and risks for founder rollback approval (R-B). |
+| Some installations, founder acceptance copy installed, or coverage unknown | Freeze further distribution. Use approved release records to bound coverage. Unpacked copies cannot be remotely recalled. Prefer a forward fix. For unavoidable rollback, obtain R-B explicitly accepting mixed-version behavior and residual unknown installations. Separate R-E and communication approval cover any voluntary manual client rollback instructions. |
+
+On #199, v1.2 default zero can falsely close stored positions. Guarded #203 unknown/partial payloads can receive 422; complete-looking duplicates can still falsely close unrelated positions. Delayed replay can reopen closed positions or overwrite newer readings. Rolling back application code cannot undo persisted changes or retract Telegram messages. [Four-pair rehearsal](https://github.com/herauralite/trading-platform/pull/205#issuecomment-7594160631)
+
+**After R-B only:** have the named operators reconfirm both IDs, prevent a competing queued deploy from superseding recovery, restore the recorded Railway artifact and Vercel production target as the approved matched pair, and record order, mixed-version interval, resulting active IDs and SHAs. Coordinate any required Git reconciliation with main auto-deploy under explicit authority. No database restore, data repair, schema or configuration change is part of this action. Verify both assets, readiness, startup and error trends against baseline; independently verify the served pair and observe for the agreed window. Stop on identity mismatch or persistent failure, escalate to the founder, and keep distribution held. Report remaining user/data exposure and separately authorize any remediation.
+
+### G4 — release preparation and installation card
+
+Frozen #203 manifest currently declares **1.2**. Proposed user-visible version **1.3** requires separate review and approval. Keep both frozen commits intact. After the intended backend is deployed and independently verified, prepare a separately authorized release revision from exact #203 with the reviewed version change. Record base/release SHAs, extension tree, manifest/version, permissions and host scope, packaged file inventory, immutable artifact location and SHA-256. Compare packaged contents to approved source and test the exact artifact on isolated fixtures. Hold on an unexpected file, permission, version, digest or provenance mismatch.
+
+**Release acceptance checklist**
+
+- Verify the packaged installed version, authenticated relay, isolated accounts, scrape-time timestamp/single-flight behavior and retained close queue on retry. Confirm unknown/partial/ambiguous observations retain stored positions, dashboard-only reads cannot clear recovery, guarded fresh complete/flat observations restore correct counts, and recognized v1.2 receives upgrade guidance. Cross-tab clocks and broker page age remain limitations.
+- After independent D1–D6 verification and separate founder-account ingestion authorization A, accept the reviewed artifact only on the approved founder account(s). Compare reported balance/equity and size provenance with FundingPips, confirm position identity/flat evidence and account isolation. Observe a natural limit alert only if it occurs; log unobserved otherwise. Do not create a trade to force an alert. Record tester, UTC, artifact digest, backend identity, outcomes and unresolved checks. Stop on misreporting.
+- Obtain separate P approval for version, artifact digest, private delivery audience/channel and instructions before distribution. Preserve the release ledger and monitor aggregate failure/support reports under approved scope. Mixed and offline clients remain covered by the recovery plan. No release artifact or distribution link has been issued by this preparation.
+
+**Instructions to send only with an approved release:** Use the official fixed link in your private upgrade message and verify the approved version and checksum. In Chrome open chrome://extensions (Opera: opera://extensions) and enable Developer mode. Find **TaliTrade Monitor** and note its existing unpacked folder. Extract the approved files into that same folder, replacing the prior release files. Click **Reload** on the existing card and verify the approved version is displayed. Keep the existing installation to preserve sign-in. Refresh the FundingPips tab with the extension enabled, then open Guardian for that same account. Compare positions and risk limits directly in FundingPips. If the old version remains, the extension reports an error, or readings are still unconfirmed, keep monitoring FundingPips and use the approved support channel. Do not send account balances, tokens or trade details in a public post.
+
+## #202 and #203 parallel integration checkpoint (historical; superseded above)
 
 Both drafts remain HOLD. G1–G4 are outstanding. The 48-hour clock has not started. Production Discipline and public release remain NO-GO.
 
