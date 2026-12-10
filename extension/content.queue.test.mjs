@@ -8,17 +8,19 @@ import vm from 'node:vm'
 
 const SOURCE = fs.readFileSync(new URL('./content.js', import.meta.url), 'utf8')
 
-function loadExtension(respond) {
+function loadExtension(respond, options = {}) {
+  const deadlines = new Set()
   const dataRequests = []
   const sandbox = {
     console: { log() {}, warn() {}, error() {}, info() {} },
-    setInterval: () => 0, setTimeout: () => 0, clearInterval() {}, clearTimeout() {},
-    URLSearchParams,
+    setInterval: () => 0, setTimeout: (fn, ms) => { if (ms === 30000) deadlines.add(fn); return fn },
+    clearInterval() {}, clearTimeout: fn => deadlines.delete(fn),
+    URLSearchParams, Date: options.clock ?? Date,
     window: { location: { href: 'https://app.fundingpips.com/dashboard' } },
     document: { body: { innerText: '', click() {} }, querySelectorAll: () => [], querySelector: () => null },
     chrome: {
       storage: {
-        local: { get: async () => ({ tali_telegram_uid: '5550001' }) },   // no tokens: those live in the worker
+        local: { get: options.storageGet ?? (async () => ({ tali_telegram_uid: '5550001' })) },   // no tokens: those live in the worker
         onChanged: { addListener() {} },
       },
       runtime: {
@@ -55,6 +57,9 @@ function loadExtension(respond) {
     ensureAccountLinked = () => {};
   `, sandbox)
   return {
+    expireBrowserReplies: () => [...deadlines].forEach(fn => fn()),
+    failNextScrape: () => vm.runInContext("const previous = extractData; extractData = () => { extractData = previous; throw new Error('scrape interrupted') }", sandbox),
+    selectAccount: (id) => { sandbox.selected = id; vm.runInContext("detectAccountConfig = (config => () => ({ ...config, accountId: selected }))(detectAccountConfig())", sandbox) },
     payloads: dataRequests,
     checkRisk: (data) => realRisk(data, {limits:{tradeIdea:100}}),
     track: (accountId, data) => realEvents(data, {accountId, limits:{}}),
@@ -255,4 +260,82 @@ test('the ten-minute loss window survives switching away and back without leakin
   assert.equal(extension.checkRisk(flat).recentClosed, 0)
   extension.track('A', flat)
   assert.equal(extension.checkRisk(flat).recentClosed, 11)
+})
+
+
+test('a scraper exception releases the guard and keeps the close queue', async () => {
+  const ext = loadExtension(scripted())
+  ext.enqueue(close('EURUSD', 10))
+  ext.failNextScrape()
+  await assert.rejects(ext.poll(), /scrape interrupted/)
+  assert.deepEqual(ext.queue(), ['EURUSD'])
+  await ext.poll()
+  assert.deepEqual(ext.sent(), [['EURUSD']])
+})
+
+test('a missing storage reply and an overlapping tick recover without losing the queue', async () => {
+  let resolveOld
+  const ext = loadExtension(scripted(), { storageGet: () => new Promise(resolve => { resolveOld = resolve }) })
+  ext.enqueue(close('EURUSD', 10))
+  const first = ext.poll()
+  await ext.poll()
+  assert.deepEqual(ext.sent(), [])
+  ext.expireBrowserReplies()
+  await first
+  resolveOld({ tali_telegram_uid: '5550001' })
+  const second = ext.poll()
+  ext.expireBrowserReplies()
+  await second
+  assert.deepEqual(ext.sent(), [['EURUSD'], []])
+})
+
+test('late relay acknowledgement cannot clear another account’s queue after a timeout', async () => {
+  let release, entered
+  const started = new Promise(resolve => { entered = resolve })
+  const ext = loadExtension(async n => {
+    if (n === 1) { entered(); await new Promise(resolve => { release = resolve }) }
+    return ok()
+  })
+  ext.enqueue(close('EURUSD', 10))
+  const first = ext.poll()
+  await started
+  await ext.poll()
+  ext.expireBrowserReplies()
+  await first
+  assert.deepEqual(ext.queue(), ['EURUSD'])
+  ext.selectAccount('FP-B')
+  ext.enqueue({ ...close('US30', 5), accountId: 'FP-B' })
+  release()
+  await ext.poll()
+  assert.deepEqual(ext.sent(), [['EURUSD'], ['US30']])
+  assert.deepEqual(ext.queue(), ['EURUSD'])
+  ext.selectAccount('FP-1000001')
+  await ext.poll()
+  assert.deepEqual(ext.sent(), [['EURUSD'], ['US30'], ['EURUSD']])
+  assert.deepEqual(ext.queue(), [])
+})
+
+
+test('HTTP 401 retains the close until a later authenticated poll succeeds', async () => {
+  const ext = loadExtension(scripted({ status: 401, body: {} }, ok()))
+  ext.enqueue(close('US30', 5))
+  await ext.poll()
+  assert.deepEqual(ext.queue(), ['US30'])
+  await ext.poll()
+  assert.deepEqual(ext.sent(), [['US30'], ['US30']])
+  assert.deepEqual(ext.queue(), [])
+})
+
+test('independent tabs stamp from their own clocks even when polled in a known order', async () => {
+  const base = Date.parse('2026-12-10T10:00:00Z')
+  const clock = offset => class extends Date {
+    constructor(...args) { super(...(args.length ? args : [base + offset])) }
+    static now() { return base + offset }
+  }
+  const first = loadExtension(scripted(), { clock: clock(10000) })
+  const second = loadExtension(scripted(), { clock: clock(0) })
+  await first.poll()
+  await second.poll()
+  assert.equal(first.payloads[0].accountId, second.payloads[0].accountId)
+  assert.ok(Date.parse(first.payloads[0].timestamp) > Date.parse(second.payloads[0].timestamp))
 })

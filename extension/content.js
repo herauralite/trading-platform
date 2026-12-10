@@ -41,10 +41,23 @@ function clearTelegramUserIdCache() {
   _telegramUserIdLoaded = false;
 }
 
+// The worker bounds its fetch at 20s. A missing browser API reply must also release the poll.
+const BROWSER_REPLY_TIMEOUT_MS = 30000;
+async function waitForBrowserReply(promise) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('browser_reply_timeout')), BROWSER_REPLY_TIMEOUT_MS);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function getTelegramUserId() {
   if (_telegramUserIdLoaded) return _cachedTelegramUserId;
   try {
-    const result = await chrome.storage.local.get(TALI_STORAGE_KEY);
+    const result = await waitForBrowserReply(chrome.storage.local.get(TALI_STORAGE_KEY));
     setCachedTelegramUserId(result[TALI_STORAGE_KEY]);
     return _cachedTelegramUserId;
   } catch(e) { return null; }
@@ -57,7 +70,7 @@ let _warnedNotSignedIn = false;
 async function taliApi(op, payload) {
   let reply;
   try {
-    reply = await chrome.runtime.sendMessage({ type: 'TALI_API', op, payload });
+    reply = await waitForBrowserReply(chrome.runtime.sendMessage({ type: 'TALI_API', op, payload }));
   } catch (e) {
     throw new Error('relay_unavailable');
   }
