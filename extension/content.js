@@ -505,18 +505,17 @@ function checkRules(data, config) {
 let pollInFlight = false;
 async function poll() {
   if (pollInFlight) return;
+  const config = detectAccountConfig();
+  if (!config.accountId) return;
   pollInFlight = true;
   try {
-    await pollOnce();
+    await pollOnce(config);
   } finally {
     pollInFlight = false;
   }
 }
 
-async function pollOnce() {
-  const config = detectAccountConfig();
-  if (!config.accountId) return;
-
+async function pollOnce(config) {
   const observedAt = new Date().toISOString();
   const data = extractData(config);
   detectTradeEvents(data, config);
