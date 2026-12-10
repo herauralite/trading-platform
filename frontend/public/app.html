@@ -868,7 +868,10 @@ const TALI_SESSION_EXPIRED_TEXT = 'Your session has expired or is no longer vali
 let taliSessionRestoreRunning = false;
 let taliSessionAccepted = false;   // true once the backend accepted this session; account polling waits for it
 
+const positionRecoveryByAccount=new Map();
+
 function clearStoredSession() {
+  positionRecoveryByAccount.clear();
   taliSessionAccepted = false;
   localStorage.removeItem(TALI_SESSION_TOKEN_KEY);
   localStorage.removeItem(TALI_USER_KEY);
@@ -1229,6 +1232,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
   let user = normalizeTaliUserShape(data.user) || normalizeTaliUserShape(normalizeWidgetUserShape(widgetUser));
   const token = String(data.access_token || '');
   if (!token) throw new Error('missing_session_token');
+  positionRecoveryByAccount.clear();
   hydrateAccountsMap(data.accounts || []);
   localStorage.setItem(TALI_SESSION_TOKEN_KEY, token);
   sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
@@ -1245,6 +1249,8 @@ async function finishTelegramLogin(data, widgetUser = null) {
     const meUser = normalizeTaliUserShape(meData.user);
     if (!meUser) throw new Error('auth_me_missing_user');
     user = meUser;
+    // The sign-in list can contain only a broker name. /auth/me supplies the connector identity.
+    if(Array.isArray(meData.accounts)) hydrateAccountsMap(meData.accounts,true);
   } catch (meErr) {
     pushGateDiagnostic(`/auth/me_failure=${meErr?.message || meErr}`);
   }
@@ -1386,6 +1392,9 @@ function hydrateAccountsMap(linkedAccounts, keepActive=true) {
   });
   // Match-Trader API connections (keys "mtapi:<id>") are added from their own server list.
   if (window.TaliMatchTrader) TaliMatchTrader.merge(ACCOUNTS);
+  for(const id of positionRecoveryByAccount.keys()){
+    if(connectorTypeForAccount(id)!=='fundingpips_extension') positionRecoveryByAccount.delete(id);
+  }
   const allAccountIds = Object.keys(ACCOUNTS);
   Object.keys(manualSyncStateByAccount).forEach(acctId=>{
     if(!ACCOUNTS[acctId]) clearManualSyncState(acctId);
@@ -1503,10 +1512,7 @@ function applyUserToTopbar(user) {
     document.getElementById('profileHandle').textContent = user.username ? '@' + user.username : '';
     document.getElementById('profileSignOut').onclick = (e) => {
       e.stopPropagation();
-      localStorage.removeItem(TALI_USER_KEY);
-      localStorage.removeItem(TALI_SESSION_TOKEN_KEY);
-      if (window.TaliMatchTrader) TaliMatchTrader.reset();   // drop API account data, timers and in-flight requests
-      sessionStorage.removeItem(TALI_TG_DONE_KEY);
+      clearStoredSession();
       sessionStorage.removeItem(TALI_AUTH_STATE_KEY);
       sessionStorage.removeItem(TALI_AUTH_NONCE_KEY);
       sessionStorage.removeItem(TALI_AUTH_FLOW_KEY);
@@ -3710,25 +3716,32 @@ function reportedAccountSize(acct){
   return Number.isFinite(n)&&n>0?n:null;
 }
 
-const positionRecoveryReceipts=new Map();
-function extensionPositionStatus(acct, live){
+function positionStatus(acct, live){
+  if(connectorTypeForAccount(activeAcct)!=='fundingpips_extension'){
+    return {positionsNeedRefresh:false, positionsVal:'—', positionsSub:'Open positions unavailable',
+      positionsSummary:'Open positions unavailable', positionsTone:'txt-dim'};
+  }
+  const session=getSessionToken();
+  const cached=positionRecoveryByAccount.get(activeAcct);
+  const prior=session && cached?.session===session ? cached : null;
   const receipt=acct?.last_updated || '';
-  // Server receipts are normalized UTC ISO strings. Only a later accepted heartbeat
-  // can clear a recovery state. Re-reading the same stored row cannot advance it.
-  const barrier=positionRecoveryReceipts.get(activeAcct) || '';
-
   const count=acct?.openPositionCount;
-  if(live && receipt>barrier && acct.timestamp && acct.positionsReconciled===true && Number.isInteger(count) && count>=0){
-    positionRecoveryReceipts.delete(activeAcct);
-    return {positionsNeedRefresh:false, positionsVal:String(count),
+  const upgradeRequired=receipt ? acct.extensionUpgradeRequired===true : prior?.upgradeRequired===true;
+  // A status read can reuse a heartbeat. Recovery requires a later accepted receipt.
+  const barrier=prior?.barrier || '';
+  const confirmed=live && receipt>barrier && acct.timestamp && acct.positionsReconciled===true
+    && Number.isInteger(count) && count>=0;
+  const latest=receipt || prior?.receipt || '';
+  if(session) positionRecoveryByAccount.set(activeAcct,{session, upgradeRequired, receipt:latest,
+    barrier:confirmed?'':(latest>barrier?latest:barrier)});
+  if(confirmed){
+    return {positionsNeedRefresh:false, positionsVal:String(count), positionsSummary:count+' open',
       positionsSub:count?'Position(s) open':'No open positions', positionsTone:count?'txt-blue':'txt-dim'};
   }
-  const previous=receipt || liveAccountsCache[activeAcct]?.last_updated || '';
-  if(activeAcct && previous>barrier) positionRecoveryReceipts.set(activeAcct,previous);
-  const instruction=acct?.extensionUpgradeRequired
+  const instruction=upgradeRequired
     ?'Your extension needs an upgrade to confirm positions. Check your FundingPips tab.'
-    :'Refresh your FundingPips tab with the extension enabled.';
-  return {positionsNeedRefresh:true, positionsVal:'Refresh to sync positions',
+    :'Refresh your FundingPips tab with the extension enabled. If positions still look unclear, verify them in FundingPips.';
+  return {positionsNeedRefresh:true, positionsVal:'Refresh to sync positions', positionsSummary:'Refresh to sync positions',
     positionsSub:instruction, positionsTone:'txt-dim position-recovery'};
 }
 
@@ -3736,15 +3749,16 @@ async function fetchStatus(){
   if(!taliSessionAccepted) return;   // nothing to show before sign-in or while the stored session is being checked
   const requestSeq=++statusFetchSeq;
   const requestedAcct=activeAcct;
+  const requestedSession=getSessionToken();
   const started=performance.now();
   if(window.TaliMatchTrader && TaliMatchTrader.isApiAccount(activeAcct)) return TaliMatchTrader.refreshSnapshot(activeAcct);
   try{
     const res=await fetch(API+'/extension/status',{headers:taliAuthHeaders()});
-    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct||requestedSession!==getSessionToken()) return;
     if(res.status===401){ handleSessionRejected(); return; }   // the session expired or was revoked while the page was open
     if(!res.ok) throw new Error('status '+res.status);
     const data=await res.json();
-    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct||requestedSession!==getSessionToken()) return;
     // A stale account (feed stopped) is listed separately with its last known values and age; show them,
     // clearly labelled as stale, instead of hiding the numbers. Never treat it as live.
     const liveAcct=data.accounts&&data.accounts[activeAcct];
@@ -3780,13 +3794,13 @@ async function fetchStatus(){
         syncVal:hadData?'Delayed':'Waiting',
         syncSub:hadData?'Extension feed is offline':'Waiting for extension handshake',
         syncTone:hadData?'txt-orange':'txt-dim',
-        ...extensionPositionStatus(null,false)
+        ...positionStatus(null,false)
       };
       dashboardState.status={
         syncSub:hadData?'Extension feed is offline':'Waiting for extension handshake',
         syncTone:hadData?'txt-orange':'txt-dim',
         lastSyncLabel:hadData?'Feed delayed':'Never synced',
-        positionsSummary:'Refresh to sync positions',
+        positionsSummary:overviewState.status.positionsSummary,
         riskSummary:'No risk telemetry'
       };
       renderOverviewCards();
@@ -3826,7 +3840,7 @@ async function fetchStatus(){
     accountContextSnapshot.accountLabel=fullLabel;
 
     // ── Overview cards ─────────────────────────────────────────────────────────
-    const positions=extensionPositionStatus(acct,!!liveAcct);
+    const positions=positionStatus(acct,!!liveAcct);
     overviewState.status={
       balance:fallbackBalance,
       balanceSub:acct.clockWarning&&balance!=null?'Last accepted balance · stale':balanceSource==='estimated'?'Estimated from trade history':balanceSource==='last_known'?'Last known balance':balanceSource==='none'?'Balance not reported':sz!=null?'Start '+usd(sz):'Starting size not confirmed',
@@ -3845,7 +3859,7 @@ async function fetchStatus(){
       syncSub:overviewState.status.syncSub,
       syncTone:overviewState.status.syncTone,
       lastSyncLabel:acct.last_sync?('Synced '+prettyRelativeFromIso(acct.last_sync)):overviewState.status.syncSub,
-      positionsSummary:positions.positionsNeedRefresh?positions.positionsVal:positions.positionsVal+' open',
+      positionsSummary:positions.positionsSummary,
       riskSummary:maxRisk==null?'No risk telemetry':Math.round(maxRisk)+'% of rule limits used'
     };
     renderOverviewCards();
@@ -3930,7 +3944,7 @@ async function fetchStatus(){
     }
     refreshAccountSettingsSurface();
   }catch(e){
-    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct||requestedSession!==getSessionToken()) return;
     expireLegacyFreshness();
     document.getElementById('tb-status').textContent='connection error';
     document.getElementById('tb-status').style.color='var(--red)';
@@ -3938,14 +3952,14 @@ async function fetchStatus(){
       ...(overviewState.status||{}),
       syncVal:'Error',
       syncSub:'Could not refresh status · last known values',
-      syncTone:'txt-red', ...extensionPositionStatus(null,false)
+      syncTone:'txt-red', ...positionStatus(null,false)
     };
     renderOverviewCards();
     dashboardState.status={
       ...(dashboardState.status||{}),
       syncSub:'Could not refresh status · last known values',
       syncTone:'txt-red',
-      lastSyncLabel:'Status unavailable', positionsSummary:'Refresh to sync positions'
+      lastSyncLabel:'Status unavailable', positionsSummary:overviewState.status.positionsSummary
     };
     renderDashboardCards();
     refreshAccountSettingsSurface();
@@ -4128,8 +4142,9 @@ function expireLegacyFreshness(){
   if(payoutLiveness.live===false) return true;
   payoutLiveness={acct:activeAcct,live:false};
   payoutFetchSeq++; challengesFetchSeq++;
+  const positions=positionStatus(null,false);
   if(overviewState.status){
-    Object.assign(overviewState.status,extensionPositionStatus(null,false));
+    Object.assign(overviewState.status,positions);
     overviewState.status.syncVal='Stale';
     overviewState.status.syncSub='Last known values · waiting for a fresh update';
     overviewState.status.syncTone='txt-orange';
@@ -4138,7 +4153,7 @@ function expireLegacyFreshness(){
     dashboardState.status.syncSub='Last known values · waiting for a fresh update';
     dashboardState.status.syncTone='txt-orange';
     dashboardState.status.lastSyncLabel='Stale · last known values';
-    dashboardState.status.positionsSummary='Refresh to sync positions';
+    dashboardState.status.positionsSummary=positions.positionsSummary;
   }
   renderPayoutAwaitingUpdate(); renderChallengesAwaitingUpdate();
   return true;
