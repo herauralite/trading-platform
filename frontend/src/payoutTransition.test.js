@@ -182,3 +182,42 @@ test('a reachable payout endpoint cannot establish freshness for an account with
     assert.match(w.document.getElementById('challengeMeta').textContent,/QA-DISCONNECTED/)
   } finally { w.close() }
 })
+
+test('a master payout countdown follows the current response and verified terms', async () => {
+  const w = await boot(fakeApi())
+  try {
+    const master = { is_master: true, inputs_available: true, eligibility_verified: true, breach_known: true,
+      breached: false, all_passed: true, checks: { limit: { passed: true } },
+      inputs_known: { account_type: true, account_size: true, balance: true, loss_limits: true },
+      account_size: 10000, payout: { reward_cycle: 'on_demand', eligible: true, payout_amount: 500 } }
+    const card = w.document.getElementById('payoutCountdownCard')
+    for (const key of ['account_type', 'account_size', 'balance']) {
+      w.renderPayout(master)
+      assert.match(card.textContent, /On Demand/)
+      w.renderPayout({ ...master, inputs_known: { ...master.inputs_known, [key]: false } })
+      assert.equal(card.textContent.trim(), '')
+    }
+    w.renderPayout({ ...master, eligibility_verified: false })
+    assert.doesNotMatch(card.textContent, /On Demand|Open Now|withdraw anytime/i)
+  } finally { w.close() }
+})
+
+test('late journal success and failure leave the selected account intact', async () => {
+  const w = await boot(fakeApi())
+  try {
+    for (const fail of [false, true]) {
+      let resolve, reject
+      const response = new Promise((yes, no) => { resolve = yes; reject = no })
+      w.fetchAllTrades = () => response
+      w.eval("activeAcct='QA-LEGACY-0001'")
+      const pending = w.fetchJournal()
+      w.eval("activeAcct='B'")
+      const entries = w.document.getElementById('journalEntries')
+      entries.textContent = 'B journal'
+      if (fail) reject(new Error('A failed'))
+      else resolve([])
+      await pending
+      assert.equal(entries.textContent, 'B journal')
+    }
+  } finally { w.close() }
+})
