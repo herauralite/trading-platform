@@ -48,6 +48,8 @@ Each case uses its own synthetic account. 20/20 checks pass on each backend.
 
 **What the guard does not do.** It does not make the older backend honest about provenance: on it, an updated user sees the older (guessed) display again. That is the reason to keep #202 deployed, not a safety risk to stored data.
 
+**Duplicate rows.** #202 also checks that the persisted position keys are distinct before reconciling. A repeated identifiable row can match the page count while omitting a real position. The older backend lacks this safeguard; the guarded extension checks the row count, so count-matching duplicates remain a rollback risk. Repeat this probe in the rollback rehearsal.
+
 **Remaining limit (both backends).** The guard checks the parsed rows against the count the page shows. If the page's own count and its rows agree but are both out of date (for example while the broker's list re-renders), the heartbeat is treated as complete. Any backend, #202 included, then reconciles against it. The same was true of v1.2. On both backends, the next heartbeat that lists such a position marks it active again and clears its close time (the position upsert sets `is_active = TRUE, closed_at = NULL`). So the effect is a temporary false close, not a lasting one. It stays a known limit, not a safety claim.
 
 **Order:** upgrade the backend first, then the extension. A backend rollback no longer has to wait for users to revert the extension (§5).

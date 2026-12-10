@@ -274,6 +274,28 @@ def test_two_same_symbol_positions_survive_and_partial_close_keeps_the_other(ctx
     run(ctx, scenario)
 
 
+def test_guarded_partial_and_duplicate_position_rows_preserve_unseen_positions(ctx):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        first = {"symbol": "EURUSD", "direction": "Buy", "openedAt": "2026-01-01T12:00:00Z"}
+        second = {**first, "symbol": "GBPUSD"}
+
+        async def send(rows, count, flag):
+            response = await ctx.http.post("/extension/data", headers=bearer(token), json=heartbeat(
+                accountSizeSource="reported", positions=rows, openPositionCount=count, hasPositions=flag))
+            assert response.status_code == 200
+            return {r["symbol"] for r in await ctx.q("SELECT symbol FROM positions WHERE is_active")}
+
+        both = {"EURUSD", "GBPUSD"}
+        assert await send([first, second], 2, True) == both
+        assert await send([], None, None) == both
+        assert await send([first], 2, None) == both
+        assert await send([first, first], 2, True) == both
+        assert await send([first], 1, True) == {"EURUSD"}
+        assert await send([], 0, False) == set()
+    run(ctx, scenario)
+
+
 def test_flat_account_closes_all_positions_but_a_missing_list_does_not(ctx):
     async def scenario():
         tok = await ctx.pair(ALICE)
