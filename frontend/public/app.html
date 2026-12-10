@@ -477,6 +477,7 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .history-row.flat{border-color:var(--border)}
 .history-scope{font-size:12px;color:var(--t2);line-height:1.5}
 .dt-pos{color:var(--green)}.dt-neg{color:var(--red)}.dt-dim{color:var(--t3)}
+.stat-box-val.position-recovery{font-size:1rem}
 /* mode switches: legacy-only widgets stay with legacy accounts */
 #page-dash[data-mode="api"] .legacy-only,#page-dash[data-mode="none"] .legacy-only{display:none!important}
 #page-dash[data-mode="none"] .dash-layout{display:none}
@@ -2042,6 +2043,9 @@ function accountSupportsManualSync(acctId){
   const connector=connectorTypeForAccount(acctId);
   if(!connector) return {supported:false,reason:'Connector is unavailable for this account.'};
   if(connector==='matchtrader_api') return {supported:true,connector};
+  if(connector==='fundingpips_extension'&&acctId===activeAcct&&overviewState.status?.positionsNeedRefresh){
+    return {supported:false,reason:overviewState.status.positionsSub};
+  }
   if(connector==='fundingpips_extension'||connector==='tradelocker_api'){
     return {supported:true,connector};
   }
@@ -3706,6 +3710,28 @@ function reportedAccountSize(acct){
   return Number.isFinite(n)&&n>0?n:null;
 }
 
+const positionRecoveryReceipts=new Map();
+function extensionPositionStatus(acct, live){
+  const receipt=acct?.last_updated || '';
+  // Server receipts are normalized UTC ISO strings. Only a later accepted heartbeat
+  // can clear a recovery state. Re-reading the same stored row cannot advance it.
+  const barrier=positionRecoveryReceipts.get(activeAcct) || '';
+
+  const count=acct?.openPositionCount;
+  if(live && receipt>barrier && acct.timestamp && acct.positionsReconciled===true && Number.isInteger(count) && count>=0){
+    positionRecoveryReceipts.delete(activeAcct);
+    return {positionsNeedRefresh:false, positionsVal:String(count),
+      positionsSub:count?'Position(s) open':'No open positions', positionsTone:count?'txt-blue':'txt-dim'};
+  }
+  const previous=receipt || liveAccountsCache[activeAcct]?.last_updated || '';
+  if(activeAcct && previous>barrier) positionRecoveryReceipts.set(activeAcct,previous);
+  const instruction=acct?.extensionUpgradeRequired
+    ?'Your extension needs an upgrade to confirm positions. Check your FundingPips tab.'
+    :'Refresh your FundingPips tab with the extension enabled.';
+  return {positionsNeedRefresh:true, positionsVal:'Refresh to sync positions',
+    positionsSub:instruction, positionsTone:'txt-dim position-recovery'};
+}
+
 async function fetchStatus(){
   if(!taliSessionAccepted) return;   // nothing to show before sign-in or while the stored session is being checked
   const requestSeq=++statusFetchSeq;
@@ -3754,15 +3780,13 @@ async function fetchStatus(){
         syncVal:hadData?'Delayed':'Waiting',
         syncSub:hadData?'Extension feed is offline':'Waiting for extension handshake',
         syncTone:hadData?'txt-orange':'txt-dim',
-        positionsVal:'—',
-        positionsSub:'No live feed',
-        positionsTone:'txt-dim'
+        ...extensionPositionStatus(null,false)
       };
       dashboardState.status={
         syncSub:hadData?'Extension feed is offline':'Waiting for extension handshake',
         syncTone:hadData?'txt-orange':'txt-dim',
         lastSyncLabel:hadData?'Feed delayed':'Never synced',
-        positionsSummary:'No live feed',
+        positionsSummary:'Refresh to sync positions',
         riskSummary:'No risk telemetry'
       };
       renderOverviewCards();
@@ -3802,9 +3826,7 @@ async function fetchStatus(){
     accountContextSnapshot.accountLabel=fullLabel;
 
     // ── Overview cards ─────────────────────────────────────────────────────────
-    const positionCount=Number.isInteger(acct.openPositionCount)&&acct.openPositionCount>=0
-      ?acct.openPositionCount:(acct.hasPositions===false&&acct.positionsReconciled===true?0:null);
-    const reportedOnly=acct.positionsReconciled!==true&&positionCount!==null;
+    const positions=extensionPositionStatus(acct,!!liveAcct);
     overviewState.status={
       balance:fallbackBalance,
       balanceSub:acct.clockWarning&&balance!=null?'Last accepted balance · stale':balanceSource==='estimated'?'Estimated from trade history':balanceSource==='last_known'?'Last known balance':balanceSource==='none'?'Balance not reported':sz!=null?'Start '+usd(sz):'Starting size not confirmed',
@@ -3815,9 +3837,7 @@ async function fetchStatus(){
       syncVal:isStale?'Stale':'Live',
       syncSub:acct.clockWarning?'Sync paused · check device time and automatic clock settings':isStale?('Last update '+feedAge+' · sync offline'):('Received '+taliFeedClock(acct.freshness)+(Number.isFinite(acct.freshness?.client_timestamp_age_seconds)?' · client timestamp '+Math.floor(acct.freshness.client_timestamp_age_seconds)+'s ago':'')),
       syncTone:isStale?'txt-orange':'txt-green',
-      positionsVal:positionCount===null?'—':String(positionCount),
-      positionsSub:positionCount===null?(acct.positions?.length&&acct.positionsReconciled===false?'Partial observation · stored positions unconfirmed':'Open positions unavailable'):reportedOnly?'Page count · stored positions unconfirmed':isStale?('at last update ('+feedAge+')'):(positionCount>0?'position(s) open':'No open positions'),
-      positionsTone:acct.hasPositions?'txt-blue':'txt-dim'
+      ...positions
     };
     const riskPcts=[ri?.pct,dl?.pct,ol?.pct].filter(v=>typeof v==='number');
     const maxRisk=riskPcts.length?Math.max(...riskPcts):null;
@@ -3825,7 +3845,7 @@ async function fetchStatus(){
       syncSub:overviewState.status.syncSub,
       syncTone:overviewState.status.syncTone,
       lastSyncLabel:acct.last_sync?('Synced '+prettyRelativeFromIso(acct.last_sync)):overviewState.status.syncSub,
-      positionsSummary:positionCount===null?'Open positions unavailable':reportedOnly?positionCount+' reported · stored count unconfirmed':String(positionCount)+' open',
+      positionsSummary:positions.positionsNeedRefresh?positions.positionsVal:positions.positionsVal+' open',
       riskSummary:maxRisk==null?'No risk telemetry':Math.round(maxRisk)+'% of rule limits used'
     };
     renderOverviewCards();
@@ -3918,14 +3938,14 @@ async function fetchStatus(){
       ...(overviewState.status||{}),
       syncVal:'Error',
       syncSub:'Could not refresh status · last known values',
-      syncTone:'txt-red'
+      syncTone:'txt-red', ...extensionPositionStatus(null,false)
     };
     renderOverviewCards();
     dashboardState.status={
       ...(dashboardState.status||{}),
       syncSub:'Could not refresh status · last known values',
       syncTone:'txt-red',
-      lastSyncLabel:'Status unavailable'
+      lastSyncLabel:'Status unavailable', positionsSummary:'Refresh to sync positions'
     };
     renderDashboardCards();
     refreshAccountSettingsSurface();
@@ -4109,6 +4129,7 @@ function expireLegacyFreshness(){
   payoutLiveness={acct:activeAcct,live:false};
   payoutFetchSeq++; challengesFetchSeq++;
   if(overviewState.status){
+    Object.assign(overviewState.status,extensionPositionStatus(null,false));
     overviewState.status.syncVal='Stale';
     overviewState.status.syncSub='Last known values · waiting for a fresh update';
     overviewState.status.syncTone='txt-orange';
@@ -4117,6 +4138,7 @@ function expireLegacyFreshness(){
     dashboardState.status.syncSub='Last known values · waiting for a fresh update';
     dashboardState.status.syncTone='txt-orange';
     dashboardState.status.lastSyncLabel='Stale · last known values';
+    dashboardState.status.positionsSummary='Refresh to sync positions';
   }
   renderPayoutAwaitingUpdate(); renderChallengesAwaitingUpdate();
   return true;
