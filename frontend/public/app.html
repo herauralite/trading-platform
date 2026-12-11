@@ -69,6 +69,7 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-h
 @keyframes dotBlink{0%,100%{opacity:1;}50%{opacity:0.3;}}
 .page{display:none;padding:14px 12px calc(80px + 14px);max-width:680px;margin:0 auto;animation:pageIn .35s var(--out) both;}
 .page.active{display:block;}
+#page-payout,#page-payout.active{display:none!important;}
 @keyframes pageIn{from{opacity:0;transform:translateY(12px);}to{opacity:1;transform:translateY(0);}}
 .sec-head{display:flex;align-items:center;justify-content:space-between;padding:6px 4px 10px;}
 .sec-label{font-size:12px;font-weight:600;letter-spacing:0.6px;color:var(--t3);text-transform:uppercase;}
@@ -1835,7 +1836,9 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <button type="button" id="profileSignOut" class="btn btn-ghost profile-exit">Sign out</button>
 </div>
 
-<div id="page-payout" class="page">
+<!-- The dedicated Payout page is deferred until after 1.0: it stays in the document only because renderPayout()
+     writes the dashboard's Challenge / Payout card from it. It is never shown, focusable or announced. -->
+<div id="page-payout" class="page" hidden aria-hidden="true" inert>
   <div class="sec-head">
     <div class="sec-label">Payout</div>
     <div class="sec-meta" id="payoutMeta" style="color:var(--t3)">—</div>
@@ -1992,6 +1995,7 @@ document.querySelectorAll('.rip').forEach(el=>{
 
 // NAV
 function showPage(p){
+  if(p==='payout') p='dash';   // deferred page: no path (nav, script or stale link) may open it
   document.querySelectorAll('.page').forEach(pg=>pg.classList.remove('active'));
   const el=document.getElementById('page-'+p);if(el)el.classList.add('active');
   window.scrollTo({top:0,behavior:'smooth'});
