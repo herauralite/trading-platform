@@ -3112,6 +3112,12 @@ function renderDashboardEventsPanel(){
   const meta=document.getElementById('dashEventsMeta');
   if(!host||!meta) return;
   const events=(dashboardState.news||[]).slice(0,4);
+  if(dashboardState.newsUnavailable){
+    // Unknown is not the same as none: never show "no events" when the calendar could not be read.
+    meta.textContent='Unavailable';
+    host.innerHTML='<div style="font-size:11px;color:var(--t3);padding:10px;border:1px dashed var(--border);border-radius:10px;background:var(--s2)">The economic calendar could not be loaded, so upcoming events are unknown.</div>';
+    return;
+  }
   if(!events.length){
     meta.textContent='No scheduled events';
     host.innerHTML='<div style="font-size:11px;color:var(--t3);padding:10px;border:1px dashed var(--border);border-radius:10px;background:var(--s2)">No upcoming economic events are currently returned by the live calendar feed.</div>';
@@ -5225,6 +5231,10 @@ function renderNewsFeedList(){
   const el=document.getElementById('newsList');
   if(!el) return;
   const events=dashboardState.news||[];
+  if(dashboardState.newsUnavailable){
+    el.innerHTML='<div style="text-align:center;padding:20px;color:var(--red);font-size:12px">Could not load calendar right now. Pull to refresh later.</div>';
+    return;
+  }
   if(!events.length){
     el.innerHTML='<div style="text-align:center;padding:48px;color:var(--t3);font-size:12px">No high-impact events in the next 8 hours</div>';
     return;
@@ -5256,12 +5266,14 @@ async function fetchNews(){
     if(requestSeq!==newsFetchSeq||requestedAcct!==activeAcct) return;
     const fetchedAt=Date.now();
     const events=(data.events||[]).map(e=>({...e,_fetchedAt:fetchedAt}));
+    dashboardState.newsUnavailable=false;
     dashboardState.news=events;
     pushNewsToDrawer(events);
     renderDashboardCards();
     renderNewsFeedList();
   }catch(e){
     if(requestSeq!==newsFetchSeq||requestedAcct!==activeAcct) return;
+    dashboardState.newsUnavailable=true;
     dashboardState.news=[];
     pushNewsToDrawer([]);
     renderDashboardCards();
