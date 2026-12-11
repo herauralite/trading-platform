@@ -397,8 +397,9 @@ def test_demo_score_requires_session_and_ignores_client_user_id(monkeypatch):
                                   headers={"Authorization": "Bearer " + create_session_token("123")})
             assert bad.status_code == 422
             board = (await http.get("/demo/leaderboard")).json()["leaderboard"]
-            assert board and all("telegram_user_id" not in row for row in board)
-            assert "telegram_user_id" not in fake.log[-1][0].split("FROM")[0]
+            # Containment: rank, score and isYou only. No Telegram id, username or photo leaves the endpoint.
+            assert board and all(set(row) == {"rank", "best_pnl", "isYou"} for row in board)
+            assert "telegram_username" not in fake.log[-1][0] and "photo_url" not in fake.log[-1][0]
     run(go())
 
 
@@ -437,10 +438,12 @@ def test_demo_score_sql_uses_stored_profile_on_postgres(monkeypatch):
                                       headers={"Authorization": "Bearer " + create_session_token("999")})
                 assert res.status_code == 404  # no stored profile, nothing written
                 board = (await http.get("/demo/leaderboard")).json()["leaderboard"]
+                mine = (await http.get("/demo/leaderboard", headers={"Authorization": "Bearer " + create_session_token("123")})).json()["leaderboard"]
             assert board == [
-                {"telegram_username": "Bob", "photo_url": None, "best_pnl": 70.0},
-                {"telegram_username": "alice", "photo_url": "https://t.me/a.jpg", "best_pnl": 50.0},
+                {"rank": 1, "best_pnl": 70.0, "isYou": False},
+                {"rank": 2, "best_pnl": 50.0, "isYou": False},
             ]
+            assert [r["isYou"] for r in mine] == [False, True]
         finally:
             await db.dispose()
             async with admin.begin() as c:
