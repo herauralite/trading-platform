@@ -95,6 +95,9 @@ class Policy:
 # Sign-in attempts per client address. Telegram's signed payload cannot be brute-forced, so this
 # bounds load and token-replay probing rather than password guessing.
 AUTH_LOGIN = Policy("auth_login", limit=20, window_seconds=300)
+# Telegram OIDC sign-in starts (server-issued nonce + attempt), per client address. Separate from
+# AUTH_LOGIN so a start and its callback do not share one budget.
+AUTH_OIDC_START = Policy("auth_oidc_start", limit=20, window_seconds=300)
 # Minting extension ingest tokens and linking accounts, per signed-in user.
 EXTENSION_TOKEN = Policy("extension_token", limit=10, window_seconds=3600)
 ACCOUNT_LINK = Policy("account_link", limit=30, window_seconds=600)

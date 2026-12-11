@@ -10,6 +10,7 @@ import {
   clearOidcCorrelation,
   OIDC_NONCE_KEY,
   OIDC_STATE_KEY,
+  OIDC_ATTEMPT_KEY,
   parseOidcCallbackPayload,
   parseStoredUser,
   persistOidcCorrelation,
@@ -245,7 +246,9 @@ function App() {
         setIsBootstrapping(false)
         return
       }
-      void signInWithOidcToken(oidc.idToken, oidc.nonce)
+      const attempt = localStorage.getItem(OIDC_ATTEMPT_KEY)
+      localStorage.removeItem(OIDC_ATTEMPT_KEY)   // single use
+      void signInWithOidcToken(oidc.idToken, oidc.nonce, attempt)
       return
     }
     if (sessionToken) {
@@ -436,10 +439,10 @@ function App() {
     }
   }
 
-  async function signInWithOidcToken(idToken, nonce = null) {
+  async function signInWithOidcToken(idToken, nonce = null, attempt = null) {
     setIsBootstrapping(true)
     try {
-      const res = await axios.post(buildApiUrl('/auth/telegram/oidc'), { id_token: idToken, nonce })
+      const res = await axios.post(buildApiUrl('/auth/telegram/oidc'), { id_token: idToken, nonce, attempt })
       const user = normalizeSessionUser(res.data?.user)
       const token = res.data?.access_token || ''
       if (!token || !user?.telegram_user_id) throw new Error('Telegram OIDC returned no session token')
@@ -821,15 +824,25 @@ function App() {
     return fetchMt5BridgeRegistrationStatus(sessionToken)
   }
 
-  const startOidcFlow = () => {
+  const startOidcFlow = async () => {
     const cfg = telegramConfig
     if (!cfg?.oidcAuthorizeUrl || !cfg?.oidcClientId) {
       setStatus('Telegram OIDC is not configured by backend. Use widget mode or contact support.')
       return
     }
-    const nonce = crypto.randomUUID()
+    // The backend issues the nonce and an attempt secret bound to it (single use, short expiry).
+    let issued = null
+    try {
+      const res = await axios.post(buildApiUrl('/auth/telegram/oidc/start'))
+      if (res.data?.ok && res.data?.nonce && res.data?.attempt) issued = res.data
+    } catch (_) { /* reported below */ }
+    if (!issued) {
+      setStatus('Telegram sign in could not start. Please retry.')
+      return
+    }
+    const nonce = issued.nonce
     const state = crypto.randomUUID()
-    persistOidcCorrelation(localStorage, { nonce, state })
+    persistOidcCorrelation(localStorage, { nonce, state, attempt: issued.attempt })
     const redirectUri = `${window.location.origin}${window.location.pathname}`
     const params = new URLSearchParams({
       client_id: cfg.oidcClientId,

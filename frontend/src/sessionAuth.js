@@ -2,6 +2,8 @@ export const SESSION_STORAGE_KEY = 'talitrade.sessionToken'
 export const USER_STORAGE_KEY = 'talitrade.sessionUser'
 export const OIDC_NONCE_KEY = 'talitrade.oidc.nonce'
 export const OIDC_STATE_KEY = 'talitrade.oidc.state'
+// Server-issued by /auth/telegram/oidc/start; binds the callback to this browser. Never sent to Telegram.
+export const OIDC_ATTEMPT_KEY = 'talitrade.oidc.attempt'
 
 export function buildAuthHeaders(sessionToken) {
   if (!sessionToken) return {}
@@ -17,14 +19,16 @@ export function parseStoredUser(rawUser) {
   }
 }
 
-export function persistOidcCorrelation(storage, { nonce, state }) {
+export function persistOidcCorrelation(storage, { nonce, state, attempt = null }) {
   storage.setItem(OIDC_NONCE_KEY, nonce)
   storage.setItem(OIDC_STATE_KEY, state)
+  if (attempt) storage.setItem(OIDC_ATTEMPT_KEY, attempt)
 }
 
 export function clearOidcCorrelation(storage) {
   storage.removeItem(OIDC_NONCE_KEY)
   storage.removeItem(OIDC_STATE_KEY)
+  storage.removeItem(OIDC_ATTEMPT_KEY)
 }
 
 export function parseOidcCallbackPayload(hash, { expectedState = null, storedNonce = null } = {}) {
@@ -45,7 +49,9 @@ export function parseOidcCallbackPayload(hash, { expectedState = null, storedNon
     ok: true,
     idToken,
     state,
-    nonce: params.get('nonce') || storedNonce || null,
+    // Only the nonce this browser stored when it started the attempt. A nonce in the URL is ignored: the server
+    // issued the nonce, so a value from the callback URL could only come from someone else's link.
+    nonce: storedNonce || null,
   }
 }
 

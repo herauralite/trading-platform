@@ -28,6 +28,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key")
 from app import main  # noqa: E402
 from app.core import auth_rate_limit, database, ingest_auth  # noqa: E402
 from app.core.auth_session import create_session_token  # noqa: E402
+from app.core import oidc_replay  # noqa: E402
 from app.services import connector_ingest, fundingpips_hydration  # noqa: E402
 
 URL = os.getenv("TALITRADE_TEST_DATABASE_URL", "")
@@ -129,7 +130,12 @@ class Ctx:
         return res.json()
 
     async def sign_in_oidc(self, user):
-        res = await self.http.post("/auth/telegram/oidc", json={"id_token": "synthetic." + user, "nonce": "n"})
+        # Same flow as the browser: the server issues the nonce and attempt, and the callback must return both.
+        start = await self.http.post("/auth/telegram/oidc/start")
+        assert start.status_code == 200, start.text
+        issued = start.json()
+        res = await self.http.post("/auth/telegram/oidc", json={"id_token": "synthetic." + user, "nonce": issued["nonce"],
+                                                                "attempt": issued["attempt"]})
         assert res.status_code == 200, res.text
         return res.json()
 
@@ -150,6 +156,7 @@ def ctx(monkeypatch):
     # Sign-in: the real routes run; only the Telegram signature checks are replaced (synthetic identities).
     monkeypatch.setattr(main, "verify_telegram_auth", lambda payload: (True, "ok"))
     monkeypatch.setattr(main, "telegram_oidc_enabled", lambda: True)
+    monkeypatch.setattr(oidc_replay, "_table_ready", False)   # create oidc_auth_attempts on this test database
     monkeypatch.setattr(main, "verify_telegram_oidc_id_token",
                         lambda token, nonce: {"sub": token.split(".", 1)[1], "telegram_user": {"id": token.split(".", 1)[1], "first_name": "QA"}})
     main.account_data_store.clear()

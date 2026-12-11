@@ -10,6 +10,7 @@ import {
   clearOidcCorrelation,
   OIDC_NONCE_KEY,
   OIDC_STATE_KEY,
+  OIDC_ATTEMPT_KEY,
   parseOidcCallbackPayload,
   parseStoredUser,
   persistOidcCorrelation,
@@ -92,6 +93,9 @@ test('OIDC flow start stores nonce and state correlation values', () => {
   persistOidcCorrelation(fakeStorage, { nonce: 'nonce-1', state: 'state-1' })
   assert.equal(fakeStorage.getItem(OIDC_NONCE_KEY), 'nonce-1')
   assert.equal(fakeStorage.getItem(OIDC_STATE_KEY), 'state-1')
+  assert.equal(fakeStorage.getItem(OIDC_ATTEMPT_KEY), null)
+  persistOidcCorrelation(fakeStorage, { nonce: 'nonce-2', state: 'state-2', attempt: 'attempt-2' })
+  assert.equal(fakeStorage.getItem(OIDC_ATTEMPT_KEY), 'attempt-2')
 })
 
 test('OIDC callback is rejected when returned state is missing', () => {
@@ -106,20 +110,26 @@ test('OIDC callback is rejected when returned state does not match expected stat
   assert.match(parsed.error, /OIDC state mismatch/i)
 })
 
-test('OIDC callback is allowed when returned state matches expected state', () => {
-  const parsed = parseOidcCallbackPayload('#id_token=token123&state=state-1&nonce=nonce-1', { expectedState: 'state-1', storedNonce: 'stored' })
+test('OIDC callback is allowed when returned state matches expected state, and uses the stored nonce', () => {
+  const parsed = parseOidcCallbackPayload('#id_token=token123&state=state-1&nonce=from-the-url', { expectedState: 'state-1', storedNonce: 'stored' })
   assert.deepEqual(parsed, {
     ok: true,
     idToken: 'token123',
     state: 'state-1',
-    nonce: 'nonce-1',
+    nonce: 'stored',
   })
+})
+
+test('OIDC callback never takes the nonce from the URL', () => {
+  const parsed = parseOidcCallbackPayload('#id_token=token123&state=state-1&nonce=from-the-url', { expectedState: 'state-1' })
+  assert.equal(parsed.nonce, null)
 })
 
 test('OIDC correlation values are cleared after callback completion or failure', () => {
   const storage = new Map([
     [OIDC_NONCE_KEY, 'nonce-1'],
     [OIDC_STATE_KEY, 'state-1'],
+    [OIDC_ATTEMPT_KEY, 'attempt-1'],
   ])
   const fakeStorage = {
     setItem: (k, v) => storage.set(k, v),
@@ -130,4 +140,5 @@ test('OIDC correlation values are cleared after callback completion or failure',
   clearOidcCorrelation(fakeStorage)
   assert.equal(fakeStorage.getItem(OIDC_NONCE_KEY), null)
   assert.equal(fakeStorage.getItem(OIDC_STATE_KEY), null)
+  assert.equal(fakeStorage.getItem(OIDC_ATTEMPT_KEY), null)
 })
