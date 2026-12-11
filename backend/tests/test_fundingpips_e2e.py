@@ -383,7 +383,14 @@ def test_disconnect_then_reconnect_recovers_without_losing_history(ctx):
         # Bob cannot take over a disconnected account.
         tok_b = await ctx.pair(BOB)
         assert (await ctx.http.post("/extension/data", headers=bearer(tok_b), json=heartbeat())).status_code == 403
-        # Alice's extension resumes: the same account row is reactivated, history intact, no duplicate account.
+        # Alice's extension keeps running, but the disconnect was her choice: it is not undone automatically.
+        res = await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat())
+        assert res.status_code == 409 and res.json()["reconnect_required"] is True
+        assert (await ctx.q("SELECT is_active FROM trading_accounts WHERE external_account_id = :a", a=ACCT_A))[0]["is_active"] is False
+        # She reconnects explicitly ("add account" form); then the extension resumes: the same account row is
+        # reactivated, history intact, no duplicate account.
+        res = await ctx.http.post("/auth/link-account", params={"account_id": ACCT_A, "reconnect": "true"}, headers=session(ALICE))
+        assert res.status_code == 200, res.text
         assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat())).status_code == 200
         accounts = await ctx.q("SELECT user_id, is_active FROM trading_accounts WHERE external_account_id = :a", a=ACCT_A)
         assert [(r["user_id"], r["is_active"]) for r in accounts] == [(ALICE, True)]
@@ -428,6 +435,12 @@ def test_unlink_and_relink_does_not_replay_old_close_alerts_and_the_next_close_a
         assert (await ctx.http.post("/connectors/fundingpips_extension/disconnect", headers=session(ALICE))).status_code == 200
         main.account_data_store.clear()                     # restart between unlink and relink
         relinked = await ctx.pair(ALICE)                    # extension paired again: a new token
+        # Pairing happens automatically at sign-in, so it does not undo the disconnect; the trader relinks the
+        # account explicitly ("add account" form: reconnect=true).
+        assert (await ctx.http.post("/extension/data", headers=bearer(relinked),
+                                    json=heartbeat(positions=[], hasPositions=False, closedTrades=old))).status_code == 409
+        res = await ctx.http.post("/auth/link-account", params={"account_id": ACCT_A, "reconnect": "true"}, headers=session(ALICE))
+        assert res.status_code == 200, res.text
         for _ in range(2):                                  # queue / history resent after the relink
             res = await ctx.http.post("/extension/data", headers=bearer(relinked),
                                       json=heartbeat(positions=[], hasPositions=False, closedTrades=old))
@@ -724,4 +737,19 @@ def test_repeat_heartbeats_without_or_with_naive_timestamps_do_not_fail(ctx):
         assert codes == [200] * 5, codes
         rows = await ctx.q("SELECT snapshot_time FROM account_snapshots")
         assert rows and all(r["snapshot_time"].tzinfo is not None for r in rows)
+    run(ctx, scenario)
+
+
+def test_payout_says_when_it_has_no_live_inputs_instead_of_assuming_a_flat_account(ctx):
+    # Below the starting balance while live; after the feed stops, the evaluation would otherwise fall back to
+    # balance = account size ("0 %, not breached"). The response must say its inputs are unavailable.
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(balance=98500.0, equity=98400.0))
+        live = (await ctx.http.get("/extension/payout", params={"account_id": ACCT_A}, headers=session(ALICE))).json()
+        assert live["inputs_available"] is True and live["profit_pct"] == -1.5
+
+        await _age_heartbeat(ctx, ACCT_A, main.ACCOUNT_DATA_TTL_SECONDS + 600)
+        stale = (await ctx.http.get("/extension/payout", params={"account_id": ACCT_A}, headers=session(ALICE))).json()
+        assert stale["inputs_available"] is False
     run(ctx, scenario)
