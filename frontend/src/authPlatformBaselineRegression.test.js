@@ -61,6 +61,7 @@ test('vercel rewrites preserve direct loads for /app, /app/accounts, and /app/co
   assert.deepEqual(rewrites, [
     { source: '/', destination: '/landing.html' },                  // the homepage
     { source: '/privacy', destination: '/privacy.html' },
+    { source: '/terms', destination: '/terms.html' },
     { source: '/app', destination: '/app.html' },
     { source: '/app/:path*', destination: '/app.html' },
   ])
