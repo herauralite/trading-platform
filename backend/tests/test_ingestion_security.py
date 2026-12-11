@@ -389,7 +389,7 @@ def test_trade_upsert_keeps_its_database_dedupe_and_owner_guard():
     from app.services import connector_ingest as ci
 
     assert "ON CONFLICT (account_id, symbol, direction, closed_at, pnl)" in inspect.getsource(ci.ingest_trade)
-    upsert_sql = inspect.getsource(ci.upsert_trading_account)
+    upsert_sql = inspect.getsource(ci._upsert_trading_account_row)
     assert "user_id = COALESCE(trading_accounts.user_id, EXCLUDED.user_id)" in upsert_sql  # owner never overwritten
     assert "AccountOwnershipError" in upsert_sql
 
