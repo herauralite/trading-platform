@@ -82,6 +82,15 @@ By signing in you agree to these terms. If you do not agree, do not use the Serv
   of compliance with any firm's rules.
 - We may correct XP or progress that was awarded in error or obtained by abusing the Service.
 
+## 6a. Daily Discipline (only where enabled)
+
+[[DECISION: include this section only once Discipline is offered to users. As of 6 Dec 2026 it is off in production.]]
+
+- Daily Discipline is a private routine tool: preparation, a plan, learning and a reflection. It does not
+  score your trading and is not evidence of compliance with any firm's rules.
+- What you write in it is visible only to you. Rest and no-trade days are valid and are not penalised.
+- Discipline never places, blocks or changes trades.
+
 ## 7. Acceptable use
 
 You must not: access another person's data; attempt to bypass authentication, rate limits or other
@@ -116,7 +125,8 @@ of these terms.
 ## 12. Ending your use
 
 You can stop using the Service and disconnect your accounts at any time, and request deletion of
-your data at support@talitrade.com. We may suspend or end access for breach of these terms, for
+your data at support@talitrade.com. [[NOTE for reviewers: the deletion process, including verification through the TaliTrade bot, is in
+`docs/launch-readiness/ACCOUNT_DELETION_DESIGN.md`; this clause must match the Privacy page.]] We may suspend or end access for breach of these terms, for
 security reasons, or if required by law. [[DECISION: what data is kept after termination and for
 how long; must match the Privacy page.]]
 
