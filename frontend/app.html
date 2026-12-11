@@ -3331,13 +3331,16 @@ function renderPayout(ev){
 
   const isMaster=ev.is_master;
   const breached=ev.breached;
-  const allPassed=ev.all_passed;
+  const allPassed=ev.eligibility_verified===true&&ev.inputs_available===true&&
+    ev.breached===false&&ev.breach_known===true&&ev.all_passed===true&&
+    ['account_type','account_size','balance','loss_limits'].every(k=>ev.inputs_known?.[k]===true)&&
+    Object.keys(ev.checks||{}).length>0&&Object.values(ev.checks).every(c=>c?.passed===true);
   const checks=ev.checks||{};
   metaEl.textContent=ev.label||'—';
 
   if(isMaster){
     const p=ev.payout||{};
-    const eligible=p.eligible;
+    const eligible=allPassed&&p.eligible===true&&Number.isFinite(p.payout_amount)&&p.payout_amount>0;
     const payAmt=p.payout_amount||0;
     const split=p.payout_split||80;
     const splits=p.reward_splits||{};
@@ -3381,21 +3384,21 @@ function renderPayout(ev){
     const isFpZero=modelType.includes('zero')||modelType.includes('fp_zero');
 
     hero.className='payout-hero rip'+(eligible?' eligible':breached?' breached':'');
-    labelEl.textContent='Available Payout';
-    amtEl.textContent='$'+payAmt.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+    labelEl.textContent='TaliTrade estimate';
+    amtEl.textContent=!eligible?'—':'$'+payAmt.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
     amtEl.className='ph-hero-amount '+(eligible?'txt-green':breached?'txt-red':payAmt>0?'txt-blue':'txt-dim');
 
     // Build split label showing active cycle
     const cycleLabel={'on_demand':'On Demand','daily':'Daily','weekly':'Weekly','bi_weekly':'Bi-Weekly','monthly':'Monthly'};
     const cycleStr=Object.entries(cycleLabel).find(([k])=>rewardCycle.includes(k))?.[1]||'Bi-Weekly';
-    splitEl.textContent=split+'% split · '+cycleStr+(Object.keys(splits).length?' · '+Object.keys(splits).join(' / '):'');
+    splitEl.textContent=eligible?'Confirm eligibility with your firm.':'Estimated terms · '+split+'% split · '+cycleStr+(Object.keys(splits).length?' · '+Object.keys(splits).join(' / '):'');
 
     if(eligible){badge.textContent='Eligible';badge.className='ph-badge eligible';}
     else if(breached){badge.textContent='Breached';badge.className='ph-badge breached';}
-    else{badge.textContent='Not Yet';badge.className='ph-badge not-yet';}
+    else{badge.textContent='Not confirmed';badge.className='ph-badge not-yet';}
     overviewState.payout={
-      progressVal:eligible?'Eligible':breached?'Breached':'In Progress',
-      progressSub:eligible?'Ready to request payout':(p.payout_amount!=null?('Available '+usd(p.payout_amount)):'Tracking master checks'),
+      progressVal:eligible?'Eligible':breached?'Breached':'Not confirmed',
+      progressSub:eligible?'Confirm eligibility with your firm.':(breached?'Rule breach detected':'Eligibility not confirmed'),
       progressTone:eligible?'txt-green':breached?'txt-red':'txt-blue'
     };
     renderOverviewCards();
@@ -4360,7 +4363,7 @@ async function fetchChallenges(){
     if(!res.ok) throw new Error('payout failed');
     const ev=await res.json();
     const checks=Object.values(ev.checks||{});
-    host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${ev.label||'Challenge'}</div></div><div><div class="cc-price">${ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${ev.account_type||'fundingpips'}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed?'txt-green':'txt-red'}">${c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><div class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip">${ev.breached?'Breached — review rules':'Track payout in Dashboard'}</div></div></div>`;
+    host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${ev.label||'Challenge'}</div></div><div><div class="cc-price">${ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${ev.account_type||'fundingpips'}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed?'txt-green':'txt-red'}">${c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><div class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip">${ev.breached?'Breached — review rules':ev.eligibility_verified!==true?'Eligibility not confirmed':'Track payout in Dashboard'}</div></div></div>`;
   }catch(_){
     host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--red);font-size:12px">Could not load challenge state.</div>';
   }
