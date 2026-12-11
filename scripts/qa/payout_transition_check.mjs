@@ -30,8 +30,10 @@ const profile = fs.mkdtempSync(path.join(path.dirname(fs.realpathSync(process.en
 const proc = spawn(chrome, ['--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${profile}`, '--headless=new', '--no-first-run',
   '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=' + [...destinations].join(';'),
   '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--window-size=390,844', 'about:blank'], { stdio: 'ignore' })
-let pass = 0, fail = 0
+let pass = 0, fail = 0, notApplicable = 0
 const check = (name, ok, detail = '') => { if (ok) pass++; else fail++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : '  [' + String(detail).slice(0, 400) + ']')) }
+// A check this backend's wire contract can't express. Reported, never counted as a pass.
+const notApplicableHere = (name, why) => { notApplicable++; console.log('N/A  ' + name + '  [' + why + ']') }
 
 async function heartbeat (balance, overrides = {}) {
   const res = await fetch(api.origin + '/extension/data', { method: 'POST', redirect: 'error',
@@ -40,6 +42,11 @@ async function heartbeat (balance, overrides = {}) {
       profit: 0, hasPositions: false, openPositionCount: 0, positions: [], timestamp: new Date().toISOString(),
       dailyLoss: { used: 0, remaining: 500, pct: 0, limit: 500 }, overallLoss: { used: 10000 - balance, remaining: 1000 - (10000 - balance), pct: (10000 - balance) / 10, limit: 1000 }, ...overrides }) })
   if (res.status !== 200) throw new Error('heartbeat refused: ' + res.status)
+}
+
+// Whether this backend accepts a heartbeat (a 422 means its model can't express these fields).
+async function accepts (balance, overrides) {
+  try { await heartbeat(balance, overrides); return true } catch (e) { if (/refused: 422/.test(String(e))) return false; throw e }
 }
 
 async function cdp (wsUrl) {
@@ -137,9 +144,21 @@ try {
     }
     let result = await refresh(0, {}, s => s.balance === 0 && s.positions === '0')
     check('reported zero balance and zero positions are retained', result.secs !== null, JSON.stringify(result.s))
-    result = await refresh(9600, { hasPositions: null, openPositionCount: null, accountSize: null,
-      accountSizeSource: 'unknown' }, s => /Account size not confirmed/.test(s.card) && /Size not confirmed/.test(s.label) && /unavailable/.test(s.positionsNote))
-    check('unknown position and account sizes remain unavailable', result.secs !== null, JSON.stringify(result.s))
+    // Unknown size on the extension v1.2 wire (accountSize null, no provenance field). The earlier heartbeats linked this
+    // account with a stored size of 10,000: neither the payout card nor the header may present that stored value.
+    result = await refresh(9600, { accountSize: null }, s => /Account size not confirmed/.test(s.card) && /Size not confirmed/.test(s.label))
+    check('unknown account size: card and header say not confirmed (the stored linked size is not used)', result.secs !== null, JSON.stringify(result.s))
+    // Unknown position count: only a backend with the provenance contract (#202) accepts hasPositions=null.
+    if (await accepts(9600, { hasPositions: null, openPositionCount: null, accountSize: null, accountSizeSource: 'unknown' })) {
+      await evaluate('fetchStatus().then(()=>fetchPayout())')
+      result = await waitFor(s => /Account size not confirmed/.test(s.card) && /Size not confirmed/.test(s.label) && /unavailable/.test(s.positionsNote), 10000)
+      check('unknown position and account sizes remain unavailable', result.secs !== null, JSON.stringify(result.s))
+    } else {
+      notApplicableHere('unknown position count remains unavailable', 'needs the #202 wire contract: this backend requires hasPositions to be a boolean (422)')
+    }
+    // Control: a size the update reports is shown.
+    result = await refresh(9600, { accountSize: 25000 }, s => /^\$25K /.test(s.label || '') && !/Account size not confirmed/.test(s.card))
+    check('control: a reported size is shown ($25K)', result.secs !== null, JSON.stringify(result.s))
     result = await refresh(9600, { accountType: null, accountTypeSource: 'unknown' },
       s => /Account type not confirmed/.test(s.card))
     check('unknown type does not choose a payout ruleset', result.secs !== null, JSON.stringify(result.s))
@@ -179,5 +198,5 @@ try {
   }
   fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }
-console.log(`\n${pass}/${pass + fail} payout transition checks passed`)
+console.log(`\n${pass}/${pass + fail} payout transition checks passed` + (notApplicable ? ` (${notApplicable} not applicable to this backend's contract, listed above)` : ''))
 process.exit(fail ? 1 : 0)

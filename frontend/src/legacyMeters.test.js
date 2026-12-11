@@ -52,3 +52,12 @@ test('the evaluation hero never assumes an 8 % target or 3 trading days', () => 
   assert.doesNotMatch(app, /ev\.min_trading_days\|\|3/)
   assert.match(app, /'Target: not confirmed'/)
 })
+
+test('a breached meter says how far over the limit it is, never "$X left"', () => {
+  const { setBar, els } = meter()
+  setBar(2, 120, 6000, 5000, -1000, [])
+  assert.equal(els.r2leftLbl.textContent, 'Over by $1000.00')
+  assert.equal(els.r2remVal.textContent, '-$1000.00')
+  setBar(3, 40, 400, 1000, 600, [])
+  assert.equal(els.r3leftLbl.textContent, '$600.00 left')
+})
