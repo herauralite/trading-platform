@@ -616,24 +616,24 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 
     <div id="gate-step2" style="display:none;background:#1e2c3a;border:1px solid rgba(255,255,255,0.06);border-radius:16px;padding:28px;box-shadow:0 40px 80px rgba(0,0,0,0.4);">
       <div style="font-size:20px;font-weight:700;color:#e8f4fd;margin-bottom:6px;letter-spacing:-0.3px;">Sign in with Telegram</div>
-      <div style="font-size:13px;color:#4d7490;margin-bottom:28px;line-height:1.5;">Sign in to open your workspace and connect your trading accounts.</div>
+      <div style="font-size:13px;color:#93aec2;margin-bottom:28px;line-height:1.5;">Sign in to open your workspace and connect your trading accounts.</div>
 
       <div id="tg-widget-wrap" style="display:flex;justify-content:center;margin-bottom:20px;min-height:44px;align-items:center;">
-        <div id="tg-widget-loading" style="font-size:12px;color:#4d7490;">Loading widget…</div>
+        <div id="tg-widget-loading" style="font-size:12px;color:#93aec2;">Loading widget…</div>
       </div>
 
-      <div id="gate-tg-error" style="font-size:12px;color:#e05c5c;margin-bottom:12px;display:none;text-align:center;">Authentication failed. Please try again.</div>
+      <div id="gate-tg-error" role="alert" style="font-size:12px;color:#f28b8b;margin-bottom:12px;display:none;text-align:center;">Authentication failed. Please try again.</div>
       <pre id="gate-tg-diag" style="display:none;margin:-2px 0 12px;padding:10px 12px;border-radius:10px;background:rgba(77,116,144,0.12);border:1px solid rgba(77,116,144,0.35);font-size:11px;line-height:1.45;color:#8bafc7;white-space:pre-wrap;text-align:left;"></pre>
       <button id="gate-tg-retry" onclick="retryTelegramGateSetup()" style="display:none;width:100%;max-width:280px;margin:0 auto 12px;padding:11px 14px;border-radius:10px;border:1px solid rgba(42,171,238,0.45);background:rgba(42,171,238,0.12);color:#b9e6fb;font-size:12px;font-weight:700;cursor:pointer;">Retry Telegram setup</button>
       <button id="gate-session-retry" type="button" onclick="restoreSessionOrShowSignIn()" style="display:none;width:100%;max-width:280px;margin:0 auto 12px;padding:11px 14px;border-radius:10px;border:1px solid rgba(42,171,238,0.45);background:rgba(42,171,238,0.12);color:#b9e6fb;font-size:12px;font-weight:700;cursor:pointer;">Try again</button>
       <div id="gate-signing" role="status" aria-live="polite" style="display:none;text-align:center;padding:8px 0;font-size:13px;color:#2aabee;">Linking account…</div>
 
-      <div style="text-align:center;margin-top:18px;font-size:11px;color:#2b3a4d;">
+      <div style="text-align:center;margin-top:18px;font-size:11px;color:#93aec2;">
         We use your Telegram ID to sign you in, link your accounts, and deliver alerts. <a href="/privacy" style="color:#2aabee;text-decoration:none;">Privacy</a>
       </div>
     </div>
 
-    <div style="text-align:center;margin-top:24px;font-size:10px;color:#2b3a4d;letter-spacing:0.5px;text-transform:uppercase;">
+    <div aria-hidden="true" style="text-align:center;margin-top:24px;font-size:10px;color:#2b3a4d;letter-spacing:0.5px;text-transform:uppercase;">
       TaliTrade
     </div>
   </div>
@@ -738,7 +738,7 @@ function retryTelegramGateSetup() {
   taliTelegramConfigFetchFailed = false;
   taliConfigRetryVisible = false;
   const wrap = document.getElementById('tg-widget-wrap');
-  if (wrap) wrap.innerHTML = '<div id="tg-widget-loading" style="font-size:12px;color:#4d7490;">Preparing secure Telegram sign-in…</div>';
+  if (wrap) wrap.innerHTML = '<div id="tg-widget-loading" style="font-size:12px;color:#93aec2;">Preparing secure Telegram sign-in…</div>';
   void showTelegramStep();
 }
 
@@ -910,9 +910,30 @@ async function validateStoredSession() {
   }
 }
 
+// While the sign-in screen is up, the workspace drawn behind it stays out of the keyboard order and
+// away from screen readers. Only elements this function made inert are released, so an element that
+// is inert for its own reason (a closed sheet, a deferred page) stays inert after sign-in.
+const TALI_GATE_INERT_SELECTOR = 'header.topbar, .page, nav.bnav';
+function setWorkspaceBehindGateInert(on) {
+  document.querySelectorAll(TALI_GATE_INERT_SELECTOR).forEach((el) => {
+    if (on) {
+      if (!el.hasAttribute('inert')) { el.setAttribute('inert', ''); el.setAttribute('data-gate-inert', ''); }
+    } else if (el.hasAttribute('data-gate-inert')) {
+      el.removeAttribute('inert'); el.removeAttribute('data-gate-inert');
+    }
+  });
+}
+function lockWorkspaceWhileGateShown() {
+  const gate = document.getElementById('gate');
+  if (gate && gate.style.display !== 'none' && !gate.classList.contains('unlocking')) setWorkspaceBehindGateInert(true);
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', lockWorkspaceWhileGateShown);
+else lockWorkspaceWhileGateShown();
+
 function unlockGate() {
   document.getElementById('gate-signing').style.display = 'none';
   const gate = document.getElementById('gate');
+  setWorkspaceBehindGateInert(false);
   gate.classList.add('unlocking');
   setTimeout(() => gate.style.display = 'none', 450);
 }
@@ -1001,7 +1022,7 @@ function renderTelegramOidcButton() {
 
 function renderTelegramLegacyWidget() {
   const wrap = document.getElementById('tg-widget-wrap');
-  wrap.innerHTML = '<div id="tg-widget-loading" style="font-size:12px;color:#4d7490;">Preparing secure Telegram sign-in…</div>';
+  wrap.innerHTML = '<div id="tg-widget-loading" style="font-size:12px;color:#93aec2;">Preparing secure Telegram sign-in…</div>';
   const existingScript = wrap.querySelector('script[data-tali-telegram-widget="1"]');
   if (existingScript) return;
 
@@ -1019,17 +1040,14 @@ function renderTelegramLegacyWidget() {
     const loading = document.getElementById('tg-widget-loading');
     if (loading) loading.style.display = 'none';
     if (taliWidgetFailureTimer) clearTimeout(taliWidgetFailureTimer);
-    setTimeout(() => {
+    // Only a widget that never appeared is a failure. Someone who has not pressed the button yet
+    // has not failed to sign in, so no idle timer reports "did not complete".
+    taliWidgetFailureTimer = setTimeout(() => {
       const widgetRendered = !!wrap.querySelector('iframe, .telegram-login, div[id^="telegram-login"]');
       if (!widgetRendered && !taliTelegramAuthStarted) {
         setGateTelegramError('Telegram sign-in did not finish loading. Disable blockers and verify you are on www.talitrade.com.');
       }
     }, 3000);
-    taliWidgetFailureTimer = setTimeout(() => {
-      if (!taliTelegramAuthStarted) {
-        setGateTelegramError('Telegram login did not complete. Please retry.');
-      }
-    }, 20000);
   };
   script.onerror = () => {
     taliStep2InitStarted = false;
@@ -2729,6 +2747,9 @@ async function submitBrokerApiAccountFlow(){
   try{
     const params=new URLSearchParams({account_id:accountId,label,account_type:accountType});
     if(accountSizeRaw)params.set('account_size',String(accountSize));
+    // The trader typed this account in: their explicit reconnect, which may restore an account they removed
+    // or a connector they disconnected. Automatic links (sign-in relink, the extension) never send it.
+    params.set('reconnect','true');
     const res=await authFetch('/auth/link-account?'+params.toString(),{method:'POST'});
     if(!res.ok) throw new Error('Could not connect this account right now.');
     const data=await res.json();
@@ -2837,12 +2858,29 @@ function cacheBalance(id,bal){
 }
 
 
+// A row whose |P&L| exceeds the account size is a scraper error (a close price read as P&L) and is left out.
+// Only a KNOWN size can say that: with no size the row is kept (a $10K default used to drop real large trades).
+function tradeLooksPlausible(t){
+  const size=reportedAccountSize(t);
+  return size==null||Math.abs(Number(t?.pnl)||0)<=size;
+}
+function exclusionNote(count){
+  return count?' · '+count+' left out (P&L larger than the account)':'';
+}
+// The trader's own calendar day (this browser's time zone), as YYYY-MM-DD.
+function localDayKey(value){
+  const d=value instanceof Date?value:new Date(value);
+  return Number.isNaN(d.getTime())?'':d.toLocaleDateString('en-CA');
+}
+// An ESTIMATE of the balance from closed trades, or null. Never the account size itself: with no trades (or no
+// known size) there is nothing to estimate from, and showing the size as a balance reads as a real figure.
 function inferBalanceFromTrades(trades, accountSize){
-  if(!trades||!trades.length) return accountSize||null;
+  if(!trades||!trades.length) return null;
   const withBal=trades.find(t=>t.balanceAfter!=null);
   if(withBal&&withBal.balanceAfter!=null) return withBal.balanceAfter;
+  if(!(Number(accountSize)>0)) return null;
   const net=trades.reduce((s,t)=>s+(Number(t.pnl)||0),0);
-  return (accountSize||0)+net;
+  return Number(accountSize)+net;
 }
 
 async function fetchAllTrades(accountId, pageSize=200){
@@ -2912,6 +2950,7 @@ const dashboardState={
 };
 let statusFetchSeq=0;
 let analyticsFetchSeq=0;
+let journalFetchSeq=0;
 let payoutFetchSeq=0;
 let newsFetchSeq=0;
 
@@ -3706,14 +3745,27 @@ function setBar(idx,pct,used,limit,remaining,chips){
   const ul=document.getElementById('r'+idx+'usedLbl'),ll=document.getElementById('r'+idx+'leftLbl');
   const uv=document.getElementById('r'+idx+'usedVal'),rv=document.getElementById('r'+idx+'remVal');
   const usedTxt=Number.isFinite(Number(used))&&used!==null?usd(used):'—',remTxt=known&&Number.isFinite(Number(remaining))&&remaining!==null?usd(remaining):'—';
-  if(ul)ul.textContent=usedTxt+' used';if(ll)ll.textContent=remTxt+' left';
-  if(uv)uv.textContent=usedTxt;if(rv)rv.textContent=remTxt;
+  // Past the limit the remaining room is negative. usd() drops the sign, which read "$1,000.00 left" on a
+  // breached account: say how far over it is instead.
+  const over=known&&Number(remaining)<0;
+  if(ul)ul.textContent=usedTxt+' used';if(ll)ll.textContent=over?'Over by '+usd(-Number(remaining)):remTxt+' left';
+  if(uv)uv.textContent=usedTxt;if(rv)rv.textContent=over?'-'+usd(-Number(remaining)):remTxt;
   const ch=document.getElementById('r'+idx+'chips');
   if(ch&&!known){ch.innerHTML='';return;}
   if(ch&&chips)ch.innerHTML=chips.map(c=>`<div class="chip chip-${c.cls} rip">${c.label}</div>`).join('');
 }
 
 // MAIN STATUS POLL
+// The account size the current update reports, else UNKNOWN: never an assumed $10K, and never the size stored
+// with the linked account. That stored value has no provenance: the extension's automatic link writes whatever a
+// heartbeat carried, including v1.2's default of 10,000, so it can't be shown as this account's confirmed size.
+// The payout card uses the same rule (the update's own size), so the header and the card agree.
+function reportedAccountSize(acct){
+  if(!acct||['unknown','estimated','stale'].includes(acct.accountSizeSource)) return null;
+  const n=Number(acct.accountSize);
+  return Number.isFinite(n)&&n>0?n:null;
+}
+
 async function fetchStatus(){
   if(!taliSessionAccepted) return;   // nothing to show before sign-in or while the stored session is being checked
   const requestSeq=++statusFetchSeq;
@@ -3784,22 +3836,25 @@ async function fetchStatus(){
     const oc=document.getElementById('onboardCard');
     if(oc)oc.style.display='none';
     const{balance,equity,profit,accountType,accountSize,accountId:liveAcctId,accountLabel:liveAcctLabel,riskPerTradeIdea:ri,dailyLoss:dl,overallLoss:ol,alerts}=acct;
-    const sz=accountSize||10000;
+    const sz=reportedAccountSize(acct);
     const cachedTrades=tradesCache[activeAcct]||[];
-    const fallbackBalance=balance ?? acctBalances[activeAcct] ?? inferBalanceFromTrades(cachedTrades, sz);
-    const resolvedEquity=equity ?? ((fallbackBalance!=null && profit!=null)?fallbackBalance+profit:null);
-    liveBalance=fallbackBalance ?? sz;
-    if(fallbackBalance!=null)cacheBalance(activeAcct,fallbackBalance);
+    const inferredBalance=inferBalanceFromTrades(cachedTrades, sz);
+    const fallbackBalance=balance ?? acctBalances[activeAcct] ?? inferredBalance;
+    // Where the balance shown comes from: the update itself, an earlier update, or an estimate from trades.
+    const balanceSource=balance!=null?'reported':acctBalances[activeAcct]!=null?'last_known':inferredBalance!=null?'estimated':'none';
+    const resolvedEquity=equity ?? ((balance!=null && profit!=null)?balance+profit:null);
+    if(fallbackBalance!=null||sz!=null) liveBalance=fallbackBalance ?? sz;
+    if(balance!=null)cacheBalance(activeAcct,balance);
 
     // ── Proper account type labels ─────────────────────────────────────────────
     const TYPE_LABELS={
       '2step_master':'2-Step Master','2step_eval':'2-Step Eval',
       '2steppro_master':'2-Step Pro','2steppro_eval':'2-Step Pro Eval',
       '1step_master':'1-Step Master','zero_master':'FP Zero',
-      'eval':'Evaluation','2_step':'2-Step Master','1_step':'1-Step Master',
+      'eval':'Evaluation','2_step':'2-Step','1_step':'1-Step',
     };
     const typeStr=TYPE_LABELS[accountType]||(accountType||'').replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
-    const sizeLabel='$'+(sz>=1000?(sz/1000)+'K':sz);
+    const sizeLabel=sz==null?'Size not confirmed':'$'+(sz>=1000?(sz/1000)+'K':sz);
     const fullLabel=sizeLabel+' '+typeStr;
     accountContextSnapshot.accountType=accountType||'';
     accountContextSnapshot.accountLabel=fullLabel;
@@ -3807,7 +3862,7 @@ async function fetchStatus(){
     // ── Overview cards ─────────────────────────────────────────────────────────
     overviewState.status={
       balance:fallbackBalance,
-      balanceSub:'Start '+usd(sz),
+      balanceSub:balanceSource==='estimated'?'Estimated from trade history':balanceSource==='last_known'?'Last known balance':balanceSource==='none'?'Balance not reported':sz!=null?'Start '+usd(sz):'Starting size not confirmed',
       balanceTone:'txt-green',
       equity:resolvedEquity,
       equitySub:profit!=null?'Floating '+pnl(profit):'Including floating P&L',
@@ -3815,8 +3870,8 @@ async function fetchStatus(){
       syncVal:isStale?'Stale':'Live',
       syncSub:isStale?('Last update '+feedAge+' · sync offline'):('Updated '+taliFeedClock(acct.freshness)),
       syncTone:isStale?'txt-orange':'txt-green',
-      positionsVal:acct.hasPositions?String(acct.openPositionCount||0):'0',
-      positionsSub:isStale?('at last update ('+feedAge+')'):(acct.hasPositions?'position(s) open':'No open positions'),
+      positionsVal:typeof acct.hasPositions!=='boolean'?'—':acct.hasPositions?String(acct.openPositionCount||0):'0',
+      positionsSub:isStale?('at last update ('+feedAge+')'):(typeof acct.hasPositions!=='boolean'?'Position status not reported':acct.hasPositions?'position(s) open':'No open positions'),
       positionsTone:acct.hasPositions?'txt-blue':'txt-dim'
     };
     const riskPcts=[ri?.pct,dl?.pct,ol?.pct].filter(v=>typeof v==='number');
@@ -3825,7 +3880,7 @@ async function fetchStatus(){
       syncSub:overviewState.status.syncSub,
       syncTone:overviewState.status.syncTone,
       lastSyncLabel:acct.last_sync?('Synced '+prettyRelativeFromIso(acct.last_sync)):overviewState.status.syncSub,
-      positionsSummary:acct.hasPositions?String(acct.openPositionCount||0)+' open':'0 open',
+      positionsSummary:typeof acct.hasPositions!=='boolean'?'Position status not reported':acct.hasPositions?String(acct.openPositionCount||0)+' open':'0 open',
       riskSummary:maxRisk==null?'No risk telemetry':Math.round(maxRisk)+'% of rule limits used'
     };
     renderOverviewCards();
@@ -3847,15 +3902,18 @@ async function fetchStatus(){
 
     // ── Leaderboard profit — guard null balance ────────────────────────────────
     const lbProfitEl=document.getElementById('lbProfit');
-    if(lbProfitEl)lbProfitEl.textContent=fallbackBalance!=null?pnl(fallbackBalance-sz):'$—';
+    if(lbProfitEl)lbProfitEl.textContent=(balance!=null&&sz!=null)?pnl(balance-sz):'$—';
 
     // ── Rules sheet ────────────────────────────────────────────────────────────
-    updateRulesSheet(accountType||'2_step', sz, fullLabel);
+    updateRulesSheet(accountType, sz, fullLabel);
+    // Every meter is redrawn for THIS account on every update. A reading this account did not send shows
+    // "not confirmed"; it used to keep the previous account's bar (e.g. 30 % Safe after switching).
+    const chipsFor=(m)=>Number(m?.limit)>0?[{cls:'warn',label:'⚠ '+usd(m.limit*.5)},{cls:'soft',label:'● '+usd(m.limit*.8)},{cls:'hard',label:'⛔ '+usd(m.limit)}]:[];
     if(ri&&ri.applicable){
-      setBar(1,ri.pct,ri.combined,ri.limit,ri.remaining,[{cls:'warn',label:'⚠ '+usd(ri.limit*.5)},{cls:'soft',label:'● '+usd(ri.limit*.8)},{cls:'hard',label:'⛔ '+usd(ri.limit)}]);
-    } else {document.getElementById('r1sub').textContent='N/A';document.getElementById('rp1').textContent='—';}
-    if(dl)setBar(2,dl.pct,dl.used,dl.limit,dl.remaining,[{cls:'warn',label:'⚠ '+usd(dl.limit*.5)},{cls:'soft',label:'● '+usd(dl.limit*.8)},{cls:'hard',label:'⛔ '+usd(dl.limit)}]);
-    if(ol)setBar(3,ol.pct,ol.used,ol.limit,ol.remaining,[{cls:'warn',label:'⚠ '+usd(ol.limit*.5)},{cls:'soft',label:'● '+usd(ol.limit*.8)},{cls:'hard',label:'⛔ '+usd(ol.limit)}]);
+      setBar(1,ri.pct,ri.combined,ri.limit,ri.remaining,chipsFor(ri));
+    } else {setBar(1);document.getElementById('r1sub').textContent='N/A';}
+    setBar(2,dl?.pct,dl?.used,dl?.limit,dl?.remaining,chipsFor(dl));
+    setBar(3,ol?.pct,ol?.used,ol?.limit,ol?.remaining,chipsFor(ol));
     if(!overviewState.payout){
       const usage=[ri?.pct,dl?.pct,ol?.pct].filter(v=>typeof v==='number');
       const maxUsage=usage.length?Math.max(...usage):null;
@@ -3945,12 +4003,12 @@ if(!notifClockInterval){
 // and analytics tab shows data instantly when first tapped
 if(activeAcct) fetchAllTrades(activeAcct).then(trades=>{
   if(!trades.length) return;
-  const sz=trades[0]?.accountSize||10000;
+  const sz=Number(trades[0]?.accountSize)>0?Number(trades[0].accountSize):Number(ACCOUNTS[activeAcct]?.accountSize)||null;
   const inferredBal=inferBalanceFromTrades(trades,sz);
   if(inferredBal!=null){
-    cacheBalance(activeAcct,inferredBal);
+    // An estimate: shown until a real update arrives, and never cached as a reported balance.
     if(!overviewState.status){
-      overviewState.status={balance:inferredBal,balanceSub:'Inferred from trade history',balanceTone:'txt-green'};
+      overviewState.status={balance:inferredBal,balanceSub:'Estimated from trade history',balanceTone:'txt-dim'};
       renderOverviewCards();
     }
   }
@@ -3980,8 +4038,8 @@ async function fetchLeaderboard(){
       const rankCls=medals[i]||'';
       const grad=gradients[i]||'linear-gradient(135deg,var(--s3),var(--s2))';
       const initial=(r.displayName||'T').charAt(0).toUpperCase();
-      const sz=r.accountSize||10000;
-      const szLabel='$'+(sz>=1000?(sz/1000)+'K':sz);
+      const sz=Number(r.accountSize)>0?Number(r.accountSize):null;
+      const szLabel=sz==null?'Size not confirmed':'$'+(sz>=1000?(sz/1000)+'K':sz);
       const winRateLabel=r.tradeCount>0?r.winRate+'% WR':'';
       return`<div class="leaderboard-item rip${isYou?' leaderboard-you':''}">
         <div class="lb-rank ${rankCls}">${r.rank}</div>
@@ -4015,6 +4073,19 @@ async function fetchPayout(){
     if(!res.ok)throw new Error('status '+res.status);
     const payload=await res.json();
     if(requestSeq!==payoutFetchSeq||requestedAcct!==activeAcct||!hasCurrentLegacyFreshness()) return;
+    if(payload&&payload.inputs_available===false&&payload.breached===true&&payload.breach_known===true){
+      renderPayoutAwaitingUpdate();
+      const warning='Rule breach detected · Balance unavailable';
+      overviewState.payout={progressVal:'Breached',progressSub:warning,progressTone:'txt-red'};
+      dashboardState.payout={...overviewState.payout};
+      renderOverviewCards();
+      renderDashboardCards();
+      document.getElementById('payoutHeroSplit').textContent=warning;
+      document.getElementById('payoutBadge').textContent='Breached';
+      document.getElementById('payoutBadge').className='ph-badge breached';
+      document.getElementById('payoutChecks').textContent='Review account rules. Payout figures are unavailable.';
+      return;
+    }
     if(payload&&payload.inputs_available===false){ renderPayoutAwaitingUpdate(); return; }
     payoutAwaitingUpdate=null;
     renderPayout(payload);
@@ -4126,6 +4197,7 @@ function renderPayoutAwaitingUpdate(){
 }
 
 function renderPayout(ev){
+  document.getElementById('payoutCountdownCard').replaceChildren();
   window._lastPayoutEvent=ev; // store for cycle reset / manual date retry
   // reveal skeleton → real
   const sp=document.getElementById('skelPayout'),rp=document.getElementById('payoutHero');
@@ -4146,17 +4218,41 @@ function renderPayout(ev){
 
   const isMaster=ev.is_master;
   const breached=ev.breached;
-  const allPassed=ev.all_passed;
+  const allPassed=ev.eligibility_verified===true&&ev.inputs_available===true&&
+    ev.breached===false&&ev.breach_known===true&&ev.all_passed===true&&
+    ['account_type','account_size','balance','loss_limits'].every(k=>ev.inputs_known?.[k]===true)&&
+    Object.keys(ev.checks||{}).length>0&&Object.values(ev.checks).every(c=>c?.passed===true);
   const checks=ev.checks||{};
   metaEl.textContent=ev.label||'—';
 
+  // Without the account size or a balance, progress, eligibility and payout amounts would be computed from a
+  // placeholder: say so instead of showing them (checks with an unknown input arrive as passed: null).
+  const known=ev.inputs_known||{};
+  if(known.account_type===false||known.account_size===false||known.balance===false){
+    const missing=known.account_type===false?'Account type not confirmed':known.account_size===false?'Account size not confirmed':'Balance not reported';
+    hero.className='payout-hero rip';
+    labelEl.textContent=isMaster?'Payout Status':'Phase Progress';
+    amtEl.textContent='—'; amtEl.className='ph-hero-amount txt-dim';
+    splitEl.textContent=missing;
+    badge.textContent=breached?'Breached':'Not confirmed'; badge.className='ph-badge '+(breached?'breached':'not-yet');
+    if(splitsSec) splitsSec.style.display='none';
+    if(phaseSec) phaseSec.style.display='none';
+    if(reqBtn) reqBtn.style.display='none';
+    checksEl.innerHTML=buildChecks(checks);
+    overviewState.payout={progressVal:breached?'Breached':'—',progressSub:missing+' · progress not shown',progressTone:breached?'txt-red':'txt-dim'};
+    renderOverviewCards();
+    dashboardState.payout={...overviewState.payout};
+    renderDashboardCards();
+    return;
+  }
+
   if(isMaster){
     const p=ev.payout||{};
-    const eligible=p.eligible;
-    const payAmt=p.payout_amount||0;
+    const eligible=allPassed&&p.eligible===true&&Number.isFinite(p.payout_amount)&&p.payout_amount>0;
+    const payAmt=eligible?p.payout_amount:null;
     const split=p.payout_split||80;
     const splits=p.reward_splits||{};
-    const accountSize=ev.account_size||10000;
+    const accountSize=ev.account_size;
     const modelType=(ev.account_type||ev.model||'2_step').toLowerCase(); // fp_zero|1_step|2_step|2_step_pro
     const rewardCycle=(p.reward_cycle||ev.reward_cycle||'bi_weekly').toLowerCase(); // on_demand|daily|weekly|bi_weekly|monthly
     const nextPayoutDate=p.next_payout_date||null;
@@ -4196,21 +4292,21 @@ function renderPayout(ev){
     const isFpZero=modelType.includes('zero')||modelType.includes('fp_zero');
 
     hero.className='payout-hero rip'+(eligible?' eligible':breached?' breached':'');
-    labelEl.textContent='Available Payout';
-    amtEl.textContent='$'+payAmt.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+    labelEl.textContent=eligible?'TaliTrade estimate':'Payout Status';
+    amtEl.textContent=eligible?'$'+payAmt.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
     amtEl.className='ph-hero-amount '+(eligible?'txt-green':breached?'txt-red':payAmt>0?'txt-blue':'txt-dim');
 
     // Build split label showing active cycle
     const cycleLabel={'on_demand':'On Demand','daily':'Daily','weekly':'Weekly','bi_weekly':'Bi-Weekly','monthly':'Monthly'};
     const cycleStr=Object.entries(cycleLabel).find(([k])=>rewardCycle.includes(k))?.[1]||'Bi-Weekly';
-    splitEl.textContent=split+'% split · '+cycleStr+(Object.keys(splits).length?' · '+Object.keys(splits).join(' / '):'');
+    splitEl.textContent=eligible?'Confirm eligibility with your firm.':'Estimated terms · '+split+'% split · '+cycleStr+(Object.keys(splits).length?' · '+Object.keys(splits).join(' / '):'');
 
     if(eligible){badge.textContent='Eligible';badge.className='ph-badge eligible';}
     else if(breached){badge.textContent='Breached';badge.className='ph-badge breached';}
-    else{badge.textContent='Not Yet';badge.className='ph-badge not-yet';}
+    else{badge.textContent='Not confirmed';badge.className='ph-badge not-yet';}
     overviewState.payout={
-      progressVal:eligible?'Eligible':breached?'Breached':'In Progress',
-      progressSub:eligible?'Ready to request payout':(p.payout_amount!=null?('Available '+usd(p.payout_amount)):'Tracking master checks'),
+      progressVal:eligible?'Eligible':breached?'Breached':'Not confirmed',
+      progressSub:eligible?'Confirm eligibility with your firm.':(breached?'Rule breach detected':'Eligibility not confirmed'),
       progressTone:eligible?'txt-green':breached?'txt-red':'txt-blue'
     };
     renderOverviewCards();
@@ -4236,7 +4332,7 @@ function renderPayout(ev){
     phaseSec.style.display='none';
 
     // render countdown card
-    renderPayoutCountdown(
+    if(allPassed && p.eligible===true && (p.reward_cycle||ev.reward_cycle)) renderPayoutCountdown(
       payoutCycleDays,
       p.first_trade_date||ev.first_trade_date||null,
       p.last_reward_date||lastPayoutDate||null,
@@ -4296,6 +4392,7 @@ function renderPayout(ev){
 function buildChecks(checks){
   return Object.entries(checks).map(([key,c])=>{
     const ok=c.passed;
+    if(ok===null) return mkCheck(null,c.label||key,'Not confirmed',null);   // an input was not reported
     const pct=c.pct!=null?Math.min(100,c.pct):null;
     const barColor=ok?'var(--green)':pct>50?'var(--orange)':'var(--red)';
     let val='';
@@ -4318,24 +4415,24 @@ function buildMasterChecks(apiChecks, meta){
   const rows=[];
 
   // ── 1. Minimum withdrawal amount ─────────────────────────────────────────
-  const minOk=payAmt>=minPayout;
+  const minOk=payAmt==null?null:payAmt>=minPayout;
   const minPct=minPayout>0?Math.min(100,(payAmt/minPayout)*100):100;
   const minPctLabel=(accountSize*0.01===minPayout)?'1% min':'2% min';
   rows.push(mkCheck(
     minOk, 'Minimum Withdrawal ('+minPctLabel+')',
-    usd(payAmt)+' / '+usd(minPayout),
-    minOk?null:minPct
+    payAmt==null?'Not confirmed':usd(payAmt)+' / '+usd(minPayout),
+    minOk===false?minPct:null
   ));
 
   // ── 2. FP Zero: Safety cushion (first 3% not withdrawable) ───────────────
   if(isFpZero){
     const cushion=accountSize*0.03;
-    const cushionOk=payAmt>cushion;
+    const cushionOk=payAmt==null?null:payAmt>cushion;
     const cushionPct=Math.min(100,(payAmt/cushion)*100);
     rows.push(mkCheck(
       cushionOk,'3% Safety Cushion',
-      cushionOk?'Cushion cleared':usd(payAmt)+' / '+usd(cushion)+' threshold',
-      cushionOk?null:cushionPct
+      cushionOk==null?'Not confirmed':cushionOk?'Cushion cleared':usd(payAmt)+' / '+usd(cushion)+' threshold',
+      cushionOk===false?cushionPct:null
     ));
   }
 
@@ -4347,6 +4444,7 @@ function buildMasterChecks(apiChecks, meta){
     if(alwaysSkip.some(s=>k.includes(s)))return;
     if(!isFpZero&&fpZeroOnly.some(s=>k.includes(s)))return;
     const ok=c.passed;
+    if(ok===null){ rows.push(mkCheck(null,c.label||key,'Not confirmed',null)); return; }
     const pct=c.pct!=null?Math.min(100,c.pct):null;
     let val='';
     if(c.required!=null)val=usd(c.current)+' / '+usd(c.required);
@@ -4373,10 +4471,10 @@ function buildMasterChecks(apiChecks, meta){
 
 function mkCheck(ok, label, subtext, pct){
   const barColor=ok?'var(--green)':pct!=null&&pct>50?'var(--orange)':'var(--red)';
-  const icon=ok
+  const icon=ok===null?'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--t3)" stroke-width="2.5" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg>':ok
     ?'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>'
     :'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--red)" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
-  return`<div class="pcheck ${ok?'passed':'failed'}">
+  return`<div class="pcheck ${ok===null?'unknown':ok?'passed':'failed'}">
     <div class="pcheck-row">
       <div style="display:flex;align-items:center;gap:6px">
         <span style="display:inline-flex;vertical-align:middle">${icon}</span>
@@ -4652,17 +4750,26 @@ const RULES={
 };
 
 function buildRulesSheet(modelType, accountSize, accountLabel){
+  modelType=String(modelType||'').toLowerCase().replace(/[ -]/g,'_');
+  if(!/^(?:fp_zero|zero(?:_master)?|1_?step(?:_phase1)?|2_?step(?:_phase[12]|_eval|_master|_pro(?:_phase[12]|_master)?)?|2steppro_(?:eval|master))$/.test(modelType)){
+    document.getElementById('rulesModelTag').textContent='Account type not confirmed';
+    document.getElementById('rulesBody').textContent='Trading rules need a confirmed account type.';
+    return;
+  }
   const modelKey=modelType.includes('zero')||modelType.includes('fp_zero')?'fp_zero'
     :modelType.includes('pro')?'2_step_pro'
     :(modelType.includes('1_step')||modelType.includes('1step'))?'1_step'
     :'2_step';
   const r=RULES[modelKey];
-  const sz=accountSize||10000;
-  const riskPct=sz>=50000?2:3;
-  const riskAmt=usd(sz*(riskPct/100));
-  const dailyLossAmt=usd(sz*(parseFloat(r.hard.find(h=>h.label.includes('Daily'))?.val||'5')/100));
+  // An unknown account size stays unknown: the percentages are the firm's rules, but no dollar amount is
+  // derived from an assumed size (it used to default to $10K).
+  const sz=Number(accountSize)>0?Number(accountSize):null;
+  const amt=(pct)=>sz==null?'—':usd(sz*pct/100);
+  const riskPct=sz==null?'3 / 2':sz>=50000?2:3;      // the per-trade rule depends on the size (<50K: 3 %, 50K+: 2 %)
+  const riskAmt=sz==null?'—':amt(riskPct);
+  const dailyLossAmt=amt(parseFloat(r.hard.find(h=>h.label.includes('Daily'))?.val||'5'));
   const maxLossRule=r.hard.find(h=>h.label.includes('Overall')||h.label.includes('Trailing'));
-  const maxLossAmt=maxLossRule?usd(sz*(parseFloat(maxLossRule.val)/100)):'—';
+  const maxLossAmt=maxLossRule?amt(parseFloat(maxLossRule.val)):'—';
 
   document.getElementById('rulesTitle').textContent='Trading Rules';
   document.getElementById('rulesModelTag').textContent=accountLabel||r.label;
@@ -4730,7 +4837,7 @@ function buildRulesSheet(modelType, accountSize, accountLabel){
     if(h.label.includes('Daily Loss')){val=h.val+' · '+dailyLossAmt;}
     if(h.label.includes('Overall')||h.label.includes('Trailing')){val=h.val+' · '+maxLossAmt;}
     if(h.label.includes('Risk per Trade')){val=riskPct+'% · '+riskAmt;}
-    if(h.label.includes('Floating')||h.label.includes('Max Floating')){val=h.val+' · '+usd(sz*0.01);}
+    if(h.label.includes('Floating')||h.label.includes('Max Floating')){val=h.val+' · '+amt(1);}
     html+=`<div class="rule-row">
       <div class="rule-row-label">${h.label}<small>${sub}</small></div>
       <div class="rule-row-val txt-red">${val}</div>
@@ -4800,8 +4907,7 @@ function updateRulesSheet(modelType, accountSize, accountLabel){
 function tradeDateISO(t){
   const raw=t?.closedAt||t?.loggedAt||t?.openTime||t?.openAt||'';
   if(!raw)return '';
-  const d=new Date(raw);
-  return Number.isNaN(d.getTime())?'':d.toISOString().slice(0,10);
+  return localDayKey(raw);       // the trader's day, like the date inputs it is compared with (was the UTC date)
 }
 function tradeKey(t){
   return [t.id||t.ticket||t.orderId||'',t.closedAt||t.loggedAt||'',t.symbol||'',t.pnl||0,t.volume||t.size||''].join('|');
@@ -4820,11 +4926,12 @@ function passesHistoryFilter(t){
   }
   const days=historyState.datePreset==='7d'?7:30;
   const cutoff=new Date();
-  cutoff.setUTCHours(0,0,0,0);
-  cutoff.setUTCDate(cutoff.getUTCDate()-(days-1));
-  return new Date(iso+'T00:00:00Z')>=cutoff;
+  cutoff.setHours(12,0,0,0);
+  cutoff.setDate(cutoff.getDate()-(days-1));
+  return iso>=localDayKey(cutoff);
 }
 function resetHistoryState(clearRows=false){
+  historyState.excluded=0;
   historyState.offset=0;
   historyState.hasMore=true;
   historyState.loading=false;
@@ -4863,7 +4970,8 @@ async function loadHistoryPage(reset=false){
   if(!activeAcct||historyState.loading)return;
   if((window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct))) return TaliMatchTrader.loadHistoryPage(reset);   // cursor paging over imported entries
   if(reset){
-    historyState.offset=0;
+    historyState.excluded=0;
+  historyState.offset=0;
     historyState.rows=[];
     historyState.hasMore=true;
     historyState.error=null;
@@ -4878,11 +4986,15 @@ async function loadHistoryPage(reset=false){
     if(!res.ok)throw new Error('status '+res.status);
     const data=await res.json();
     if(rid!==historyState.reqId||historyState.accountId!==activeAcct)return;
-    const chunk=(data.trades||[]).filter(t=>Math.abs(t.pnl||0)<=(t.accountSize||10000));
+    const page=data.trades||[];
+    const chunk=page.filter(tradeLooksPlausible);
+    historyState.excluded=(historyState.excluded||0)+page.length-chunk.length;
     const keys=new Set(historyState.rows.map(tradeKey));
     for(const t of chunk){const k=tradeKey(t);if(!keys.has(k)){historyState.rows.push(t);keys.add(k);}}
-    historyState.offset+=chunk.length;
-    historyState.hasMore=chunk.length===HISTORY_PAGE_SIZE;
+    // Paging follows what the SERVER returned: counting only the kept rows re-requested part of the page and,
+    // when a row was left out, ended paging early (older trades never loaded).
+    historyState.offset+=page.length;
+    historyState.hasMore=page.length===HISTORY_PAGE_SIZE;
     historyState.error=null;
   }catch(e){
     if(rid!==historyState.reqId)return;
@@ -4926,7 +5038,7 @@ function renderHistoryPanel(){
   const meta=document.getElementById('recentTradesMeta');
   if(!host)return;
   const filtered=historyState.rows.filter(passesHistoryFilter);
-  if(meta) meta.textContent='';
+  if(meta) meta.textContent=exclusionNote(historyState.excluded).replace(/^ · /,'');
   const rows=filtered.map(t=>{
     const pnlVal=Number(t.pnl)||0;
     const cls=pnlVal>0?'win':pnlVal<0?'loss':'flat';
@@ -4957,16 +5069,20 @@ function renderHistoryPanel(){
 
 // JOURNAL
 async function fetchJournal(){
+  const requestSeq=++journalFetchSeq;
+  const requestedAcct=activeAcct;
+  const isCurrent=()=>requestSeq===journalFetchSeq&&requestedAcct===activeAcct;
   if(!activeAcct||!hasLinkedAccounts()){
     renderNoAccountState('journal');
     return;
   }
   if((window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct))) return TaliMatchTrader.renderJournal();   // imported, read-only entries
   try{
-    let trades=await fetchAllTrades(activeAcct);
+    const rows=await fetchAllTrades(requestedAcct);
+    if(!isCurrent()) return;
     // Same corrupt-pnl guard as fetchAnalytics — filter out close-price-as-pnl rows
-    trades=trades.filter(t=>Math.abs(t.pnl||0)<=(t.accountSize||10000));
-    document.getElementById('journalMeta').textContent=trades.length+' trades';
+    const trades=rows.filter(tradeLooksPlausible);
+    document.getElementById('journalMeta').textContent=trades.length+' trades'+exclusionNote(rows.length-trades.length);
     const el=document.getElementById('journalEntries');
     if(!trades.length){el.innerHTML='<div style="text-align:center;padding:48px;color:var(--t3);font-size:12px;line-height:2"><svg style="display:block;margin:0 auto 10px;opacity:.4" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>No trades logged yet</div>';return;}
     const winIco='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>';
@@ -4987,7 +5103,9 @@ async function fetchJournal(){
         </div>
       </div>`;
     }).join('');
-  }catch(e){document.getElementById('journalEntries').innerHTML='<div style="text-align:center;padding:20px;color:var(--red);font-size:12px">Error loading journal</div>';}
+  }catch(e){
+    if(!isCurrent()) return;
+    document.getElementById('journalEntries').innerHTML='<div style="text-align:center;padding:20px;color:var(--red);font-size:12px">Error loading journal</div>';}
 }
 
 // ANALYTICS
@@ -5010,15 +5128,11 @@ async function fetchAnalytics(){
     let trades=await fetchAllTrades(activeAcct);
     if(requestSeq!==analyticsFetchSeq||requestedAcct!==activeAcct) return;
     // Guard: filter out any rows where |pnl| > accountSize.
-    trades=trades.filter(t=>{
-      const sz=t.accountSize||10000;
-      if(Math.abs(t.pnl||0)>sz){
-        console.warn('fetchAnalytics: filtered corrupt pnl',t.symbol,t.pnl,'(looks like close price)');
-        return false;
-      }
-      return true;
-    });
-    document.getElementById('analyticsMeta').textContent=trades.length+' trades';
+    const loaded=trades.length;
+    trades=trades.filter(tradeLooksPlausible);
+    const excluded=loaded-trades.length;
+    // Say when rows were left out, so the figures are not read as covering every record.
+    document.getElementById('analyticsMeta').textContent=trades.length+' trades'+(excluded?' · '+excluded+' left out (P&L larger than the account)':'');
     if(!trades.length){
       overviewState.analytics={
         dailyPnl:null,dailySub:'No closed trades today',dailyTone:'txt-dim',
@@ -5041,17 +5155,21 @@ async function fetchAnalytics(){
     const r2=document.getElementById('analyticsRow2');
     if(r2){r2.classList.remove('sk-out');r2.classList.add('sk-in');}
 
-    const wins=trades.filter(t=>(t.pnl||0)>0),losses=trades.filter(t=>(t.pnl||0)<=0);
-    const inferredBal=inferBalanceFromTrades(trades, trades[0]?.accountSize||10000);
-    if(inferredBal!=null) cacheBalance(activeAcct, inferredBal);
+    // Break-even trades (P&L exactly 0) are neither wins nor losses: counting them as losses inflated the loss
+    // count and understated the average losing trade. Win rate stays wins / all closed trades.
+    const wins=trades.filter(t=>(t.pnl||0)>0),losses=trades.filter(t=>(t.pnl||0)<0),evens=trades.length-wins.length-losses.length;
+    // An estimate for the equity curve's starting point only; it is never stored as the account's balance.
+    const inferredBal=inferBalanceFromTrades(trades, Number(trades[0]?.accountSize)>0?Number(trades[0].accountSize):Number(ACCOUNTS[activeAcct]?.accountSize)||null);
     const gp=wins.reduce((s,t)=>s+(t.pnl||0),0),gl=Math.abs(losses.reduce((s,t)=>s+(t.pnl||0),0));
     const netPnl=trades.reduce((s,t)=>s+(t.pnl||0),0),wr=Math.round(wins.length/trades.length*100);
-    const todayKey=(new Date()).toISOString().slice(0,10);
+    // "Today" is the trader's local calendar day; slicing the UTC timestamp moved the day boundary (16:00 in
+    // Los Angeles) and counted yesterday evening's trades as today's.
+    const todayKey=localDayKey(new Date());
     const dailyPnl=trades.reduce((sum,t)=>{
-      const d=(t.closedAt||t.loggedAt||'').slice(0,10);
+      const d=localDayKey(t.closedAt||t.loggedAt||'');
       return d===todayKey?sum+(t.pnl||0):sum;
     },0);
-    const pf=gl>0?(gp/gl).toFixed(2):'∞';
+    const pf=gl>0?(gp/gl).toFixed(2):'—';      // undefined without a losing trade, as in the Match-Trader analytics
     const avgW=wins.length?gp/wins.length:0;
     const avgL=losses.length?gl/losses.length:0;
     overviewState.analytics={
@@ -5062,7 +5180,7 @@ async function fetchAnalytics(){
       overallSub:'Across '+trades.length+' closed trade(s)',
       overallTone:netPnl>0?'txt-green':netPnl<0?'txt-red':'txt-dim',
       winRate:wr,
-      winRateSub:wins.length+'W · '+losses.length+'L',
+      winRateSub:wins.length+'W · '+losses.length+'L'+(evens?' · '+evens+' break-even':''),
       winRateTone:wr>=50?'txt-green':'txt-red'
     };
     renderOverviewCards();
@@ -5093,7 +5211,7 @@ async function fetchAnalytics(){
     document.getElementById('netpl').textContent=pnl(netPnl);
     document.getElementById('netpl').className='stat-box-val '+(netPnl>=0?'txt-green':'txt-red');
     document.getElementById('totalTrades').textContent=trades.length;
-    document.getElementById('wlSub').textContent='W:'+wins.length+' L:'+losses.length;
+    document.getElementById('wlSub').textContent='W:'+wins.length+' L:'+losses.length+(evens?' · '+evens+' break-even':'');
 
     const avgWEl=document.getElementById('avgWin');
     const avgLEl=document.getElementById('avgLoss');
@@ -5229,11 +5347,15 @@ async function fetchChallenges(){
     const ev=await res.json();
     if(!current()) return;
     if(ev&&ev.inputs_available===false){
+      if(ev.breached===true&&ev.breach_known===true){
+        host.innerHTML='<div class="card card-p txt-red">Breached — review rules. Balance unavailable.</div>';
+        return;
+      }
       host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Challenge checks need a recent update from this account. They refresh when your trading platform is open with the TaliTrade extension active.</div>';
       return;
     }
     const checks=Object.values(ev.checks||{});
-    host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${ev.label||'Challenge'}</div></div><div><div class="cc-price">${ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${ev.account_type||'fundingpips'}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed?'txt-green':'txt-red'}">${c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><button type="button" class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip" onclick="${ev.breached?'openRules()':'openDashboardPage()'}">${ev.breached?'Breached — review rules':'Track payout in Dashboard'}</button></div></div>`;
+    host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.inputs_known||{}).account_size===false?'Size not confirmed':(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${escapeHtml(ev.label||'Challenge')}</div></div><div><div class="cc-price">${ev.inputs_known?.account_type===false?'Type not confirmed':ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${escapeHtml(ev.accountType||'FundingPips')}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed===null?'txt-dim':c.passed?'txt-green':'txt-red'}">${c.passed===null?'Not confirmed':c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><button type="button" class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip" onclick="${ev.breached?'openRules()':'openDashboardPage()'}">${ev.breached?'Breached — review rules':ev.eligibility_verified!==true?'Eligibility not confirmed':'Track payout in Dashboard'}</button></div></div>`;
   }catch(_){
     if(!current()) return;
     host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--red);font-size:12px">Could not load challenge state.</div>';

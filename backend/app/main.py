@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 from contextlib import asynccontextmanager
+from html import escape
 from typing import Any
 from urllib.parse import urlparse
 
@@ -43,6 +44,11 @@ from app.services.connector_ingest import (
     upsert_connector_lifecycle,
     upsert_trading_account,
     AccountOwnershipError,
+    ConnectorDisconnectedError,
+    disconnect_connector,
+    explicit_reconnect,
+    lock_connector_lifecycle,
+    compute_account_key,
 )
 from app.services.connector_catalog import (
     CONNECTOR_CATALOG,
@@ -58,6 +64,7 @@ from app.services.account_workspace import (
 from app.services.fundingpips_hydration import hydrate_fundingpips_canonical_state
 from app.services import live_status
 from app.services.fundingpips_connector import (
+    CONNECTOR_TYPE as FUNDINGPIPS_PROP_CONNECTOR,
     connect_fundingpips_prop_firm,
     FundingPipsAuthError,
     FundingPipsAccountDiscoveryError,
@@ -73,6 +80,7 @@ from app.services.mt5_bridge import (
 )
 from app.services.provider_onboarding import (
     PUBLIC_API_BETA_CONNECTORS,
+    TRADINGVIEW_CONNECTOR,
     connect_alpaca_api_account,
     connect_tradelocker_api_account,
     create_public_api_beta_connection,
@@ -342,22 +350,18 @@ PHASE_RULES = {
 }
 
 
-def get_phase_rules(account_type: str) -> dict:
-    if not account_type:
-        return PHASE_RULES["2_step_phase1"]
-    key = account_type.lower().replace(" ", "_").replace("-", "_")
-    if key in PHASE_RULES:
-        return PHASE_RULES[key]
-    if "zero"  in key:                                          return PHASE_RULES["zero"]
-    if "pro"   in key and "master" in key:                     return PHASE_RULES["2_step_pro_master"]
-    if "pro"   in key and ("phase2" in key or "phase_2" in key): return PHASE_RULES["2_step_pro_phase2"]
-    if "pro"   in key:                                         return PHASE_RULES["2_step_pro_phase1"]
-    if ("1_step" in key or "one_step" in key or "1step" in key) and "master" in key:
-                                                               return PHASE_RULES["2_step_master"]
-    if "1_step" in key or "one_step" in key or "1step" in key: return PHASE_RULES["1_step_phase1"]
-    if "master" in key:                                        return PHASE_RULES["2_step_master"]
-    if "phase2" in key or "phase_2" in key:                    return PHASE_RULES["2_step_phase2"]
-    return PHASE_RULES["2_step_phase1"]
+PHASE_ALIASES = {
+    "2step_eval": "2_step_phase1",
+    "2step_master": "2_step_master",
+    "2steppro_eval": "2_step_pro_phase1",
+    "2steppro_master": "2_step_pro_master",
+    "zero_master": "zero",
+}
+
+
+def get_phase_rules(account_type: str | None) -> dict | None:
+    key = (account_type or "").strip().lower().replace(" ", "_").replace("-", "_")
+    return PHASE_RULES.get(PHASE_ALIASES.get(key, key))
 
 
 # ─── DB helpers ───────────────────────────────────────────────────────────────
@@ -584,6 +588,17 @@ async def db_get_user_accounts(telegram_user_id: str) -> list:
                           SELECT 1
                           FROM canonical_accounts ca
                           WHERE ca.account_id = pa.account_id
+                      )
+                      -- never list what the user explicitly disconnected or removed
+                      AND NOT EXISTS (
+                          SELECT 1 FROM connector_lifecycle cl
+                          WHERE cl.user_id = pa.telegram_user_id AND cl.connector_type = 'fundingpips_extension'
+                            AND cl.user_disconnected_at IS NOT NULL
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM trading_accounts tr
+                          WHERE tr.user_id = pa.telegram_user_id AND tr.connector_type = 'fundingpips_extension'
+                            AND tr.external_account_id = pa.account_id AND tr.user_removed_at IS NOT NULL
                       )
                 )
                 SELECT *
@@ -882,8 +897,21 @@ async def db_get_connectors_overview(telegram_user_id: str) -> list:
 
 async def db_link_account(telegram_user_id: str, account_id: str, account_type: str = None,
                            account_size: int = None, label: str = None, broker: str = "fundingpips"):
+    """Link (or re-link) an extension account. The canonical row is written first, in the same transaction, so
+    a refusal (ConnectorDisconnectedError: the user disconnected or removed it, and this is not their explicit
+    reconnect) leaves the legacy row untouched too."""
     from app.core.database import engine
     async with engine.begin() as conn:
+        await upsert_trading_account({
+            "user_id": telegram_user_id,
+            "connector_type": "fundingpips_extension",
+            "broker_name": broker,
+            "external_account_id": account_id,
+            "display_label": label,
+            "account_type": account_type,
+            "account_size": account_size,
+            "metadata": {"compat_source": "prop_accounts"},
+        }, conn=conn)
         await conn.execute(text("""
             INSERT INTO prop_accounts (telegram_user_id, account_id, broker, account_type, account_size, label)
             VALUES (:uid, :acct_id, :broker, :acct_type, :acct_size, :label)
@@ -913,39 +941,66 @@ async def db_link_account(telegram_user_id: str, account_id: str, account_type: 
                     AND COALESCE(p2.is_primary, FALSE) = TRUE
               )
         """), {"uid": telegram_user_id, "acct_id": account_id})
-    await upsert_trading_account({
-        "user_id": telegram_user_id,
-        "connector_type": "fundingpips_extension",
-        "broker_name": broker,
-        "external_account_id": account_id,
-        "display_label": label,
-        "account_type": account_type,
-        "account_size": account_size,
-        "metadata": {"compat_source": "prop_accounts"},
-    })
 
 
 async def backfill_legacy_prop_accounts_to_trading_accounts():
+    """Startup: give legacy-only accounts their canonical row. Only rows that do not exist yet are created;
+    an existing canonical row (active or not) is left as it is, and a disconnected connector is skipped."""
     from app.core.database import engine
     async with engine.connect() as conn:
         result = await conn.execute(text("""
-            SELECT telegram_user_id, account_id, broker, account_type, account_size, label
-            FROM prop_accounts
-            WHERE is_active = TRUE
+            SELECT pa.telegram_user_id, pa.account_id, pa.broker, pa.account_type, pa.account_size, pa.label
+            FROM prop_accounts pa
+            WHERE pa.is_active = TRUE
+              AND NOT EXISTS (SELECT 1 FROM trading_accounts ta WHERE ta.user_id = pa.telegram_user_id
+                              AND ta.connector_type = 'fundingpips_extension' AND ta.external_account_id = pa.account_id)
         """))
         rows = result.mappings().all()
 
+    # The selection above is only a candidate list. Each candidate is re-checked and created in its own
+    # transaction under the user's FundingPips lifecycle lock (the lock disconnect, "Remove account", linking
+    # and hydration take), with an atomic insert-only write: a row another process created meanwhile is never
+    # overwritten, an account removed or disconnected meanwhile is skipped, and an id owned by another user is
+    # never reassigned. A failure rolls back only that account; the next startup retries it. Any error other
+    # than these expected skips still fails the startup step.
+    created = skipped = 0
     for row in rows:
-        await upsert_trading_account({
-            "user_id": row["telegram_user_id"],
-            "connector_type": "fundingpips_extension",
-            "broker_name": row["broker"],
-            "external_account_id": row["account_id"],
-            "display_label": row["label"],
-            "account_type": row["account_type"],
-            "account_size": row["account_size"],
-            "metadata": {"compat_source": "prop_accounts_backfill"},
-        })
+        try:
+            if await _backfill_one_legacy_account(row):
+                created += 1
+            else:
+                skipped += 1
+        except (ConnectorDisconnectedError, AccountOwnershipError):
+            skipped += 1
+    if rows:
+        logger.info("Legacy account backfill: candidates=%s created=%s skipped=%s", len(rows), created, skipped)
+
+
+async def _backfill_one_legacy_account(row) -> bool:
+    """True when the canonical row was created; False when it is no longer eligible."""
+    from app.core.database import engine
+    uid = row["telegram_user_id"]
+    async with engine.begin() as conn:
+        await lock_connector_lifecycle(conn, uid, "fundingpips_extension")
+        still_active = (await conn.execute(text(
+            "SELECT 1 FROM prop_accounts WHERE telegram_user_id = :uid AND account_id = :acct AND is_active = TRUE"),
+            {"uid": uid, "acct": row["account_id"]})).first()
+        if not still_active:
+            return False
+        return await _backfill_insert(conn, row) is not None
+
+
+async def _backfill_insert(conn, row):
+    return await upsert_trading_account({
+        "user_id": row["telegram_user_id"],
+        "connector_type": "fundingpips_extension",
+        "broker_name": row["broker"],
+        "external_account_id": row["account_id"],
+        "display_label": row["label"],
+        "account_type": row["account_type"],
+        "account_size": row["account_size"],
+        "metadata": {"compat_source": "prop_accounts_backfill"},
+    }, conn=conn, insert_only=True)
 
 
 def verify_telegram_auth(data: dict) -> tuple[bool, str]:
@@ -1157,37 +1212,66 @@ def row_to_trade(row: dict) -> dict:
 
 
 # ─── Payout eligibility ───────────────────────────────────────────────────────
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _positive(value) -> bool:
+    return _is_number(value) and value > 0
+
+
 async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
     account_type = acct.get("accountType", "")
-    account_size = acct.get("accountSize") or 10000
-    balance      = acct.get("balance")     or account_size
     overall      = acct.get("overallLoss") or {}
     daily        = acct.get("dailyLoss")   or {}
-    rules        = get_phase_rules(account_type)
+    rules = get_phase_rules(account_type)
+    daily_pct = daily.get("pct")
+    overall_pct = overall.get("pct")
+    inputs = {
+        "account_type": rules is not None,
+        "account_size": _positive(acct.get("accountSize")),
+        "balance": _is_number(acct.get("balance")),
+        "loss_limits": _is_number(daily_pct) and _is_number(overall_pct),
+    }
+    breached = any(_is_number(pct) and pct >= 100 for pct in (daily_pct, overall_pct))
+    breach_known = breached or inputs["loss_limits"]
+    loss_summary = " | ".join(f"{name} {pct:.0f}%" for name, pct in (("Daily", daily_pct), ("Overall", overall_pct)) if _is_number(pct))
+    breach_check = {
+        "label": "No rule breach",
+        "passed": not breached if breach_known else None,
+        "current": loss_summary or "Loss limits not reported",
+    }
+    account_size = acct.get("accountSize") if inputs["account_size"] else None
+    balance = acct.get("balance") if inputs["balance"] else None
+    figures_known = inputs["account_size"] and inputs["balance"]
+    profit_usd = round(balance - account_size, 2) if figures_known else None
+    profit_pct = round((balance - account_size) / account_size * 100, 2) if figures_known else None
+    trading_days = await db_count_trading_days(acct_id)
 
-    is_master   = rules["is_master"]
-    profit_usd  = balance - account_size
-    profit_pct  = round(profit_usd / account_size * 100, 2)
-    target_pct  = rules.get("profit_target_pct")
-    target_usd  = round(account_size * target_pct / 100, 2) if target_pct else None
-    profit_prog = round(profit_pct / target_pct * 100, 1)   if target_pct else None
+    if rules is None:
+        return {
+            "accountId": acct_id, "accountType": account_type, "label": "Account type not confirmed",
+            "is_master": None, "account_size": account_size, "balance": balance,
+            "profit_usd": profit_usd, "profit_pct": profit_pct, "trading_days": trading_days,
+            "breached": breached, "breach_known": breach_known, "inputs_known": inputs,
+            "all_passed": False, "checks": {"no_breach": breach_check}, "payout": None,
+        }
 
-    min_days       = rules.get("min_trading_days", 5)
-    trading_days   = await db_count_trading_days(acct_id)
+    is_master = rules["is_master"]
+    target_pct = rules.get("profit_target_pct")
+    target_usd = round(account_size * target_pct / 100, 2) if account_size is not None and target_pct else None
+    profit_prog = round(profit_pct / target_pct * 100, 1) if profit_pct is not None and target_pct else None
+    min_days = rules.get("min_trading_days", 5)
     days_remaining = max(0, min_days - trading_days)
-
-    overall_pct = overall.get("pct") or 0
-    daily_pct   = daily.get("pct")   or 0
-    breached    = overall_pct >= 100 or daily_pct >= 100
 
     checks = {}
     if not is_master and target_pct:
         checks["profit_target"] = {
             "label":    f"Profit target ({target_pct}%)",
             "required": target_usd,
-            "current":  round(profit_usd, 2),
-            "pct":      min(100, profit_prog or 0),
-            "passed":   profit_pct >= target_pct,
+            "current":  profit_usd,
+            "pct":      min(100, profit_prog) if profit_prog is not None else None,
+            "passed":   (profit_pct >= target_pct) if figures_known else None,
         }
     checks["min_trading_days"] = {
         "label":    f"Minimum trading days ({min_days})",
@@ -1195,22 +1279,23 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
         "pct":      min(100, round(trading_days / min_days * 100)) if min_days else 100,
         "passed":   trading_days >= min_days,
     }
-    checks["no_breach"] = {
-        "label":   "No rule breach", "passed": not breached,
-        "current": f"Daily {daily_pct:.0f}% | Overall {overall_pct:.0f}%",
-    }
-    all_passed = all(c["passed"] for c in checks.values())
+    checks["no_breach"] = breach_check
+    # The static phase table and client heartbeat cannot verify account-specific
+    # firm terms, feed freshness/provenance or complete criterion coverage.
+    # Never accept verification flags supplied by the heartbeat.
+    eligibility_verified = False
+    all_passed = eligibility_verified and all(inputs.values()) and all(c["passed"] is True for c in checks.values())
 
     payout_info = None
     if is_master:
         min_payout_pct  = rules.get("min_payout_pct", 2.0)
         payout_split    = rules.get("payout_split", 0.80)
         reward_splits   = rules.get("reward_splits", {})
-        payout_amount   = round(profit_usd * payout_split, 2) if profit_usd > 0 else 0
-        payout_eligible = all_passed and profit_pct >= min_payout_pct and not breached
+        payout_eligible = all_passed and figures_known and profit_pct >= min_payout_pct and not breached
 
+        payout_amount = round(profit_usd * payout_split, 2) if payout_eligible else 0
         consistency_note = None
-        if rules.get("trailing_loss"):
+        if rules.get("trailing_loss") and account_size is not None:
             cs_pct   = rules.get("consistency_score_pct", 15.0)
             cushion  = rules.get("safety_cushion_pct", 3.0)
             consistency_note = {
@@ -1222,13 +1307,13 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
 
         payout_info = {
             "eligible":         payout_eligible,
-            "profit_usd":       round(profit_usd, 2),
+            "profit_usd":       profit_usd,
             "profit_pct":       profit_pct,
             "payout_amount":    payout_amount,
             "payout_split":     int(payout_split * 100),
             "reward_splits":    reward_splits,
             "min_profit_pct":   min_payout_pct,
-            "min_profit_usd":   account_size * min_payout_pct / 100,
+            "min_profit_usd":   account_size * min_payout_pct / 100 if account_size is not None else None,
             "days_remaining":   days_remaining,
             "trading_days":     trading_days,
             "min_trading_days": min_days,
@@ -1245,7 +1330,7 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
         "is_master":       is_master,
         "balance":         balance,
         "account_size":    account_size,
-        "profit_usd":      round(profit_usd, 2),
+        "profit_usd":      profit_usd,
         "profit_pct":      profit_pct,
         "target_pct":      target_pct,
         "target_usd":      target_usd,
@@ -1254,18 +1339,33 @@ async def evaluate_payout_eligibility(acct_id: str, acct: dict) -> dict:
         "min_trading_days":min_days,
         "days_remaining":  days_remaining,
         "breached":        breached,
+        "breach_known":    breach_known,
+        "inputs_known":    inputs,
         "all_passed":      all_passed,
+        "eligibility_verified": eligibility_verified,
         "next_phase":      rules.get("next_phase"),
         "checks":          checks,
         "payout":          payout_info,
     }
 
 
+def verified_checks_passed(ev: dict) -> bool:
+    known = ev.get("inputs_known") or {}
+    checks = ev.get("checks") or {}
+    return (ev.get("eligibility_verified") is True and ev.get("all_passed") is True
+            and ev.get("inputs_available") is True and ev.get("breached") is False
+            and ev.get("breach_known") is True and bool(checks)
+            and all(known.get(k) is True for k in ("account_type", "account_size", "balance", "loss_limits"))
+            and all(c.get("passed") is True for c in checks.values()))
+
+
 def format_payout_status(ev: dict, short: bool = False) -> str:
     is_master = ev.get("is_master")
     label     = ev.get("label", "Unknown")
     checks    = ev.get("checks", {})
-    def ck(p): return "✅" if p else "❌"
+    if (ev.get("inputs_known") or {}).get("account_type") is False:
+        return "📋 <b>Account type not confirmed</b>" + ("\n  ❌ BREACHED" if ev.get("breached") else "")
+    def ck(p): return "❔" if p is None else "✅" if p else "❌"
 
     if not is_master:
         target_pct   = ev.get("target_pct")
@@ -1275,27 +1375,36 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
         min_days     = ev.get("min_trading_days", 5)
         next_phase   = (ev.get("next_phase") or "Master").replace("_", " ").title()
         breached     = ev.get("breached")
+        known = ev.get("inputs_known") or {}
+        figures_known = known.get("account_size", True) and known.get("balance", True)
         if short:
+            target_line = (f"  Target: {profit_pct:.2f}% / {target_pct}%  ({progress:.0f}%)\n" if figures_known
+                           else "  Target: not confirmed (account size or balance not reported)\n")
+            breach_text = "❌ BREACHED" if breached else "❔ Limits not reported" if ev.get("breach_known") is False else "✅ Clean"
             return (
                 f"📋 <b>{label}</b>\n"
-                f"  Target: {profit_pct:.2f}% / {target_pct}%  ({progress:.0f}%)\n"
-                f"  Days: {trading_days}/{min_days}  |  {'❌ BREACHED' if breached else '✅ Clean'}\n"
-                f"  {'🎯 Criteria met! → '+next_phase if ev.get('all_passed') else '⏳ In progress'}"
+                f"{target_line}"
+                f"  Days: {trading_days}/{min_days}  |  {breach_text}\n"
+                f"  {'🎯 Criteria met! → '+next_phase if verified_checks_passed(ev) else '⏳ In progress'}"
             )
         lines = [f"📋 <b>Phase: {label}</b>  →  Next: {next_phase}\n"]
         if "profit_target" in checks:
             c = checks["profit_target"]
-            lines.append(f"  {ck(c['passed'])} Profit target: ${c['current']:+.2f} / ${c['required']:.2f}  ({c['pct']:.0f}%)")
+            if c["passed"] is None:
+                lines.append(f"  {ck(None)} Profit target: not confirmed (account size or balance not reported)")
+            else:
+                lines.append(f"  {ck(c['passed'])} Profit target: ${c['current']:+.2f} / ${c['required']:.2f}  ({c['pct']:.0f}%)")
         c = checks.get("min_trading_days", {})
         lines.append(f"  {ck(c.get('passed'))} Trading days: {c.get('current',0)}/{c.get('required',5)}")
         c = checks.get("no_breach", {})
         lines.append(f"  {ck(c.get('passed'))} No breach: {c.get('current','')}")
-        if ev.get("all_passed"):
+        if verified_checks_passed(ev):
             lines.append(f"\n  🎯 <b>All criteria met! Ready to advance to {next_phase}.</b>")
         return "\n".join(lines)
 
     payout       = ev.get("payout") or {}
-    eligible     = payout.get("eligible")
+    eligible = (verified_checks_passed(ev)
+                and payout.get("eligible") is True and _positive(payout.get("payout_amount")))
     payout_amt   = payout.get("payout_amount", 0)
     profit_pct   = payout.get("profit_pct", 0)
     min_pct      = payout.get("min_profit_pct", 2)
@@ -1304,32 +1413,41 @@ def format_payout_status(ev: dict, short: bool = False) -> str:
     split        = payout.get("payout_split", 80)
     breached     = payout.get("breached")
     reward_splits= payout.get("reward_splits", {})
+    known = ev.get("inputs_known") or {}
+    figures_known = known.get("account_size", True) and known.get("balance", True)
     if short:
+        profit_text = f"{profit_pct:.2f}%" if figures_known else "not confirmed"
+        amount_text = f"  ${payout_amt:,.2f} ({split}% split)" if eligible else "  amount not confirmed"
         return (
-            f"💸 <b>Payout: {'ELIGIBLE ✅' if eligible else 'Not yet ⏳'}</b>"
-            f"  ${payout_amt:,.2f} ({split}% split)\n"
-            f"  Profit: {profit_pct:.2f}% | Days: {trading_days}/{min_days}"
+            f"💸 <b>Payout: {'Eligible (TaliTrade calculation). Confirm eligibility with your firm.' if eligible else 'Eligibility not confirmed'}</b>"
+            f"{amount_text}\n"
+            f"  Profit: {profit_text} | Days: {trading_days}/{min_days}" + (" | ❌ BREACHED" if breached else "")
         )
-    lines = [f"💸 <b>{label} — Payout Status</b>\n"]
-    lines.append(f"  {ck(profit_pct >= min_pct)} Profit ≥{min_pct}%:  {profit_pct:.2f}%  (${payout.get('profit_usd',0):+.2f})")
+    lines =[f"💸 <b>{label} — Payout Status</b>\n"]
+    if figures_known:
+        lines.append(f"  {ck(profit_pct >= min_pct)} Profit ≥{min_pct}%:  {profit_pct:.2f}%  (${payout.get('profit_usd',0):+.2f})")
+    else:
+        lines.append(f"  {ck(None)} Profit ≥{min_pct}%:  not confirmed (account size or balance not reported)")
     lines.append(f"  {ck(trading_days >= min_days)} Min trading days:  {trading_days}/{min_days}")
-    lines.append(f"  {ck(not breached)} No rule breach")
-    if payout.get("is_zero") and payout.get("consistency_note"):
+    lines.append(f"  {ck(None if ev.get('breach_known') is False else not breached)} No rule breach")
+    if eligible and payout.get("is_zero") and payout.get("consistency_note"):
         cn = payout["consistency_note"]
         lines.append(f"\n  ℹ️ Consistency: biggest day ≤{cn['required_pct']}% of total profit")
         lines.append(f"  ℹ️ Safety cushion: ${cn['safety_cushion_usd']:.0f} cannot be requested")
-    if reward_splits:
+    if eligible and reward_splits:
         splits_str = "  |  ".join([f"{k.replace('_',' ').title()}: {v}%" for k, v in reward_splits.items()])
         lines.append(f"\n  📅 Reward splits: {splits_str}")
     if eligible:
-        lines.append(f"\n  ✅ <b>PAYOUT ELIGIBLE</b>")
-        lines.append(f"  Available ({split}% split): <b>${payout_amt:,.2f}</b>")
+        lines.append(f"\n  ✅ <b>Eligible (TaliTrade calculation). Confirm eligibility with your firm.</b>")
+        lines.append(f"  Estimated ({split}% split): <b>${payout_amt:,.2f}</b>")
     else:
         blockers = []
-        if profit_pct < min_pct:    blockers.append(f"Need {min_pct - profit_pct:.2f}% more profit")
+        if not figures_known:       blockers.append("Account size or balance not reported")
+        elif profit_pct < min_pct:  blockers.append(f"Need {min_pct - profit_pct:.2f}% more profit")
         if trading_days < min_days: blockers.append(f"{min_days - trading_days} more trading day(s)")
         if breached:                blockers.append("Rule breach detected")
-        lines.append(f"\n  ⏳ Not yet eligible: {' · '.join(blockers)}")
+        elif ev.get("breach_known") is False: blockers.append("Loss limits not confirmed")
+        lines.append(f"\n  ⏳ Eligibility not confirmed. {' · '.join(blockers)}")
     return "\n".join(lines)
 
 
@@ -1441,6 +1559,15 @@ async def limit_ingest_body_size(request: Request, call_next):
             if oversized:
                 return JSONResponse(status_code=413, content={"detail": "Request body too large"})
     return await call_next(request)
+
+
+@app.exception_handler(ConnectorDisconnectedError)
+async def connector_disconnected_handler(request: Request, exc: ConnectorDisconnectedError):
+    # The user disconnected this connector or removed this account; only their explicit reconnect restores it.
+    logger.info("write refused after explicit disconnect: %s %s reason=%s", request.method, request.url.path, exc.reason)
+    detail = ("This account was removed. Add it again to reconnect it." if exc.reason == "account_removed"
+              else "This connector was disconnected. Reconnect it to resume.")
+    return JSONResponse(status_code=409, content={"detail": detail, "code": exc.reason, "reconnect_required": True})
 
 
 @app.exception_handler(AccountOwnershipError)
@@ -1599,17 +1726,24 @@ async def save_demo_score(data: DemoScore, session_user_id: str = Depends(get_re
     return {"ok": True}
 
 @app.get("/demo/leaderboard")
-async def demo_leaderboard(limit: int = 10):
+async def demo_leaderboard(response: Response, limit: int = 10,
+                           viewer: Principal | None = Depends(ingest_auth.optional_session_principal)):
+    # PRIVACY CONTAINMENT (Dec 2026): no Telegram username or profile photo leaves this endpoint any more.
+    # Rows carry only the rank, the practice-game score and whether the row is the signed-in viewer's own.
+    response.headers["Cache-Control"] = "no-store, private"
     from app.core.database import engine
     async with engine.connect() as conn:
         result = await conn.execute(text("""
-            SELECT telegram_username, photo_url, best_pnl
+            SELECT telegram_user_id, best_pnl
             FROM demo_scores
             ORDER BY best_pnl DESC
             LIMIT :lim
-        """), {"lim": min(limit, 50)})
-        rows = [dict(r) for r in result.mappings().all()]
-    return {"leaderboard": rows}
+        """), {"lim": max(1, min(int(limit), 50))})
+        rows = result.mappings().all()
+    viewer_id = viewer.user_id if viewer else None
+    return {"leaderboard": [{"rank": i + 1, "best_pnl": float(r["best_pnl"] or 0),
+                             "isYou": bool(viewer_id and str(r["telegram_user_id"]) == viewer_id)}
+                            for i, r in enumerate(rows)]}
 
 
 @app.get("/auth/telegram/config")
@@ -1696,19 +1830,21 @@ async def telegram_login_oidc(data: TelegramOidcAuthData):
 
 @app.get("/challenges/companion")
 async def get_companion(response: Response, tz: str | None = None, uid: str = Depends(get_required_telegram_user_id)):
-    """``tz``: the browser's IANA time zone; sets the trader's learning day (see challenge_companion)."""
+    """Read only: never stores anything. ``tz``: the browser's IANA time zone; sets the learning day shown
+    (stored with the trader's next action, see challenge_companion)."""
     from app.core.database import engine
     response.headers["Cache-Control"] = "private, no-store"
-    async with engine.begin() as conn:
+    async with engine.connect() as conn:
         return await challenge_companion.profile(conn, uid, tz=tz)
 
 
 @app.post("/challenges/companion")
-async def update_companion(action: challenge_companion.Action, response: Response, uid: str = Depends(get_required_telegram_user_id)):
+async def update_companion(action: challenge_companion.Action, response: Response, tz: str | None = None,
+                           uid: str = Depends(get_required_telegram_user_id)):
     from app.core.database import engine
     response.headers["Cache-Control"] = "private, no-store"
     async with engine.begin() as conn:
-        return await challenge_companion.profile(conn, uid, action)
+        return await challenge_companion.profile(conn, uid, action, tz=tz)
 
 
 @app.get("/auth/me")
@@ -1720,7 +1856,8 @@ async def get_me(session_user_id: str = Depends(get_required_telegram_user_id)):
         user = dict(result.mappings().first() or {})
     if not user:
         return JSONResponse(status_code=404, content={"detail": "User not found"})
-    await hydrate_fundingpips_canonical_state(resolved_uid, trigger="auth_me")
+    # Read only: legacy-only accounts are listed by db_get_user_accounts without writing anything;
+    # canonical rows for them are created at sign-in (hydrate_fundingpips_canonical_state).
     accounts = await db_get_user_accounts(resolved_uid)
     return {"user": user, "accounts": accounts}
 
@@ -1754,14 +1891,22 @@ async def link_account(
     account_size: int = None,
     label: str = None,
     broker: str = "fundingpips",
+    reconnect: bool = False,
 ):
+    """`reconnect=true` is sent only by the trader's own "add account" form: it may restore an account they
+    removed or a connector they disconnected. Automatic callers (sign-in relink, the extension) never send it,
+    and get 409 for what the trader disconnected or removed."""
     resolved_uid = str(session_user_id).strip()
     if not str(account_id or "").strip():
         return JSONResponse(status_code=400, content={"detail": "account_id is required"})
     await auth_rate_limit.check_user(resolved_uid, auth_rate_limit.ACCOUNT_LINK)
     # An account id can be claimed only if nobody else already owns it.
     account_id = await ingest_auth.authorize_account_write(resolved_uid, account_id)
-    await db_link_account(resolved_uid, account_id, account_type, account_size, label, broker)
+    if reconnect:
+        with explicit_reconnect(resolved_uid, "fundingpips_extension"):
+            await db_link_account(resolved_uid, account_id, account_type, account_size, label, broker)
+    else:
+        await db_link_account(resolved_uid, account_id, account_type, account_size, label, broker)
     accounts = await db_get_user_accounts(resolved_uid)
     logger.info("Account linked via /auth/link-account user=%s account=%s", resolved_uid, account_id)
     return {"ok": True, "accounts": accounts}
@@ -1785,10 +1930,29 @@ async def deactivate_account(account_id: str, session_user_id: str = Depends(get
     resolved_uid = str(session_user_id).strip()
     from app.core.database import engine
     async with engine.begin() as conn:
+        # Same lock and the same order as linking (db_link_account), hydration and the startup backfill:
+        # lifecycle lock(s), then trading_accounts, then prop_accounts. Locks are taken in sorted order.
+        connectors = {"fundingpips_extension"} | {r[0] for r in (await conn.execute(text(
+            "SELECT DISTINCT connector_type FROM trading_accounts WHERE user_id = :uid AND external_account_id = :acct_id"),
+            {"uid": resolved_uid, "acct_id": account_id})).all()}
+        for connector in sorted(connectors):
+            await lock_connector_lifecycle(conn, resolved_uid, connector)
+        # user_removed_at keeps the removal until the trader adds the account again (see upsert_trading_account).
+        canonical = await conn.execute(text("UPDATE trading_accounts SET is_active = FALSE, user_removed_at = NOW(), updated_at = NOW() WHERE user_id = :uid AND external_account_id = :acct_id AND is_active = TRUE"), {"uid": resolved_uid, "acct_id": account_id})
         updated = await conn.execute(text("UPDATE prop_accounts SET is_active = FALSE, is_primary = FALSE WHERE telegram_user_id = :uid AND account_id = :acct_id AND is_active = TRUE"), {"uid": resolved_uid, "acct_id": account_id})
-        canonical = await conn.execute(text("UPDATE trading_accounts SET is_active = FALSE, updated_at = NOW() WHERE user_id = :uid AND external_account_id = :acct_id AND is_active = TRUE"), {"uid": resolved_uid, "acct_id": account_id})
         if not updated.rowcount and not canonical.rowcount:
             return JSONResponse(status_code=404, content={"detail": "Account not found"})
+        if updated.rowcount:
+            # A legacy-only account has no canonical row to carry the removal: record it in an inactive
+            # canonical row, so the extension's automatic link cannot restore it (only the add-account form can).
+            await conn.execute(text("""
+                INSERT INTO trading_accounts (account_key, user_id, connector_type, broker_name, external_account_id,
+                                              display_label, account_type, account_size, is_active, user_removed_at, metadata)
+                SELECT :key, pa.telegram_user_id, 'fundingpips_extension', COALESCE(pa.broker, 'fundingpips'), pa.account_id,
+                       pa.label, pa.account_type, pa.account_size, FALSE, NOW(), '{"compat_source": "prop_accounts_removal"}'::jsonb
+                FROM prop_accounts pa WHERE pa.telegram_user_id = :uid AND pa.account_id = :acct_id
+                ON CONFLICT (account_key) DO NOTHING
+            """), {"key": compute_account_key("fundingpips_extension", resolved_uid, account_id), "uid": resolved_uid, "acct_id": account_id})
         await conn.execute(text("WITH first_account AS (SELECT MIN(id) AS id FROM prop_accounts WHERE telegram_user_id = :uid AND is_active = TRUE) UPDATE prop_accounts SET is_primary = TRUE WHERE id = (SELECT id FROM first_account)"), {"uid": resolved_uid})
     accounts = await db_get_user_accounts(resolved_uid)
     return {"ok": True, "accounts": accounts, "deactivated_account_id": account_id}
@@ -1983,8 +2147,14 @@ async def connector_config_clear(connector_type: str, session_user_id: str = Dep
 
 @app.post("/connectors/{connector_type}/connect")
 async def connector_connect(connector_type: str, payload: ConnectorActionRequest, session_user_id: str = Depends(get_required_telegram_user_id)):
+    """The user's explicit (re)connect: it may restore what they disconnected for this connector."""
     resolved_uid = str(session_user_id).strip()
     normalized = normalize_connector_type(connector_type)
+    with explicit_reconnect(resolved_uid, normalized):
+        return await _connector_connect(resolved_uid, normalized, payload)
+
+
+async def _connector_connect(resolved_uid: str, normalized: str, payload: "ConnectorActionRequest"):
     provider_state = "connected"; lifecycle_is_connected = True; trading_account = None
     if payload.external_account_id:
         trading_account = await upsert_trading_account({
@@ -2067,10 +2237,8 @@ async def connector_sync_runs(connector_type: str, limit: int = 10, session_user
 async def connector_disconnect(connector_type: str, session_user_id: str = Depends(get_required_telegram_user_id)):
     resolved_uid = str(session_user_id).strip()
     normalized = normalize_connector_type(connector_type)
-    from app.core.database import engine
-    async with engine.begin() as conn:
-        await conn.execute(text("UPDATE trading_accounts SET is_active = FALSE, updated_at = NOW() WHERE user_id = :uid AND connector_type = :connector"), {"uid": resolved_uid, "connector": normalized})
-    lifecycle = await upsert_connector_lifecycle(user_id=resolved_uid, connector_type=normalized, status="disconnected", is_connected=False, last_activity_at=datetime.now(timezone.utc), metadata={"action": "disconnect"})
+    # Durable: ingest, sync, hydration and sign-in cannot undo it; only an explicit connect does.
+    lifecycle = await disconnect_connector(resolved_uid, normalized)
     return {"ok": True, "connector": lifecycle}
 
 
@@ -2095,7 +2263,8 @@ async def create_tradingview_webhook_connection(payload: TradingViewConnectionCr
     display_label = str(payload.display_label or "").strip()
     if not display_label:
         raise HTTPException(status_code=400, detail="display_label is required")
-    connection = await create_tradingview_connection(user_id=resolved_uid, display_label=display_label, account_alias=payload.account_alias)
+    with explicit_reconnect(resolved_uid, TRADINGVIEW_CONNECTOR):
+        connection = await create_tradingview_connection(user_id=resolved_uid, display_label=display_label, account_alias=payload.account_alias)
     return {"ok": True, "provider": "tradingview_webhook", "connection": {"id": connection["id"], "display_label": connection["display_label"], "activation_state": connection["activation_state"], "created_at": connection["created_at"], "last_event_at": connection.get("last_event_at"), "webhook_token_hint": connection["webhook_token_hint"], "webhook_url": f"{APP_BASE_URL}/webhooks/tradingview/{connection['webhook_token']}", "webhook_secret_hint": connection["webhook_token_hint"]}}
 
 
@@ -2108,7 +2277,8 @@ async def create_public_api_beta_provider_connection(provider_type: str, payload
     display_label = str(payload.display_label or "").strip()
     if not display_label:
         raise HTTPException(status_code=400, detail="display_label is required")
-    connection = await create_public_api_beta_connection(user_id=resolved_uid, connector_type=normalized_provider, display_label=display_label, environment=payload.environment, account_alias=payload.account_alias)
+    with explicit_reconnect(resolved_uid, normalized_provider):
+        connection = await create_public_api_beta_connection(user_id=resolved_uid, connector_type=normalized_provider, display_label=display_label, environment=payload.environment, account_alias=payload.account_alias)
     return {"ok": True, "provider": normalized_provider, "connection": connection, "status": "awaiting_secure_auth"}
 
 
@@ -2120,7 +2290,8 @@ async def connect_alpaca_public_api_provider(payload: AlpacaApiConnectRequest, s
     if not label:
         raise HTTPException(status_code=400, detail="label is required")
     try:
-        result = await connect_alpaca_api_account(user_id=resolved_uid, label=label, environment=payload.environment, api_key=payload.api_key, api_secret=payload.api_secret)
+        with explicit_reconnect(resolved_uid, "alpaca_api"):
+            result = await connect_alpaca_api_account(user_id=resolved_uid, label=label, environment=payload.environment, api_key=payload.api_key, api_secret=payload.api_secret)
     except AlpacaCredentialValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"ok": True, "provider": "alpaca_api", "status": result["provider_state"], "environment": result["environment"], "validation_state": "account_verified", "validation_error": result.get("validation_error"), "account": {"id": result["account"]["id"], "display_label": result["account"]["display_label"], "environment": result["account"]["environment"], "provider_state": result["provider_state"], "validation_state": "account_verified", "last_validated_at": result["account"]["last_validated_at"], "summary": result["account"].get("account_summary") or {}}}
@@ -2134,7 +2305,8 @@ async def connect_tradelocker_public_api_provider(payload: TradeLockerApiConnect
     if not label:
         raise HTTPException(status_code=400, detail="label is required")
     try:
-        result = await connect_tradelocker_api_account(user_id=resolved_uid, label=label, base_url=payload.base_url, account_id=payload.account_id, email=payload.email, password=payload.password, server=payload.server, environment=payload.environment)
+        with explicit_reconnect(resolved_uid, "tradelocker_api"):
+            result = await connect_tradelocker_api_account(user_id=resolved_uid, label=label, base_url=payload.base_url, account_id=payload.account_id, email=payload.email, password=payload.password, server=payload.server, environment=payload.environment)
     except TradeLockerAuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
@@ -2158,12 +2330,13 @@ async def connect_fundingpips_prop_firm_provider(
         raise HTTPException(status_code=400, detail="email and password are required")
 
     try:
-        result = await connect_fundingpips_prop_firm(
-            user_id=resolved_uid,
-            email=email,
-            password=password,
-            label=label,
-        )
+        with explicit_reconnect(resolved_uid, FUNDINGPIPS_PROP_CONNECTOR):
+            result = await connect_fundingpips_prop_firm(
+                user_id=resolved_uid,
+                email=email,
+                password=password,
+                label=label,
+            )
     except FundingPipsAuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except FundingPipsAccountDiscoveryError as exc:
@@ -2301,6 +2474,29 @@ async def daily_summary_scheduler():
         await asyncio.sleep(60)
 
 
+def _summary_account_header(account_id, account: dict) -> str:
+    account_type = str(account.get("accountType") or "").replace("_", " ").title()
+    size = account.get("accountSize")
+    size_label = f"${size:,.0f}" if _positive(size) else "Size not confirmed"
+    return escape(account_type or "Type not confirmed") + " · " + size_label + " · " + escape(str(account_id))
+
+
+def _summary_risk_line(label: str, reading: dict) -> str:
+    pct = reading.get("pct")
+    if not _is_number(pct):
+        return f"❔ {label}: not confirmed"
+    mark = "🚨" if pct >= 90 else "🔴" if pct >= 75 else "⚠️" if pct >= 50 else "✅"
+    remaining = reading.get("remaining")
+    detail = ""
+    if _is_number(remaining):
+        if remaining < 0:
+            detail = f" (${abs(remaining):,.0f} over limit)"
+        elif pct < 100:
+            detail = f" (${remaining:,.0f} remaining)"
+    status = " · breached" if pct >= 100 else ""
+    return f"{mark} {label}: {pct:.0f}%{status}{detail}"
+
+
 async def send_daily_summary(summary_date: str, chat_id: str = None, tg_uid: str = None):
     if tg_uid:
         acct_id = await get_user_primary_account(tg_uid)
@@ -2309,13 +2505,14 @@ async def send_daily_summary(summary_date: str, chat_id: str = None, tg_uid: str
                    else (list(account_data_store.keys())[0] if account_data_store else PRIMARY_ACCOUNT)
     rows     = await db_get_trades_for_date(summary_date, account_id=acct_id)
     trades   = [row_to_trade(r) for r in rows]
-    acct     = account_data_store.get(acct_id, {})
-    balance  = acct.get("balance")
-    daily    = acct.get("dailyLoss")   or {}
-    overall  = acct.get("overallLoss") or {}
-    acct_sz  = acct.get("accountSize") or 10000
-    acct_typ = (acct.get("accountType") or "").replace("_", " ").title()
-    ev       = await evaluate_payout_eligibility(acct_id, acct)
+    # The trades are historical. Account/risk and payout figures require the live heartbeat.
+    acct = get_live_account(acct_id)
+    balance = acct.get("balance")
+    daily = acct.get("dailyLoss") or {}
+    overall = acct.get("overallLoss") or {}
+    acct_size = acct.get("accountSize")
+    account_header = _summary_account_header(acct_id, acct)
+    ev = await evaluate_payout_eligibility(acct_id, acct)
 
     if trades:
         pnls      = [t.get("pnl") or 0 for t in trades]
@@ -2340,35 +2537,29 @@ async def send_daily_summary(summary_date: str, chat_id: str = None, tg_uid: str
 
     day_icon = "😴" if not trades else ("🟢" if total_pnl > 0 else ("⚪" if total_pnl == 0 else "🔴"))
 
-    def ri(pct):
-        if pct >= 90: return "🚨"
-        if pct >= 75: return "🔴"
-        if pct >= 50: return "⚠️"
-        return "✅"
-    def rb(pct):
-        f = round((pct or 0) / 10)
-        return "█" * f + "░" * (10 - f)
-
-    d_pct = daily.get("pct") or 0;   d_rem = daily.get("remaining") or 0
-    o_pct = overall.get("pct") or 0; o_rem = overall.get("remaining") or 0
-    bal_line = f"💰 Balance: <b>${balance:,.2f}</b>  ({'+'if (balance-acct_sz)>=0 else ''}{(balance-acct_sz):,.2f} overall)\n" if balance else ""
+    daily_line = _summary_risk_line("Daily", daily)
+    overall_line = _summary_risk_line("Overall", overall)
+    bal_line = ""
+    if _is_number(balance):
+        overall_change = f" ({balance - acct_size:+,.2f} overall)" if _positive(acct_size) else ""
+        bal_line = f"💰 Balance: <b>${balance:,.2f}</b>{overall_change}\n"
 
     if not trades:
         is_fri   = datetime.strptime(summary_date, "%Y-%m-%d").weekday() == 4
         wknd_note = "Rest up. Markets open Monday 6 PM ET 🌙" if is_fri \
-                    else f"{ri(d_pct)} Daily resets midnight GMT+1 🔄\n{ri(o_pct)} Overall: {o_pct}%  (${o_rem:,.0f} remaining)"
+                    else f"{daily_line}\n{overall_line}"
         await send_telegram(f"😴 <b>Market Close — {summary_date}</b>\n{'─'*28}\n\nNo trades today.\n\n{bal_line}{'─'*28}\n{wknd_note}\n\n{'─'*28}\n{format_payout_status(ev, short=True)}", chat_id=chat_id)
         return
 
     trade_lines = "\n".join([f"  {'✅' if (t.get('pnl') or 0) > 0 else '❌'} {t.get('symbol','?')} {t.get('direction','?')} {'+'if(t.get('pnl') or 0)>=0 else ''}{(t.get('pnl') or 0):.2f}" for t in trades])
     await send_telegram(
-        f"{day_icon} <b>Market Close — {summary_date}</b>\n<i>{acct_typ} · ${acct_sz//1000}K · {acct_id}</i>\n{'─'*28}\n\n"
+        f"{day_icon} <b>Market Close — {summary_date}</b>\n<i>{account_header}</i>\n{'─'*28}\n\n"
         f"{streak_line}📊 <b>Today</b>\n  Net P&L: <b>{'+'if total_pnl>=0 else ''}{total_pnl:.2f}</b>\n"
         f"  Trades: {len(trades)}  (W:{len(wins)} L:{len(losses)})\n  Win Rate: {win_rate}%  |  PF: {pf}\n"
         f"  Best: {best_t.get('symbol','?')} +{best:.2f}  |  Worst: {worst_t.get('symbol','?')} {worst:.2f}\n"
         f"  Avg W: +{avg_win:.2f}  |  Avg L: {avg_loss:.2f}\n\n<b>Trades</b>\n{trade_lines}\n\n"
-        f"{'─'*28}\n<b>Risk Tomorrow</b>\n{ri(d_pct)} Daily: {d_pct}%  {rb(d_pct)}  (${d_rem:,.0f} left)\n"
-        f"{ri(o_pct)} Overall: {o_pct}%  {rb(o_pct)}  (${o_rem:,.0f} left)\n\n"
+        f"{'─'*28}\n<b>Risk Tomorrow</b>\n{daily_line}\n"
+        f"{overall_line}\n\n"
         f"{bal_line}{'─'*28}\n{format_payout_status(ev, short=True)}\n\nSee you tomorrow 🎯", chat_id=chat_id)
     logger.info(f"Daily summary sent: {summary_date} | P&L: {total_pnl:.2f}")
 
@@ -2809,9 +3000,11 @@ async def send_weekly_summary(chat_id: str = None, tg_uid: str = None):
         s = t.get("symbol") or "?"; sym_pnl[s] = sym_pnl.get(s, 0) + (t.get("pnl") or 0)
     best_sym  = max(sym_pnl, key=sym_pnl.get); worst_sym = min(sym_pnl, key=sym_pnl.get)
     trading_days = len({(t.get("closedAt") or t.get("loggedAt") or "")[:10] for t in trades if (t.get("closedAt") or t.get("loggedAt"))})
-    acct     = account_data_store.get(acct_id, {}); acct_sz  = acct.get("accountSize") or 10000; acct_typ = (acct.get("accountType") or "").replace("_", " ").title()
-    ev       = await evaluate_payout_eligibility(acct_id, acct); icon = "🟢" if total_pnl > 0 else ("🔴" if total_pnl < 0 else "⚪")
-    await send_telegram(f"{icon} <b>Weekly Report</b>\n<i>{acct_typ} · ${acct_sz//1000}K · {acct_id}</i>\n<i>{week_start} → {date.today().isoformat()}</i>\n{'─'*28}\n\n📊 <b>Performance</b>\n  Net P&L: <b>{'+'if total_pnl>=0 else ''}{total_pnl:.2f}</b>\n  Trades: {len(trades)}  (W:{len(wins)} L:{len(losses)})\n  Win Rate: {win_rate}%  |  PF: {pf}\n  Trading Days: {trading_days}\n\n🏆 Best Symbol:  {best_sym}  ({'+' if sym_pnl[best_sym]>=0 else ''}{sym_pnl[best_sym]:.2f})\n📉 Worst Symbol: {worst_sym}  ({'+' if sym_pnl[worst_sym]>=0 else ''}{sym_pnl[worst_sym]:.2f})\n\n{'─'*28}\n{format_payout_status(ev, short=True)}", chat_id=chat_id)
+    acct = get_live_account(acct_id)
+    account_header = _summary_account_header(acct_id, acct)
+    ev = await evaluate_payout_eligibility(acct_id, acct)
+    icon = "🟢" if total_pnl > 0 else ("🔴" if total_pnl < 0 else "⚪")
+    await send_telegram(f"{icon} <b>Weekly Report</b>\n<i>{account_header}</i>\n<i>{week_start} → {date.today().isoformat()}</i>\n{'─'*28}\n\n📊 <b>Performance</b>\n  Net P&L: <b>{'+'if total_pnl>=0 else ''}{total_pnl:.2f}</b>\n  Trades: {len(trades)}  (W:{len(wins)} L:{len(losses)})\n  Win Rate: {win_rate}%  |  PF: {pf}\n  Trading Days: {trading_days}\n\n🏆 Best Symbol:  {best_sym}  ({'+' if sym_pnl[best_sym]>=0 else ''}{sym_pnl[best_sym]:.2f})\n📉 Worst Symbol: {worst_sym}  ({'+' if sym_pnl[worst_sym]>=0 else ''}{sym_pnl[worst_sym]:.2f})\n\n{'─'*28}\n{format_payout_status(ev, short=True)}", chat_id=chat_id)
     logger.info(f"Weekly summary sent: {acct_id} | P&L: {total_pnl:.2f}")
 
 
@@ -3124,37 +3317,9 @@ async def test_db():
 
 # ─── Leaderboard ──────────────────────────────────────────────────────────────
 @app.get("/leaderboard")
-async def get_leaderboard(limit: int = 10, viewer: Principal | None = Depends(ingest_auth.optional_session_principal)):
-    # Public by design. Returns display name and aggregate performance only: no account ids.
-    limit = max(1, min(int(limit), 50))
-    from app.core.database import engine
-    async with engine.connect() as conn:
-        result = await conn.execute(text("""
-            WITH canonical_accounts AS (
-                SELECT ta.user_id AS telegram_user_id, ta.external_account_id AS account_id, ta.account_type, ta.account_size
-                FROM trading_accounts ta WHERE ta.user_id IS NOT NULL AND ta.is_active = TRUE
-            ),
-            legacy_fallback AS (
-                SELECT pa.telegram_user_id, pa.account_id, pa.account_type, pa.account_size
-                FROM prop_accounts pa WHERE pa.is_active = TRUE
-                  AND NOT EXISTS (SELECT 1 FROM canonical_accounts ca WHERE ca.telegram_user_id = pa.telegram_user_id AND ca.account_id = pa.account_id)
-            ),
-            all_accounts AS (SELECT * FROM canonical_accounts UNION ALL SELECT * FROM legacy_fallback)
-            SELECT aa.telegram_user_id, COALESCE(u.first_name, 'Trader') AS display_name, aa.account_id, aa.account_type, aa.account_size,
-                COUNT(t.id) AS trade_count, COALESCE(SUM(t.pnl), 0) AS total_pnl,
-                COALESCE(SUM(CASE WHEN t.pnl > 0 THEN 1 ELSE 0 END), 0) AS wins,
-                COALESCE(SUM(CASE WHEN t.pnl <= 0 THEN 1 ELSE 0 END), 0) AS losses
-            FROM all_accounts aa
-            LEFT JOIN trades t ON t.account_id = aa.account_id AND (t.source = 'scraper' OR t.source IS NULL)
-            LEFT JOIN users u ON u.telegram_user_id = aa.telegram_user_id
-            GROUP BY aa.telegram_user_id, u.first_name, aa.account_id, aa.account_type, aa.account_size
-            ORDER BY total_pnl DESC LIMIT :lim
-        """), {"lim": limit})
-        rows = [dict(r) for r in result.mappings().all()]
-    leaderboard = []
-    for i, row in enumerate(rows):
-        sz = row.get("account_size") or 10000; total_pnl = float(row.get("total_pnl") or 0)
-        trades = int(row.get("trade_count") or 0); wins = int(row.get("wins") or 0)
-        win_rate = round(wins / trades * 100) if trades else 0
-        leaderboard.append({"rank": i + 1, "displayName": row.get("display_name") or "Trader", "isYou": bool(viewer and str(row.get("telegram_user_id")) == viewer.user_id), "accountType": row.get("account_type"), "accountSize": sz, "totalPnl": round(total_pnl, 2), "pnlPct": round(total_pnl / sz * 100, 2) if sz else 0, "tradeCount": trades, "winRate": win_rate})
-    return {"leaderboard": leaderboard, "total": len(leaderboard)}
+async def get_leaderboard(response: Response, limit: int = 10, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    # PRIVACY CONTAINMENT (Dec 2026): this board used to be public and listed the first name, account size and
+    # dollar P&L of every active real account, with no opt-in. It now needs a session and returns no
+    # participants until the consent-based, pseudonymous replacement is approved. The app hides an empty board.
+    response.headers["Cache-Control"] = "no-store, private"
+    return {"leaderboard": [], "total": 0, "status": "paused"}

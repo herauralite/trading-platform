@@ -389,7 +389,7 @@ def test_trade_upsert_keeps_its_database_dedupe_and_owner_guard():
     from app.services import connector_ingest as ci
 
     assert "ON CONFLICT (account_id, symbol, direction, closed_at, pnl)" in inspect.getsource(ci.ingest_trade)
-    upsert_sql = inspect.getsource(ci.upsert_trading_account)
+    upsert_sql = inspect.getsource(ci._upsert_trading_account_row)
     assert "user_id = COALESCE(trading_accounts.user_id, EXCLUDED.user_id)" in upsert_sql  # owner never overwritten
     assert "AccountOwnershipError" in upsert_sql
 
@@ -413,49 +413,27 @@ def test_invalid_and_oversized_payloads_are_rejected_safely(world):
     assert world["writes"] == []
 
 
-# 11 ── public leaderboard ──────────────────────────────────────────────────────
-def test_public_leaderboard_excludes_private_identifiers(world, monkeypatch):
-    rows = [
-        {"telegram_user_id": ALICE, "display_name": "Alice", "account_id": ALICE_ACCT, "account_type": "2_step", "account_size": 10000, "trade_count": 4, "total_pnl": 500, "wins": 3, "losses": 1},
-        {"telegram_user_id": BOB, "display_name": "Bob", "account_id": BOB_ACCT, "account_type": "2_step", "account_size": 10000, "trade_count": 2, "total_pnl": 100, "wins": 1, "losses": 1},
-    ]
-    seen = {}
-
-    class Result:
-        def mappings(self):
-            return self
-
-        def all(self):
-            return rows
-
-    class Conn:
-        async def execute(self, _stmt, params=None):
-            seen.update(params or {})
-            return Result()
-
-    class Ctx:
-        async def __aenter__(self):
-            return Conn()
-
-        async def __aexit__(self, *exc):
-            return False
+# 11 ── leaderboard privacy containment ─────────────────────────────────────────
+def test_leaderboard_is_contained_no_participants_no_public_access(world, monkeypatch):
+    # The board used to be public and listed every active account's first name, size and dollar P&L.
+    # Containment: a session is required, nothing about any participant is returned, and it is never cached.
+    touched = []
 
     class Engine:
         def connect(self):
-            return Ctx()
+            touched.append(True)
+            raise AssertionError("the contained leaderboard must not read trade data")
 
     monkeypatch.setattr("app.core.database.engine", Engine())
-
-    public = call("GET", "/leaderboard?limit=100000")
-    assert public.status_code == 200 and seen["lim"] == 50
-    for leaked in (ALICE_ACCT, BOB_ACCT, ALICE, BOB, "accountId", "telegram"):
-        assert leaked not in public.text
-    assert set(public.json()["leaderboard"][0]) == {"rank", "displayName", "isYou", "accountType", "accountSize", "totalPnl", "pnlPct", "tradeCount", "winRate"}
-    assert [r["isYou"] for r in public.json()["leaderboard"]] == [False, False]
-    # A signed-in viewer learns only which row is their own.
-    assert [r["isYou"] for r in call("GET", "/leaderboard", headers=session(BOB)).json()["leaderboard"]] == [False, True]
-    # A stale/invalid token must not break the public board.
-    assert call("GET", "/leaderboard", headers={"Authorization": "Bearer junk"}).status_code == 200
+    assert call("GET", "/leaderboard?limit=100000").status_code == 401
+    assert call("GET", "/leaderboard", headers={"Authorization": "Bearer junk"}).status_code == 401
+    signed_in = call("GET", "/leaderboard", headers=session(BOB))
+    assert signed_in.status_code == 200
+    assert signed_in.json() == {"leaderboard": [], "total": 0, "status": "paused"}
+    assert "no-store" in signed_in.headers.get("cache-control", "")
+    for leaked in (ALICE_ACCT, BOB_ACCT, ALICE, "Alice", "Bob"):
+        assert leaked not in signed_in.text
+    assert not touched
 
 
 # 12, 14 ── neighbours keep working ─────────────────────────────────────────────
