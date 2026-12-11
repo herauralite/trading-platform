@@ -17,7 +17,7 @@
     .quest .qrow{padding:11px 14px;border-bottom:1px solid #334754}.quest .qrow:last-child{border:0}
     .quest .qlist{border:1px solid #344957;border-radius:12px;background:#1c2c39}
     .quest .qrow strong,.quest .qrow small{display:block}.quest .qrow small{margin-top:3px}
-    .quest .qxp{white-space:nowrap;color:var(--mint);font-variant-numeric:tabular-nums}
+    .quest .qxp{white-space:nowrap;color:var(--mint);font-variant-numeric:tabular-nums}.quest .qxp .qxp-none{color:var(--t3)}
     .quest .qjournal{padding:12px 14px}.quest textarea{width:100%;margin:8px 0;resize:vertical}.quest summary{cursor:pointer;padding:10px 0}
     .quest button.pace{position:relative;width:min(36%,200px);min-width:118px;height:90px;padding:0;border:0;background:transparent;flex:none;touch-action:manipulation}
     .quest button.pace:focus-visible{outline:2px solid var(--mint)}
@@ -168,24 +168,32 @@
   function quizRow(kind){
     const [,prompt,choices]=quiz(kind);
     const key=periodKey(kind), result=state.quizzes[kind].result, reward=state.quizzes[kind].reward;
+    const earnedXp=result&&Number(result.xp)>0?Number(result.xp):0;
+    const practiceBonus=kind==='daily'&&earnedXp===Number(reward)+75;
+    const earnedLabel=practiceBonus?('+'+earnedXp+' XP total ('+reward+' base + 75 practice bonus)'):'+'+earnedXp+' XP earned';
     const next=kind==='daily'?'A new question tomorrow.':'A new scenario next week.';
     let body;
     if(result&&result.completed) body='<p>Completed for this period.</p>';
-    else if(result&&result.correct) body=`<p>${prompt}</p><div class="quiz-win" tabindex="-1"><span class="win-check" aria-hidden="true">✓</span><div class="win-line"><strong>Correct!</strong><b class="win-xp">${result.xp?'+'+result.xp+' XP earned':''}</b></div><strong class="win-answer">${choices[result.answer]}</strong><p>${result.why}</p></div>`;
+    else if(result&&result.correct) body=`<p>${prompt}</p><div class="quiz-win" tabindex="-1"><span class="win-check" aria-hidden="true">✓</span><div class="win-line"><strong>Correct!</strong><b class="win-xp">${earnedXp?earnedLabel:''}</b></div><strong class="win-answer">${choices[result.answer]}</strong><p>${result.why}</p></div>`;
     else if(result) body=`<p>${prompt}</p><div class="quiz-miss" role="status" tabindex="-1"><strong>Not quite.</strong> You chose “${choices[result.choice]}”.<br>The answer: <strong>${choices[result.answer]}</strong><p>${result.why}</p><small>No XP this time. ${next}</small></div>`;
     else body=`<p>${prompt}</p>`+choices.map((c,i)=>`<button class="choice" data-quiz="${kind}" data-period="${key}" data-option="${i}">${c}</button>`).join('')+'<small class="quiz-note">One answer per '+(kind==='daily'?'day':'week')+'.</small>';
-    const status=!result?'Choose an answer':result.completed||result.correct?'✓ Completed':'Answered';
-    return panel(kind,kind==='daily'?'Daily risk quiz':'Weekly scenario',status,'+'+reward+' XP',body);
+    const status=!result?'Choose an answer':result.completed||result.correct?'✓ Completed':'Answered, not correct';
+    // What the XP column means at each moment: available before answering, earned after a correct answer, none
+    // after a wrong one (it used to keep showing "+20 XP" beside "Answered" when nothing was awarded).
+    const aside=!result?'+'+reward+' XP if correct':earnedXp?earnedLabel:result.correct||result.completed?'✓':'<span class="qxp-none">No XP</span>';
+    return panel(kind,kind==='daily'?'Daily risk quiz':'Weekly scenario',status,aside,body);
   }
   function practiceView(period){
     const days=state.practiceWeek===period.week?(state.practiceDays||0):0;
+    const daily=state.quizzes.daily;
+    const includedToday=days>=3&&Number(daily.result?.xp)===Number(daily.reward)+75;
     const selected=state.goal;
     const readRisk=state.riskDay===period.day;
     const hit=selected==='risk' && readRisk;
     const choices=Object.entries(goals).map(([id,name])=>`<button class="choice" data-goal-id="${id}" aria-pressed="${selected===id}">${name}</button>`).join('');
     const body=selected?`<p>${selected==='risk'?(readRisk?'Risk limits viewed today.':'Open your dashboard limits for today’s review.'):'Awaiting firm confirmation.'}</p>${selected==='risk'&&!readRisk?'<button data-review-risk>View risk limits</button>':''}<details><summary>Change goal</summary>${choices}</details>`:choices;
     return `<h3>Your challenges</h3><div class="qlist activities">${quizRow('daily')}${quizRow('weekly')}
-    <div class="qrow"><div><strong>Three days of practice</strong><small>${Math.min(days,3)} of 3 daily challenges this week</small></div><span class="qxp">+75 XP</span></div>
+    <div class="qrow"><div><strong>Three days of practice</strong><small>${Math.min(days,3)} of 3 correct daily answers this week</small></div><span class="qxp">${includedToday?'75 XP included in daily total':days>=3?'75 XP bonus earned':'+75 XP bonus'}</span></div>
     ${panel('goal','My goal',selected?goals[selected]:'Choose what you want to work toward',selected?(hit?'✓ Complete':'In progress'):'Choose',body)}</div>`;
   }
   function render(){
