@@ -255,6 +255,11 @@ body{background:var(--bg);color:var(--text);font-family:'Inter',sans-serif;min-h
 #acct-overlay.open{background:rgba(0,0,0,0.6);pointer-events:all;}
 #acct-sheet{position:fixed;bottom:0;left:0;right:0;z-index:351;background:var(--s1);border-top:1px solid var(--border);border-radius:20px 20px 0 0;display:flex;flex-direction:column;transform:translateY(100%);transition:transform .38s var(--out);max-width:680px;margin:0 auto;padding-bottom:max(20px,env(safe-area-inset-bottom));}
 #acct-sheet.open{transform:translateY(0);}
+/* Primary / Remove account buttons in the switcher: at least the WCAG 2.5.8 minimum target height. */
+#acct-sheet .btn-ghost{min-height:24px;}
+/* On narrow phones the account name (the switch button) keeps room to read and tap; Primary / Remove wrap instead. */
+#acct-sheet button.as-acct-switch{min-width:88px;}
+#acct-sheet .as-acct-right>div:last-child{flex-wrap:wrap;}
 .as-handle{width:36px;height:4px;border-radius:100px;background:var(--s3);margin:12px auto 0;}
 .as-header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px 10px;}
 .as-title{font-size:15px;font-weight:700;color:var(--text);}
@@ -322,7 +327,8 @@ button.as-acct-switch:focus-visible{outline:2px solid var(--blue);outline-offset
 .drawer-close{width:30px;height:30px;border-radius:50%;background:var(--s3);display:flex;align-items:center;justify-content:center;color:var(--t2);transition:background .18s,transform .2s var(--spring);}
 .drawer-close:hover{background:var(--s2);transform:scale(1.1);color:var(--text);}
 .drawer-tabs{display:flex;gap:6px;padding:0 18px 12px;border-bottom:1px solid var(--border);}
-.drawer-tab{font-size:11px;font-weight:600;padding:5px 14px;border-radius:100px;border:1px solid var(--border);color:var(--t3);transition:all .2s;}
+/* Scoped so the later .btn-reset (padding:0, border:0, font:inherit) does not strip the pill's own styling. */
+.drawer-tabs .drawer-tab{font-size:11px;font-weight:600;padding:5px 14px;border-radius:100px;border:1px solid var(--border);color:var(--t3);transition:all .2s;}
 .drawer-tab.active{background:var(--blue-dim);border-color:var(--border2);color:var(--blue);}
 .drawer-tab.red-active{background:var(--red-dim);border-color:rgba(224,92,92,0.3);color:var(--red);}
 .drawer-body{overflow-y:auto;padding:12px 14px calc(16px + env(safe-area-inset-bottom));flex:1;}
@@ -510,6 +516,9 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
   .dash-layout{grid-template-columns:minmax(250px,27%) minmax(0,1fr);grid-template-areas:"challenge challenge" "summary metrics" "summary trades";align-items:start;gap:14px}
   .dash-metrics .overview-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
   .dash-summary{position:sticky;top:70px}
+  /* Legacy (extension) accounts have no account-setup summary: no empty sidebar column beside the metrics. */
+  #page-dash[data-mode="legacy"] .dash-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"challenge" "metrics" "trades"}
+  #page-dash[data-mode="legacy"] .dash-summary{display:none}
 }
 @media(min-width:1280px){ .dash-metrics .overview-grid{grid-template-columns:repeat(4,minmax(0,1fr))} }
 /* challenge progress */
@@ -1933,7 +1942,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 
 <!-- CHALLENGES -->
 <div id="page-challenges" class="page">
-  <div class="sec-head"><div class="sec-label">Challenge Status</div><div class="sec-meta" id="challengeMeta">Loading...</div></div>
+  <div class="sec-head"><div class="sec-label">Challenge Status</div><div class="sec-meta" id="challengeStatusMeta">Loading...</div></div>
   <div id="challengeStatusList">
     <div class="card card-p" style="text-align:center;padding:20px;color:var(--t3);font-size:12px">Loading challenge status...</div>
   </div>
@@ -1996,6 +2005,7 @@ function showPage(p){
   const el=document.getElementById('page-'+p);if(el)el.classList.add('active');
   window.scrollTo({top:0,behavior:'smooth'});
 }
+function openDashboardPage(){ const d=document.querySelector('.bnav-item[data-page="dash"]'); if(d){ d.click(); d.focus({preventScroll:true}); } }
 document.querySelectorAll('.bnav-item').forEach(item=>{
   item.addEventListener('click',()=>{
     const p=item.dataset.page;
@@ -2385,7 +2395,11 @@ function renderAcctSheet(){
     } else if(isActive){
       subTxt='<span style="color:var(--blue)">Live · syncing</span>';
     } else if(lastSeen){
-      const ageMins=Math.round((Date.now()-new Date(lastSeen).getTime())/60000);
+      // Prefer the server's own age; otherwise read last_updated (naive UTC) as UTC, never as local time,
+      // which put the age off by the browser's UTC offset (negative west of UTC).
+      const serverAge=liveAcct?.freshness&&typeof liveAcct.freshness.age_seconds==='number'?liveAcct.freshness.age_seconds:null;
+      const seenMs=new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(lastSeen)?lastSeen:lastSeen+'Z').getTime();
+      const ageMins=Math.max(0,Math.round(serverAge!=null?serverAge/60:(Date.now()-seenMs)/60000));
       subTxt=ageMins<5?'<span style="color:var(--t2)">Tap to switch · '+ageMins+'m ago</span>':'<span style="color:var(--t3)">Last seen '+ageMins+'m ago</span>';
     } else {
       subTxt='<span style="color:var(--t3)">Tap to switch</span>';
@@ -3268,11 +3282,42 @@ document.addEventListener('click',(ev)=>{
   const t=ev.target.closest&&ev.target.closest('[data-goto]'); if(!t) return;
   const item=document.querySelector('.bnav-item[data-page="'+t.getAttribute('data-goto')+'"]'); if(item) item.click();
 });
-// Closed sheets stay out of the keyboard order and away from screen readers until they open.
-['acct-sheet','add-acct-sheet','notif-drawer','rulesSheet'].forEach(id=>{
+// Closed sheets stay out of the keyboard order and away from screen readers until they open. An opening
+// sheet takes keyboard focus (its close control, unless it already focused something of its own), Escape
+// closes the top one through its own close control, and focus then returns to what opened it.
+const SHEET_CLOSE={'rulesSheet':'rulesBack','add-acct-sheet':'addAcctClose','notif-drawer':'drawerClose','acct-sheet':'acctSheetClose'};
+const sheetOpener={},focusOutsideSheet={};
+// The control that opened a sheet: the last element focused outside it (a sheet may move focus inside
+// itself before the observer below runs, as the trading rules do).
+document.addEventListener('focusin',e=>{
+  Object.keys(SHEET_CLOSE).forEach(k=>{ const s=document.getElementById(k); if(s&&!s.contains(e.target)) focusOutsideSheet[k]=e.target; });
+});
+Object.keys(SHEET_CLOSE).forEach(id=>{
   const el=document.getElementById(id); if(!el) return;
-  const sync=()=>{ if(el.classList.contains('open')) el.removeAttribute('inert'); else el.setAttribute('inert',''); };
+  let wasOpen=false;
+  const sync=()=>{
+    const open=el.classList.contains('open');
+    if(open) el.removeAttribute('inert'); else el.setAttribute('inert','');
+    if(open&&!wasOpen){
+      const a=el.contains(document.activeElement)?focusOutsideSheet[id]:document.activeElement;
+      sheetOpener[id]=a&&a!==document.body&&!el.contains(a)?a:null;
+      // The observer runs after the opener's own code, so a sheet that focused something itself keeps it.
+      if(!el.contains(document.activeElement)) document.getElementById(SHEET_CLOSE[id])?.focus({preventScroll:true});
+    } else if(!open&&wasOpen){
+      const back=sheetOpener[id]; sheetOpener[id]=null;
+      const lost=document.activeElement===document.body||el.contains(document.activeElement);
+      if(lost&&back&&back.isConnected&&!back.closest('[inert]')) try{ back.focus({preventScroll:true}); }catch(_){}
+    }
+    wasOpen=open;
+  };
   sync(); new MutationObserver(sync).observe(el,{attributes:true,attributeFilter:['class']});
+});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||e.defaultPrevented) return;
+  const id=Object.keys(SHEET_CLOSE).find(k=>document.getElementById(k)?.classList.contains('open'));
+  if(!id) return;
+  e.preventDefault();
+  document.getElementById(SHEET_CLOSE[id])?.click();
 });
 function renderDashboardLayout(){ setDashMode(); renderHeaderAccount(); renderChallengeBlock(); renderDashBanners(); }
 
@@ -4000,7 +4045,7 @@ async function fetchLeaderboard(){
         <div class="lb-rank ${rankCls}">${r.rank}</div>
         <div class="lb-avatar" style="background:${isYou?'linear-gradient(135deg,var(--blue),#1a8bc4)':grad}">${isYou?'You':initial}</div>
         <div class="lb-name">${isYou?'You':'Trader'}<div style="font-size:10px;color:var(--t3)">${szLabel} · ${winRateLabel||r.tradeCount+' trades'}</div></div>
-        <div class="lb-profit ${r.totalPnl>=0?'txt-green':'txt-red'}">${r.totalPnl>=0?'+':''}\$${Math.abs(r.totalPnl).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</div>
+        <div class="lb-profit ${r.totalPnl>=0?'txt-green':'txt-red'}">${r.totalPnl>=0?'+':'-'}\$${Math.abs(r.totalPnl).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</div>
       </div>`;
     }).join('');
   }catch(e){
@@ -4911,8 +4956,10 @@ function setHistoryDatePreset(v){
 function applyCustomHistoryRange(){
   const start=document.getElementById('historyStartDate')?.value||'';
   const end=document.getElementById('historyEndDate')?.value||'';
-  historyState.customStart=start;
-  historyState.customEnd=end;
+  // A range entered back to front (From after To) means the same days: use it in order instead of matching nothing.
+  const swap=start&&end&&start>end;
+  historyState.customStart=swap?end:start;
+  historyState.customEnd=swap?start:end;
   historyState.datePreset='custom';
   persistHistoryPrefs();
   resetHistoryState(true);
@@ -5280,7 +5327,7 @@ function renderChallengesAwaitingUpdate(){
 }
 async function fetchChallenges(){
   const host=document.getElementById('challengeStatusList');
-  const meta=document.getElementById('challengeMeta');
+  const meta=document.getElementById('challengeStatusMeta');   // not #challengeMeta: that one belongs to the dashboard's progress card
   if(!host||!meta)return;
   // A late response for another account, or one overtaken by a newer request or a liveness change, is dropped.
   const seq=++challengesFetchSeq, requestedAcct=activeAcct;
@@ -5292,7 +5339,7 @@ async function fetchChallenges(){
     return;
   }
   if(!hasCurrentLegacyFreshness()){ renderChallengesAwaitingUpdate(); return; }
-  meta.textContent='Account '+activeAcct;
+  meta.textContent=(document.getElementById('tbAcctName')?.textContent||'').trim()||'Active account';   // the account's name, as in the header
   host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Loading challenge and payout checks…</div>';
   try{
     const res=await fetch(API+'/extension/payout?account_id='+encodeURIComponent(requestedAcct),{headers:taliAuthHeaders()});
@@ -5308,7 +5355,7 @@ async function fetchChallenges(){
       return;
     }
     const checks=Object.values(ev.checks||{});
-    host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.inputs_known||{}).account_size===false?'Size not confirmed':(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${escapeHtml(ev.label||'Challenge')}</div></div><div><div class="cc-price">${ev.inputs_known?.account_type===false?'Type not confirmed':ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${escapeHtml(ev.accountType||'FundingPips')}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed===null?'txt-dim':c.passed?'txt-green':'txt-red'}">${c.passed===null?'Not confirmed':c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><div class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip">${ev.breached?'Breached — review rules':ev.eligibility_verified!==true?'Eligibility not confirmed':'Track payout in Dashboard'}</div></div></div>`;
+    host.innerHTML=`<div class="challenge-card featured rip"><div class="cc-head"><div><div class="cc-size">${(ev.inputs_known||{}).account_size===false?'Size not confirmed':(ev.account_size||0).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0})}</div><div style="font-size:11px;color:var(--t3);margin-top:3px">${escapeHtml(ev.label||'Challenge')}</div></div><div><div class="cc-price">${ev.inputs_known?.account_type===false?'Type not confirmed':ev.is_master?'Master':'Phase'}</div><div class="cc-price-sub">${escapeHtml(ev.accountType||'FundingPips')}</div></div></div><div class="cc-rules">${checks.slice(0,4).map(c=>`<div class="cc-rule"><div class="cc-rule-l">${c.label||'Rule'}</div><div class="cc-rule-v ${c.passed===null?'txt-dim':c.passed?'txt-green':'txt-red'}">${c.passed===null?'Not confirmed':c.passed?'Passed':'Open'}</div></div>`).join('')}</div><div style="padding:0 16px 16px"><button type="button" class="btn ${ev.breached?'btn-ghost':'btn-blue'} btn-full rip" onclick="${ev.breached?'openRules()':'openDashboardPage()'}">${ev.breached?'Breached — review rules':ev.eligibility_verified!==true?'Eligibility not confirmed':'Track payout in Dashboard'}</button></div></div>`;
   }catch(_){
     if(!current()) return;
     host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--red);font-size:12px">Could not load challenge state.</div>';
