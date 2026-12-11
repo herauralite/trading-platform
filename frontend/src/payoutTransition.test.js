@@ -33,7 +33,7 @@ function fakeApi() {
     const u = new URL(url, 'http://api.test')
     if (u.pathname === '/auth/me') return { user: { telegramUserId: '900000001', telegram_user_id: '900000001', firstName: 'QA' }, accounts: [{ accountId: ACCT, accountType: 'evaluation', accountSize: 10000, label: 'QA legacy 10K', is_primary: true, is_active: true }] }
     if (u.pathname === '/extension/status') return api.live ? { accounts: { [ACCT]: heartbeat() }, count: 1, stale_accounts: {} } : { accounts: {}, count: 0, stale_accounts: { [ACCT]: heartbeat() } }
-    if (u.pathname === '/extension/payout') { api.payoutCalls++; return payout() }
+    if (u.pathname === '/extension/payout') { api.payoutCalls++; return api.override ?? payout() }
     if (u.pathname === '/extension/journal') return { trades: [], total: 0 }
     return {}
   }
@@ -47,6 +47,26 @@ function fakeApi() {
   }
   return api
 }
+
+test('fresh confirmed breach without balance clears figures and survives on both views until expiry', async () => {
+  const api = fakeApi()
+  const w = await boot(api)
+  const text = id => w.document.getElementById(id).textContent
+  try {
+    api.balance = null
+    api.override = { inputs_available: false, breached: true, breach_known: true }
+    await w.fetchStatus()
+    await w.fetchPayout()
+    await w.fetchChallenges()
+    assert.equal(text('payoutBadge'), 'Breached')
+    assert.equal(text('payoutHeroAmt'), '—')
+    assert.match(text('challengeStatusList'), /Breached/)
+    api.live = false
+    await w.fetchStatus()
+    assert.equal(text('payoutBadge'), 'Not current')
+    assert.doesNotMatch(text('challengeStatusList'), /Breached/)
+  } finally { w.close() }
+})
 
 async function boot(api) {
   const dom = new JSDOM(html, {
@@ -160,5 +180,44 @@ test('a reachable payout endpoint cannot establish freshness for an account with
     assert.equal(api.payoutCalls,before)
     assert.doesNotMatch(host.textContent,/Previous account/)
     assert.match(w.document.getElementById('challengeMeta').textContent,/QA-DISCONNECTED/)
+  } finally { w.close() }
+})
+
+test('a master payout countdown follows the current response and verified terms', async () => {
+  const w = await boot(fakeApi())
+  try {
+    const master = { is_master: true, inputs_available: true, eligibility_verified: true, breach_known: true,
+      breached: false, all_passed: true, checks: { limit: { passed: true } },
+      inputs_known: { account_type: true, account_size: true, balance: true, loss_limits: true },
+      account_size: 10000, payout: { reward_cycle: 'on_demand', eligible: true, payout_amount: 500 } }
+    const card = w.document.getElementById('payoutCountdownCard')
+    for (const key of ['account_type', 'account_size', 'balance']) {
+      w.renderPayout(master)
+      assert.match(card.textContent, /On Demand/)
+      w.renderPayout({ ...master, inputs_known: { ...master.inputs_known, [key]: false } })
+      assert.equal(card.textContent.trim(), '')
+    }
+    w.renderPayout({ ...master, eligibility_verified: false })
+    assert.doesNotMatch(card.textContent, /On Demand|Open Now|withdraw anytime/i)
+  } finally { w.close() }
+})
+
+test('late journal success and failure leave the selected account intact', async () => {
+  const w = await boot(fakeApi())
+  try {
+    for (const fail of [false, true]) {
+      let resolve, reject
+      const response = new Promise((yes, no) => { resolve = yes; reject = no })
+      w.fetchAllTrades = () => response
+      w.eval("activeAcct='QA-LEGACY-0001'")
+      const pending = w.fetchJournal()
+      w.eval("activeAcct='B'")
+      const entries = w.document.getElementById('journalEntries')
+      entries.textContent = 'B journal'
+      if (fail) reject(new Error('A failed'))
+      else resolve([])
+      await pending
+      assert.equal(entries.textContent, 'B journal')
+    }
   } finally { w.close() }
 })
