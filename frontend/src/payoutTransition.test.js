@@ -23,7 +23,7 @@ function fakeApi() {
   const api = { live: true, balance: 9850, payoutCalls: 0, holdPayout: null }
   const heartbeat = () => ({ accountId: ACCT, accountType: 'evaluation', accountSize: 10000, balance: api.balance, equity: api.balance,
     profit: 0, hasPositions: false, openPositionCount: 0, last_updated: new Date().toISOString().slice(0, 19),
-    freshness: { age_seconds: api.age??(api.live ? 5 : 600), ttl_seconds: 120 } })
+    freshness: { age_seconds: api.age??(api.live ? 5 : 600), ttl_seconds: 120 }, ...api.statusFields })
   const payout = () => api.live
     ? { inputs_available: true, is_master: false, label: '2-Step Phase 1', account_size: 10000, balance: api.balance,
         profit_pct: Math.round((api.balance - 10000) / 100 * 100) / 100, profit_usd: api.balance - 10000, target_pct: 8, target_usd: 800,
@@ -31,7 +31,8 @@ function fakeApi() {
     : { inputs_available: false, is_master: false, label: '2-Step Phase 1', account_size: 10000, balance: 10000, profit_pct: 0, checks: {} }
   const route = (url) => {
     const u = new URL(url, 'http://api.test')
-    if (u.pathname === '/auth/me') return { user: { telegramUserId: '900000001', telegram_user_id: '900000001', firstName: 'QA' }, accounts: [{ accountId: ACCT, accountType: 'evaluation', accountSize: 10000, label: 'QA legacy 10K', is_primary: true, is_active: true }] }
+    if (u.pathname === '/auth/me') return { user: { telegramUserId: '900000001', telegram_user_id: '900000001', firstName: 'QA' }, accounts: [{ accountId: ACCT, connector_type: 'fundingpips_extension', accountType: 'evaluation', accountSize: 10000, label: 'QA legacy 10K', is_primary: true, is_active: true }] }
+    if (u.pathname === '/extension/status' && api.missing) return { accounts:{}, stale_accounts:{} }
     if (u.pathname === '/extension/status') return api.live ? { accounts: { [ACCT]: heartbeat() }, count: 1, stale_accounts: {} } : { accounts: {}, count: 0, stale_accounts: { [ACCT]: heartbeat() } }
     if (u.pathname === '/extension/payout') { api.payoutCalls++; return api.override ?? payout() }
     if (u.pathname === '/extension/journal') return { trades: [], total: 0 }
@@ -219,5 +220,203 @@ test('late journal success and failure leave the selected account intact', async
       await pending
       assert.equal(entries.textContent, 'B journal')
     }
+  } finally { w.close() }
+})
+
+test('served dashboard requests a FundingPips refresh when ledger reconciliation was withheld', async () => {
+  const api = fakeApi()
+  api.statusFields = { hasPositions: true, openPositionCount: 2, positionsReconciled: false,
+    freshness: { last_updated: '2026-12-10T10:00:00Z', age_seconds: 90, ttl_seconds: 120,
+      received_age_seconds: 1, client_timestamp_age_seconds: 90 } }
+  const w = await boot(api)
+  try {
+    await w.fetchStatus()
+    assert.equal(w.document.getElementById('ovPositions').textContent, 'Refresh to sync positions')
+    assert.match(w.document.getElementById('ovPositionsSub').textContent, /Refresh your FundingPips tab/)
+    assert.match(w.document.getElementById('ovSyncSub').textContent, /Received .*client timestamp 90s ago/)
+  } finally { w.close() }
+})
+
+
+test('repeated dashboard refreshes preserve recovery until a reconciled heartbeat arrives', async () => {
+  const api = fakeApi()
+  api.statusFields = { hasPositions: true, openPositionCount: 2 }
+  const w = await boot(api)
+  const text = id => w.document.getElementById(id).textContent
+  try {
+    await w.fetchStatus()
+    assert.equal(text('ovPositions'), 'Refresh to sync positions')
+    assert.match(text('ovPositionsSub'), /FundingPips tab/)
+    await w.fetchStatus()
+    assert.equal(text('ovPositions'), 'Refresh to sync positions')
+    api.statusFields = { hasPositions: false, openPositionCount: null }
+    await w.fetchStatus()
+    assert.equal(text('ovPositions'), 'Refresh to sync positions')
+    const next = new Date(Date.now() + 1000).toISOString()
+    api.statusFields = { hasPositions: false, openPositionCount: 0, positionsReconciled: true,
+      timestamp:next, last_updated:next.slice(0,-1) }
+    await w.fetchStatus()
+    assert.equal(text('ovPositions'), '0')
+    assert.equal(text('ovPositionsSub'), 'No open positions')
+  } finally { w.close() }
+})
+
+test('a clock-rejected legacy account shows a device warning until a fresh heartbeat arrives', async () => {
+  const api = fakeApi()
+  const w = await boot(api)
+  try {
+    api.live = false
+    w.openAcctSheet()
+    api.statusFields = { clockWarning: true, balance: 9700, equity: 9600 }
+    await w.fetchStatus()
+    assert.match(w.document.getElementById('tb-status').textContent, /check device clock/i)
+    assert.match(w.document.getElementById('ovSyncSub').textContent, /check device time/i)
+    assert.match(w.document.querySelector('.as-acct.active-acct .as-acct-sub').textContent, /sync paused/i)
+    api.live = true
+    api.statusFields = {}
+    await w.fetchStatus()
+    assert.doesNotMatch(w.document.getElementById('tb-status').textContent, /clock/i)
+    assert.match(w.document.querySelector('.as-acct.active-acct .as-acct-sub').textContent, /live · syncing/i)
+  } finally { w.close() }
+})
+
+test('position recovery is account-specific and cannot clear on a cached read or a queued sync', async () => {
+  const api = fakeApi()
+  const w = await boot(api)
+  const read = () => w.document.getElementById('ovPositions').textContent
+  try {
+    const first = new Date().toISOString()
+    const next = new Date(Date.parse(first) + 1000).toISOString()
+    api.statusFields = { timestamp:first, last_updated:first, positionsReconciled:false, openPositionCount:2 }
+    await w.fetchStatus()
+    w.eval("ACCOUNTS[activeAcct].connectorType='fundingpips_extension'")
+    await w.triggerManualSync(ACCT)
+    await w.triggerManualSync(ACCT)
+    assert.equal(api.calls.filter(path => path.includes('/sync')).length, 0)
+    assert.equal(read(), 'Refresh to sync positions')
+    api.statusFields.positionsReconciled = true
+    await w.fetchStatus()
+    assert.equal(read(), 'Refresh to sync positions')
+    api.statusFields.last_updated = next
+    api.statusFields.timestamp = next
+    await w.fetchStatus()
+    assert.equal(read(), '2')
+    api.disconnected = true
+    await w.fetchStatus()
+    assert.equal(read(), 'Refresh to sync positions')
+    api.disconnected = false
+    await w.fetchStatus()
+    assert.equal(read(), 'Refresh to sync positions')
+    w.eval("ACCOUNTS['other-extension-account']={connectorType:'fundingpips_extension'};activeAcct='other-extension-account'")
+    await w.fetchStatus()
+    assert.equal(read(), 'Refresh to sync positions')
+    w.eval("activeAcct='QA-LEGACY-0001'")
+    await w.fetchStatus()
+    assert.equal(read(), 'Refresh to sync positions')
+  } finally { w.close() }
+})
+
+for (const provider of ['tradelocker_api','csv_import','manual','unknown','']) {
+  test('neutral position state across heartbeat paths for '+(provider||'broker-only sign-in'), async () => {
+    const api = fakeApi()
+    const w = await boot(api)
+    try {
+      await w.fetchStatus()
+      w.providerRow = {account_id:ACCT, broker:'fundingpips', connector_type:provider}
+      w.eval('hydrateAccountsMap([providerRow])')
+      const neutral = () => {
+        assert.equal(w.document.getElementById('ovPositions').textContent,'—')
+        assert.equal(w.document.getElementById('ovPositionsSub').textContent,'Open positions unavailable')
+        assert.equal(w.eval('dashboardState.status.positionsSummary'),'Open positions unavailable')
+      }
+      api.statusFields = {positionsReconciled:true,openPositionCount:3,extensionUpgradeRequired:true,
+        timestamp:new Date().toISOString()}
+      await w.fetchStatus()
+      neutral()
+      w.eval('legacyFreshness.until=0;expireLegacyFreshness()')
+      neutral()
+      api.live=false
+      await w.fetchStatus()
+      neutral()
+      api.missing=true
+      await w.fetchStatus()
+      neutral()
+      api.disconnected=true
+      await w.fetchStatus()
+      neutral()
+      if(provider==='tradelocker_api'){
+        assert.equal(w.accountSupportsManualSync(ACCT).supported,true)
+        await w.triggerManualSync(ACCT)
+        assert.ok(api.calls.includes('/connectors/tradelocker_api/sync'))
+      }
+    } finally { w.close() }
+  })
+}
+
+test('upgrade guidance survives failure and expiry only for the same FundingPips account and session', async () => {
+  const api = fakeApi()
+  const w = await boot(api)
+  const other = 'QA-SECOND'
+  const positions = () => w.document.getElementById('ovPositionsSub').textContent
+  try {
+    w.accountRows = [{account_id:ACCT,connector_type:'fundingpips_extension'},
+      {accountId:other,connectorType:'fundingpips_extension'}]
+    w.eval('hydrateAccountsMap(accountRows)')
+    api.statusFields = {extensionUpgradeRequired:true,positionsReconciled:false,openPositionCount:2}
+    await w.fetchStatus()
+    assert.match(positions(),/needs an upgrade/)
+    w.eval('legacyFreshness.until=0;expireLegacyFreshness()')
+    assert.match(positions(),/needs an upgrade/)
+    assert.equal(w.eval('dashboardState.status.positionsSummary'),'Refresh to sync positions')
+    api.disconnected=true
+    await w.fetchStatus()
+    assert.match(positions(),/needs an upgrade/)
+    w.switchAccount(other)
+    await w.fetchStatus()
+    assert.doesNotMatch(positions(),/upgrade/)
+    w.switchAccount(ACCT)
+    await w.fetchStatus()
+    assert.match(positions(),/needs an upgrade/)
+    w.localStorage.setItem('tali_session_token_v1','other-synthetic-session')
+    await w.fetchStatus()
+    assert.doesNotMatch(positions(),/upgrade/)
+    api.disconnected=false
+    await w.fetchStatus()
+    assert.match(positions(),/needs an upgrade/)
+    w.eval('hydrateAccountsMap(accountRows.slice(1));hydrateAccountsMap(accountRows);')
+    w.switchAccount(ACCT)
+    api.disconnected=true
+    await w.fetchStatus()
+    assert.doesNotMatch(positions(),/upgrade/)
+    api.disconnected=false
+    api.statusFields.extensionUpgradeRequired=false
+    await w.fetchStatus()
+    assert.match(positions(),/verify them in FundingPips/)
+    api.disconnected=true
+    await w.fetchStatus()
+    assert.doesNotMatch(positions(),/upgrade/)
+  } finally { w.close() }
+})
+
+test('switching from FundingPips to Match-Trader delegates position rendering to its snapshot path', async () => {
+  const api = fakeApi()
+  const w = await boot(api)
+  try {
+    await w.fetchStatus()
+    const key='mtapi:7'
+    w.eval("ACCOUNTS['mtapi:7']={connectorType:'matchtrader_api',label:'API'}")
+    let refreshes=0
+    w.TaliMatchTrader.isApiAccount=id=>id===key
+    w.TaliMatchTrader.refreshSnapshot=id=>{
+      assert.equal(id,key)
+      refreshes++
+      w.document.getElementById('ovPositions').textContent='Provider snapshot'
+    }
+    const before=api.calls.filter(p=>p==='/extension/status').length
+    w.switchAccount(key)
+    await w.fetchStatus()
+    assert.ok(refreshes>0)
+    assert.equal(api.calls.filter(p=>p==='/extension/status').length,before)
+    assert.equal(w.document.getElementById('ovPositions').textContent,'Provider snapshot')
   } finally { w.close() }
 })

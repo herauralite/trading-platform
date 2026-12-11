@@ -162,6 +162,8 @@ def test_extension_trade_compatibility(monkeypatch):
 
 
 def test_extension_data_compatibility_and_stale_cleanup(monkeypatch):
+    from contextlib import nullcontext
+    monkeypatch.setattr(main_mod, "heartbeat_transaction", lambda *_: nullcontext((None, {}, [])))
     calls = {"upsert": 0, "snapshot": 0, "position": 0, "deactivate": []}
 
     async def _noop(*a, **k):
@@ -169,19 +171,19 @@ def test_extension_data_compatibility_and_stale_cleanup(monkeypatch):
     monkeypatch.setattr(main_mod.live_status, "persist_heartbeat", _noop)
     monkeypatch.setattr(main_mod.live_status, "load_active_heartbeats", _noop)
 
-    async def fake_upsert(payload):
+    async def fake_upsert(payload, **kwargs):
         calls["upsert"] += 1
         return {"id": 99}
 
-    async def fake_snapshot(payload):
+    async def fake_snapshot(payload, **kwargs):
         calls["snapshot"] += 1
         return True
 
-    async def fake_position(payload):
+    async def fake_position(payload, **kwargs):
         calls["position"] += 1
         return "US30|buy|na"
 
-    async def fake_deactivate(trading_account_id, seen_position_keys, allow_empty_snapshot=False):
+    async def fake_deactivate(trading_account_id, seen_position_keys, allow_empty_snapshot=False, **kwargs):
         calls["deactivate"].append({
             "trading_account_id": trading_account_id,
             "seen": seen_position_keys,
@@ -200,6 +202,7 @@ def test_extension_data_compatibility_and_stale_cleanup(monkeypatch):
 
     resp = post_json_auth("/extension/data", {
         "accountId": "1917136",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "accountType": "2_step_master",
         "accountSize": 10000,
         "balance": 10125,
@@ -215,6 +218,7 @@ def test_extension_data_compatibility_and_stale_cleanup(monkeypatch):
 
     resp2 = post_json_auth("/extension/data", {
         "accountId": "1917136",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "accountType": "2_step_master",
         "accountSize": 10000,
         "balance": 10125,

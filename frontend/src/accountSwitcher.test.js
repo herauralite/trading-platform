@@ -20,7 +20,7 @@ function sheet(accounts, active) {
   w.eval(slice('function escapeHtml(v){', 'function renderDashboardFocusCard('))
   w.eval(slice('function renderAcctSheet(){', 'const ADD_ACCOUNT_PATHS='))
   Object.assign(w, {
-    ACCOUNTS: accounts, activeAcct: active, acctBalances: {}, liveAccountsCache: {},
+    ACCOUNTS: accounts, activeAcct: active, acctBalances: {}, liveAccountsCache: {}, pausedExtensionAccounts: new Set(),
     usd: (v) => '$' + v, switched: [], switchAccount: (id) => w.switched.push(id),
     setPrimaryAccount: () => {}, deactivateAccount: () => {}, openAddAccountFlow: () => {},
   })
