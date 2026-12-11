@@ -105,3 +105,30 @@ test('closing the sheet returns focus to its opener, or to the account button wh
   w.document.body.focus(); w.closeAcctSheet()                                    // already closed: focus untouched
   assert.equal(w.document.activeElement.id, 'btnAccounts')
 })
+
+// FundingPips lifecycle integrity: only the trader's own "add account" form may restore an account they removed
+// or a connector they disconnected (reconnect=true); the automatic sign-in relink never asks for that.
+test('the add-account form sends an explicit reconnect; the automatic sign-in relink does not', async () => {
+  const dom = new JSDOM('<!doctype html><body><input id="addAcctIdInput" value="FP-77"><input id="addAcctLabelInput" value="Main">' +
+    '<input id="addAcctTypeInput" value="2_step_phase1"><input id="addAcctSizeInput" value="100000"></body>', { runScripts: 'dangerously' })
+  const w = dom.window
+  const calls = []
+  w.addAcctFlowState = {}
+  w.renderAddAccountFlow = () => {}
+  w.hydrateAccountsMap = () => {}
+  w.refreshAfterAccountLink = async () => {}
+  w.closeAddAccountFlow = () => {}
+  w.authFetch = async (url, init) => { calls.push({ url, init }); return { ok: true, json: async () => ({ accounts: [] }) } }
+  w.eval(slice('async function submitBrokerApiAccountFlow(){', 'async function setPrimaryAccount('))
+  await w.submitBrokerApiAccountFlow()
+  assert.equal(calls.length, 1)
+  const url = new URL(calls[0].url, 'http://t')
+  assert.equal(url.pathname, '/auth/link-account')
+  assert.equal(url.searchParams.get('account_id'), 'FP-77')
+  assert.equal(url.searchParams.get('reconnect'), 'true')
+  assert.equal(calls[0].init.method, 'POST')
+
+  const signIn = slice('async function finishTelegramLogin(', 'function startAccountLinkWatcher(')
+  assert.match(signIn, /\/auth\/link-account\?/)
+  assert.doesNotMatch(signIn, /reconnect/)
+})

@@ -615,9 +615,12 @@ class SqlStore(FastOps):
         return self._engine_getter()
 
     async def ensure_schema(self) -> None:
-        async with self.engine.begin() as conn:
+        # One transaction per statement: DDL keeps strong table locks until its transaction ends, and the previous
+        # instance is still writing these tables in its own order (see connector_ingest._OwnTransactions).
+        async with self.engine.connect() as conn:
             for statement in DDL:
-                await conn.execute(text(statement))
+                async with conn.begin():
+                    await conn.execute(text(statement))
         from app.services.matchtrader_api import config, market   # local import: market builds on this module
         if config.market_data_enabled():                           # market tables exist only when that feature is on
             await market.ensure_schema(self)

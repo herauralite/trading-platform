@@ -1,0 +1,41 @@
+// Public pages: a branded 404, every public page in the sitemap, basic search metadata on the privacy
+// page, and landing details that screen readers announce.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+
+const read = (f) => fs.readFileSync(new URL('../public/' + f, import.meta.url), 'utf8')
+
+test('unknown addresses get a branded TaliTrade 404 page that is kept out of search results', () => {
+  const page = read('404.html')
+  assert.match(page, /<html lang="en">/)
+  assert.match(page, /<title>Page not found \| TaliTrade<\/title>/)
+  assert.match(page, /<meta name="robots" content="noindex">/)
+  for (const href of ['/', '/app', '/privacy', 'mailto:support@talitrade.com']) {
+    assert.ok(page.includes(`href="${href}"`), '404 links to ' + href)
+  }
+  assert.equal(/<script/i.test(page), false, 'the 404 page loads no script')
+})
+
+test('the sitemap lists every public page that robots.txt allows', () => {
+  const sitemap = read('sitemap.xml')
+  for (const loc of ['https://www.talitrade.com/', 'https://www.talitrade.com/privacy']) {
+    assert.ok(sitemap.includes(`<loc>${loc}</loc>`), loc + ' is in the sitemap')
+  }
+  assert.equal(sitemap.includes('/app'), false, 'the signed-in app stays out of the sitemap')
+})
+
+test('the privacy page has a description, canonical address and icon', () => {
+  const page = read('privacy.html')
+  assert.match(page, /<meta name="description" content="[^"]{50,160}">/)
+  assert.match(page, /<link rel="canonical" href="https:\/\/www\.talitrade\.com\/privacy">/)
+  assert.match(page, /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg">/)
+})
+
+test('landing: FAQ toggle icons are not read aloud and logo links go home', () => {
+  const page = read('landing.html')
+  assert.equal(/<summary>[^<]*<span>\+<\/span><\/summary>/.test(page), false, 'no FAQ question is announced with a trailing "+"')
+  assert.equal((page.match(/<span aria-hidden="true">\+<\/span><\/summary>/g) || []).length, 5)
+  assert.equal(page.includes('class="brand" href="#"'), false, 'no logo link points at "#"')
+  assert.equal((page.match(/class="brand" href="\/" aria-label="TaliTrade home"/g) || []).length, 2)
+})
