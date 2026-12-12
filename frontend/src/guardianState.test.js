@@ -112,3 +112,14 @@ test('no state or note claims alerts, protection or an all-clear', () => {
   for (const i of inputs) assert.doesNotMatch(everyText(run(i)), FORBIDDEN)
   for (const s of G.STATES) assert.ok(['healthy', 'caution', 'critical', 'delayed', 'disconnected', 'unknown'].includes(s))
 })
+
+test('the dashboard Guardian block and the Challenges page no longer share an element id', () => {
+  const html = fs.readFileSync(path.join(pub, 'app.html'), 'utf8')
+  assert.equal((html.match(/\sid="challengeMeta"/g) || []).length, 1, 'only the Challenges page owns #challengeMeta')
+  assert.equal((html.match(/\sid="guardianMeta"/g) || []).length, 1)
+  assert.match(html, /<h2 class="challenge-title" id="challengeTitle">Guardian<\/h2>/)
+  assert.match(html, /<h3 class="challenge-sub" id="challengeSubTitle">Challenge progress<\/h3>/)
+  assert.match(html, /<script src="\/tali-guardian-state\.js"><\/script>/)
+  // The API limit-alert disclosure stays visible markup, word for word (#187; condensing waits for #223 reconciliation).
+  assert.match(html, /<p class="capability-note" id="apiAlertCapability" role="note"><strong>Limit alerts: not available for this account\.<\/strong> TaliTrade shows these figures but does not send a warning when you approach your daily loss or drawdown limit\. Keep an eye on them yourself\.<\/p>/)
+})
