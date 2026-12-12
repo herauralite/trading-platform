@@ -103,7 +103,7 @@ try {
     roles.includes('table') && roles.includes('row') && roles.includes('cell') && roles.includes('columnheader'), [...new Set(roles)].join(','))
 
   const key = async (key, modifiers = 0) => {
-    for (const type of ['keyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: { Enter: 13, Tab: 9, Escape: 27 }[key], modifiers }, sessionId)
+    for (const type of ['keyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key, code: key, text: key === 'Enter' && type === 'keyDown' ? '\r' : '', windowsVirtualKeyCode: { Enter: 13, Tab: 9, Escape: 27 }[key], modifiers }, sessionId)
   }
   await ev("document.getElementById('btnAccounts').focus()")
   await key('Enter')
