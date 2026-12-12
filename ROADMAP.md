@@ -150,6 +150,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-12, hybrid UI/UX evolution — C1/C2 built (not merged)
+
+- Founder approved C1 (mobile information integrity) and C2 (Guardian named surface and overall status), the desktop rail for C3, Guardian naming with Challenge progress kept as a subsection, and usability-test ownership (Claude designs and coordinates, Codex verifies, the founder recruits, ChatGPT reviews).
+- C1 `feat/c1-mobile-information-integrity` (code `008b31f`, evidence `07deb3d`): the header sync status is never clipped; phones keep lots and prices as stacked rows with table roles. npm 211/211, flows 118/98/106, Chromium check 52/52.
+- C2 `feat/c2-guardian-surface` (code `516c7c2`, evidence `0c88c68`): a pure reducer keeps connection, freshness, availability and server severity separate. A critical rule is never hidden when the data goes stale; the disclosure is unchanged. Also fixes the duplicate `#challengeMeta` id, which made the dashboard header show Challenges text. npm 218/218, flows 118/98/106, Chromium check 61/61 including a real snapshot outage and recovery without reload.
+- Both are based on main `6d45247` and delivered as patches (this session cannot push). Test merges with #209, #217, #220, #221 and #223 conflict only on the `package.json` test list. Hosted CI, independent review, a two-account switching check on the #192 stack, and owner merge approval remain open. The usability plan is in `docs/design/HYBRID_UI_USABILITY_TEST_PLAN.md`; D1 waits for C1/C2 review.
+- Release decisions unchanged: production Discipline and public release NO-GO, #186 unmerged, flag unset, Neon revocation INCONCLUSIVE.
+
 ### 2026-12-12, hybrid UI/UX evolution — Phase A/B (design only)
 
 - Founder-directed initiative to evolve the existing UI (not a redesign). Baseline main `6d45247`. Audit, before/after comparisons and an isolated prototype are in [docs/design/HYBRID_UI_EVOLUTION.md](docs/design/HYBRID_UI_EVOLUTION.md) and `docs/design/hybrid-ui/prototype.html`, using synthetic preview fixtures only. Production `/app` was not inspected (no authorised session; laptop offline).

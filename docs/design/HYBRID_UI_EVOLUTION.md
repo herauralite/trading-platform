@@ -65,10 +65,20 @@ Measured differences (screenshots vs prototype frame): lots visible on mobile po
 
 Verification per PR: existing `npm test` (35 files) and `test:flow`, preview-server screenshots at 390/834/1440 with overflow check, keyboard and screen-reader labels on new controls, account-switch isolation test (no previous account's figures after switch), stale/unknown never rendered as healthy.
 
-## 5. Decisions requested from the founder
+## 5. Founder decisions (December 12, 2026) and status
 
-1. Approve Phase C1–C2 as the first scoped PRs (presentation only, no calculation, permission or execution changes)?
-2. Desktop left rail: approve changing desktop navigation (bottom bar stays on phone/tablet)?
-3. Sequencing with open UI PRs: land or close #209 and the #217–#221 motion stack first, or rebase this work on top?
-4. Name "Guardian" in the UI (card and screen title) in place of "Challenge progress"?
-5. Who owns the moderated usability test (5 traders, task time + comprehension)?
+Decided:
+1. **C1 and C2 approved** as the first scoped PRs, once dependencies are reconciled. Built and evidenced; see `docs/qa-evidence/hybrid-ui-c1/` and `docs/qa-evidence/hybrid-ui-c2/`. Return them for review before going further.
+2. **Desktop rail approved** at ≥1000px. Mobile and tablet keep the bottom navigation and the existing destinations (C3).
+3. **Sequencing.** Resolve #209 before overlapping changes. Coordinate #217 and the stacked #218–#220 before larger layout changes (C3). #221 (landing page) is separate. C1 and C2 test-merge with #209, #217, #220, #221 and #223; the only conflict is the `package.json` test list.
+4. **Guardian is the named surface**, with Challenge progress kept as a subsection (done in C2).
+5. **Usability testing.** Claude designs the test and coordinates it ([plan](HYBRID_UI_USABILITY_TEST_PLAN.md)). Codex does the technical verification, the founder recruits participants, and ChatGPT reviews the evidence.
+
+Corrections adopted from the founder's Phase C/D direction:
+- The Guardian status keeps connection, freshness, rule availability and severity separate, and uses only server outputs.
+- A verified critical state is never hidden by stale data.
+- Positive wording appears only when the data is verified and current; no unconditional "all clear".
+- The disclosure stays visible and unchanged until it is reconciled with #187 and #223.
+- The priority slot (D1) states coexisting critical and sync problems together.
+
+Order of work: Phase 0 coordination → C1 → C2 → (review) → D1 → C3 → C4 → C5. Discipline and Intelligence remain concepts only.
