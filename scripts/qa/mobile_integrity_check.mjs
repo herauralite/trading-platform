@@ -39,7 +39,7 @@ async function cdp (wsUrl) {
 }
 // Every text app.html and the Match-Trader bridge write into #tb-status, plus a long relative age.
 const STATUS_TEXTS = ['connecting…', 'synced 40s ago', 'synced 59 minutes ago', 'first sync pending', 'delayed · 2 hours ago',
-  'connection error', 'sync offline', 'sync queued…', 'syncing…', 'reconnect needed', 'No account connected']
+  'connection error', 'sync offline', 'sync queued…', 'syncing…', 'reconnect needed', 'stale · 123d ago', 'live · 2-Step Pro Eval', 'paused', 'not permitted', 'needs review', 'needs attention', 'checking…', 'No account connected']
 
 try {
   let version
@@ -101,6 +101,19 @@ try {
   const roles = nodes.filter((n) => !n.ignored).map((n) => n.role?.value)
   check('phone 390px: accessibility tree keeps table, row, cell and column header roles',
     roles.includes('table') && roles.includes('row') && roles.includes('cell') && roles.includes('columnheader'), [...new Set(roles)].join(','))
+
+  const key = async (key, modifiers = 0) => {
+    for (const type of ['keyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: { Enter: 13, Tab: 9, Escape: 27 }[key], modifiers }, sessionId)
+  }
+  await ev("document.getElementById('btnAccounts').focus()")
+  await key('Enter')
+  check('keyboard enters the switcher', await ev("document.activeElement.id === 'acctSheetClose'"))
+  await key('Tab', 8)
+  check('Shift+Tab wraps to the last account control', await ev("document.activeElement.id !== 'acctSheetClose' && !!document.activeElement.closest('#acct-sheet')"))
+  await key('Tab')
+  check('Tab returns to the close button', await ev("document.activeElement.id === 'acctSheetClose'"))
+  await key('Escape')
+  check('Escape closes and restores focus', await ev("document.activeElement.id === 'btnAccounts' && document.getElementById('acct-sheet').inert"))
 
   for (const width of [834, 1440]) {
     await open(width, 'positions')

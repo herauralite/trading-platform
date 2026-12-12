@@ -38,7 +38,7 @@ test('fetchStatus falls back to stale_accounts and labels them stale, never live
   const body = app.slice(start, app.indexOf('\n}\n', start))
   assert.match(body, /const staleAcct=!liveAcct&&data\.stale_accounts\?data\.stale_accounts\[activeAcct\]:null/)
   assert.match(body, /syncVal:isStale\?'Stale':'Live'/)
-  assert.match(body, /if\(isStale\)\{ statusEl\.textContent='stale · last update '\+feedAge;/)
+  assert.match(body, /if\(isStale\)\{ statusEl\.textContent='stale · '\+feedAge;/)
   // The "Updated" time comes from the server's receipt time, not the browser clock.
   assert.doesNotMatch(body, /syncSub:'Updated '\+new Date\(\)/)
   // Only live entries feed the live-accounts cache.

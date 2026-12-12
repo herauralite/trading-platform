@@ -1563,7 +1563,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 <!-- NOTIFICATION DRAWER -->
 <!-- ACCOUNT SWITCHER SHEET -->
 <div id="acct-overlay"></div>
-<div id="acct-sheet" role="dialog" aria-modal="true" aria-label="Switch account">
+<div id="acct-sheet" inert role="dialog" aria-modal="true" aria-label="Switch account">
   <div class="as-handle"></div>
   <div class="as-header">
     <div class="as-title">Switch Account</div>
@@ -2356,13 +2356,17 @@ function openAcctSheet(){
   acctSheetOpener=document.activeElement&&document.activeElement!==document.body?document.activeElement:null;
   renderAcctSheet();
   document.getElementById('acct-overlay').classList.add('open');
-  document.getElementById('acct-sheet').classList.add('open');
+  const sheet=document.getElementById('acct-sheet');
+  sheet.inert=false;
+  sheet.classList.add('open');
+  sheet.querySelector('.as-close')?.focus({preventScroll:true});
   document.body.style.overflow='hidden';
 }
 function closeAcctSheet(){
   const wasOpen=document.getElementById('acct-sheet').classList.contains('open');
   document.getElementById('acct-overlay').classList.remove('open');
   document.getElementById('acct-sheet').classList.remove('open');
+  document.getElementById('acct-sheet').inert=true;
   document.body.style.overflow='';
   // Focus goes back to whatever opened the sheet (it is gone when, say, a switch re-rendered it: then the
   // header account button), never to <body>.
@@ -2373,6 +2377,19 @@ function closeAcctSheet(){
   }
 }
 document.getElementById('acctSheetClose').addEventListener('click',closeAcctSheet);
+document.getElementById('acct-sheet').addEventListener('keydown',e=>{
+  if(e.key==='Escape'){ e.preventDefault(); closeAcctSheet(); return; }
+  if(e.key!=='Tab') return;
+  // Re-read the controls because polls can replace account rows while the dialog is open.
+  const controls=[...e.currentTarget.querySelectorAll('button:enabled,a[href],[tabindex="0"]')]
+    .filter(el=>el.tabIndex>=0&&el.getClientRects().length);
+  if(!controls.length) return;
+  const edge=e.shiftKey?controls[0]:controls.at(-1);
+  if(document.activeElement===edge){
+    e.preventDefault();
+    (e.shiftKey?controls.at(-1):controls[0]).focus();
+  }
+});
 document.getElementById('acct-overlay').addEventListener('click',closeAcctSheet);
 let asTouch=0;
 document.getElementById('acct-sheet').addEventListener('touchstart',e=>{asTouch=e.touches[0].clientY;},{passive:true});
@@ -3860,7 +3877,7 @@ async function fetchStatus(){
     document.getElementById('footerAcct').textContent=fullLabel;
     document.getElementById('riskMeta').textContent=fullLabel;
     document.getElementById('sgRulesSub').textContent=fullLabel;
-    if(isStale){ statusEl.textContent='stale · last update '+feedAge; statusEl.style.color='var(--orange)'; }
+    if(isStale){ statusEl.textContent='stale · '+feedAge; statusEl.style.color='var(--orange)'; }
     else { statusEl.textContent='live · '+typeStr; statusEl.style.color='var(--blue)'; }
 
     // ── Account ID fields ──────────────────────────────────────────────────────
