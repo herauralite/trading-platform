@@ -693,6 +693,8 @@
       snapshotFor: function (accountKey) { return state.snapshots[accountKey] || null; },
       progressFor: function (accountKey) { var e = state.progress[accountKey]; return e ? e.data : null; },
       progressErrorFor: function (accountKey) { return state.progressError[accountKey] || null; },
+      // The last snapshot request for this account failed (TaliTrade's API unreachable); cleared by the next success.
+      fetchFailedFor: function (accountKey) { return !!state.fetchFailed[accountKey]; },
       viewFor: function (accountKey) { var s = state.snapshots[accountKey]; return s ? core.deriveDisplayState(s, now()) : null; },
       refreshProgress: function (accountKey, force) { return refreshProgress(accountKey, force !== false); },
       saveFirmDay: function (accountKey, body) {

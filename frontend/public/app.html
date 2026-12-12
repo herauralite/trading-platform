@@ -517,6 +517,16 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .challenge-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:12px;flex-wrap:wrap}
 .challenge-title{font-size:15px;font-weight:700;margin:0}
 .challenge-meta{font-size:12px;color:var(--t2)}
+/* Guardian overall status (C2). Tones reuse the meter palette; text stays readable on --s1. */
+.challenge-head .challenge-meta{margin-left:auto}
+.guardian-pill{display:inline-flex;align-items:center;gap:6px;border:1px solid currentColor;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;white-space:nowrap}
+.guardian-pill::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.guardian-pill[data-tone="ok"]{color:var(--green)}.guardian-pill[data-tone="warn"]{color:var(--orange)}.guardian-pill[data-tone="bad"]{color:var(--red);background:var(--red-dim)}.guardian-pill[data-tone="dim"]{color:var(--t2)}
+.guardian-summary{display:grid;gap:2px;margin:-4px 0 12px;font-size:13px;line-height:1.45;color:var(--t2)}
+.guardian-summary:empty{display:none}
+.guardian-summary p{margin:0}.guardian-summary p:first-child{color:var(--text)}
+.challenge-sub{font-size:12px;font-weight:600;color:var(--t2);margin:0 0 8px}
+.challenge.is-last-known .meter-value,.challenge.is-last-known .meter-bar{opacity:.55}
 .meters{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 @media(min-width:760px){.meters{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .meter{background:var(--s2);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -640,6 +650,7 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 <script src="/tali-api-base.js"></script>
 <script src="/tali-matchtrader-api.js"></script>
 <script src="/tali-matchtrader-dashboard.js"></script>
+<script src="/tali-guardian-state.js"></script>
 <script src="/tali-account-setup.js"></script>
 <script>
 // ── CONFIG ───────────────────────────────────────────────────────────────────
@@ -1662,10 +1673,13 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     </div>
   </div>
   <div class="dash-layout" id="dashLayout">
-    <!-- 1. Challenge progress: target, today's loss room, overall drawdown room. Rendered from /progress. -->
+    <!-- 1. Guardian: one overall status (tali-guardian-state.js), then Challenge progress (target, today's loss room,
+         overall drawdown room) rendered from /progress. The status reads the server's own rule statuses and freshness. -->
     <section id="challengeBlock" class="challenge card" aria-labelledby="challengeTitle" hidden>
-      <div class="challenge-head"><h2 class="challenge-title" id="challengeTitle">Challenge progress</h2><span class="challenge-meta" id="challengeMeta"></span></div>
-      <div class="challenge-body" id="challengeBody"></div>
+      <div class="challenge-head"><h2 class="challenge-title" id="challengeTitle">Guardian</h2><span class="guardian-pill" id="guardianPill" data-tone="dim">Checking</span><span class="challenge-meta" id="guardianMeta"></span></div>
+      <div class="guardian-summary" id="guardianSummary" role="status"></div>
+      <h3 class="challenge-sub" id="challengeSubTitle">Challenge progress</h3>
+      <div class="challenge-body" id="challengeBody" aria-labelledby="challengeSubTitle"></div>
       <!-- Shown with the API meters (the legacy alert bar sits in #legacyRisk, which API accounts never see).
            Monitoring and notification are different things: these figures are watched, but no limit alert is sent. -->
       <p class="capability-note" id="apiAlertCapability" role="note"><strong>Limit alerts: not available for this account.</strong> TaliTrade shows these figures but does not send a warning when you approach your daily loss or drawdown limit. Keep an eye on them yourself.</p>
@@ -1692,7 +1706,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     <div id="mtApiPanel" class="card card-p dash-trades" style="display:none"></div>
   </div>
   <div id="legacyRisk" class="legacy-only">
-  <div class="sec-head"><div class="sec-label">Risk Parameters</div><div class="sec-meta" id="riskMeta">—</div></div>
+  <div class="sec-head"><h2 class="sec-label">Guardian · risk parameters</h2><div class="sec-meta" id="riskMeta">—</div></div>
   <div class="sk-wrap" id="riskWrap">
     <!-- SKELETON risk stack -->
     <div class="risk-stack sk-fade sk-in" id="skelRisk" style="position:relative">
@@ -3205,8 +3219,33 @@ function meterHtml(m,i){
   return h+'</div>';
 }
 var dashChallenge=null;
+// Guardian overall status for the active API account: connection, freshness, measured rules and severity are read
+// from what the bridge and /progress already hold; tali-guardian-state.js only chooses the words (C2).
+function guardianInputFor(acct,view){
+  const card=TaliMatchTrader.cardFor(acct), snap=TaliMatchTrader.snapshotFor(acct);
+  const fresh=((snap&&snap.freshness)||{}).summary||{};
+  return { removed:!card, connectionStatus:card?card.status:null,
+    everSynced:!!fresh.last_success_at, summaryStale:fresh.is_stale===true,
+    transportFailed:!!(TaliMatchTrader.fetchFailedFor&&TaliMatchTrader.fetchFailedFor(acct)),
+    progress:TaliMatchTrader.progressFor(acct), progressError:TaliMatchTrader.progressErrorFor(acct),
+    unavailableReason:view&&view.state==='disabled'?view.message:null,
+    ageText:fresh.last_success_at?TaliMatchTraderCore.relativeTime(fresh.last_success_at,Date.now()):null,
+    accountLabel:card?(card.masked_login||card.display_label||null):null };
+}
+function renderGuardianStatus(view){
+  const pill=document.getElementById('guardianPill'),sum=document.getElementById('guardianSummary'),box=document.getElementById('challengeBlock');
+  if(!pill||!sum||!window.TaliGuardianState) return null;
+  const g=TaliGuardianState.derive(guardianInputFor(activeAcct,view));
+  if(pill.textContent!==g.label) pill.textContent=g.label;
+  pill.setAttribute('data-tone',g.tone); pill.setAttribute('data-state',g.state);
+  const html=g.notes.map(n=>`<p>${escapeHtml(n)}</p>`).join('');
+  // role="status" announces changes, so the text is only replaced when it actually changes.
+  if(sum.dataset.rendered!==html){ sum.innerHTML=html; sum.dataset.rendered=html; }
+  if(box) box.classList.toggle('is-last-known',!!g.lastKnown);
+  return g;
+}
 function renderChallengeBlock(){
-  const box=document.getElementById('challengeBlock'),body=document.getElementById('challengeBody'),meta=document.getElementById('challengeMeta');
+  const box=document.getElementById('challengeBlock'),body=document.getElementById('challengeBody'),meta=document.getElementById('guardianMeta');
   if(!box||!body) return;
   if(!dashIsApi()){ box.hidden=true; body.innerHTML=''; delete body.dataset.rendered; dashChallenge=null; return; }
   box.hidden=false;
@@ -3215,6 +3254,10 @@ function renderChallengeBlock(){
     setupEnabled:!!(TaliMatchTrader.serviceStatus()||{}).account_setup,
     error:TaliMatchTrader.progressErrorFor(activeAcct), waitingForSync:!!(snap&&!snap.summary), currency:(ACCOUNTS[activeAcct]||{}).currency});
   dashChallenge=view;
+  renderGuardianStatus(view);
+  const sub=document.getElementById('challengeSubTitle');
+  // Challenge progress keeps its name for accounts with a profit target; other accounts see their targets and limits.
+  if(sub) sub.textContent=view.state==='ready'&&view.meters&&view.meters[0]&&view.meters[0].state==='missing'?'Targets and limits':'Challenge progress';
   if(meta){
     const p=TaliMatchTrader.progressFor(activeAcct);
     meta.textContent=view.state==='ready'&&p&&p.server_time?'Checked '+TaliMatchTraderCore.formatDateTime(p.server_time):'';
