@@ -112,6 +112,26 @@ try {
   check('Shift+Tab wraps to the last account control', await ev("document.activeElement.id !== 'acctSheetClose' && !!document.activeElement.closest('#acct-sheet')"))
   await key('Tab')
   check('Tab returns to the close button', await ev("document.activeElement.id === 'acctSheetClose'"))
+  // Change only the local fixture's rendered controls. Never activate a removal.
+  await ev(`(() => {
+    const original = TaliMatchTrader.needsReconnect
+    TaliMatchTrader.needsReconnect = () => true
+    renderAcctSheet()
+    document.querySelector('#acct-sheet [data-action="reconnect"]').focus()
+    TaliMatchTrader.needsReconnect = original
+    renderAcctSheet()
+  })()`)
+  check('lost Reconnect returns to Close instead of Remove', await ev("document.activeElement.id === 'acctSheetClose' && !document.querySelector('[data-action=reconnect]')"))
+  await key('Tab')
+  check('Tab reaches account selection after refresh', await ev("document.activeElement.dataset.action === 'switch'"))
+  check('removed account falls back inside dialog', await ev(`(() => {
+    const account = ACCOUNTS[activeAcct]
+    delete ACCOUNTS[activeAcct]
+    try { renderAcctSheet(); return document.activeElement.id === 'acctSheetClose' }
+    finally { ACCOUNTS[activeAcct] = account; renderAcctSheet() }
+  })()`))
+  await key('Tab', 8)
+  check('Shift+Tab remains inside after removal', await ev("document.activeElement.dataset.action === 'add'"))
   await key('Escape')
   check('Escape closes and restores focus', await ev("document.activeElement.id === 'btnAccounts' && document.getElementById('acct-sheet').inert"))
 

@@ -2427,7 +2427,7 @@ function renderAcctSheet(){
     // bubbles to the row's handler, as before.
     return`<div class="as-acct rip ${isActive?'active-acct':''}" data-acct="${escapeHtml(id)}" onclick="switchAccount(${jsq(id)})">
       <div class="as-acct-avatar" style="background:${gradients[i]||gradients[0]}">${info.idx}</div>
-      <button type="button" class="as-acct-info as-acct-switch"${isActive?' aria-current="true"':''}>
+      <button type="button" class="as-acct-info as-acct-switch" data-action="switch"${isActive?' aria-current="true"':''}>
         <div class="as-acct-id">${escapeHtml(info.displayId||id)}</div>
         <div class="as-acct-label">${escapeHtml(info.label)} ${primaryPill}</div>
         ${isApi&&window.TaliAccountSetup&&TaliAccountSetup.switcherLine(id)?'<div class="as-acct-label" style="color:'+(TaliAccountSetup.hasPendingInvite(id)?'var(--blue)':'var(--t2)')+'">'+escapeHtml(TaliAccountSetup.switcherLine(id))+'</div>':''}
@@ -2436,14 +2436,14 @@ function renderAcctSheet(){
         <div class="as-acct-bal" style="color:${balColor}">${balStr}</div>
         <div class="as-acct-sub">${subTxt}</div>
         <div style="margin-top:6px;display:flex;gap:6px;justify-content:flex-end">
-          ${isApi?matchTraderSheetButtons(id):`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" onclick="event.stopPropagation();setPrimaryAccount(${jsq(id)})">Primary</button>
-          <button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" onclick="event.stopPropagation();deactivateAccount(${jsq(id)})">Remove account</button>`}
+          ${isApi?matchTraderSheetButtons(id):`<button data-action="primary" class="btn btn-ghost" style="padding:4px 8px;font-size:10px" onclick="event.stopPropagation();setPrimaryAccount(${jsq(id)})">Primary</button>
+          <button data-action="remove-legacy" class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" onclick="event.stopPropagation();deactivateAccount(${jsq(id)})">Remove account</button>`}
         </div>
       </div>
       ${check}
     </div>`;
   }).join('');
-  html+=`<button type="button" class="as-add rip" data-acct="__add" onclick="openAddAccountFlow()">
+  html+=`<button type="button" class="as-add rip" data-action="add" data-acct="__add" onclick="openAddAccountFlow()">
     <div class="as-add-ico"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></div>
     <div><div style="font-size:13px;font-weight:500">Add Account</div><div style="font-size:12px;color:var(--t2);margin-top:2px">Connect another supported account</div></div>
   </button>`;
@@ -2455,13 +2455,14 @@ function renderAcctSheet(){
   const focused=body.contains(document.activeElement)?document.activeElement:null;
   const row=focused&&focused.closest('[data-acct]');
   const key=row?row.dataset.acct:null;
-  const slot=row?[row,...row.querySelectorAll('button')].indexOf(focused):-1;
+  // Buttons can move or disappear. Never inherit a different action at the old index.
+  const action=focused?.dataset.action;
   body.innerHTML=html;
   body.dataset.rendered=html;
   if(key!=null){
-    const again=[...body.querySelectorAll('[data-acct]')].find(el=>el.dataset.acct===key);
-    const target=again&&[again,...again.querySelectorAll('button')][slot];
-    if(target) target.focus({preventScroll:true});
+    const target=action&&[...body.querySelectorAll('button[data-action]:enabled')].find(button=>
+      button.dataset.action===action && button.closest('[data-acct]').dataset.acct===key);
+    (target||document.getElementById('acctSheetClose')).focus({preventScroll:true});
   }
 }
 
@@ -3423,9 +3424,10 @@ function renderRulesSheetState(){
 
 // ── MATCH-TRADER API ACCOUNTS ────────────────────────────────────────────────
 function matchTraderSheetButtons(id){
-  const reconnect=TaliMatchTrader.needsReconnect(id)?`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--blue)" onclick="event.stopPropagation();closeAcctSheet();TaliMatchTrader.openReconnect(${jsq(id)})">Reconnect</button>`:'';
-  const label=TaliMatchTrader.isDisconnectPending(id)?'Confirm removal':'Remove account';
-  return reconnect+`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" onclick="event.stopPropagation();TaliMatchTrader.disconnect(${jsq(id)})">${label}</button>`;
+  const reconnect=TaliMatchTrader.needsReconnect(id)?`<button data-action="reconnect" class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--blue)" onclick="event.stopPropagation();closeAcctSheet();TaliMatchTrader.openReconnect(${jsq(id)})">Reconnect</button>`:'';
+  const confirming=TaliMatchTrader.isDisconnectPending(id);
+  const label=confirming?'Confirm removal':'Remove account';
+  return reconnect+`<button data-action="${confirming?'confirm-removal':'remove-api'}" class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" onclick="event.stopPropagation();TaliMatchTrader.disconnect(${jsq(id)})">${label}</button>`;
 }
 
 // The Challenge / payout tile opens the setup step that would let it measure something.

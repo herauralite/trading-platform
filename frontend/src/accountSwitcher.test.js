@@ -132,3 +132,45 @@ test('the add-account form sends an explicit reconnect; the automatic sign-in re
   assert.match(signIn, /\/auth\/link-account\?/)
   assert.doesNotMatch(signIn, /reconnect/)
 })
+
+function refreshingSheet() {
+  const w = sheet({ A: LEGACY, B: LEGACY }, 'A')
+  const d = w.document
+  d.getElementById('acctSheetBody').insertAdjacentHTML('beforebegin', '<button id="acctSheetClose">Close</button>')
+  w.eval(slice('function matchTraderSheetButtons(id){', '\n}') + '\n}')
+  w.TaliMatchTrader = { needsReconnect: () => true, isDisconnectPending: () => false, sheetSubtitle: () => 'Saved' }
+  w.ACCOUNTS.B = { idx: 2, label: 'API', connectorType: 'matchtrader_api' }
+  w.renderAcctSheet()
+  return w
+}
+
+test('poll removing the focused account falls back to Close without moving outside focus', () => {
+  const w = refreshingSheet(), d = w.document
+  d.querySelector('[data-acct="B"] .as-acct-switch').focus()
+  delete w.ACCOUNTS.B
+  w.renderAcctSheet()
+  assert.equal(d.activeElement.id, 'acctSheetClose')
+  d.getElementById('outside').focus()
+  w.acctBalances.A = 400
+  w.renderAcctSheet()
+  assert.equal(d.activeElement.id, 'outside')
+})
+
+test('poll removing Reconnect must not focus Remove account in the same slot', () => {
+  const w = refreshingSheet(), d = w.document
+  d.querySelector('[data-acct="B"] .btn').focus()
+  w.TaliMatchTrader.needsReconnect = () => false
+  w.renderAcctSheet()
+  assert.equal(d.activeElement.id, 'acctSheetClose', d.activeElement.textContent)
+})
+
+test('same account action follows reordered buttons but never becomes confirmation', () => {
+  const w = refreshingSheet(), d = w.document
+  d.querySelector('[data-acct="B"] .btn:last-child').focus()
+  w.TaliMatchTrader.needsReconnect = () => false
+  w.renderAcctSheet()
+  assert.equal(d.activeElement.textContent, 'Remove account')
+  w.TaliMatchTrader.isDisconnectPending = () => true
+  w.renderAcctSheet()
+  assert.equal(d.activeElement.id, 'acctSheetClose')
+})
