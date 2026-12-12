@@ -125,5 +125,4 @@
 
   var api = { derive: derive, monitoredRows: monitoredRows, STATES: ['healthy', 'caution', 'critical', 'delayed', 'disconnected', 'unknown'] };
   global.TaliGuardianState = api;
-  if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
