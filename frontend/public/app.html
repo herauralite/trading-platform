@@ -3516,7 +3516,7 @@ if(window.TaliMatchTrader){
     rerenderAccountSheet:()=>renderAcctSheet(),
     setManualSyncState:(id,next)=>setManualSyncState(id,next),
     showAccountActionStatus:(message,tone)=>showAccountActionStatus(message,tone),
-    setTopStatus:(text,color)=>{const el=document.getElementById('tb-status');if(el){el.removeAttribute('data-tone');el.textContent=text;el.style.color=color;}},
+    setTopStatus:(text,color)=>{const el=document.getElementById('tb-status');if(el){el.textContent=text;el.style.color=color;}},
     activateAccount:(key)=>{
       if(!ACCOUNTS[key]) return;
       if(activeAcct===key){ fetchStatus(); fetchJournal(); loadHistoryPage(true); return; }
@@ -3569,6 +3569,7 @@ if(window.TaliMatchTrader){
       if(view.analytics){ overviewState.analytics=view.analytics; dashboardState.analytics=view.analytics; }
       if(view.payout){ overviewState.payout=view.payout; dashboardState.payout=view.payout; }
       if('attention' in view) dashAttention=view.attention||null;
+      if(view.overviewStatus?.syncVal==='Error') document.getElementById('tb-status')?.removeAttribute('data-tone');
       if(view.topTone){ const tb=document.getElementById('tb-status'); if(tb) tb.setAttribute('data-tone',view.topTone); }
       wireProgressTile(view.payout&&view.payout.action);
       { const dBox=document.getElementById('ovDailyPnl'); if(dBox&&dBox.parentNode){ if(view.analytics&&view.analytics.dailyTitle) dBox.parentNode.title=view.analytics.dailyTitle; else dBox.parentNode.removeAttribute('title'); } }
