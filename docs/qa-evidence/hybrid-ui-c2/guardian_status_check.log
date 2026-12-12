@@ -1,0 +1,63 @@
+PASS positions: heading reads Guardian
+PASS positions: overall status caution (Caution)
+PASS positions: status explains itself
+PASS positions: limit-alert disclosure unchanged and visible
+PASS positions: no all-clear or protection wording
+PASS challenge: heading reads Guardian
+PASS challenge: overall status healthy (Within limits)
+PASS challenge: status explains itself
+PASS challenge: limit-alert disclosure unchanged and visible
+PASS challenge: no all-clear or protection wording
+PASS unconfirmed: heading reads Guardian
+PASS unconfirmed: overall status unknown (Not measured)
+PASS unconfirmed: status explains itself
+PASS unconfirmed: limit-alert disclosure unchanged and visible
+PASS unconfirmed: no all-clear or protection wording
+PASS no-setup: heading reads Guardian
+PASS no-setup: overall status unknown (Not measured)
+PASS no-setup: status explains itself
+PASS no-setup: limit-alert disclosure unchanged and visible
+PASS no-setup: no all-clear or protection wording
+PASS rules-error: heading reads Guardian
+PASS rules-error: overall status unknown (Not available)
+PASS rules-error: status explains itself
+PASS rules-error: limit-alert disclosure unchanged and visible
+PASS rules-error: no all-clear or protection wording
+PASS reset-estimated: heading reads Guardian
+PASS reset-estimated: overall status unknown (Partly measured)
+PASS reset-estimated: status explains itself
+PASS reset-estimated: limit-alert disclosure unchanged and visible
+PASS reset-estimated: no all-clear or protection wording
+PASS challenge: prop-firm account keeps the Challenge progress subsection
+PASS outage: header shows connection error
+PASS outage: verified caution stays, marked last known
+PASS outage: summary says last known, with account and age
+PASS outage: last known figures stay visible, dimmed
+PASS outage continues: still last known, not current
+PASS recovery without reload: current caution again
+PASS outage on a healthy account: Connection error, not Within limits
+PASS healthy account recovers to Within limits
+PASS disconnected: Reconnect needed, caution still said
+PASS removed: Account removed
+PASS never synced: Waiting for first sync
+PASS critical while disconnected: Critical · last known, both conditions said
+PASS 390px: Guardian is a level-2 heading
+PASS 390px: Challenge progress is a level-3 heading
+PASS 390px: overall status is a live status region
+PASS 390px: disclosure exposed as a note
+PASS 390px: no sideways scrolling
+PASS 390px: status pill inside the card
+PASS 834px: Guardian is a level-2 heading
+PASS 834px: Challenge progress is a level-3 heading
+PASS 834px: overall status is a live status region
+PASS 834px: disclosure exposed as a note
+PASS 834px: no sideways scrolling
+PASS 834px: status pill inside the card
+PASS 1440px: Guardian is a level-2 heading
+PASS 1440px: Challenge progress is a level-3 heading
+PASS 1440px: overall status is a live status region
+PASS 1440px: disclosure exposed as a note
+PASS 1440px: no sideways scrolling
+PASS 1440px: status pill inside the card
+
+61 passed, 0 failed
