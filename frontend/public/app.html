@@ -526,7 +526,8 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .guardian-summary:empty{display:none}
 .guardian-summary p{margin:0}.guardian-summary p:first-child{color:var(--text)}
 .challenge-sub{font-size:12px;font-weight:600;color:var(--t2);margin:0 0 8px}
-.challenge.is-last-known .meter-value,.challenge.is-last-known .meter-bar{opacity:.55}
+.challenge.is-last-known .meter-value{color:var(--t2)}
+.challenge.is-last-known .meter-bar{opacity:.55}
 .meters{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 @media(min-width:760px){.meters{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .meter{background:var(--s2);border:1px solid var(--border);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -1423,6 +1424,12 @@ function hydrateAccountsMap(linkedAccounts, keepActive=true) {
     const primaryId = deduped.find(a => a.is_primary || a.isPrimary)?.accountId;
     const preferred = localStorage.getItem(ACCOUNT_PREF_KEYS.activeAccount) || '';
     activeAcct = hasPrev ? prevActive : (ACCOUNTS[preferred] ? preferred : (primaryId || allAccountIds[0]));
+    // A refreshed connection list can remove the selection while a poll is outstanding.
+    if(keepActive && prevActive && !hasPrev){
+      const next=activeAcct;
+      activeAcct='';
+      switchAccount(next);
+    }
     rememberActiveAccountPreference();
     showOnboardingCard(false);
     renderAcctSheet();
@@ -1431,6 +1438,7 @@ function hydrateAccountsMap(linkedAccounts, keepActive=true) {
     // snapshot arrives, but a legacy-only user had no later call and kept mode "none": an empty dashboard.
     renderDashboardLayout();
   } else {
+    if(prevActive && window.TaliMatchTrader) TaliMatchTrader.onContextChange();
     activeAcct = '';
     renderNoAccountState();
     refreshAccountSettingsSurface();
@@ -2796,6 +2804,11 @@ function switchAccount(id){
   if(id===activeAcct){closeAcctSheet();return;}
   closeAcctSheet();
   activeAcct=id;
+  const sync=document.getElementById('tb-status');
+  if(sync){sync.textContent='checking…'; sync.removeAttribute('data-tone'); sync.style.color='var(--t2)';}
+  for(const key of ['riskMeta','footerAcct','sgRulesSub','alertTitle','alertSub','alertPill']){
+    const node=document.getElementById(key); if(node) node.textContent='—';
+  }
   legacyFreshness=null; clearTimeout(legacyFreshnessTimer);
   payoutLiveness={acct:id,live:null};
   payoutFetchSeq++; challengesFetchSeq++;
@@ -3224,8 +3237,10 @@ var dashChallenge=null;
 function guardianInputFor(acct,view){
   const card=TaliMatchTrader.cardFor(acct), snap=TaliMatchTrader.snapshotFor(acct);
   const fresh=((snap&&snap.freshness)||{}).summary||{};
-  return { removed:!card, connectionStatus:card?card.status:null,
-    everSynced:!!fresh.last_success_at, summaryStale:fresh.is_stale===true,
+  return { removed:!card, connectionStatus:card&&card.status==='active'&&snap?snap.connection.status:card?.status,
+    checking:!snap && !!card,
+    everSynced:!!fresh.last_success_at, summaryStale:!snap?.summary || fresh.is_stale!==false || fresh.status!=='fresh' ||
+      !Number.isFinite(Date.parse(fresh.last_success_at)) || TaliMatchTrader.progressPendingFor(acct),
     transportFailed:!!(TaliMatchTrader.fetchFailedFor&&TaliMatchTrader.fetchFailedFor(acct)),
     progress:TaliMatchTrader.progressFor(acct), progressError:TaliMatchTrader.progressErrorFor(acct),
     unavailableReason:view&&view.state==='disabled'?view.message:null,
@@ -3501,7 +3516,7 @@ if(window.TaliMatchTrader){
     rerenderAccountSheet:()=>renderAcctSheet(),
     setManualSyncState:(id,next)=>setManualSyncState(id,next),
     showAccountActionStatus:(message,tone)=>showAccountActionStatus(message,tone),
-    setTopStatus:(text,color)=>{const el=document.getElementById('tb-status');if(el){el.textContent=text;el.style.color=color;}},
+    setTopStatus:(text,color)=>{const el=document.getElementById('tb-status');if(el){el.removeAttribute('data-tone');el.textContent=text;el.style.color=color;}},
     activateAccount:(key)=>{
       if(!ACCOUNTS[key]) return;
       if(activeAcct===key){ fetchStatus(); fetchJournal(); loadHistoryPage(true); return; }

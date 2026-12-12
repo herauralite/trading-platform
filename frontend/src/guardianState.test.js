@@ -123,3 +123,13 @@ test('the dashboard Guardian block and the Challenges page no longer share an el
   // The API limit-alert disclosure stays visible markup, word for word (#187; condensing waits for #223 reconciliation).
   assert.match(html, /<p class="capability-note" id="apiAlertCapability" role="note"><strong>Limit alerts: not available for this account\.<\/strong> TaliTrade shows these figures but does not send a warning when you approach your daily loss or drawdown limit\. Keep an eye on them yourself\.<\/p>/)
 })
+
+test('only a confirmed active feed can show Within limits', () => {
+  const p = progress(row('daily_loss', 'within'), row('overall_drawdown', 'within'))
+  for (const connectionStatus of [null, 'disconnected', 'unknown', 'paused']) {
+    assert.notEqual(run({ connectionStatus, progress: p }).state, 'healthy')
+  }
+  assert.equal(run({ summaryStale: undefined, progress: p }).state, 'delayed')
+  assert.equal(run({ checking: true, everSynced: false, progress: null }).label, 'Checking')
+  assert.equal(run({ transportFailed: true, everSynced: false, progress: null }).label, 'Connection error')
+})

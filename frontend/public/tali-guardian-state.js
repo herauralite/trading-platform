@@ -22,7 +22,7 @@
   var CAUTION = { near: true };
   var WITHIN = { within: true };
   // Connection statuses the bridge already treats as needing the trader (CONNECTION_STATUS_TEXT).
-  var DISCONNECTED = { needs_reauth: 'Reconnect needed', error: 'Needs attention', forbidden: 'Not permitted', pending_review: 'Needs review' };
+  var DISCONNECTED = { disconnected: 'Disconnected', needs_reauth: 'Reconnect needed', error: 'Needs attention', forbidden: 'Not permitted', pending_review: 'Needs review' };
   var MONITORED = [['daily', 'Daily loss'], ['overall', 'Overall drawdown']];
   var ROW_IDS = { daily: 'daily_loss', overall: 'overall_drawdown' };
 
@@ -67,14 +67,16 @@
     var connection = input.removed ? 'removed'
       : DISCONNECTED[input.connectionStatus] ? 'disconnected'
       : input.connectionStatus === 'paused' ? 'paused'
-      : !input.everSynced ? 'never_synced'
       : input.transportFailed ? 'transport_error'
+      : input.checking ? 'checking'
+      : !input.everSynced ? 'never_synced'
+      : input.connectionStatus !== 'active' ? 'unknown'
       : 'connected';
     var rows = monitoredRows(input.progress);
     var rules = MONITORED.map(function (m) { return ruleState(m[0], m[1], input.progress ? rows[m[0]] : null); });
     var anyRuleStale = rules.some(function (r) { return r.stale; });
     var freshness = !input.everSynced ? 'none'
-      : (connection !== 'connected' || input.summaryStale || anyRuleStale || (input.progressError && input.progress)) ? 'stale' : 'current';
+      : (connection !== 'connected' || input.summaryStale !== false || anyRuleStale || (input.progressError && input.progress)) ? 'stale' : 'current';
     var measured = rules.filter(function (r) { return r.measured; });
     var critical = measured.filter(function (r) { return r.severity === 'critical'; });
     var caution = measured.filter(function (r) { return r.severity === 'caution'; });
@@ -94,7 +96,7 @@
     else if (connection === 'disconnected') notes.push(DISCONNECTED[input.connectionStatus] + ': TaliTrade is not receiving this account. Figures shown are last known' + who + age + '.');
     else if (connection === 'paused') notes.push('Syncing is paused. Figures shown are last known' + who + age + '.');
     else if (connection === 'never_synced') notes.push('No figures yet: waiting for the first sync from the broker.');
-    else if (connection === 'transport_error') notes.push('TaliTrade cannot load fresh data right now. Figures shown are last known' + who + age + '.');
+    else if (connection === 'transport_error') notes.push('TaliTrade cannot load fresh data right now.' + (input.everSynced ? ' Figures shown are last known' + who + age + '.' : ''));
     else if (freshness === 'stale') notes.push('Data is delayed. Figures shown are last known' + who + age + '.');
     // 3. Coverage: what is not measured is said, never implied fine.
     if (input.progress && unmeasured.length && connection !== 'never_synced') {
@@ -109,6 +111,7 @@
     if (critical.length) { state = 'critical'; label = 'Critical'; tone = 'bad'; }
     else if (connection === 'removed' || connection === 'disconnected') { state = 'disconnected'; label = connection === 'removed' ? 'Account removed' : DISCONNECTED[input.connectionStatus]; tone = 'bad'; }
     else if (connection === 'paused') { state = 'disconnected'; label = 'Paused'; tone = 'dim'; }
+    else if (connection === 'checking') { state = 'unknown'; label = 'Checking'; tone = 'dim'; }
     else if (connection === 'never_synced') { state = 'unknown'; label = 'Waiting for first sync'; tone = 'dim'; }
     else if (caution.length) { state = 'caution'; label = 'Caution'; tone = 'warn'; }
     else if (freshness !== 'current') { state = 'delayed'; label = connection === 'transport_error' ? 'Connection error' : 'Data delayed'; tone = 'warn'; }

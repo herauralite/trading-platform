@@ -13,7 +13,7 @@
     var state = freshState();
 
     function freshState() {
-      return { available: null, service: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null };
+      return { available: null, service: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, rechecking: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null };
     }
     function now() { return deps.now ? deps.now() : Date.now(); }
     function controller() {
@@ -29,6 +29,9 @@
     // Called whenever the selected account or the session changes: late responses are dropped.
     function onContextChange() {
       state.generation += 1;
+      // A cancelled request must not throttle the next visit to the same account.
+      state.progressInFlight = {};
+      state.lastFetch = {};
       if (state.controller) { try { state.controller.abort(); } catch { /* already aborted */ } }
       state.controller = null;
       state.pendingDisconnect = null;
@@ -40,6 +43,7 @@
       renderPanel(null);
     }
     function reset() {
+      ++listSequence;
       onContextChange();
       if (state.pollTimer) deps.clearInterval(state.pollTimer);
       state = freshState();
@@ -58,24 +62,39 @@
     }
     function fingerprint() { return JSON.stringify(state.cards.map(function (c) { return [c.account_key, c.status, c.balance, c.last_synced_at]; })); }
 
+    function replaceCards(cards) {
+      state.cards.forEach(function (old) {
+        var key = old.account_key;
+        if (cards.some(function (c) { return c.id === old.id && c.account_key === key; })) return;
+        ['snapshots', 'lastFetch', 'fetchFailed', 'rechecking', 'progress', 'progressError', 'progressInFlight', 'historyCursor'].forEach(function (field) {
+          delete state[field][key];
+        });
+        if (host && host.getActiveAccount() === key) onContextChange();
+      });
+      state.cards = cards;
+    }
+
+    var listSequence = 0;
     function loadConnections() {
+      var seq = ++listSequence;
       var session = deps.getSessionToken();
       if (!session) { state.cards = []; return Promise.resolve(false); }
       return api.listConnections({}).then(function (body) {
-        if (session !== deps.getSessionToken()) return false;
+        if (seq !== listSequence || session !== deps.getSessionToken()) return false;
         // The form is offered only when the server says every part is ready (storage, worker, gate).
         state.service = body.service || null;
         state.available = !!(body.service && body.service.accepting_connections === true);
         state.listError = null;
         var before = fingerprint();
-        state.cards = (body.connections || []).map(function (c) { return c.card; }).filter(Boolean);
+        replaceCards((body.connections || []).map(function (c) { return c.card; }).filter(Boolean));
         if (before !== fingerprint() && host) host.rehydrateAccounts();
         return true;
       }, function (err) {
+        if (seq !== listSequence || session !== deps.getSessionToken()) return false;
         if (err && err.status === 404) {   // feature is off on this server: hide it, break nothing
           state.available = false;
           state.service = null;
-          if (state.cards.length) { state.cards = []; if (host) host.rehydrateAccounts(); }
+          if (state.cards.length) { replaceCards([]); if (host) host.rehydrateAccounts(); }
           return false;
         }
         state.listError = err && err.message ? err.message : 'unavailable';   // keep known cards; a blip must not erase them
@@ -91,29 +110,37 @@
     }
 
     // ── snapshot -> screen ──
+    var snapshotSequence = 0;
     function refreshSnapshot(accountKey, options) {
       options = options || {};
       var id = connectionIdForAccount(accountKey);
       if (id === null) return Promise.resolve();
       var last = state.lastFetch[accountKey] || 0;
+      if (!last && state.snapshots[accountKey]) {
+        // A revisited account may have aged offline. Keep its own figures as last known.
+        state.rechecking[accountKey] = true;
+        render(state.snapshots[accountKey]);
+      }
       if (!options.force && now() - last < core.SNAPSHOT_MIN_INTERVAL_MS) {
         // Keeps "updated Xs ago" ageing, but never while the last request failed: re-rendering the saved snapshot
         // then would replace "connection error" with "synced Xs ago" during an outage.
-        if (state.snapshots[accountKey] && !state.fetchFailed[accountKey] && host && host.getActiveAccount() === accountKey) render(state.snapshots[accountKey]);
+        if (state.snapshots[accountKey] && !state.fetchFailed[accountKey] && !state.rechecking[accountKey] && host && host.getActiveAccount() === accountKey) render(state.snapshots[accountKey]);
         return Promise.resolve();
       }
       state.lastFetch[accountKey] = now();
       var context = captureContext(accountKey);
+      var requestId = ++snapshotSequence;
       return api.getSnapshot(id, { signal: context.signal }).then(function (snapshot) {
-        if (!isCurrent(context)) return;
+        if (!isCurrent(context) || requestId !== snapshotSequence) return;
         if (!snapshot.connection || snapshot.connection.id !== id || snapshot.connection.account_key !== accountKey) return;   // identity check
         state.snapshots[accountKey] = snapshot;
         delete state.fetchFailed[accountKey];
+        delete state.rechecking[accountKey];
         render(snapshot);
         refreshProgress(accountKey, false);
       }, function (err) {
-        if (!isCurrent(context) || (err && err.name === 'AbortError')) return;
-        if (err && err.status === 404) { loadConnections(); return; }
+        if (!isCurrent(context) || requestId !== snapshotSequence || (err && err.name === 'AbortError')) return;
+        if (err && err.status === 404) loadConnections();
         // The backend rejected the session itself (expired or revoked): the page returns to sign-in.
         if (err && err.status === 401 && err.code !== 'no_session' && host && host.onSessionRejected) { host.onSessionRejected(); return; }
         state.fetchFailed[accountKey] = true;
@@ -125,7 +152,12 @@
 
     function render(snapshot) {
       var view = core.deriveDisplayState(snapshot, now());
-      overlayProgress(view, snapshot.connection.account_key);
+      var key = snapshot.connection.account_key;
+      overlayProgress(view, key);
+      if (state.rechecking[key]) {
+        view.topStatus = { text: 'checking…', color: 'var(--t2)', tone: 'dim' };
+        Object.assign(view.overviewStatus, { syncVal: 'Checking', syncSub: 'Last known figures', syncTone: 'txt-dim' });
+      }
       host.setTopStatus(view.topStatus.text, view.topStatus.color);
       host.applyApiState({ overviewStatus: view.overviewStatus, analytics: view.analytics, payout: view.payout, tiles: view.tiles,
                            balanceText: view.balanceText, accountKey: snapshot.connection.account_key, label: snapshot.connection.display_label,
@@ -388,6 +420,7 @@
     function applyTiles(accountKey) {
       var snapshot = state.snapshots[accountKey];
       if (!snapshot || !host || host.getActiveAccount() !== accountKey) return;
+      if (state.fetchFailed[accountKey]) return;
       var view = overlayProgress(core.deriveDisplayState(snapshot, now()), accountKey);
       host.applyApiState({ overviewStatus: view.overviewStatus, analytics: view.analytics, payout: view.payout });
     }
@@ -412,7 +445,7 @@
       if (state.progressInFlight[accountKey] && !force) return state.progressInFlight[accountKey];
       var context = captureContext(accountKey);
       var request = api.getProgress(id, { tz: timeZone(), signal: context.signal }).then(function (body) {
-        if (!isCurrent(context) || !body || body.connection_id !== id) return;          // late answer for another account or session
+        if (!isCurrent(context) || state.progressInFlight[accountKey] !== request || !body || body.connection_id !== id) return;          // late answer for another account or session
         state.progress[accountKey] = { data: body, at: now(), sig: sig, dayEnd: Date.parse(body.daily_pnl && body.daily_pnl.day_end) || null };
         delete state.progressError[accountKey];
         scheduleRollover(accountKey);
@@ -420,6 +453,7 @@
         if (host.onProgress) host.onProgress(accountKey, body);
       }, function (err) {
         if (!isCurrent(context) || (err && err.name === 'AbortError')) return;
+        if (state.progressInFlight[accountKey] !== request) return;
         if (state.progress[accountKey]) state.progress[accountKey].at = 0;                // keep the last figures; the next snapshot retries
         // Every loading state ends: the page shows this with a Retry instead of "Checking…" forever.
         state.progressError[accountKey] = (err && err.message) || 'TaliTrade could not be reached.';
@@ -694,6 +728,10 @@
       progressFor: function (accountKey) { var e = state.progress[accountKey]; return e ? e.data : null; },
       progressErrorFor: function (accountKey) { return state.progressError[accountKey] || null; },
       // The last snapshot request for this account failed (TaliTrade's API unreachable); cleared by the next success.
+      progressPendingFor: function (key) {
+        var entry = state.progress[key], snapshot = state.snapshots[key];
+        return !!state.rechecking[key] || !!(entry && snapshot && entry.sig !== progressSig(snapshot));
+      },
       fetchFailedFor: function (accountKey) { return !!state.fetchFailed[accountKey]; },
       viewFor: function (accountKey) { var s = state.snapshots[accountKey]; return s ? core.deriveDisplayState(s, now()) : null; },
       refreshProgress: function (accountKey, force) { return refreshProgress(accountKey, force !== false); },
