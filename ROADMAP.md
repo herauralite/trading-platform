@@ -150,6 +150,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-12, Visual Identity Preservation · HOLD
+
+- Pause UI expansion. The founder-approved authenticated production interface governs appearance. [Visual Identity Preservation gate and exceptions](docs/design/VISUAL_IDENTITY_PRESERVATION.md) apply to every future surface. Founder visual acceptance must precede separate merge approval.
+- #232 `9e80ba6` restores mobile trading typography. #233 `db690ae` uses the existing meter components and original legacy heading. #234 documents the provisional main comparison and visual evidence. Account isolation, keyboard access, mobile figures, disclosure and verified freshness rules stay in scope.
+- Resolve #209 independently before overlapping work lands. Its contrast and touch changes remain separate. Recheck #217–#220 and #223 with every registration intact. #221 is landing only. Require green exact-head CI, combined regression verification and independent re-review. D1 remains blocked, including the five-trader study gate. No feature activation, deployment or release. Retain #186 unmerged, production Discipline unset, Discipline and public launch NO-GO, historical Neon revocation INCONCLUSIVE and prior HOLD/BLOCKED decisions.
+
 ### 2026-12-12, hybrid UI independent review · HOLD
 
 - ChatGPT verified the three original heads and 12 hosted workflow results. C1 received conditional source and evidence acceptance. C2 remains on HOLD. See [review corrections and test scope](docs/qa-evidence/hybrid-ui-integration/REVIEW_CORRECTIONS.md).

@@ -4,13 +4,15 @@ Date: 2026-12-12 · Author: Claude (claude.ai session, design lead for this init
 
 Founder-directed initiative: evolve the existing TaliTrade interface (GUI → adaptive → generative/conversational/multimodal later) without a redesign. This document records the Phase A baseline and Phase B design validation. It does not authorise any merge, deployment or feature activation.
 
+**Founder directive · UI expansion paused.** The [Visual Identity Preservation gate](VISUAL_IDENTITY_PRESERVATION.md) governs this document and supersedes contrary proposal language. Improve navigation, responsiveness, organization, verified state and interaction without changing the established appearance or voice. Founder visual acceptance precedes separate merge authorization.
+
 ## 1. Baseline
 
 | Item | Observed |
 | --- | --- |
 | main | `6d452476b6665560f38f581fe2f7a7ef9094773a` (merge of #230, 2026-12-11 10:22 PT) |
 | Served `/app` | `frontend/public/app.html` (5,561 lines, static) + `tali-*.js` modules; React `src/` holds tests and secondary flows |
-| Design tokens | `--bg #17212b`, `--s1..s3`, `--blue #2aabee`, Inter + JetBrains Mono, 12px cards, pill badges (see project design-system doc). #209 proposes founder-approved contrast tokens (`--red #f28b8b`, `--t3 #93aec2`, dark text on blue); the prototype uses those. |
+| Design tokens | `--bg #17212b`, `--s1..s3`, `--blue #2aabee`, Inter + JetBrains Mono, 12px cards, pill badges (see project design-system doc). Separate accessibility proposal #209 changes contrast tokens (`--red #f28b8b`, `--t3 #93aec2`, dark text on blue); the archival prototype uses those. Exclude them from the hybrid baseline pending separate review. |
 | Open UI-touching PRs (refs not merged into main) | #206 product readiness, #208 calm copy, #209 contrast/touch targets, #210 help & settings, #217–#221 motion system, #222/#223 API caching/alert disclosure, #186 Discipline (held), #200 Challenges reward clarity, #216 private leaderboard |
 | Release decision | Unchanged: production Discipline and public launch NO-GO; Neon revocation INCONCLUSIVE |
 
@@ -71,7 +73,7 @@ Verification per PR: existing `npm test` (35 files) and `test:flow`, preview-ser
 
 Development direction only. Each merge requires separate explicit founder authorization.
 1. **C1 and C2 approved for development** as the first scoped PRs, once dependencies are reconciled. Built and evidenced; see `docs/qa-evidence/hybrid-ui-c1/` and `docs/qa-evidence/hybrid-ui-c2/`. Return them for review before going further.
-2. **Desktop rail design approved** at ≥1000px. Mobile and tablet keep the bottom navigation and the existing destinations (C3).
+2. **Historical desktop rail direction, paused** at ≥1000px. Mobile and tablet keep the bottom navigation and the existing destinations (C3).
 3. **Sequencing.** Resolve #209 before overlapping changes. Coordinate #217 and the stacked #218–#220 before larger layout changes (C3). #221 (landing page) is separate. Keep every test registration when combining branches. #218 also overlaps account-sheet rendering. See the [review corrections](../qa-evidence/hybrid-ui-integration/REVIEW_CORRECTIONS.md).
 4. **Guardian is the named surface**, with Challenge progress kept as a subsection (done in C2).
 5. **Usability testing.** Claude designs the test and coordinates it ([plan](HYBRID_UI_USABILITY_TEST_PLAN.md)). Codex does the technical verification, the founder recruits participants, and ChatGPT reviews the evidence.

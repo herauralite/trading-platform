@@ -1,3 +1,5 @@
+> [Current visual gate and revised candidates](../../design/VISUAL_IDENTITY_PRESERVATION.md). Earlier captures are historical and cannot authorize visual acceptance.
+
 > **Initial candidates only.** See [independent review and revised candidates](REVIEW_CORRECTIONS.md). The screenshots and earlier polling results below predate those corrections.
 
 # Hybrid UI integration verification · 12 December 2026
