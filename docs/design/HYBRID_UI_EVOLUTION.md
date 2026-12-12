@@ -1,6 +1,6 @@
-# Hybrid UI/UX evolution — Phase A/B findings and proposal
+# Hybrid UI/UX evolution — Phase A/B findings and C1/C2 drafts
 
-Date: 2026-12-12 · Author: Claude (claude.ai session, design lead for this initiative) · Status: **proposal, nothing implemented in app code**
+Date: 2026-12-12 · Author: Claude (claude.ai session, design lead for this initiative) · Status: **C1 implemented in draft #232 and C2 in draft #233. HOLD pending independent re-review and explicit founder merge approval.**
 
 Founder-directed initiative: evolve the existing TaliTrade interface (GUI → adaptive → generative/conversational/multimodal later) without a redesign. This document records the Phase A baseline and Phase B design validation. It does not authorise any merge, deployment or feature activation.
 
@@ -34,13 +34,15 @@ Not done in this session, with reasons:
 
 What already satisfies the mission and must be kept: honest Unconfirmed / Not measured / Not set up states, stale "Waiting for a fresh account update" handling (#196/#199), API alert disclosure (#187/#223), per-currency formatting, account-isolated requests.
 
-## 3. Proposal (prototype: `docs/design/hybrid-ui/prototype.html`)
+## 3. Historical proposal (prototype: `docs/design/hybrid-ui/prototype.html`)
+
+The original proposal included an unconditional all-clear and hiding disconnected figures. Both were superseded. Section 5 records the adopted requirements. D1 remains blocked.
 
 The prototype is one self-contained page using only existing tokens and synthetic fixture data. For each screen it shows today's capture beside a resizable proposal and documents limitation, improvement, benefit, engineering change, regression risk and release dependency.
 
 Core ideas:
-- **Priority slot (adaptive, deterministic).** A fixed position at the top of Home whose content comes from a pure function over verified state, in this precedence: no account → sync failure / disconnected → Guardian critical → caution → delayed → setup incomplete → all clear. Cards below never reorder, so controls do not move.
-- **Guardian state reducer.** `guardianState(rules, freshness, connection)` maps existing outputs to six states: healthy, caution, critical, delayed, disconnected, unknown. Delayed greys figures as "Last known"; disconnected hides figures; unknown shows no figure rather than a guess. No calculation changes; no "protected" wording anywhere.
+- **Priority slot (adaptive, deterministic).** A fixed position at the top of Home whose content comes from a pure function over verified state, in this precedence: no account → sync failure / disconnected → Guardian critical → caution → delayed → setup incomplete → verified current readings only. Cards below never reorder, so controls do not move.
+- **Guardian state reducer.** `guardianState(rules, freshness, connection)` maps existing outputs to six states: healthy, caution, critical, delayed, disconnected, unknown. The draft labels retained readings as last known, identifies disconnection and preserves verified critical conditions. Missing readings cannot authorize healthy status. No calculation changes; no "protected" wording anywhere.
 - **Desktop rail ≥1000px**, same destinations; bottom nav kept on phone and tablet.
 - **12-column responsive grid** (container queries) for Home and Analytics; three-up Guardian only at ≥1000px.
 - **Trading activity** card with Open / Pending / Closed segments; two-line cards on mobile that keep size and price.
@@ -51,12 +53,12 @@ Core ideas:
 
 Measured differences (screenshots vs prototype frame): lots visible on mobile positions (no → yes); freshness on mobile header (truncated → full); analytics width used at 1440px (~40% → ~100%); mobile rules + payout height (~720px → ~620px). Task time and comprehension still need a moderated test with ~5 traders.
 
-## 4. Prioritised implementation plan (each a separate scoped PR, after approval)
+## 4. Development sequence and dependencies
 
 | # | Change | Files | Depends on |
 | --- | --- | --- | --- |
 | C1 | Freshness pill in header (no truncation) + mobile activity cards keeping lots/price | `app.html`, `tali-matchtrader-dashboard.js`, tests | #209 merged or closed |
-| C2 | `guardianState` reducer + overall Guardian pill; stale "Last known" greying; condensed disclosure | new `tali-guardian-state.js`, `app.html`, `guardianState.test.js` | #223 wording, #199 rules |
+| C2 | `guardianState` reducer + overall Guardian pill; last-known status and unchanged API alert disclosure | new `tali-guardian-state.js`, `app.html`, `guardianState.test.js` | #223 wording, #199 rules |
 | D1 | Priority slot with `priorityFor(state)` and unit tests for precedence and stale cases | `app.html`, new module + tests | C2 |
 | C3 | Desktop rail and 12-column grid for Home/Analytics | `app.html` CSS | #217–#221 motion stack decision (avoid three branches on the same blocks) |
 | C4 | Accounts overview (cards/table, per-currency fresh-only totals) | `tali-account-setup.js`/new module, tests | per-account status load budget agreed with Work |
@@ -67,10 +69,10 @@ Verification per PR: existing `npm test` (35 files) and `test:flow`, preview-ser
 
 ## 5. Founder decisions (December 12, 2026) and status
 
-Decided:
-1. **C1 and C2 approved** as the first scoped PRs, once dependencies are reconciled. Built and evidenced; see `docs/qa-evidence/hybrid-ui-c1/` and `docs/qa-evidence/hybrid-ui-c2/`. Return them for review before going further.
-2. **Desktop rail approved** at ≥1000px. Mobile and tablet keep the bottom navigation and the existing destinations (C3).
-3. **Sequencing.** Resolve #209 before overlapping changes. Coordinate #217 and the stacked #218–#220 before larger layout changes (C3). #221 (landing page) is separate. C1 and C2 test-merge with #209, #217, #220, #221 and #223; the only conflict is the `package.json` test list.
+Development direction only. Each merge requires separate explicit founder authorization.
+1. **C1 and C2 approved for development** as the first scoped PRs, once dependencies are reconciled. Built and evidenced; see `docs/qa-evidence/hybrid-ui-c1/` and `docs/qa-evidence/hybrid-ui-c2/`. Return them for review before going further.
+2. **Desktop rail design approved** at ≥1000px. Mobile and tablet keep the bottom navigation and the existing destinations (C3).
+3. **Sequencing.** Resolve #209 before overlapping changes. Coordinate #217 and the stacked #218–#220 before larger layout changes (C3). #221 (landing page) is separate. Keep every test registration when combining branches. #218 also overlaps account-sheet rendering. See the [review corrections](../qa-evidence/hybrid-ui-integration/REVIEW_CORRECTIONS.md).
 4. **Guardian is the named surface**, with Challenge progress kept as a subsection (done in C2).
 5. **Usability testing.** Claude designs the test and coordinates it ([plan](HYBRID_UI_USABILITY_TEST_PLAN.md)). Codex does the technical verification, the founder recruits participants, and ChatGPT reviews the evidence.
 
@@ -79,6 +81,6 @@ Corrections adopted from the founder's Phase C/D direction:
 - A verified critical state is never hidden by stale data.
 - Positive wording appears only when the data is verified and current; no unconditional "all clear".
 - The disclosure stays visible and unchanged until it is reconciled with #187 and #223.
-- The priority slot (D1) states coexisting critical and sync problems together.
+- If separately authorized, the priority slot (D1) must state coexisting critical and sync problems together.
 
 Order of work: Phase 0 coordination → C1 → C2 → (review) → D1 → C3 → C4 → C5. Discipline and Intelligence remain concepts only.

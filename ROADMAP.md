@@ -150,14 +150,20 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
-### 2026-12-12, Codex hybrid UI integration · HOLD
+### 2026-12-12, hybrid UI independent review · HOLD
+
+- ChatGPT verified the three original heads and 12 hosted workflow results. C1 received conditional source and evidence acceptance. C2 remains on HOLD. See [review corrections and test scope](docs/qa-evidence/hybrid-ui-integration/REVIEW_CORRECTIONS.md).
+- #232 at `013f10f` restores focus by account and action or falls back to Close. #233 at `502571e` expires cached rule measurements at rollover and on loss of access. #234 records the distinction between the historical proposal and current draft behavior.
+- Resolve #209 before overlap. Preserve all tests and #218 motion behavior. Require green exact-head checks, combined verification, independent re-review and explicit founder merge authorization. Development approval alone grants no merge authority. D1 remains blocked pending review and the five-trader study. #186 stays unmerged, production Discipline stays unset, Discipline and public release remain NO-GO and historical Neon revocation remains INCONCLUSIVE.
+
+### 2026-12-12, initial Codex hybrid UI integration · HOLD
 
 - [C1 #232](https://github.com/herauralite/trading-platform/pull/232) at `528a944` and [C2 #233](https://github.com/herauralite/trading-platform/pull/233) at `a354a39` are separate drafts on `6d45247`. [Integration record and screenshots](docs/qa-evidence/hybrid-ui-integration/README.md) cover the corrected switch timestamp leak, keyboard and mobile fixes, isolated polling and remaining evidence gaps.
 - Resolve #209 before overlap. Preserve #217–#220 and #223 dependencies and every test registration. C1 then C2 require exact-head CI, independent ChatGPT review and explicit founder approval. D1 blocked pending review and the [five-trader study](docs/design/HYBRID_UI_USABILITY_TEST_PLAN.md). No release or flag changes. Existing HOLD, BLOCKED, NO-GO and historical Neon INCONCLUSIVE decisions remain.
 
 ### 2026-12-12, Claude patch handoff before integration
 
-- Founder approved C1 (mobile information integrity) and C2 (Guardian named surface and overall status), the desktop rail for C3, Guardian naming with Challenge progress kept as a subsection, and usability-test ownership (Claude designs and coordinates, Codex verifies, the founder recruits, ChatGPT reviews).
+- Founder approved development of C1 (mobile information integrity) and C2 (Guardian named surface and overall status), the desktop rail for C3, Guardian naming with Challenge progress kept as a subsection, and usability-test ownership (Claude designs and coordinates, Codex verifies, the founder recruits, ChatGPT reviews).
 - C1 `feat/c1-mobile-information-integrity` (code `008b31f`, evidence `07deb3d`): the header sync status is never clipped; phones keep lots and prices as stacked rows with table roles. npm 211/211, flows 118/98/106, Chromium check 52/52.
 - C2 `feat/c2-guardian-surface` (code `516c7c2`, evidence `0c88c68`): a pure reducer keeps connection, freshness, availability and server severity separate. A critical rule is never hidden when the data goes stale; the disclosure is unchanged. Also fixes the duplicate `#challengeMeta` id, which made the dashboard header show Challenges text. npm 218/218, flows 118/98/106, Chromium check 61/61 including a real snapshot outage and recovery without reload.
 - Both are based on main `6d45247` and delivered as patches (this session cannot push). Test merges with #209, #217, #220, #221 and #223 conflict only on the `package.json` test list. Hosted CI, independent review, a two-account switching check on the #192 stack, and owner merge approval remain open. The usability plan is in `docs/design/HYBRID_UI_USABILITY_TEST_PLAN.md`; D1 waits for C1/C2 review.

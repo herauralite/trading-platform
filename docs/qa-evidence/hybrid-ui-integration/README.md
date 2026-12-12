@@ -1,3 +1,5 @@
+> **Initial candidates only.** See [independent review and revised candidates](REVIEW_CORRECTIONS.md). The screenshots and earlier polling results below predate those corrections.
+
 # Hybrid UI integration verification · 12 December 2026
 
 **HOLD.** Codex integration evidence for independent ChatGPT Work review and founder decision. All data is synthetic. No production checks, release authorization or human acceptance.

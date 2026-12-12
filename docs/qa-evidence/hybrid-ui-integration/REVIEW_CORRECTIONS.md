@@ -1,0 +1,20 @@
+# Independent review and corrections · 12 December 2026
+
+**HOLD for independent re-review.** ChatGPT checked the initial [#232](https://github.com/herauralite/trading-platform/pull/232), [#233](https://github.com/herauralite/trading-platform/pull/233) and [#234](https://github.com/herauralite/trading-platform/pull/234) heads, all 12 hosted workflow results, selected source and synthetic captures. The review did not independently reproduce runtime behavior. The [initial record](README.md) identifies the two code heads. The documentation review covered `df5d2ec0449759ae3ae4d99cda5e5791632949f8`. All three drafts target `6d452476b6665560f38f581fe2f7a7ef9094773a`.
+
+## Revised candidates and negative controls
+
+- **#232** · `013f10f4147f1c0eea9a1827763ed718218de345`. Conditional source and evidence acceptance. Polling could drop focus to the body or reuse a button index for a different action. Rebuilds now match the account and semantic action, with Close as fallback. Confirm removal has its own identity. Three added tests failed against the reviewed code. All 11 account-switcher tests passed after correction. The synthetic Chromium suite also covers keyboard traversal, dismissal and changing rows.
+- **#233** · `502571e7ed26742c5a1b4fc3afd22654cba6cb6c`. The previous period could still read “Within limits” during refresh, and disabled setup could leave cached progress eligible. The bridge expires readings at the earlier of the supplied P&L boundary and the firm reset derived from server period metadata. It invalidates requests on withdrawal of access. Restoring access alone cannot restore healthy status. An expired, stale or failed replacement cannot clear a verified critical condition. The five added cases failed on the reviewed code. All 17 Guardian tests passed on the revision. They exercise controlled time, delayed and failed requests, a DST transition, stale snapshots, capability changes and recovery. Rule statuses, thresholds, financial calculations and the alert disclosure remain unchanged.
+
+Reproduce from the relevant frontend directory with `node --test src/accountSwitcher.test.js` or `node --test src/guardianState.test.js`. For negative controls use the revised tests with the earlier application files in a disposable checkout. This round uses synthetic fixtures without database access. Earlier isolated polling captures remain historical evidence. Check revised hosted results and combined runs in the handoff.
+
+## Integration risks and gates
+
+Resolve #209 first. Test C1 then C2 with #217, its dependent #218–#220 branches and #223. Union every test registration in frontend/package.json. In app.html retain both C1's semantic action lookup and #218's sheetMotion hook. Drop the positional slot lookup. These resolutions apply only to temporary verification trees.
+
+The #217 polling lifecycle test has a 1 s TTL with 0.95 s already elapsed. Two baseline runs passed with about 40 ms left. Adding 75 ms of synthetic fetch latency twice exhausted that budget and suppressed the expected animation both times. All 27 unchanged motion tests passed in isolation. Use controlled monotonic time and timers for the upstream test. Keep the runtime freshness cutoff intact.
+
+Actual Safari, physical devices, spoken screen-reader checks and the five-trader study remain open. Claude coordinates synthetic usability testing. Keep recordings and participant identities private. Critical misunderstanding of stale data or alert delivery blocks D1 through correction and retest. No D1 work, merge, deployment, feature activation or release authorized. Require independent re-review and separate founder merge approval. Keep #186 unmerged, production TALITRADE_DISCIPLINE unset, Discipline and public release NO-GO and historical Neon revocation INCONCLUSIVE. All previous HOLD and BLOCKED gates stand.
+
+Before merge, rollback means withdrawing the drafts. Reverting either correction alone restores the corresponding reviewed defect. No data migration or configuration rollback is involved.
