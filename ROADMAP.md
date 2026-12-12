@@ -150,6 +150,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-12, hybrid UI/UX evolution — Phase A/B (design only)
+
+- Founder-directed initiative to evolve the existing UI (not a redesign). Baseline main `6d45247`. Audit, before/after comparisons and an isolated prototype are in [docs/design/HYBRID_UI_EVOLUTION.md](docs/design/HYBRID_UI_EVOLUTION.md) and `docs/design/hybrid-ui/prototype.html`, using synthetic preview fixtures only. Production `/app` was not inspected (no authorised session; laptop offline).
+- No app code, flags, infrastructure or data changed. Proposed Phase C PRs (freshness pill, Guardian state reducer, priority slot, desktop rail, accounts overview, analytics breakdown) await founder approval and sequencing against open UI PRs #209 and #217–#221. Discipline and Intelligence remain concepts.
+- Release decisions unchanged: production Discipline and public release NO-GO; Neon revocation INCONCLUSIVE.
+
 ### 2026-12-05, cloud-based roadmap continuation
 
 - The founder's laptop is temporarily disconnected. Use cloud GitHub, Railway, Vercel and authorized browser sessions for coordination and verification. The existing TaliTrade UI/UX remains the official baseline. Project Calm and both experimental redesigns are deferred. Guardian protects capital, Discipline builds habits, and Intelligence improves decisions.
