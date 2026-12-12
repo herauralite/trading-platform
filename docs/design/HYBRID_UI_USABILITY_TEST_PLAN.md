@@ -14,7 +14,7 @@ Status: ready to run once C1 and C2 have independent review. Exploratory evidenc
 
 - Five prop-firm traders who already trade on at least one funded or evaluation account. The founder recruits them. Aim for a mix: at least 2 phone-first, at least 1 who has never used TaliTrade, and at least 1 current beta user.
 - No real accounts, credentials or Telegram identities. Each person uses the local synthetic preview (`npm run preview:dashboard`) on a test device that the session lead controls, or a screen share of it.
-- Consent covers screen and audio recording. Recordings are kept by the founder and deleted after analysis. Evidence uses initials only.
+- Consent covers screen and audio recording. Recordings are kept by the founder and deleted after analysis. Use random participant codes in private notes. Publish only aggregate outcomes, with no initials, contact details, identifying quotes, recordings or links to recordings.
 
 ## 3. Design
 
@@ -48,3 +48,8 @@ Afterwards: a 5-point confidence rating per task, then two open questions: "What
 ## 6. Out of scope
 
 Real accounts, production `/app`, Telegram, Discipline, Intelligence, and paid tools or incentives. Any incentive for participants is a founder decision.
+
+
+## Coordination handoff · December 12
+
+Claude should coordinate the five sessions after independent review of #232 and #233. The founder recruits and retains consent records privately. Codex supplies synthetic main and combined builds from the integration record and verifies the outage trigger. ChatGPT reviews only de-identified results. No recruitment or sessions are recorded here. Report denominators and T4/T6 critical errors separately. Any misunderstanding of stale figures or unsupported alerts keeps D1 blocked until corrected and retested.

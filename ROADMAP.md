@@ -150,7 +150,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
-### 2026-12-12, hybrid UI/UX evolution — C1/C2 built (not merged)
+### 2026-12-12, Codex hybrid UI integration · HOLD
+
+- [C1 #232](https://github.com/herauralite/trading-platform/pull/232) at `528a944` and [C2 #233](https://github.com/herauralite/trading-platform/pull/233) at `a354a39` are separate drafts on `6d45247`. [Integration record and screenshots](docs/qa-evidence/hybrid-ui-integration/README.md) cover the corrected switch timestamp leak, keyboard and mobile fixes, isolated polling and remaining evidence gaps.
+- Resolve #209 before overlap. Preserve #217–#220 and #223 dependencies and every test registration. C1 then C2 require exact-head CI, independent ChatGPT review and explicit founder approval. D1 blocked pending review and the [five-trader study](docs/design/HYBRID_UI_USABILITY_TEST_PLAN.md). No release or flag changes. Existing HOLD, BLOCKED, NO-GO and historical Neon INCONCLUSIVE decisions remain.
+
+### 2026-12-12, Claude patch handoff before integration
 
 - Founder approved C1 (mobile information integrity) and C2 (Guardian named surface and overall status), the desktop rail for C3, Guardian naming with Challenge progress kept as a subsection, and usability-test ownership (Claude designs and coordinates, Codex verifies, the founder recruits, ChatGPT reviews).
 - C1 `feat/c1-mobile-information-integrity` (code `008b31f`, evidence `07deb3d`): the header sync status is never clipped; phones keep lots and prices as stacked rows with table roles. npm 211/211, flows 118/98/106, Chromium check 52/52.
