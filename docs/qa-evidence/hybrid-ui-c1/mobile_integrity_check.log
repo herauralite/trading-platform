@@ -1,0 +1,54 @@
+PASS self-test: hiding lots on phones is detected
+PASS phone 390px: header status "connecting…" is shown whole
+PASS phone 390px: header status "synced 40s ago" is shown whole
+PASS phone 390px: header status "synced 59 minutes ago" is shown whole
+PASS phone 390px: header status "first sync pending" is shown whole
+PASS phone 390px: header status "delayed · 2 hours ago" is shown whole
+PASS phone 390px: header status "connection error" is shown whole
+PASS phone 390px: header status "sync offline" is shown whole
+PASS phone 390px: header status "sync queued…" is shown whole
+PASS phone 390px: header status "syncing…" is shown whole
+PASS phone 390px: header status "reconnect needed" is shown whole
+PASS phone 390px: header status "No account connected" is shown whole
+PASS phone 390px: positions and pending orders are rendered
+PASS phone 390px: mtApiPositions XAUUSD shows Symbol, Lots, Open price, Open P&L
+PASS phone 390px: mtApiPositions XAUUSD labels the lot size
+PASS phone 390px: mtApiPositions US30 shows Symbol, Lots, Open price, Open P&L
+PASS phone 390px: mtApiPositions US30 labels the lot size
+PASS phone 390px: mtApiPendingOrders EURUSD shows Symbol, Lots, Price
+PASS phone 390px: mtApiPendingOrders EURUSD labels the lot size
+PASS phone 390px: no sideways scrolling
+PASS small phone 360px: header status "connecting…" is shown whole
+PASS small phone 360px: header status "synced 40s ago" is shown whole
+PASS small phone 360px: header status "synced 59 minutes ago" is shown whole
+PASS small phone 360px: header status "first sync pending" is shown whole
+PASS small phone 360px: header status "delayed · 2 hours ago" is shown whole
+PASS small phone 360px: header status "connection error" is shown whole
+PASS small phone 360px: header status "sync offline" is shown whole
+PASS small phone 360px: header status "sync queued…" is shown whole
+PASS small phone 360px: header status "syncing…" is shown whole
+PASS small phone 360px: header status "reconnect needed" is shown whole
+PASS small phone 360px: header status "No account connected" is shown whole
+PASS small phone 360px: positions and pending orders are rendered
+PASS small phone 360px: mtApiPositions XAUUSD shows Symbol, Lots, Open price, Open P&L
+PASS small phone 360px: mtApiPositions XAUUSD labels the lot size
+PASS small phone 360px: mtApiPositions US30 shows Symbol, Lots, Open price, Open P&L
+PASS small phone 360px: mtApiPositions US30 labels the lot size
+PASS small phone 360px: mtApiPendingOrders EURUSD shows Symbol, Lots, Price
+PASS small phone 360px: mtApiPendingOrders EURUSD labels the lot size
+PASS small phone 360px: no sideways scrolling
+PASS phone 390px: accessibility tree keeps table, row, cell and column header roles
+PASS 834px: header status shown whole
+PASS 834px: ordinary table layout (header row visible, table rows, Opened column shown)
+PASS 834px: no sideways scrolling
+PASS 1440px: header status shown whole
+PASS 1440px: ordinary table layout (header row visible, table rows, Opened column shown)
+PASS 1440px: no sideways scrolling
+PASS phone 390px empty: header status shown whole ("No account connected")
+PASS phone 390px empty: no sideways scrolling
+PASS phone 390px unconfirmed: header status shown whole ("synced 40s ago")
+PASS phone 390px unconfirmed: no sideways scrolling
+PASS phone 390px challenge: header status shown whole ("synced 40s ago")
+PASS phone 390px challenge: no sideways scrolling
+
+52 passed, 0 failed
