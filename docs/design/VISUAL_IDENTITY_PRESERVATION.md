@@ -92,3 +92,42 @@ The [machine register](../qa-evidence/hybrid-ui-integration/gate/exceptions.json
 | All states | No visual exceptions approved. Keep #209 separate. Evaluate dark text only on failing blue controls, and higher-contrast foregrounds on failing surface pairs before considering global changes. Keep sufficient touch areas. Test every state and background before approval. |
 
 Integration evidence covers 32 Chromium pairs across 360, 390, 834 and 1440 px. The gate returned HOLD. Eight negative controls detected a changed token, card radius, unrelated font reuse, financial color, fallback face, icon stroke, bar opacity and control geometry. A separate live browser mutation also changed the heading to the baseline financial font and was detected by both computed style and actual glyph comparison. These are synthetic integration checks only. Retain the independent review, founder and usability gates.
+## Automated gate (v2) · Claude, 12 December
+
+**Permanent requirement:** every future TaliTrade UI change runs `scripts/qa/visual_identity_check.mjs` against main and attaches the report before founder visual review. Codex's controlled comparison method above and this gate are combined. Both sides are captured under identical conditions: one Chromium, DPR 1, viewport, synthetic state, en-US, America/Los_Angeles, reduced motion, transitions off, and the same font files. Ages in seconds and clock times are normalised; ages in minutes are kept.
+
+| Check | Rule |
+| --- | --- |
+| Tokens | Every `:root` custom property is compared as computed. Any change is a deviation. |
+| Components | Each visible element (and each `::before`/`::after`) is keyed by tag, classes and nearest classed ancestor. Its look (family, size, weight, style, colour, spacing, case, background, border, radius, shadow, opacity, filter, SVG stroke and fill) must be a look **that same component** has in the baseline. A look that another component has does not count, so a style that exists somewhere in the baseline cannot be applied to an unrelated component. Unknown keys are new components. |
+| Layout | Padding, margin, display, gap, order, position and wrap are compared per component and must be listed as intentional. |
+| Fonts | Painted faces are recorded per sample node (`CSS.getPlatformFontsForNode`). The run records font package versions and SHA-256 hashes: @fontsource/inter 5.3.2, @fontsource/jetbrains-mono 5.3.1 (hashes in `report-final.json`). They are not claimed to equal production's Google Fonts files. |
+| Pixels | Changed pixels, height and diff images are produced for every capture. Displacement is explained by the listed layout changes. |
+| States | fresh, within limits, critical (server status `breached`), delayed (summary 14 minutes old), disconnected (`needs_reauth`), outage (snapshot requests failing), recovered (successful refresh without reload), unknown (unconfirmed rules), no account, and Analytics, each at 390, 834 and 1440px. Delayed, critical and disconnected states are produced by identical transforms of the preview API responses on both sides. |
+| Exceptions | [visual-identity-exceptions.json](visual-identity-exceptions.json) is scoped by deviation type, component key, state or width, and properties. Each exception carries a category (functional, layout, accessibility, visual-exception, environment) and a status (approved, pending, proposed). |
+| Verdict | FAIL if any deviation is unlisted. PENDING if all deviations are listed but some are not yet approved. PASS otherwise. `--rematch` re-applies an edited exceptions file without capturing again. |
+| Negative controls | `--self-test` must catch all six injected changes: a token change, a component colour, an existing pill look moved onto the unrelated check-time text, a font swap, an unlisted layout change, and the C2 last-known dimming. Main against itself must show 0 deviations. Result: all caught, 0 noise ([self-test.json](../qa-evidence/hybrid-ui-integration/identity-gate/self-test.json)). |
+
+### Result on the projected final candidate
+
+The candidate is #232 `9e80ba6` plus the label fix `dcc428c`, and #233 `db690ae` with the two last-known dimming rules removed (founder correction 2; local `1d02eb3`, to be integrated by Codex). Baseline is main `6d45247` (provisional). Across 30 captures the verdict is **PENDING**: 16 distinct deviations, 0 unlisted, 0 token changes, and no component wearing a look it does not have in the baseline ([report](../qa-evidence/hybrid-ui-integration/identity-gate/report-final.md)). The pending items:
+
+- **Phone table stacking** (C1, layout). This covers the stacked rows, an invisible row break, and revealed Lots and price cells at the 12.5px phone table size.
+- **Phone labels** (C1, accessibility). Their look is exactly the table header's.
+- **Guardian status line container and Challenge progress subsection** (C2, functional). Both reuse existing looks.
+- **`is-last-known` state class** (C2, functional). It has no visual effect now that the dimming is removed.
+- **Red "connection error" header in outages** (founder correction 1, accessibility). Main shows it green.
+
+On this candidate: 232/232 unit tests, the Guardian check 61/61 and the phone check 74/74 all pass. The founder review package (interactive, all states and widths) accompanies this report.
+
+### Root causes of the earlier discrepancies
+
+| Source | Effect | Disposition |
+| --- | --- | --- |
+| Phase A/B prototype | Its own layout and components, plus #209 colours | Historical; the published copy now uses main's colours and carries a banner |
+| First C1/C2 drafts | New emphasis, muted cells, dotted pill, tinted critical background, new summary type | Removed (`9e80ba6`, `db690ae`, `dcc428c`) |
+| C2 last-known dimming | Figures shown in `--t2` and bars at 55%, which hides green and red | Removal recommended by the founder; caught by the self-test |
+| #209 | 20 new looks (palette and dark text on blue) | Separate targeted contrast review |
+| #217–#221 | No static style change | Separate motion review |
+| Fonts | Sandboxes cannot load Google Fonts. Fallback paints DejaVu Sans Mono for every figure (3–5% of pixels differ) | A capture is only evidence with painted faces recorded |
+| Synthetic preview | Fixture data, removed switcher | Main stays provisional until authenticated production is compared |

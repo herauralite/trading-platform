@@ -181,6 +181,11 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 - Both are based on main `6d45247` and delivered as patches (this session cannot push). Test merges with #209, #217, #220, #221 and #223 conflict only on the `package.json` test list. Hosted CI, independent review, a two-account switching check on the #192 stack, and owner merge approval remain open. The usability plan is in `docs/design/HYBRID_UI_USABILITY_TEST_PLAN.md`; D1 waits for C1/C2 review.
 - Release decisions unchanged: production Discipline and public release NO-GO, #186 unmerged, flag unset, Neon revocation INCONCLUSIVE.
 
+### 2026-12-12, visual identity gate v2 and founder review package (Claude)
+
+- Roles: Codex integrates; Claude handles design assurance; ChatGPT reviews; the founder accepts. The gate `scripts/qa/visual_identity_check.mjs` is now required for every UI change. It checks root tokens, per-component looks (a look borrowed from another component fails), layout, painted fonts with asset hashes, and pixels, across 10 states including critical, delayed, disconnected, outage and recovered. Exceptions are scoped in `docs/design/visual-identity-exceptions.json`. The self-test catches all 6 negative controls with 0 noise.
+- Projected final candidate (#232 + `dcc428c`, #233 with the dimming removed): **PENDING**, with 16 deviations, all listed and none unexplained. Eight founder decisions are open. Codex integrates corrections 2 and 3 and the gate files; the corrected heads then need hosted CI. HOLD remains on merges and deployments, and D1 stays blocked.
+
 ### 2026-12-12, hybrid UI/UX evolution — Phase A/B (design only)
 
 - Founder-directed initiative to evolve the existing UI (not a redesign). Baseline main `6d45247`. Audit, before/after comparisons and an isolated prototype are in [docs/design/HYBRID_UI_EVOLUTION.md](docs/design/HYBRID_UI_EVOLUTION.md) and `docs/design/hybrid-ui/prototype.html`, using synthetic preview fixtures only. Production `/app` was not inspected (no authorised session; laptop offline).

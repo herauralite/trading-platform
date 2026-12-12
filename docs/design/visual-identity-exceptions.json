@@ -1,0 +1,102 @@
+[
+  {
+    "id": "C1-phone-rows",
+    "type": "layout",
+    "key": "(thead|tr|td(\\.[a-z0-9-]+)*) < table\\.dash-table|td(\\.(dt-[a-z-]+|opt2?))+",
+    "widths": [
+      390
+    ],
+    "category": "layout",
+    "purpose": "C1. Below 480px each dashboard table row stacks onto two lines instead of hiding the Lots and price columns. The header row is visually hidden but kept for screen readers. Padding and the divider move from the cell to the row.",
+    "status": "pending",
+    "approval": "Founder visual acceptance of the phone layout"
+  },
+  {
+    "id": "C1-row-break",
+    "type": "new-component",
+    "key": "tr < table\\.dash-table::after",
+    "widths": [
+      390
+    ],
+    "category": "layout",
+    "purpose": "C1. An invisible zero-height flex break between the two lines of a stacked row. It has no visible look.",
+    "status": "pending",
+    "approval": "Covered by C1-phone-rows"
+  },
+  {
+    "id": "C1-revealed-cells",
+    "type": "look",
+    "key": "td\\.dt-num\\.opt",
+    "widths": [
+      390
+    ],
+    "props": [
+      "font-size"
+    ],
+    "category": "layout",
+    "purpose": "C1. The Lots and price cells that phones used to hide take the existing phone table size (12.5px, as every other cell at this width) instead of the 13px they have on tablet and desktop.",
+    "status": "pending",
+    "approval": "Covered by C1-phone-rows"
+  },
+  {
+    "id": "C1-labels",
+    "type": "new-component",
+    "key": "td\\.dt-num\\.opt::before",
+    "widths": [
+      390
+    ],
+    "category": "accessibility",
+    "purpose": "C1. The 'Lots' and 'Open price' labels beside the revealed values. Their look is exactly the existing table header (.dash-table th: Inter 12px 600, --t2); the gate checks that look via the self-test's misapplied-look control.",
+    "status": "pending",
+    "approval": "Founder visual acceptance"
+  },
+  {
+    "id": "C2-summary",
+    "type": "new-component",
+    "key": "div\\.guardian-summary\\.meter-explain",
+    "category": "functional",
+    "purpose": "C2. Transparent container for the Guardian explanation lines. The lines inside reuse the existing .meter-why and .meter-next looks, which the component check confirms.",
+    "status": "pending",
+    "approval": "Founder visual acceptance of the Guardian heading area"
+  },
+  {
+    "id": "C2-subsection",
+    "type": "new-component",
+    "key": "h3\\.challenge-sub\\.meter-q",
+    "category": "functional",
+    "purpose": "C2. 'Challenge progress' or 'Targets and limits' as a subsection under the founder-approved Guardian name. Look is the existing .meter-q label (Inter 13px 600, --t2, 0.2px); the extra class only adds spacing.",
+    "status": "pending",
+    "approval": "Founder visual acceptance"
+  },
+  {
+    "id": "C2-last-known-class",
+    "type": "new-component",
+    "key": "section\\.card\\.challenge\\.is-last-known",
+    "states": [
+      "delayed",
+      "disconnected",
+      "outage"
+    ],
+    "category": "functional",
+    "purpose": "C2. State class on the Guardian card while figures are last known. Its look is identical to the card; the C2 dimming rules are removed in this candidate (founder correction 2) and the self-test proves dimming would be caught.",
+    "status": "pending",
+    "approval": "None for appearance; listed so the class cannot carry styling unnoticed"
+  },
+  {
+    "id": "C2-outage-red",
+    "type": "look",
+    "key": "span\\.tb-status(::before)?",
+    "states": [
+      "outage"
+    ],
+    "props": [
+      "color",
+      "border-top-color",
+      "background-color"
+    ],
+    "category": "accessibility",
+    "purpose": "Truthful status (founder correction 1). During a snapshot outage main shows 'connection error' and its dot in green because a stale tone overrides the bridge's requested red. C2 removes the stale tone, so the existing --red token shows.",
+    "status": "pending",
+    "approval": "Founder confirmation of correction 1 (recommended)"
+  }
+]

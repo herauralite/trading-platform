@@ -1,0 +1,69 @@
+{
+  "browser": "Chrome/158.0.8127.107",
+  "fontAssets": {
+    "packages": {
+      "@fontsource/inter": "5.3.2",
+      "@fontsource/jetbrains-mono": "5.3.1"
+    },
+    "files": {
+      "inter-latin-300-normal.woff2": "be0276550393a72b94d673505567dceba801511d5e1ca5a87793190dc5d5a6ca",
+      "inter-latin-400-normal.woff2": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
+      "inter-latin-500-normal.woff2": "f3779f1efccc4bdcdf9c0a02ab95bf6bd092ed09c48c08cedc725889edd1d19f",
+      "inter-latin-600-normal.woff2": "f9a06e79cd3a2a20951c0f0e28f66dd0e6d3fda73911d640a2125c8fcb78f21a",
+      "inter-latin-700-normal.woff2": "6f56409fd3d64bb85f7d070bce20749db2d66b6d63cec586cc22d1c761be2491",
+      "jetbrains-mono-latin-400-normal.woff2": "14425ba9c695763c1547f48a206b7aa60350a33ae23de09f0407877f3fcd89eb",
+      "jetbrains-mono-latin-500-normal.woff2": "cb182feeed4d798ff6961d3c79f7026279448fca0676438aaecb21f3fc39553a",
+      "jetbrains-mono-latin-600-normal.woff2": "400c6bfda18d5d14acad1c15d6dcb9f8e13c015e7286317e0b9a482539bef147"
+    },
+    "claim": "Same files on both sides. Not verified to be byte-identical to the files Google Fonts serves to production."
+  },
+  "results": [
+    {
+      "control": "token: --red lightened",
+      "css": ":root{--red:#f28b8b}",
+      "expected": "tokens",
+      "caught": true,
+      "deviations": 4
+    },
+    {
+      "control": "component colour: meter figure",
+      "css": ".meter-value{color:#ffffff}",
+      "expected": "look",
+      "caught": true,
+      "deviations": 1
+    },
+    {
+      "control": "existing pill look moved onto the unrelated check-time text",
+      "css": ".challenge-meta{border:1px solid currentColor;border-radius:999px;padding:3px 9px;font-weight:600}",
+      "expected": "look",
+      "caught": true,
+      "deviations": 2
+    },
+    {
+      "control": "font swap: figures in generic monospace",
+      "css": ".meter-value{font-family:monospace}",
+      "expected": "look",
+      "caught": true,
+      "deviations": 2
+    },
+    {
+      "control": "unlisted layout change: card padding",
+      "css": ".challenge{padding:24px}",
+      "expected": "layout",
+      "caught": true,
+      "deviations": 1
+    },
+    {
+      "control": "C2 last-known dimming re-applied",
+      "css": ".meter-value{color:var(--t2)}.meter-bar{opacity:.55}",
+      "expected": "look",
+      "caught": true,
+      "deviations": 3
+    },
+    {
+      "control": "baseline vs itself",
+      "caught": true,
+      "deviations": 0
+    }
+  ]
+}
