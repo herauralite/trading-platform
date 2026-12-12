@@ -579,7 +579,8 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .dash-table td:first-child{order:1}
 .dash-table td:last-child{order:2;margin-left:auto}
 .dash-table td:not(:first-child):not(:last-child){order:4}
-.dash-table td.opt::before{content:attr(data-l) ' ';font-family:Inter,sans-serif;color:var(--t2)}
+/* Lots and price labels reuse the table-header look (Inter 12px 600, secondary text): no new type style. */
+.dash-table td.opt::before{content:attr(data-l) ' ';font-family:Inter,sans-serif;font-size:12px;font-weight:600;color:var(--t2)}
 .dash-table td.opt2{display:none}
 }
 /* rules sheet */

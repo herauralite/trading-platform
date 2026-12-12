@@ -18,6 +18,10 @@ test('phones no longer hide the lots and price columns', () => {
   assert.doesNotMatch(appHtml, /\.dash-table \.opt\{display:none\}/)
   assert.doesNotMatch(phoneBlock, /\.opt\{display:none/)
   assert.match(phoneBlock, /td\.opt::before\{content:attr\(data-l\)/, 'optional cells are labelled with their column name')
+  // Visual identity: the label must look exactly like the existing table header (.dash-table th), not a new style.
+  const th = appHtml.match(/\.dash-table th\{[^}]*\}/)[0]
+  assert.match(th, /font-size:12px;font-weight:600;color:var\(--t2\)/)
+  assert.match(phoneBlock, /td\.opt::before\{content:attr\(data-l\) ' ';font-family:Inter,sans-serif;font-size:12px;font-weight:600;color:var\(--t2\)\}/)
   assert.match(phoneBlock, /td\.opt2\{display:none\}/, 'only the Opened column is left out on phones, as on small tablets')
 })
 
