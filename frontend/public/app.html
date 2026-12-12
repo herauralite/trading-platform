@@ -3243,7 +3243,8 @@ function guardianInputFor(acct,view){
       !Number.isFinite(Date.parse(fresh.last_success_at)) || TaliMatchTrader.progressPendingFor(acct),
     transportFailed:!!(TaliMatchTrader.fetchFailedFor&&TaliMatchTrader.fetchFailedFor(acct)),
     progress:TaliMatchTrader.progressFor(acct), progressError:TaliMatchTrader.progressErrorFor(acct),
-    unavailableReason:view&&view.state==='disabled'?view.message:null,
+    unavailableReason:view&&view.state==='disabled'?view.message:
+      TaliMatchTrader.rulesUnavailable(acct)?'Required account data is unavailable.':null,
     ageText:fresh.last_success_at?TaliMatchTraderCore.relativeTime(fresh.last_success_at,Date.now()):null,
     accountLabel:card?(card.masked_login||card.display_label||null):null };
 }

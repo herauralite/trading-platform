@@ -133,3 +133,145 @@ test('only a confirmed active feed can show Within limits', () => {
   assert.equal(run({ checking: true, everSynced: false, progress: null }).label, 'Checking')
   assert.equal(run({ transportFailed: true, everSynced: false, progress: null }).label, 'Connection error')
 })
+
+// Exercise the actual bridge and page input with a controlled clock and deferred HTTP responses.
+const midnight = Date.parse('2026-12-13T00:00:00Z')
+const iso = ms => new Date(ms).toISOString()
+const key = 'mtapi:1'
+const reading = (end, status = 'within') => ({
+  connection_id: 1, server_time: iso(end - 1000), setup: 'saved',
+  daily_pnl: { day_end: iso(end), day_start: iso(end - 86400000) },
+  rows: [row('daily_loss', status, { reset: '00:00', reset_zone: 'UTC', day_start: iso(end - 86400000) }), row('overall_drawdown', 'within')]
+})
+
+async function dashboard(initial = reading(midnight)) {
+  const t = { now: midnight - 1000, setup: true, caps: {}, response: initial, stale: false, events: [] }
+  const card = () => ({ id: 1, account_key: key, status: 'active', capabilities: { ...t.caps } })
+  const api = {
+    listConnections: async () => ({ service: { account_setup: t.setup }, connections: [{ card: card() }] }),
+    getSnapshot: async () => ({ connection: card(), summary: { balance: '100', fetched_at: iso(midnight - 2000) },
+      freshness: { summary: { last_success_at: iso(midnight - 2000), status: t.stale ? 'stale' : 'fresh', is_stale: t.stale } },
+      service: { account_setup: t.snapshotSetup ?? true } }),
+    getProgress: async () => t.response
+  }
+  const window = { TaliGuardianState: G }
+  for (const script of ['tali-matchtrader-api.js', 'tali-matchtrader-dashboard.js']) {
+    vm.runInNewContext(fs.readFileSync(path.join(pub, script), 'utf8'), { window, Intl, Date, AbortController })
+  }
+  window.TaliMatchTraderApi.create = () => api
+  const bridge = window.TaliMatchTrader.createBridge({
+    now: () => t.now, getSessionToken: () => 'synthetic',
+    setTimeout: (fn, ms) => (t.timer = { fn, at: t.now + ms }), clearTimeout: () => { t.timer = null }
+  })
+  const html = fs.readFileSync(path.join(pub, 'app.html'), 'utf8')
+  const input = vm.runInNewContext('(' + html.slice(html.indexOf('function guardianInputFor('), html.indexOf('function renderGuardianStatus(')) + ')',
+    { TaliMatchTrader: bridge, TaliMatchTraderCore: window.TaliMatchTraderCore, Date: { now: () => t.now, parse: Date.parse } })
+  t.read = () => G.derive(input(key, window.TaliMatchTraderCore.challengeView(bridge.progressFor(key), { setupEnabled: bridge.serviceStatus()?.account_setup })))
+  const paint = () => t.events.push(t.read().label)
+  bridge.attach({ getActiveAccount: () => key, rehydrateAccounts: paint, onProgress: paint, setTopStatus() {}, applyApiState: paint })
+  t.list = () => bridge.loadConnections()
+  t.poll = () => bridge.refreshSnapshot(key, { force: true })
+  t.replace = body => { t.response = body; return bridge.refreshProgress(key) }
+  t.defer = () => { t.response = new Promise((resolve, reject) => { t.release = resolve; t.fail = reject }) }
+  await t.list()
+  await t.poll()
+  await t.replace(initial)
+  return t
+}
+
+test('calendar rollover repaints before the request resolves and rejects previous-period replacements', async () => {
+  const t = await dashboard()
+  assert.equal(t.read().label, 'Within limits')
+  t.defer()
+  t.now = midnight
+  assert.equal(t.read().label, 'Data delayed')
+  assert.equal(t.timer.at, midnight)
+  t.timer.fn()
+  assert.equal(t.events.at(-1), 'Data delayed')
+  t.release(reading(midnight))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(t.read().lastKnown, true)
+  await t.replace(reading(midnight + 2 * 86400000))
+  assert.notEqual(t.read().state, 'healthy')
+  await t.replace(reading(midnight + 86400000))
+  assert.equal(t.read().label, 'Within limits')
+})
+
+test('firm reset expires before local midnight, even across a DST offset change', async () => {
+  // New York resets at 17:00. Today the boundary is 22:00 UTC.
+  const p = reading(midnight)
+  p.rows[0] = row('daily_loss', 'within', { reset: '17:00', reset_zone: 'America/New_York', day_start: '2026-12-11T22:00:00Z' })
+  const t = await dashboard(p)
+  assert.equal(t.read().lastKnown, true)
+  p.rows[0].day_start = '2026-12-12T22:00:00Z'
+  await t.replace(p)
+  assert.equal(t.read().state, 'healthy')
+  p.rows[0].day_start = '2026-03-07T22:00:00Z'
+  p.daily_pnl.day_start = '2026-03-08T00:00:00Z'
+  p.daily_pnl.day_end = '2026-03-09T00:00:00Z'
+  p.server_time = '2026-03-08T20:59:59Z'
+  t.now = Date.parse(p.server_time)
+  await t.replace(p)
+  assert.equal(t.timer.at, t.now + 1000)
+  t.now += 1000
+  assert.equal(t.read().lastKnown, true)
+})
+
+test('failed rollover, late old response and stale snapshot keep critical last known until verified recovery', async () => {
+  const t = await dashboard(reading(midnight, 'breached'))
+  t.now = midnight
+  t.defer()
+  t.timer.fn()
+  assert.equal(t.read().label, 'Critical · last known')
+  t.fail(new Error('offline'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(t.read().label, 'Critical · last known')
+  await t.replace(reading(midnight))
+  assert.equal(t.read().label, 'Critical · last known')
+  t.stale = true
+  await t.poll()
+  await t.replace(reading(midnight + 86400000))
+  assert.equal(t.read().label, 'Critical · last known')
+  t.stale = false
+  await t.poll()
+  await t.replace(reading(midnight + 86400000))
+  assert.equal(t.read().state, 'healthy')
+})
+
+test('lost setup or rule permissions invalidate cached progress and requests begun before withdrawal', async () => {
+  const t = await dashboard()
+  t.defer()
+  const old = t.replace(t.response)
+  t.setup = false
+  await t.list()
+  assert.equal(t.events.at(-1), 'Not available')
+  assert.equal(t.read().label, 'Not available')
+  t.setup = true
+  await t.list()
+  t.release(reading(midnight))
+  await old
+  assert.notEqual(t.read().state, 'healthy')
+  await t.replace(reading(midnight))
+  assert.equal(t.read().state, 'healthy')
+  t.caps.closed_positions = false
+  await t.list()
+  assert.notEqual(t.read().state, 'healthy')
+  t.caps.closed_positions = true
+  await t.list()
+  assert.notEqual(t.read().state, 'healthy')
+  await t.replace(reading(midnight))
+  assert.equal(t.read().state, 'healthy')
+  t.snapshotSetup = false
+  await t.poll()
+  assert.notEqual(t.read().state, 'healthy')
+})
+
+test('disabled setup and disabled higher-of reset cannot authorize cached healthy readings', () => {
+  const p = reading(midnight)
+  assert.equal(run({ progress: p, unavailableReason: 'Setup unavailable' }).label, 'Not available')
+  assert.notEqual(run({ progress: { ...p, setup: 'disabled' } }).state, 'healthy')
+  p.rows[0].counted_from = 'sod_higher'
+  p.features = { firm_reset: false }
+  assert.notEqual(run({ progress: p }).state, 'healthy')
+  assert.equal(run({ progress: reading(midnight, 'breached'), unavailableReason: 'Setup unavailable' }).label, 'Critical · last known')
+})

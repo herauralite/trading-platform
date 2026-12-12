@@ -49,6 +49,57 @@
     };
   }
 
+  // /progress has two clocks. The local P&L day can outlive the firm's trading day.
+  // Resolve the NEXT reset on its named calendar, never by adding 24 hours to a UTC instant.
+  function periodEnd(progress) {
+    var pnl = progress.daily_pnl || {}, end = Date.parse(pnl.day_end);
+    var daily = monitoredRows(progress).daily;
+    var checked = Date.parse(progress.server_time);
+    if (!Number.isFinite(end) || (pnl.day_start && !(Date.parse(pnl.day_start) < end))) return 0;
+    if (Number.isFinite(checked) && (checked >= end || checked < Date.parse(pnl.day_start))) return 0;
+    if (!daily || !daily.measurable) return end;
+    if (daily.day_end) return Math.min(end, Date.parse(daily.day_end)) || 0;
+    var start = daily.day_start || (daily.reference && daily.reference.reset_at);
+    if (start && Date.parse(start) > checked) return 0;
+    if (!daily.reset_zone || !/^([01]\d|2[0-3]):[0-5]\d$/.test(daily.reset)) return 0;
+    try {
+      var fmt = new Intl.DateTimeFormat('en-GB', { timeZone: daily.reset_zone, hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      function wall(ms) {
+        var fields = {};
+        fmt.formatToParts(ms).forEach(function (part) { fields[part.type] = Number(part.value); });
+        return Date.UTC(fields.year, fields.month - 1, fields.day, fields.hour, fields.minute, fields.second);
+      }
+      var anchor = wall(Date.parse(start || progress.server_time));
+      var day = new Date(anchor), parts = daily.reset.split(':');
+      day.setUTCHours(Number(parts[0]), Number(parts[1]), 0, 0);
+      if (start || day.getTime() <= anchor) day.setUTCDate(day.getUTCDate() + 1);
+      // Match the server's first occurrence on a fold and forward shift across a gap.
+      var target = day.getTime(), before = target - 86400000, after = target + 86400000;
+      var first = target - (wall(before) - before);
+      var second = target - (wall(after) - after);
+      var reset = wall(first) === target || wall(second) !== target ? first : second;
+      return Math.min(end, reset);
+    } catch { return 0; } // Unknown zone or malformed period. Require a new measurement.
+  }
+
+  function retainCritical(previous, replacement, current) {
+    var before = monitoredRows(previous), after = monitoredRows(replacement);
+    return MONITORED.some(function (m) {
+      var old = ruleState(m[0], m[1], before[m[0]]), next = ruleState(m[0], m[1], after[m[0]]);
+      return old.severity === 'critical' && (!current || !next.measured || next.stale);
+    });
+  }
+
+  function unavailableReason(progress) {
+    var daily = monitoredRows(progress).daily;
+    if (progress && progress.setup === 'disabled') return 'Account setup is unavailable.';
+    if (daily && daily.counted_from === 'sod_higher' && progress.features && progress.features.firm_reset === false) {
+      return 'The firm reset rule is unavailable for this account.';
+    }
+    return null;
+  }
+
   function listNames(items) {
     var n = items.map(function (r) { return r.name.toLowerCase(); });
     return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1];
@@ -74,9 +125,10 @@
       : 'connected';
     var rows = monitoredRows(input.progress);
     var rules = MONITORED.map(function (m) { return ruleState(m[0], m[1], input.progress ? rows[m[0]] : null); });
+    var unavailable = input.unavailableReason || unavailableReason(input.progress);
     var anyRuleStale = rules.some(function (r) { return r.stale; });
     var freshness = !input.everSynced ? 'none'
-      : (connection !== 'connected' || input.summaryStale !== false || anyRuleStale || (input.progressError && input.progress)) ? 'stale' : 'current';
+      : (connection !== 'connected' || unavailable || input.summaryStale !== false || anyRuleStale || (input.progressError && input.progress)) ? 'stale' : 'current';
     var measured = rules.filter(function (r) { return r.measured; });
     var critical = measured.filter(function (r) { return r.severity === 'critical'; });
     var caution = measured.filter(function (r) { return r.severity === 'caution'; });
@@ -99,10 +151,9 @@
     else if (connection === 'transport_error') notes.push('TaliTrade cannot load fresh data right now.' + (input.everSynced ? ' Figures shown are last known' + who + age + '.' : ''));
     else if (freshness === 'stale') notes.push('Data is delayed. Figures shown are last known' + who + age + '.');
     // 3. Coverage: what is not measured is said, never implied fine.
-    if (input.progress && unmeasured.length && connection !== 'never_synced') {
+    if (unavailable) notes.push(unavailable);
+    else if (input.progress && unmeasured.length && connection !== 'never_synced') {
       notes.push('Not measured: ' + unmeasured.map(function (r) { return r.name.toLowerCase() + ' (' + r.reason + ')'; }).join(', ') + '.');
-    } else if (!input.progress && input.unavailableReason && connection !== 'never_synced') {
-      notes.push(input.unavailableReason);
     } else if (!input.progress && input.progressError && connection !== 'never_synced') {
       notes.push('Targets and limits could not be loaded.');
     }
@@ -114,7 +165,8 @@
     else if (connection === 'checking') { state = 'unknown'; label = 'Checking'; tone = 'dim'; }
     else if (connection === 'never_synced') { state = 'unknown'; label = 'Waiting for first sync'; tone = 'dim'; }
     else if (caution.length) { state = 'caution'; label = 'Caution'; tone = 'warn'; }
-    else if (freshness !== 'current') { state = 'delayed'; label = connection === 'transport_error' ? 'Connection error' : 'Data delayed'; tone = 'warn'; }
+    else if (unavailable) { state = 'unknown'; label = 'Not available'; tone = 'dim'; }
+    else if (freshness !== 'current' && !(connection === 'connected' && input.progress && severity === 'none')) { state = 'delayed'; label = connection === 'transport_error' ? 'Connection error' : 'Data delayed'; tone = 'warn'; }
     else if (!input.progress) { state = 'unknown'; label = input.progressError || input.unavailableReason ? 'Not available' : 'Checking'; tone = 'dim'; }
     else if (availability !== 'complete') { state = 'unknown'; label = availability === 'partial' ? 'Partly measured' : 'Not measured'; tone = 'dim'; }
     else { state = 'healthy'; label = 'Within limits'; tone = 'ok'; }
@@ -126,6 +178,6 @@
       severity: severity, rules: rules, notes: notes, lastKnown: lastKnown && input.everSynced === true };
   }
 
-  var api = { derive: derive, monitoredRows: monitoredRows, STATES: ['healthy', 'caution', 'critical', 'delayed', 'disconnected', 'unknown'] };
+  var api = { derive: derive, periodEnd: periodEnd, retainCritical: retainCritical, unavailableReason: unavailableReason, monitoredRows: monitoredRows, STATES: ['healthy', 'caution', 'critical', 'delayed', 'disconnected', 'unknown'] };
   global.TaliGuardianState = api;
 })(typeof window !== 'undefined' ? window : globalThis);

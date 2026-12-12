@@ -74,6 +74,27 @@
       state.cards = cards;
     }
 
+    // A withdrawal invalidates the old measurement and any pending request, even
+    // if access is restored before the response arrives. Retain the last known data.
+    function rulesUnavailable(key) {
+      var snap = state.snapshots[key];
+      return !state.service || state.service.account_setup !== true ||
+        !!(snap && snap.service && snap.service.account_setup === false) ||
+        ['summary', 'positions', 'closed_positions', 'ledgers'].some(function (name) {
+          return snap && snap.freshness && snap.freshness[name] && snap.freshness[name].status === 'not_permitted';
+        }) ||
+        [card(key), snap && snap.connection].some(function (c) {
+          return c && c.capabilities && ['account', 'summary', 'positions', 'closed_positions', 'ledgers'].some(function (name) {
+            return c.capabilities[name] === false;
+          });
+        });
+    }
+    function checkAccess(key) {
+      if (!rulesUnavailable(key)) return;
+      if (state.progress[key]) state.progress[key].invalid = true;
+      delete state.progressInFlight[key];
+    }
+
     var listSequence = 0;
     function loadConnections() {
       var seq = ++listSequence;
@@ -82,12 +103,16 @@
       return api.listConnections({}).then(function (body) {
         if (seq !== listSequence || session !== deps.getSessionToken()) return false;
         // The form is offered only when the server says every part is ready (storage, worker, gate).
+        var active = host && host.getActiveAccount();
+        var wasUnavailable = active && rulesUnavailable(active);
         state.service = body.service || null;
         state.available = !!(body.service && body.service.accepting_connections === true);
         state.listError = null;
         var before = fingerprint();
         replaceCards((body.connections || []).map(function (c) { return c.card; }).filter(Boolean));
+        state.cards.forEach(function (c) { checkAccess(c.account_key); });
         if (before !== fingerprint() && host) host.rehydrateAccounts();
+        if (active && card(active) && wasUnavailable !== rulesUnavailable(active) && host.onProgress) host.onProgress(active);
         return true;
       }, function (err) {
         if (seq !== listSequence || session !== deps.getSessionToken()) return false;
@@ -134,6 +159,7 @@
         if (!isCurrent(context) || requestId !== snapshotSequence) return;
         if (!snapshot.connection || snapshot.connection.id !== id || snapshot.connection.account_key !== accountKey) return;   // identity check
         state.snapshots[accountKey] = snapshot;
+        checkAccess(accountKey);
         delete state.fetchFailed[accountKey];
         delete state.rechecking[accountKey];
         render(snapshot);
@@ -426,12 +452,15 @@
     }
     function scheduleRollover(accountKey) {
       var entry = state.progress[accountKey], setT = deps.setTimeout || global.setTimeout, clearT = deps.clearTimeout || global.clearTimeout;
-      if (state.rolloverTimer) { clearT(state.rolloverTimer); state.rolloverTimer = null; }
-      if (!entry || !entry.dayEnd) return;
-      var wait = Math.min(Math.max(entry.dayEnd - now() + 1500, 1000), 6 * 3600 * 1000);
+      if (state.rolloverTimer != null) { clearT(state.rolloverTimer); state.rolloverTimer = null; }
+      if (!entry || entry.dayEnd <= now()) return;
+      var wait = Math.min(entry.dayEnd - now(), 2147483647);
       state.rolloverTimer = setT(function () {
         state.rolloverTimer = null;
-        if (host && host.getActiveAccount() === accountKey) refreshProgress(accountKey, true);
+        if (!host || host.getActiveAccount() !== accountKey || state.progress[accountKey] !== entry) return;
+        if (now() < entry.dayEnd) return scheduleRollover(accountKey);
+        if (host.onProgress) host.onProgress(accountKey);
+        refreshProgress(accountKey, true);
       }, wait);
     }
     function refreshProgress(accountKey, force) {
@@ -441,12 +470,33 @@
       var sig = snapshot ? progressSig(snapshot) : '';
       // A new calendar day is asked for once; if the server's day hasn't moved yet (clock skew), at most every 15 s.
       var dayOver = entry && entry.dayEnd && now() >= entry.dayEnd && now() - entry.at > 15000;
-      if (!force && entry && entry.sig === sig && now() - entry.at < 60000 && !dayOver) return Promise.resolve();
+      if (!force && entry && !entry.invalid && entry.sig === sig && now() - entry.at < 60000 && !dayOver) {
+        scheduleRollover(accountKey);
+        return Promise.resolve();
+      }
       if (state.progressInFlight[accountKey] && !force) return state.progressInFlight[accountKey];
       var context = captureContext(accountKey);
       var request = api.getProgress(id, { tz: timeZone(), signal: context.signal }).then(function (body) {
         if (!isCurrent(context) || state.progressInFlight[accountKey] !== request || !body || body.connection_id !== id) return;          // late answer for another account or session
-        state.progress[accountKey] = { data: body, at: now(), sig: sig, dayEnd: Date.parse(body.daily_pnl && body.daily_pnl.day_end) || null };
+        var guardian = global.TaliGuardianState;
+        var end = guardian ? guardian.periodEnd(body) : Date.parse(body.daily_pnl && body.daily_pnl.day_end) || 0;
+        var unavailable = rulesUnavailable(accountKey) || (guardian && guardian.unavailableReason(body));
+        var daily = guardian && guardian.monitoredRows(body).daily;
+        var invalid = !!unavailable || now() >= end ||
+          Date.parse(body.daily_pnl && body.daily_pnl.day_start) > now() ||
+          Date.parse(daily && daily.day_start) > now();
+        // A delayed or unusable replacement cannot clear a previously verified breach.
+        var latest = state.snapshots[accountKey];
+        var summary = latest && latest.freshness && latest.freshness.summary;
+        var current = !invalid && latest && latest.summary && card(accountKey).status === 'active' &&
+          latest.connection.status === 'active' && summary && Number.isFinite(Date.parse(summary.last_success_at)) && summary.is_stale === false && summary.status === 'fresh' &&
+          !state.fetchFailed[accountKey] && sig === progressSig(latest);
+        if (entry && guardian && guardian.retainCritical(entry.data, body, current)) {
+          entry.invalid = true;
+          if (host.onProgress) host.onProgress(accountKey);
+          return;
+        }
+        state.progress[accountKey] = { data: body, at: now(), sig: sig, dayEnd: end, invalid: invalid };
         delete state.progressError[accountKey];
         scheduleRollover(accountKey);
         applyTiles(accountKey);
@@ -727,10 +777,10 @@
       snapshotFor: function (accountKey) { return state.snapshots[accountKey] || null; },
       progressFor: function (accountKey) { var e = state.progress[accountKey]; return e ? e.data : null; },
       progressErrorFor: function (accountKey) { return state.progressError[accountKey] || null; },
-      // The last snapshot request for this account failed (TaliTrade's API unreachable); cleared by the next success.
+      rulesUnavailable: rulesUnavailable,
       progressPendingFor: function (key) {
         var entry = state.progress[key], snapshot = state.snapshots[key];
-        return !!state.rechecking[key] || !!(entry && snapshot && entry.sig !== progressSig(snapshot));
+        return !!state.rechecking[key] || !!(entry && (entry.invalid || now() >= entry.dayEnd || (snapshot && entry.sig !== progressSig(snapshot))));
       },
       fetchFailedFor: function (accountKey) { return !!state.fetchFailed[accountKey]; },
       viewFor: function (accountKey) { var s = state.snapshots[accountKey]; return s ? core.deriveDisplayState(s, now()) : null; },
