@@ -118,8 +118,10 @@ test('the dashboard Guardian block and the Challenges page no longer share an el
   assert.equal((html.match(/\sid="challengeMeta"/g) || []).length, 1, 'only the Challenges page owns #challengeMeta')
   assert.equal((html.match(/\sid="guardianMeta"/g) || []).length, 1)
   assert.match(html, /<h2 class="challenge-title" id="challengeTitle">Guardian<\/h2>/)
-  assert.match(html, /<h3 class="challenge-sub" id="challengeSubTitle">Challenge progress<\/h3>/)
+  assert.match(html, /<h3 class="challenge-sub meter-q" id="challengeSubTitle">Challenge progress<\/h3>/)
   assert.match(html, /<script src="\/tali-guardian-state\.js"><\/script>/)
+  assert.match(html, /class="meter-status st-dim" id="guardianPill"/)
+  assert.match(html, /<h2 class="sec-label">Risk Parameters<\/h2>/)
   // The API limit-alert disclosure stays visible markup, word for word (#187; condensing waits for #223 reconciliation).
   assert.match(html, /<p class="capability-note" id="apiAlertCapability" role="note"><strong>Limit alerts: not available for this account\.<\/strong> TaliTrade shows these figures but does not send a warning when you approach your daily loss or drawdown limit\. Keep an eye on them yourself\.<\/p>/)
 })

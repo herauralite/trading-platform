@@ -517,15 +517,10 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .challenge-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:12px;flex-wrap:wrap}
 .challenge-title{font-size:15px;font-weight:700;margin:0}
 .challenge-meta{font-size:12px;color:var(--t2)}
-/* Guardian overall status (C2). Tones reuse the meter palette; text stays readable on --s1. */
+/* Reuse the challenge's status, explanation and heading styles. */
 .challenge-head .challenge-meta{margin-left:auto}
-.guardian-pill{display:inline-flex;align-items:center;gap:6px;border:1px solid currentColor;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;white-space:nowrap}
-.guardian-pill::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
-.guardian-pill[data-tone="ok"]{color:var(--green)}.guardian-pill[data-tone="warn"]{color:var(--orange)}.guardian-pill[data-tone="bad"]{color:var(--red);background:var(--red-dim)}.guardian-pill[data-tone="dim"]{color:var(--t2)}
-.guardian-summary{display:grid;gap:2px;margin:-4px 0 12px;font-size:13px;line-height:1.45;color:var(--t2)}
-.guardian-summary:empty{display:none}
-.guardian-summary p{margin:0}.guardian-summary p:first-child{color:var(--text)}
-.challenge-sub{font-size:12px;font-weight:600;color:var(--t2);margin:0 0 8px}
+.guardian-summary:not(:empty){margin-bottom:12px}
+.challenge .challenge-sub{margin-bottom:8px}
 .challenge.is-last-known .meter-value{color:var(--t2)}
 .challenge.is-last-known .meter-bar{opacity:.55}
 .meters{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
@@ -1684,9 +1679,9 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     <!-- 1. Guardian: one overall status (tali-guardian-state.js), then Challenge progress (target, today's loss room,
          overall drawdown room) rendered from /progress. The status reads the server's own rule statuses and freshness. -->
     <section id="challengeBlock" class="challenge card" aria-labelledby="challengeTitle" hidden>
-      <div class="challenge-head"><h2 class="challenge-title" id="challengeTitle">Guardian</h2><span class="guardian-pill" id="guardianPill" data-tone="dim">Checking</span><span class="challenge-meta" id="guardianMeta"></span></div>
-      <div class="guardian-summary" id="guardianSummary" role="status"></div>
-      <h3 class="challenge-sub" id="challengeSubTitle">Challenge progress</h3>
+      <div class="challenge-head"><h2 class="challenge-title" id="challengeTitle">Guardian</h2><span class="meter-status st-dim" id="guardianPill" data-tone="dim">Checking</span><span class="challenge-meta" id="guardianMeta"></span></div>
+      <div class="guardian-summary meter-explain" id="guardianSummary" role="status"></div>
+      <h3 class="challenge-sub meter-q" id="challengeSubTitle">Challenge progress</h3>
       <div class="challenge-body" id="challengeBody" aria-labelledby="challengeSubTitle"></div>
       <!-- Shown with the API meters (the legacy alert bar sits in #legacyRisk, which API accounts never see).
            Monitoring and notification are different things: these figures are watched, but no limit alert is sent. -->
@@ -1714,7 +1709,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     <div id="mtApiPanel" class="card card-p dash-trades" style="display:none"></div>
   </div>
   <div id="legacyRisk" class="legacy-only">
-  <div class="sec-head"><h2 class="sec-label">Guardian · risk parameters</h2><div class="sec-meta" id="riskMeta">—</div></div>
+  <div class="sec-head"><h2 class="sec-label">Risk Parameters</h2><div class="sec-meta" id="riskMeta">—</div></div>
   <div class="sk-wrap" id="riskWrap">
     <!-- SKELETON risk stack -->
     <div class="risk-stack sk-fade sk-in" id="skelRisk" style="position:relative">
@@ -3253,8 +3248,9 @@ function renderGuardianStatus(view){
   if(!pill||!sum||!window.TaliGuardianState) return null;
   const g=TaliGuardianState.derive(guardianInputFor(activeAcct,view));
   if(pill.textContent!==g.label) pill.textContent=g.label;
+  pill.className='meter-status st-'+g.tone;
   pill.setAttribute('data-tone',g.tone); pill.setAttribute('data-state',g.state);
-  const html=g.notes.map(n=>`<p>${escapeHtml(n)}</p>`).join('');
+  const html=g.notes.map((n,i)=>`<p class="${i?'meter-next':'meter-why'}">${escapeHtml(n)}</p>`).join('');
   // role="status" announces changes, so the text is only replaced when it actually changes.
   if(sum.dataset.rendered!==html){ sum.innerHTML=html; sum.dataset.rendered=html; }
   if(box) box.classList.toggle('is-last-known',!!g.lastKnown);
