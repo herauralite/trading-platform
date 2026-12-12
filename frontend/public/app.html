@@ -454,8 +454,9 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .tb-acct .tb-info{display:flex;flex-direction:column;min-width:0}
 .tb-acct .tb-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tb-sub{display:flex;gap:8px;align-items:center;min-width:0;font-size:12px;white-space:nowrap;overflow:hidden}
-.tb-acct-id{color:var(--t2);font-family:'JetBrains Mono',monospace}
-.tb-status{font-size:12px;overflow:hidden;text-overflow:ellipsis}
+/* Freshness wins the space: the account identifier shortens first, the sync status keeps its whole text (C1). */
+.tb-acct-id{color:var(--t2);font-family:'JetBrains Mono',monospace;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.tb-status{font-size:12px;flex:0 0 auto;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .tb-status::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:5px;vertical-align:1px}
 .tb-status[data-tone="ok"]{color:var(--green)!important}.tb-status[data-tone="warn"]{color:var(--orange)!important}.tb-status[data-tone="dim"]{color:var(--t2)!important}
 .tb-chev{color:var(--t2);flex:none}
@@ -566,7 +567,21 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .dash-table .dt-num{text-align:right;font-family:'JetBrains Mono',monospace;white-space:nowrap}
 .dash-table tr:last-child td{border-bottom:0}
 @media(max-width:699px){.dash-table .opt2{display:none}}
-@media(max-width:479px){.dash-table .opt{display:none}.dash-table{font-size:12.5px}}
+/* Phones: each row stacks instead of dropping columns, so lot size and prices stay visible (C1).
+   Line 1: symbol and P&L. Line 2: the other cells, optional ones labelled. ARIA roles keep table semantics. */
+@media(max-width:479px){
+.dash-table{font-size:12.5px}
+.dash-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+.dash-table tbody tr{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;row-gap:3px;padding:9px 0;border-bottom:1px solid var(--border)}
+.dash-table tbody tr:last-child{border-bottom:0}
+.dash-table tbody tr::after{content:'';order:3;flex-basis:100%;height:0}
+.dash-table td{display:block;padding:0!important;border:0}
+.dash-table td:first-child{order:1;font-weight:600}
+.dash-table td:last-child{order:2;margin-left:auto}
+.dash-table td:not(:first-child):not(:last-child){order:4;color:var(--t2);font-size:12px}
+.dash-table td.opt::before{content:attr(data-l) ' ';font-family:Inter,sans-serif;color:var(--t3)}
+.dash-table td.opt2{display:none}
+}
 /* rules sheet */
 .rules-state{padding:28px 6px;text-align:left;font-size:13px;color:var(--t2);line-height:1.5;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
 .rules-state-title{font-size:15px;font-weight:700;color:var(--text)}
