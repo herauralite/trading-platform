@@ -150,6 +150,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-12, visual reconciliation · HOLD
+
+- Use the [state and component gate](docs/design/VISUAL_IDENTITY_PRESERVATION.md#state-and-component-checks) for every UI revision. Codex owns GitHub integration, Claude independently checks design, ChatGPT independently checks technical acceptance and the founder decides visual acceptance before any separate merge approval.
+- #232 `9e80ba6` and #233 `db690ae` remain unchanged pending founder confirmation and Claude’s missing archive. The provisional pair retains red outage text and indicator, muted last-known amounts and reduced bar opacity. No visual exceptions approved. Critical-state QA also exposed the existing contradiction between “past the limit” and “can still be lost today” on main and the pair. Resolve before acceptance.
+- Keep #209 separate. Keep all previous gates, including D1 blocked, #186 unmerged, production Discipline unset, production Discipline and public release NO-GO and historical Neon revocation INCONCLUSIVE. No merge or deployment.
+
 ### 2026-12-12, Visual Identity Preservation · HOLD
 
 - Pause UI expansion. The founder-approved authenticated production interface governs appearance. [Visual Identity Preservation gate and exceptions](docs/design/VISUAL_IDENTITY_PRESERVATION.md) apply to every future surface. Founder visual acceptance must precede separate merge approval.

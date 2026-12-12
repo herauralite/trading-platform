@@ -56,3 +56,39 @@ Each row shows the synthetic Chromium dashboard. Pink marks every changed pixel,
 All 24 root tokens matched. Across 22 shared samples, the only measured style changes in the revised positions scenario were phone cell padding. Cards, buttons, icon strokes, existing text colors and fonts, chart geometry and disclosure styles matched. New elements and their layout are reviewed separately above. [Computed style deltas](../qa-evidence/hybrid-ui-integration/identity/styles.csv) and [pixel counts](../qa-evidence/hybrid-ui-integration/identity/pixels.csv) include diagnostic controls. Main is provisional, pair is the two corrected drafts, prior is 013f10f plus 502571e, a209 and m217 are independent dependency heads, stack includes #209, #217–#220 and #223. Fallback rows deliberately block web fonts. Chromium 160.0.8195.19 and WebKit 27.2 were measured separately.
 
 Standalone C1, C2, pair and stack passed 214, 225, 232 and 307 unit tests respectively. Each passed 118 browser-flow, 98 setup, 106 dashboard, 7 preview and 13 extension checks. Applicable Chromium checks passed 74 mobile and 61 Guardian cases. All 18 sync strings fit at 360 and 390 px with loaded fonts on C1 and the pair in both engines. Prior isolated database-backed evidence predates this review. This round used synthetic previews only.
+
+## State and component checks
+
+**HOLD.** This supplement extends Codex’s prior measurements. It does not represent integration of Claude’s unavailable visual-identity-patches.zip. Obtain and inspect the original series before integrating the mobile label correction, Claude’s gate or assurance evidence. Reconcile both methods without duplicate rules. There is no founder authorization recorded for the proposed exceptions. The original C1/C2 heads above remain the subjects of this check.
+
+For every future UI revision run [the capture](../../scripts/qa/visual_state_capture.cjs) and [the verifier](../../scripts/qa/visual_state_gate.py) alongside the relevant flow, browser, accessibility and independent review checks. Extend selectors and states when adding or changing a surface. The current fixture set covers the dashboard, not the entire product. A manual release requirement remains in force even if hosted CI passes. No workflow or infrastructure configuration changed.
+
+1. Use clean reference and candidate trees. For this comparison main is the reference. The local C1 + C2 tree is `05e4e8582ddbc2c015888eb17c6a64c07a75c0f4`. Its parents are the code heads above with both package test lists preserved. Verify sources and tree hashes separately before capture. The QA scripts cannot authenticate arbitrary server revisions.
+2. Start the repository synthetic preview on 127.0.0.1 ports 5360 and 5361 in the respective trees. Use a disposable Node preload containing `Date.now = () => Date.parse("2026-12-12T16:00:00Z")` with `PREVIEW_PORT=5360 node --import /absolute/path/clock.mjs frontend/preview/server.mjs` and repeat with 5361. Never apply this clock to a live service. The browser clock, UTC, en-US, reduced motion, DPR 1, engine version, rendered payload hashes and state must agree. The delayed frame aborts snapshot transport. Recovery retries without reload. Disconnection returns synthetic needs_reauth responses. The critical fixture supplies a breached daily limit with negative remaining room. No backend write is needed.
+3. Provide Playwright 1.66.0 with Chromium and a local directory containing fonts.css and the eight TTF files identified by [SHA-256](../qa-evidence/hybrid-ui-integration/gate/fonts.sha256). The assets were retrieved via the app stylesheet URL for QA. No equivalence to production font binaries is asserted. Chromium’s platform font records identify the actual glyph faces. A declared font stack alone is insufficient.
+4. Run the following commands from the gate checkout with Node 24, Python 3 and ImageMagick 7. Use a fresh output directory per revision. Replace example heads on subsequent runs.
+
+```sh
+node scripts/qa/visual_state_capture.cjs "$FONT_DIRECTORY" "$OUTPUT_DIRECTORY"
+python3 scripts/qa/visual_state_gate.py "$OUTPUT_DIRECTORY" \
+  6d452476b6665560f38f581fe2f7a7ef9094773a \
+  9e80ba6b9f05c62a75d3076733e0a4100f9e78d0 \
+  db690ae1e139e7b01d0a7b779db2145b38a8f55a
+```
+
+5. Inspect audit.json, paired PNGs and diff masks. Exit 2 means HOLD for unapproved differences or a financial wording blocker. Other errors invalidate the evidence. Exit 0 permits independent review only. Do not accept an unexplained change by copying the output into the register. Pixel changes include movement. Review each changed area against its component, text and geometry, including changes outside sampled selectors.
+
+### Approval register and results
+
+The [machine register](../qa-evidence/hybrid-ui-integration/gate/exceptions.json) is empty. After explicit founder confirmation only, an entry must include the exact audit `scope`, one `delta` tuple, `decision` of `approved` and a traceable `founderEvidence` reference. Reviewers must verify that reference. Scope includes the exact heads, state, viewport, browser, DPR, font manifest and payloads. The tuple binds category, component, property and exact before/after values. A pixel exception binds both image hashes and cannot waive individual component changes. No generic palette, wildcard or cross-component approval. Financial and disclosure mismatches cannot be waived. Visual acceptance and merge approval remain separate decisions.
+
+| State | Component and disposition |
+| --- | --- |
+| Normal, positions and recovered | Guardian status and explanation move existing meters. Mobile rows and labels expose lots and prices. Confirm layout and label treatment. Preserve current status components, original Risk Parameters heading and keyboard access. |
+| Delayed and critical outage | Main can show a green dot beside connection error. The current pair uses existing red #ef7676. Retain truthful text, identity, age and last-known severity. Founder decision pending. |
+| Delayed, disconnected and critical outage | C2 mutes three financial values and reduces bar opacity to 0.55. Proposed removal awaits confirmation. Do not remove any last-known wording or stale-state safeguards. |
+| Critical and critical outage | Both main and the pair can pair “$140.25 past the limit” with “can still be lost today”. Block acceptance. Proposed suppression of the latter when confirmed room is exhausted needs founder review. |
+| Unknown | Preserve explicit unmeasured status, missing-rule explanation and disclosure. Never promote unknown to healthy. |
+| All states | No visual exceptions approved. Keep #209 separate. Evaluate dark text only on failing blue controls, and higher-contrast foregrounds on failing surface pairs before considering global changes. Keep sufficient touch areas. Test every state and background before approval. |
+
+Integration evidence covers 32 Chromium pairs across 360, 390, 834 and 1440 px. The gate returned HOLD. Eight negative controls detected a changed token, card radius, unrelated font reuse, financial color, fallback face, icon stroke, bar opacity and control geometry. A separate live browser mutation also changed the heading to the baseline financial font and was detected by both computed style and actual glyph comparison. These are synthetic integration checks only. Retain the independent review, founder and usability gates.
