@@ -150,6 +150,8 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 
 ### 2026-12-12 — Premium V1 scoped production authorization / preflight HOLD
+- Founder subsequently requested a personal preview before live cutover. This supersedes the earlier rollout authorization for timing: keep #235 draft and production unchanged until the founder explicitly approves after previewing. No automatic cutover on green CI.
+
 
 - Founder accepted the iPad offline Premium V1 presentation and authorized rollout of that presentation across the existing site. This is not public-launch, Discipline, Intelligence, D1, or unrelated PR authorization. The offline recreation is not the actual authenticated app.
 - Exact #235 previous head `d62594ea49cd9869c2bc9358a88035f86f9d4d01`: 4/4 hosted workflows passed. Confirmed all four route HTML files differ from main solely by stylesheet links. New head `736600b6f7a5a050195869149878572bea79aa35` adds loopback-only real Chromium presentation smoke to CI; styling and product logic unchanged. New exact-head checks pending confirmation; independent review and real-browser evidence remain required. Preview auth restriction remains intact.
