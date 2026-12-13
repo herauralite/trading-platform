@@ -1248,10 +1248,10 @@ async function finishTelegramLogin(data, widgetUser = null) {
   let user = normalizeTaliUserShape(data.user) || normalizeTaliUserShape(normalizeWidgetUserShape(widgetUser));
   const token = String(data.access_token || '');
   if (!token) throw new Error('missing_session_token');
-  hydrateAccountsMap(data.accounts || []);
   localStorage.setItem(TALI_SESSION_TOKEN_KEY, token);
   sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
   taliSessionAccepted = true;      // the backend just issued this session
+  hydrateAccountsMap(data.accounts || []);
 
   try {
     const meRes = await fetch(getBaseApiUrl() + '/auth/me', {
@@ -1373,6 +1373,9 @@ function normalizeLinkedAccount(a) {
 }
 
 function hydrateAccountsMap(linkedAccounts, keepActive=true) {
+  const currentToken=getSessionToken();
+  if(workspaceDirectorySession!==currentToken){ liveAccountsCache={}; acctBalances={}; }
+  workspaceDirectorySession=currentToken;
   const prevActive = activeAcct;
   linkedAccounts = (Array.isArray(linkedAccounts) ? linkedAccounts : []).map(normalizeLinkedAccount).filter(Boolean);
   lastLegacyLinkedAccounts = linkedAccounts;
@@ -1457,10 +1460,12 @@ async function syncLinkedAccountsFromBackend(telegramUserId) {
       headers: { Authorization: 'Bearer ' + token },
       credentials: 'include',
     });
+    if(token!==getSessionToken()) return false;
     pushGateDiagnostic(`/auth/me_status=${res.status} watcher`);
     if (res.status === 401) { handleSessionRejected(); return false; }
     if (!res.ok) return false;
     const data = await res.json();
+    if(token!==getSessionToken()) return false;
     const linkedAccounts = data.accounts || [];
     const hadAccounts = hasLinkedAccounts();
     hydrateAccountsMap(linkedAccounts, true);
@@ -1951,11 +1956,35 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 </div>
 
 <!-- CHARTS -->
+<!-- WORKSPACE: owned account directory; existing account management and sign-in retained. -->
+<section id="page-accounts" class="page" aria-labelledby="wsAccountsTitle">
+  <div class="ws-heading"><div><h1 id="wsAccountsTitle">Accounts</h1><p>All your linked accounts, in one place.</p></div><button type="button" class="btn btn-blue rip" onclick="openAddAccountFlow()">+ Add account</button></div>
+  <div class="ws-directory-controls">
+    <div class="ws-control-group" role="group" aria-label="Account stage">
+      <button type="button" data-ws-filter="all" aria-pressed="true">All</button>
+      <button type="button" data-ws-filter="funded" aria-pressed="false">Funded</button>
+      <button type="button" data-ws-filter="evaluation" aria-pressed="false">Evaluation</button>
+      <button type="button" data-ws-filter="unknown" aria-pressed="false">Unclassified</button>
+    </div>
+    <div class="ws-control-group" role="group" aria-label="Account view">
+      <button type="button" data-ws-view="cards" aria-pressed="true">Cards</button>
+      <button type="button" data-ws-view="table" aria-pressed="false">Table</button>
+    </div>
+  </div>
+  <p class="ws-directory-note" id="wsDirectoryNote">Last-reported account figures; missing values remain unavailable. No cross-currency totals.</p>
+  <div id="wsDirectoryStatus" role="status" class="ws-directory-status"></div>
+  <div id="wsDirectoryResults" class="ws-directory-results"></div>
+</section>
+
 <nav class="bnav" aria-label="Main">
   <div class="bnav-item active rip" data-page="dash" role="button" tabindex="0" aria-current="page">
     <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></div>
     <div class="bnav-label">Dashboard</div>
   </div>
+  <button type="button" class="bnav-item rip ws-accounts-nav" data-page="accounts">
+    <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 9h18M7 15h4M17 15h1"/></svg></div>
+    <div class="bnav-label">Accounts</div>
+  </button>
   <div class="bnav-item rip" data-page="analytics" role="button" tabindex="0">
     <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/><line x1="2" y1="20" x2="22" y2="20"/></svg></div>
     <div class="bnav-label">Analytics</div>
@@ -1999,6 +2028,7 @@ document.querySelectorAll('.rip').forEach(el=>{
 function showPage(p){
   document.querySelectorAll('.page').forEach(pg=>pg.classList.remove('active'));
   const el=document.getElementById('page-'+p);if(el)el.classList.add('active');
+  if(p==='accounts')renderWorkspaceDirectory();
   window.scrollTo({top:0,behavior:'smooth'});
 }
 document.querySelectorAll('.bnav-item').forEach(item=>{
@@ -2024,6 +2054,7 @@ document.getElementById('btnProfile').addEventListener('click',()=>{
 let acctBalances={};
 let tradesCache={};
 let liveAccountsCache={};  // stores last-seen data for all accounts, for the sheet
+let workspaceDirectorySession='';
 const HISTORY_PAGE_SIZE=20;
 const historyState={
   filter:'all',
@@ -2338,6 +2369,7 @@ function refreshAccountSettingsSurface(reason='state'){
   }
   refreshDashboardQuickActions();
 
+  renderWorkspaceDirectory();
   if(reason==='manual') showAccountActionStatus('Account settings refreshed.','info');
 }
 
@@ -2415,6 +2447,7 @@ function renderAcctSheet(){
   // Polling re-renders the open sheet every few seconds. Rebuilding identical markup used to replace the
   // element under the user's finger or keyboard focus (focus fell to <body>); skip it, and when the content
   // did change, put focus back on the same control of the same account.
+  renderWorkspaceDirectory();
   if(body.dataset.rendered===html) return;
   const focused=body.contains(document.activeElement)?document.activeElement:null;
   const row=focused&&focused.closest('[data-acct]');
@@ -2465,8 +2498,10 @@ function workspaceAccountIdentity(id,info){
   const size=workspaceNumber(api?profile?.size?.amount:(['unknown','estimated','stale'].includes(info.accountSizeSource)?null:info.accountSize));
   const allocation=size!==null&&size>0?workspaceMoney(size,currency,true):'Allocation not confirmed';
   const number=api?(card?.masked_login||info.displayId||'Account number unavailable'):(info.displayId||String(id));
-  const label=api?(card?.broker_name||'Match-Trader'):(info.label||'Linked account');
-  const source=api?'Match-Trader · '+(profile?'Saved setup':'Stage/size need confirmation')+' · provider identifier as supplied':(info.connectorType==='fundingpips_extension'?'FundingPips · extension':'Linked account')+' · account record';
+  const mode=String(card?.provider_account_type||info.providerAccountType||'').trim().toUpperCase();
+  const providerMode=api&&['REAL','DEMO'].includes(mode)?' · '+mode:'';
+  const label=api?(card?.broker_name||'Match-Trader')+' · API'+providerMode:(info.label||'Linked account');
+  const source=api?'Match-Trader · '+(profile?'Saved setup':'Stage/size need confirmation')+' · provider identifier as supplied'+(providerMode?' · Broker mode, not prop stage':''):(info.connectorType==='fundingpips_extension'?'FundingPips · extension':'Linked account')+' · account record';
   return {number:number==='…'?'Account number unavailable':number,stageLine:allocation+' · '+(stage||'Stage not confirmed'),label,source:source+(!currency?' · Currency not reported':''),currency,stage};
 }
 function workspaceAccountFigures(id,info){
@@ -2489,6 +2524,58 @@ function workspaceAccountFigures(id,info){
     state:problem?'attention':'reported'
   };
 }
+
+
+function workspaceDirectoryRows(accounts, selected, filter, identityFor, figuresFor, allowApi){
+  return Object.entries(accounts).filter(([id,info])=>info&&(!((info.connectorType==='matchtrader_api'))||allowApi(id))).map(([id,info])=>{
+    const identity=identityFor(id,info);
+    return {id,identity,figures:figuresFor(id,info),active:id===selected,primary:!!info.isPrimary,api:info.connectorType==='matchtrader_api'};
+  }).filter(row=>filter==='all'||(filter==='unknown'?!row.identity.stage:row.identity.stage.toLowerCase()===filter));
+}
+function renderWorkspaceDirectory(){
+  const page=document.getElementById('page-accounts'),results=document.getElementById('wsDirectoryResults'),status=document.getElementById('wsDirectoryStatus');
+  if(!page||!results||!status)return;
+  // Clear even hidden DOM on loss/replacement of session. Account data only comes from the accepted map.
+  if(!taliSessionAccepted||!getSessionToken()||workspaceDirectorySession!==getSessionToken()){
+    results.replaceChildren();delete results.dataset.rendered;status.textContent='Waiting for your account list.';return;
+  }
+  if(!page.classList.contains('active'))return;
+  const filter=page.querySelector('[data-ws-filter][aria-pressed="true"]')?.dataset.wsFilter||'all';
+  const view=page.querySelector('[data-ws-view][aria-pressed="true"]')?.dataset.wsView||'cards';
+  const rows=workspaceDirectoryRows(ACCOUNTS,activeAcct,filter,workspaceAccountIdentity,workspaceAccountFigures,id=>!!window.TaliMatchTrader?.cardFor(id));
+  const all=workspaceDirectoryRows(ACCOUNTS,activeAcct,'all',workspaceAccountIdentity,workspaceAccountFigures,id=>!!window.TaliMatchTrader?.cardFor(id));
+  const esc=escapeHtml;
+  const state=r=>'<span class="ws-sync" data-state="'+esc(r.figures.state)+'">'+esc(r.figures.sync)+'</span>';
+  const open=r=>'<button type="button" class="btn btn-ghost ws-open" data-ws-open="'+esc(r.id)+'">'+(r.active?'View active account':'View account')+'</button>';
+  const capability=r=>r.api?'Limit alerts unavailable for API accounts':'Risk details on account dashboard';
+  const mark=r=>r.active?'<span class="ws-active-marker">Active</span>':'';
+  const html=rows.length?(view==='table'?'<div class="ws-table-wrap" tabindex="0" role="region" aria-label="Account comparison, scroll horizontally"><table class="ws-table"><thead><tr><th scope="col">Account</th><th scope="col">Allocation / stage</th><th scope="col">Last reported balance</th><th scope="col">Last reported equity</th><th scope="col">Status / coverage</th><th scope="col">Details</th></tr></thead><tbody>'+rows.map(r=>'<tr><td><strong>'+esc(r.identity.number)+'</strong> '+mark(r)+'<small>'+esc(r.identity.label)+'</small></td><td>'+esc(r.identity.stageLine)+'<small>'+esc(r.identity.source)+'</small></td><td class="ws-amount">'+esc(r.figures.balance)+'</td><td class="ws-amount">'+esc(r.figures.equity)+'</td><td>'+state(r)+'<small>'+capability(r)+'</small></td><td>'+open(r)+'</td></tr>').join('')+'</tbody></table></div>':'<div class="ws-card-grid">'+rows.map(r=>'<article class="ws-account-card'+(r.active?' is-active':'')+'"><div class="ws-account-top"><strong class="ws-number">'+esc(r.identity.number)+'</strong>'+mark(r)+'</div><h2>'+esc(r.identity.stageLine)+'</h2><p>'+esc(r.identity.label)+'</p><p class="ws-source">'+esc(r.identity.source)+'</p><div class="ws-account-values"><div><span>Last reported balance</span><strong class="ws-amount">'+esc(r.figures.balance)+'</strong></div><div><span>Last reported equity</span><strong class="ws-amount">'+esc(r.figures.equity)+'</strong></div></div>'+state(r)+'<p class="ws-capability">'+capability(r)+'</p>'+open(r)+'</article>').join('')+'</div>'):'<div class="ws-directory-empty">'+(all.length?'No accounts match this filter.':'No linked accounts. Add an account to get started.')+'</div>';
+  const count=rows.length+' of '+all.length+' linked accounts';
+  if(status.textContent!==count)status.textContent=count;
+  if(results.dataset.rendered===html)return;
+  const focused=results.contains(document.activeElement)?document.activeElement?.dataset.wsOpen:null;
+  results.innerHTML=html;results.dataset.rendered=html;
+  if(focused!==null&&focused!==undefined){
+    const next=Array.from(results.querySelectorAll('[data-ws-open]')).find(e=>e.dataset.wsOpen===focused);
+    if(next)next.focus({preventScroll:true});
+  }
+}
+function bindWorkspaceDirectory(){
+  const page=document.getElementById('page-accounts');if(!page)return;
+  page.addEventListener('click',e=>{
+    const btn=e.target.closest('button');if(!btn)return;
+    const group=btn.hasAttribute('data-ws-filter')?'data-ws-filter':btn.hasAttribute('data-ws-view')?'data-ws-view':null;
+    if(group){page.querySelectorAll('['+group+']').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));renderWorkspaceDirectory();return;}
+    if(!btn.hasAttribute('data-ws-open'))return;
+    const id=btn.dataset.wsOpen;
+    if(!taliSessionAccepted||!getSessionToken()||workspaceDirectorySession!==getSessionToken()||!Object.hasOwn(ACCOUNTS,id))return;
+    if(ACCOUNTS[id].connectorType==='matchtrader_api'&&!window.TaliMatchTrader?.cardFor(id))return;
+    switchAccount(id);
+    const home=document.querySelector('.bnav-item[data-page="dash"]');if(home)home.click();
+  });
+  window.addEventListener('storage',e=>{if(e.key===TALI_SESSION_TOKEN_KEY||e.key===null)renderWorkspaceDirectory();});
+}
+bindWorkspaceDirectory();
 
 const ADD_ACCOUNT_PATHS={
   matchtraderApi:{title:'Match-Trader API',tagline:'Broker or prop firm account · read-only API token',badge:'READ-ONLY',badgeColor:'#2AABEE',accent:'#2AABEE',portalBg:'#0d1520',portalBorder:'rgba(42,171,238,0.2)',logoText:'MT',logoColor:'#2AABEE',logoBg:'#0a1220',desc:'Connect with a read-only API token from Match-Trader.'},
@@ -3592,6 +3679,7 @@ if(window.TaliMatchTrader){
       renderDashboardLayout();   // the account label lives in the header only
       if(view.accountKey&&ACCOUNTS[view.accountKey]&&view.balanceText){
         ACCOUNTS[view.accountKey].balanceText=view.balanceText;
+        renderWorkspaceDirectory();
         if(document.getElementById('acct-sheet').classList.contains('open'))renderAcctSheet();
       }
     }
@@ -3783,15 +3871,16 @@ async function fetchStatus(){
   if(!taliSessionAccepted) return;   // nothing to show before sign-in or while the stored session is being checked
   const requestSeq=++statusFetchSeq;
   const requestedAcct=activeAcct;
+  const requestedSession=getSessionToken();
   const started=performance.now();
   if(window.TaliMatchTrader && TaliMatchTrader.isApiAccount(activeAcct)) return TaliMatchTrader.refreshSnapshot(activeAcct);
   try{
     const res=await fetch(API+'/extension/status',{headers:taliAuthHeaders()});
-    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct||requestedSession!==getSessionToken()) return;
     if(res.status===401){ handleSessionRejected(); return; }   // the session expired or was revoked while the page was open
     if(!res.ok) throw new Error('status '+res.status);
     const data=await res.json();
-    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct||requestedSession!==getSessionToken()) return;
     // A stale account (feed stopped) is listed separately with its last known values and age; show them,
     // clearly labelled as stale, instead of hiding the numbers. Never treat it as live.
     const liveAcct=data.accounts&&data.accounts[activeAcct];
@@ -3977,7 +4066,7 @@ async function fetchStatus(){
     }
     refreshAccountSettingsSurface();
   }catch(e){
-    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct||requestedSession!==getSessionToken()) return;
     expireLegacyFreshness();
     document.getElementById('tb-status').textContent='connection error';
     document.getElementById('tb-status').style.color='var(--red)';

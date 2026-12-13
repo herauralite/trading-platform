@@ -13,7 +13,7 @@
     var state = freshState();
 
     function freshState() {
-      return { available: null, service: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null };
+      return { available: null, service: null, cardsSession: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null };
     }
     function now() { return deps.now ? deps.now() : Date.now(); }
     function controller() {
@@ -48,6 +48,7 @@
     }
     function attach(pageHost) { host = pageHost; }
     function card(accountKey) {
+      if (!deps.getSessionToken() || state.cardsSession!==deps.getSessionToken()) return null;
       for (var i = 0; i < state.cards.length; i++) if (state.cards[i].account_key === accountKey) return state.cards[i];
       return null;
     }
@@ -60,6 +61,7 @@
 
     function loadConnections() {
       var session = deps.getSessionToken();
+      if (state.cardsSession!==session) { state.cards=[]; state.snapshots={}; state.fetchFailed={}; state.lastFetch={}; state.cardsSession=session; }
       if (!session) { state.cards = []; return Promise.resolve(false); }
       return api.listConnections({}).then(function (body) {
         if (session !== deps.getSessionToken()) return false;
@@ -72,6 +74,7 @@
         if (before !== fingerprint() && host) host.rehydrateAccounts();
         return true;
       }, function (err) {
+        if (session!==deps.getSessionToken()) return false;
         if (err && err.status === 404) {   // feature is off on this server: hide it, break nothing
           state.available = false;
           state.service = null;
@@ -82,9 +85,12 @@
         return false;
       });
     }
-    function merge(accounts) { return core.mergeAccounts(accounts, state.cards); }
+    function merge(accounts) { return core.mergeAccounts(accounts, state.cardsSession===deps.getSessionToken()&&deps.getSessionToken()?state.cards:[]); }
     // A card the server just returned for a connection this session created.
     function adoptCard(newCard) {
+      var session=deps.getSessionToken();
+      if (!session) return false;
+      if(state.cardsSession!==session){state.cards=[];state.snapshots={};state.fetchFailed={};state.lastFetch={};state.cardsSession=session;}
       state.cards = state.cards.filter(function (c) { return c.account_key !== newCard.account_key; }).concat([newCard]);
       if (host) host.rehydrateAccounts();
       return true;

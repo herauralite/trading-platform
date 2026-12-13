@@ -26,3 +26,39 @@ body #acctSheetBody .as-acct-sub[data-sync-state="attention"]{color:#f5b477}
 body .as-acct-capability{font-size:12px;color:var(--tt-secondary);line-height:1.4;margin-top:4px}
 body .as-acct-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;margin-top:8px}
 body #acctSheetBody .as-acct-actions .btn{min-height:44px}
+
+/* Account directory; scoped to the new page and fourth navigation control. */
+body .ws-accounts-nav{border:0;background:transparent;color:inherit;font:inherit}
+body .ws-accounts-nav.active{background:var(--tt-track)}
+body #page-accounts{max-width:1240px}
+body .ws-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+body .ws-heading h1{font-size:28px;line-height:1.2;letter-spacing:-.8px;color:var(--tt-ink)}
+body .ws-heading p{color:var(--tt-secondary);font-size:13px;margin-top:5px}
+body .ws-directory-controls{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+body .ws-control-group{display:flex;gap:4px;flex-wrap:wrap}
+body .ws-control-group button{background:var(--tt-card);border:1px solid var(--tt-line);border-radius:9px;color:var(--tt-secondary);font:inherit;font-size:12px;padding:8px 12px;min-height:44px}
+body .ws-control-group button[aria-pressed="true"]{color:var(--tt-focus);background:var(--tt-track);border-color:var(--tt-focus)}
+body .ws-directory-note,body .ws-directory-status{font-size:12px;color:var(--tt-secondary);margin:12px 0}
+body .ws-card-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+body .ws-account-card{background:var(--tt-card);border:1px solid var(--tt-line);border-radius:var(--tt-radius);padding:18px;min-width:0;overflow-wrap:anywhere}
+body .ws-account-card.is-active{border-color:#70caff}
+body .ws-account-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+body .ws-number{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums}
+body .ws-active-marker{font-size:11px;color:var(--tt-focus);border:1px solid var(--tt-focus);border-radius:100px;padding:3px 8px}
+body .ws-account-card h2{font-size:16px;margin:8px 0 3px;font-weight:600}
+body .ws-account-card p,body .ws-table small{font-size:12px;color:var(--tt-secondary)}
+body .ws-account-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;border-top:1px solid var(--tt-line);margin:14px 0;padding-top:14px}
+body .ws-account-values span{display:block;color:var(--tt-secondary);font-size:11px}
+body .ws-amount{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+body .ws-sync{font-size:12px;color:var(--tt-secondary)}
+body .ws-sync[data-state="attention"]{color:#f5b477}
+body .ws-capability{margin:5px 0 12px}
+body .ws-open{min-height:44px}
+body .ws-table-wrap{overflow-x:auto;max-width:100%;border:1px solid var(--tt-line);border-radius:var(--tt-radius);background:var(--tt-card)}
+body .ws-table{width:100%;border-collapse:collapse;min-width:740px;text-align:left}
+body .ws-table th,body .ws-table td{padding:14px;border-bottom:1px solid var(--tt-line);vertical-align:top}
+body .ws-table th{font-size:12px;color:var(--tt-secondary);font-weight:500}
+body .ws-table td{font-size:13px}
+body .ws-table small{display:block;margin-top:4px}
+body .ws-directory-empty{padding:30px 16px;border:1px dashed var(--tt-line);border-radius:var(--tt-radius);text-align:center;color:var(--tt-secondary)}
+@media(max-width:759px){body .ws-card-grid{grid-template-columns:minmax(0,1fr)}body .ws-heading h1{font-size:24px}body .ws-control-group button{padding:8px 9px}}

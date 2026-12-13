@@ -173,3 +173,27 @@ test('account readout preserves signed and zero amounts, unknown equity and conn
   assert.equal(w.workspaceMoney('', 'USD'),'—')
   w.close()
 })
+
+
+test('directory filters only confirmed stages and does not include API accounts without an owned card',()=>{
+  const w=sheet({},'')
+  const accounts={legacy:{accountType:'2_step_master'},evaluation:{accountType:'2step_eval'},unknown:{accountType:'DEMO'},'mtapi:7':{connectorType:'matchtrader_api'},'mtapi:8':{connectorType:'matchtrader_api'}}
+  const identity=(id,a)=>({number:id,stage:w.workspaceStageLabel(a.accountType)})
+  const rows=filter=>w.workspaceDirectoryRows(accounts,'legacy',filter,identity,()=>({balance:'—'}),id=>id==='mtapi:7')
+  assert.deepEqual(Array.from(rows('all'),r=>r.id),['legacy','evaluation','unknown','mtapi:7'])
+  assert.deepEqual(Array.from(rows('funded'),r=>r.id),['legacy'])
+  assert.deepEqual(Array.from(rows('evaluation'),r=>r.id),['evaluation'])
+  assert.deepEqual(Array.from(rows('unknown'),r=>r.id),['unknown','mtapi:7'])
+  assert.equal(rows('funded')[0].active,true)
+  w.close()
+})
+
+test('provider DEMO label remains visible as mode, never as evaluation classification',()=>{
+  const w=sheet({},'')
+  w.TaliMatchTrader={cardFor:()=>({masked_login:'…0001',broker_name:'Fake Broker',provider_account_type:'DEMO',currency:'USD'})}
+  const r=w.workspaceAccountIdentity('mtapi:7',{connectorType:'matchtrader_api'})
+  assert.equal(r.label,'Fake Broker · API · DEMO')
+  assert.equal(r.stage,'')
+  assert.match(r.source,/Broker mode, not prop stage/)
+  w.close()
+})
