@@ -875,6 +875,7 @@ function clearStoredSession() {
   localStorage.removeItem(TALI_USER_KEY);
   sessionStorage.removeItem(TALI_TG_DONE_KEY);
   if (window.TaliMatchTrader) TaliMatchTrader.reset();
+  document.dispatchEvent(new Event('tali:session'));
 }
 
 async function validateStoredSession() {
@@ -952,6 +953,7 @@ async function restoreSessionOrShowSignIn() {
     localStorage.setItem(TALI_USER_KEY, JSON.stringify(result.user));
     sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
     taliSessionAccepted = true;
+    document.dispatchEvent(new Event('tali:session'));
     applyUserToTopbar(result.user);
     unlockGate();
     loadAccountsForSession(result.user.telegramUserId);
@@ -1252,6 +1254,8 @@ async function finishTelegramLogin(data, widgetUser = null) {
   sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
   taliSessionAccepted = true;      // the backend just issued this session
   hydrateAccountsMap(data.accounts || []);
+  document.dispatchEvent(new Event('tali:session'));
+  const current = () => localStorage.getItem(TALI_SESSION_TOKEN_KEY) === token;
 
   try {
     const meRes = await fetch(getBaseApiUrl() + '/auth/me', {
@@ -1268,6 +1272,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
     pushGateDiagnostic(`/auth/me_failure=${meErr?.message || meErr}`);
   }
 
+  if (!current()) return;
   if (!user) throw new Error('missing_or_invalid_user');
   localStorage.setItem(TALI_USER_KEY, JSON.stringify(user));
 
@@ -1280,6 +1285,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
         const tokenRes = await fetch(getBaseApiUrl() + '/auth/extension-token', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
         if (tokenRes.ok) ingestToken = String((await tokenRes.json()).token || '');
       } catch (_) {}
+      if (!current()) return;
       chrome.runtime.sendMessage(
         TALI_EXTENSION_ID,
         { type: 'TALI_SET_SESSION', telegramUserId: user.telegramUserId, sessionToken: token, ingestToken },
@@ -1294,6 +1300,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
       const statusData = await statusRes.json();
       const liveAccounts = statusData.accounts || {};
       for (const [acctId, acct] of Object.entries(liveAccounts)) {
+        if (!current()) return;
         const params = new URLSearchParams({
           account_id: acctId,
           account_type: acct.accountType || '',
@@ -1309,6 +1316,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
     }
   } catch (_) {}
 
+  if (!current()) return;
   applyUserToTopbar(user);
   // API connections load on sign-in as well as on page boot: the watcher below skips users who already
   // have a linked account, which used to hide their API accounts until a reload.
@@ -1444,6 +1452,10 @@ function taliAuthHeaders(){
   return token?{Authorization:'Bearer '+token}:{};
 }
 
+function acceptedDisciplineSession(){
+  return taliSessionAccepted ? getSessionToken() : '';
+}
+
 async function authFetch(path, options={}){
   const token=getSessionToken();
   if(!token) throw new Error('missing_session');
@@ -1530,10 +1542,7 @@ function applyUserToTopbar(user) {
     document.getElementById('profileHandle').textContent = user.username ? '@' + user.username : '';
     document.getElementById('profileSignOut').onclick = (e) => {
       e.stopPropagation();
-      localStorage.removeItem(TALI_USER_KEY);
-      localStorage.removeItem(TALI_SESSION_TOKEN_KEY);
-      if (window.TaliMatchTrader) TaliMatchTrader.reset();   // drop API account data, timers and in-flight requests
-      sessionStorage.removeItem(TALI_TG_DONE_KEY);
+      clearStoredSession();
       sessionStorage.removeItem(TALI_AUTH_STATE_KEY);
       sessionStorage.removeItem(TALI_AUTH_NONCE_KEY);
       sessionStorage.removeItem(TALI_AUTH_FLOW_KEY);
@@ -1704,8 +1713,8 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     <div id="wsHomeActivityLink" class="ws-home-activity-link"><button type="button" class="btn btn-ghost" data-goto="analytics">View all trading activity</button></div>
   </div>
   <div class="ws-home-context">
-    <section class="ws-context-card" aria-labelledby="wsNewsHeading"><div class="ws-context-head"><h2 id="wsNewsHeading">Market news</h2><button type="button" class="btn btn-ghost" onclick="openWorkspaceNews()">View calendar</button></div><p id="wsNewsStatus" class="ws-context-note">Checking the calendar feed…</p><div id="wsNewsItems"></div><p class="ws-context-note">Calendar coverage and firm-specific restrictions may be incomplete. An empty calendar does not establish permission to trade.</p></section>
-    <section class="ws-context-card" aria-labelledby="wsReviewHeading"><div class="ws-context-head"><h2 id="wsReviewHeading">Review your day</h2><button type="button" class="btn btn-ghost" data-goto="challenges">Open Review</button></div><p class="ws-context-note">Continue learning and review your closed-trade records. Personal routine and reflection tools are not enabled here yet.</p></section>
+    <section class="ws-context-card" aria-labelledby="wsNewsHeading"><div class="ws-context-head"><h2 id="wsNewsHeading">Market news</h2><button type="button" class="btn btn-ghost" onclick="openWorkspaceNews()">View calendar</button></div><p id="wsNewsStatus" class="ws-context-note">Checking the calendar feed…</p><div id="wsNewsItems"></div><p class="ws-context-note">Check your firm’s calendar before trading.</p><div id="wsNewsPolicy" class="ws-news-policy" hidden><strong>FundingPips 2 Step Standard · Master</strong><p class="ws-context-note">FundingPips may deduct profits for trades opened or closed within 5 minutes of restricted news on the affected currency. For restricted speeches, the window starts 5 minutes before the speech and ends 5 minutes after it finishes. Check its official calendar, your account terms, and the 5-hour exception.</p><a href="https://help.fundingpips.com/hc/en-us/articles/34501809112081-2-Step-Standard" target="_blank" rel="noopener noreferrer">FundingPips policy</a></div></section>
+    <section class="ws-context-card" aria-labelledby="wsReviewHeading"><div class="ws-context-head"><h2 id="wsReviewHeading">Review your day</h2><button type="button" class="btn btn-ghost" data-goto="challenges">Open Review</button></div><p id="wsRoutineSummary" class="ws-context-note">Continue learning and review your closed-trade records.</p></section>
   </div>
   <div id="legacyRisk" class="legacy-only">
   <div class="sec-head"><div class="sec-label">Risk Parameters</div><div class="sec-meta" id="riskMeta">—</div></div>
@@ -1950,8 +1959,8 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 <!-- CHALLENGES -->
 <div id="page-challenges" class="page">
   <div class="ws-heading" id="wsReviewIntro"><div><h1>Review</h1><p>Learn, reflect and understand your trading activity.</p></div></div>
-  <div class="ws-context-card ws-review-note"><h2>Daily routine</h2><p class="ws-context-note">Prepare, plan and reflect are part of the future private routine. They are not enabled for this release. Continue with the existing learning experience below.</p></div>
-  <div class="sec-head"><div class="sec-label">Challenge Status</div><div class="sec-meta" id="challengeMeta">Loading...</div></div>
+  <section id="page-discipline" aria-label="Private routine and reflection journal" hidden></section>
+  <div class="sec-head"><div class="sec-label">Challenge Status</div><div class="sec-meta" id="reviewChallengeMeta">Loading...</div></div>
   <div id="challengeStatusList">
     <div class="card card-p" style="text-align:center;padding:20px;color:var(--t3);font-size:12px">Loading challenge status...</div>
   </div>
@@ -2043,6 +2052,7 @@ function showPage(p){
   const el=document.getElementById('page-'+p);if(el)el.classList.add('active');
   moveWorkspaceActivityPanel(p);
   if(p==='accounts')renderWorkspaceDirectory();
+  document.getElementById('page-discipline').classList.toggle('active',p==='challenges');
   if(p==='challenges')fetchJournal();
   window.scrollTo({top:0,behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
@@ -2427,6 +2437,7 @@ function renderAcctSheet(){
     const isApi=info.connectorType==='matchtrader_api';
     const identity=workspaceAccountIdentity(id,info);
     const figures=workspaceAccountFigures(id,info);
+    const setupLine=isApi&&!window.TaliAccountSetup?.savedSwitcherProfile(id) ? window.TaliAccountSetup?.switcherLine(id) : '';
     const primaryPill=info.isPrimary?'<span class="chip chip-warn" style="padding:2px 8px;font-size:9px">Primary</span>':'';
     const check=isActive?'<div class="as-check"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>':'';
     // The switch target is a real button (keyboard and screen readers); a click anywhere else on the row still
@@ -2438,6 +2449,7 @@ function renderAcctSheet(){
         <div class="as-acct-stage">${escapeHtml(identity.stageLine)} ${primaryPill}</div>
         <div class="as-acct-label">${escapeHtml(identity.label)}</div>
         <div class="as-acct-source">${escapeHtml(identity.source)}</div>
+        ${setupLine?'<div class="as-acct-source">'+escapeHtml(setupLine)+'</div>':''}
       </button>
       <div class="as-acct-right">
         <div class="as-acct-metrics">
@@ -2639,6 +2651,9 @@ function openWorkspaceNews(){
 function renderWorkspaceNews(){
   const status=document.getElementById('wsNewsStatus'),items=document.getElementById('wsNewsItems');
   if(!status||!items)return;
+  const policy=document.getElementById('wsNewsPolicy');
+  const account=workspaceDirectorySession===getSessionToken()&&taliSessionAccepted ? ACCOUNTS[activeAcct] : null;
+  if(policy) policy.hidden=!(account?.connectorType==='fundingpips_extension' && account.accountType==='2_step_master');
   const state=workspaceNewsState;
   const events=state.state==='ready'?(dashboardState.news||[]).slice(0,3):[];
   status.textContent=state.state==='ready'?(events.length?'Events returned by the calendar feed':'No events returned in the feed’s covered window')+' · checked '+new Date(state.checkedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):state.state==='error'?'Calendar currently unavailable.':'Checking the calendar feed…';
@@ -5500,13 +5515,13 @@ async function fetchNews(){
 function renderChallengesAwaitingUpdate(){
   const host=document.getElementById('challengeStatusList');
   if(!host||!activeAcct||(window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct)))return;
-  const meta=document.getElementById('challengeMeta');
+  const meta=document.getElementById('reviewChallengeMeta');
   if(meta) meta.textContent='Account '+activeAcct;
   host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Challenge checks need a recent update from this account. They refresh when your trading platform is open with the TaliTrade extension active.</div>';
 }
 async function fetchChallenges(){
   const host=document.getElementById('challengeStatusList');
-  const meta=document.getElementById('challengeMeta');
+  const meta=document.getElementById('reviewChallengeMeta');
   if(!host||!meta)return;
   // A late response for another account, or one overtaken by a newer request or a liveness change, is dropped.
   const seq=++challengesFetchSeq, requestedAcct=activeAcct;
@@ -5785,5 +5800,6 @@ function pushNewsToDrawer(events){
 </script>
 
 <script defer src="/tali-challenges.js"></script>
+<script defer src="/tali-discipline.js"></script>
 </body>
 </html>

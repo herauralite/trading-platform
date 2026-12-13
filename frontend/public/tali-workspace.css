@@ -82,3 +82,8 @@ body #wsActivityMount{min-width:0}
 body #wsActivityMount .dash-trades{margin-top:12px}
 body .ws-review-note,body .ws-review-journal{margin:16px 0}
 @media(max-width:759px){body .ws-home-context{grid-template-columns:minmax(0,1fr)}}
+
+body #page-discipline{margin:16px 0 24px;min-width:0}
+body #page-discipline[hidden],body .ws-news-policy[hidden]{display:none}
+body .ws-news-policy{border-top:1px solid var(--tt-line);margin-top:12px;padding-top:12px;overflow-wrap:anywhere}
+body .ws-news-policy a{color:var(--blue);text-decoration:underline;text-underline-offset:3px}

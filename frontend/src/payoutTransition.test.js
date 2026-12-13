@@ -179,7 +179,7 @@ test('a reachable payout endpoint cannot establish freshness for an account with
     await w.fetchChallenges()
     assert.equal(api.payoutCalls,before)
     assert.doesNotMatch(host.textContent,/Previous account/)
-    assert.match(w.document.getElementById('challengeMeta').textContent,/QA-DISCONNECTED/)
+    assert.match(w.document.getElementById('reviewChallengeMeta').textContent,/QA-DISCONNECTED/)
   } finally { w.close() }
 })
 
