@@ -149,6 +149,13 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 
+### 2026-12-12 — Premium V1 post-preview approval and browser evidence
+
+- Founder explicitly approved the scoped Premium V1 cutover after the offline preview. This closes the owner preview-approval gate for the unchanged presentation only. No authorization to merge unrelated drafts, enable restricted features, or waive verification.
+- #235 exact head `736600b6f7a5a050195869149878572bea79aa35`: frontend, backend unit and secret-scan workflows PASS. Actual application loopback Chromium smoke: 53/53 across 360, 390, 834, 1180 and 1440px; app navigation, account sheet, disclosure, balance, typography, public routes and synthetic error/empty states. No external page requests allowed. Actual Safari and authenticated production acceptance remain unverified.
+- Backend integration run 49059779599 FAILED: 762 passed, 2 skipped, one failure at `backend/tests/test_matchtrader_market_live.py:185` (five expected candles, six returned). Backend code is unchanged by #235. Wall-clock minute reseeding suggests a potential timing issue, not yet proven. Re-ran failed job without code edits; retry in progress. Preserve the original failure evidence and do not waive the exact-head CI gate.
+- **Production HOLD:** separate independent review and remaining applicable release checks still open; no merge or production promotion performed. Maintain existing #232–234 and #186 holds, D1 blocked, production Discipline/public release NO-GO, historical Neon INCONCLUSIVE. Known-good production remains main `6d45247` as last verified. No new founder approval of the same visual scope required unless scope changes.
+
 ### 2026-12-12 — Premium V1 scoped production authorization / preflight HOLD
 - Founder subsequently requested a personal preview before live cutover. This supersedes the earlier rollout authorization for timing: keep #235 draft and production unchanged until the founder explicitly approves after previewing. No automatic cutover on green CI.
 
