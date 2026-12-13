@@ -149,6 +149,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 
+### 2026-12-13 UTC — Founder-directed integrated experience: pillars beneath the navigation
+
+- Founder clarifies Guardian, Discipline and Intelligence are underlying ecosystem capabilities, not three required top-level destinations. Guardian is account/risk monitoring and supported alerts with accessible contextual risk controls; Intelligence supplies useful evidence and explanations across the experience, not a separate chatbot or AI wrapper. Discipline remains a meaningful routine, goals and private journal destination. Preserve Premium aesthetic and ChatGPT design ownership.
+- Updated draft [#240](https://github.com/herauralite/trading-platform/pull/240) to `17db0be391d1d4348f98ed4b315d0b88fee33dae`: offline integrated-experience.html (verified Git blob `6711d6938d4f97e856137ea6e185b416e4b6e936`) and INTEGRATED_EXPERIENCE.md outside served frontend. Original prototype retained. Five primary destinations Home, Accounts, Activity, Review, Discipline; contextual Risk center; embedded performance context and evidence drill-down in Home/Activity/Review, respecting account and Review filters. Discipline journal shows sample self-reported reflection. No standalone Intelligence page, no AI calls, no real risk editing, no persistent or verified attendance/adherence; calendar uses fixed sample day. No duplicate backend or Phase 2 implementation.
+- Local Chromium 30/30 responsive checks (six views × five widths), five interaction suites passed: navigation, contextual risk, selected/filtered evidence, rest-day routine, sample journal, switching and outage/disconnection. Zero JS exceptions or HTTP requests. Physical iPad/WebKit, comprehensive accessibility, real API integration and feature parity still open. No production changes or merges; #239 separate, #186 unmerged, Discipline/Intelligence/public release NO-GO, D1 blocked, historical Neon INCONCLUSIVE. Future risk settings and evidence-based intelligence remain subject to scope, privacy, verified data and existing release gates.
+
 ### 2026-12-13 UTC — Adaptive Workspace first interactive development slice
 
 - Founder directed ChatGPT to begin the original hybrid UI concepts as a separate track, retaining the approved Premium V1 aesthetic and ChatGPT's direct design ownership. Sources: project Types of UI.txt, original hybrid UI proposal and unified-account blueprint. First slice prioritizes GUI + adaptive experience; no new production functionality or launch permission.
