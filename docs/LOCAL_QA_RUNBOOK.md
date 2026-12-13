@@ -57,7 +57,7 @@ account is used.
    Add `--app-dir <other checkout>/backend` to run another branch's backend (for example the Discipline
    branch). Each start uses a new random `SECRET_KEY`, seeds the QA identities and writes their session
    tokens to a private `qa/.local/run-*/sessions.json` (gitignored). Set `QA_SESSIONS` to the file path reported
-   by the launcher before starting the page and all QA scripts. The launcher owns and removes the run directory
+   by the launcher, exactly as printed (absolute; QA scripts refuse any other spelling of it), before starting the page and all QA scripts. The launcher owns and removes the run directory
    on normal termination or Ctrl+C. Close all QA browsers before stopping the launcher. A forced termination can
    leave artifacts behind. Remove only the inactive run after verifying its processes have stopped.
 2. Start the page:
