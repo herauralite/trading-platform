@@ -216,7 +216,12 @@ try {
     await layout(w+' analytics','#page-analytics')
     await until(()=>evaluate('document.querySelector("#wsActivityMount #mtApiPanel")&&getComputedStyle(document.querySelector("#mtApiPanel")).display!=="none"'),'existing positions and orders moved into Activity')
     assert.equal(await evaluate('document.querySelectorAll("#mtApiPanel").length'),1,'no duplicate account panel')
-    pass(w+' Activity uses existing account renderer')
+    for(const [view,id] of [['pending','mtApiPendingOrders'],['closed','mtApiRecentTrades'],['open','mtApiPositions']]){
+      await click('[data-activity="'+view+'"]')
+      assert.ok(await evaluate('document.getElementById('+JSON.stringify(id)+').getClientRects().length>0'),view+' activity shown')
+      assert.equal(await evaluate('Array.from(document.querySelectorAll("#mtApiPanel .dash-sec")).filter(e=>e.getClientRects().length).length'),1)
+    }
+    pass(w+' Activity filters use the existing account renderer')
     await click('.bnav-item[data-page="challenges"]')
     await until(()=>evaluate('document.querySelector("#page-challenges").classList.contains("active")'),'challenges')
     await until(()=>evaluate('Boolean(document.querySelector("#page-discipline:not([hidden]) .dsc-progress"))'),'private routine from fixture API')

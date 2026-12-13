@@ -1812,7 +1812,14 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 <!-- ANALYTICS -->
 <div id="page-analytics" class="page">
   <div class="ws-heading"><div><h1>Activity</h1><p>Positions, orders, history and performance for the selected account.</p></div><button type="button" class="btn btn-ghost" onclick="openAcctSheet()">Switch account</button></div>
-  <section class="ws-activity-panel" aria-labelledby="wsActivityTitle"><h2 id="wsActivityTitle">Trading activity</h2><p id="wsActivityUnavailable" class="ws-context-note">Waiting for supported account data.</p><div id="wsActivityMount"></div></section>
+  <section class="ws-activity-panel" aria-labelledby="wsActivityTitle"><h2 id="wsActivityTitle">Trading activity</h2><p id="wsActivityUnavailable" class="ws-context-note">Waiting for supported account data.</p>
+    <div id="wsActivityFilters" class="ws-control-group" role="group" aria-label="Trading activity" hidden>
+      <button type="button" data-activity="open" aria-pressed="true">Open</button>
+      <button type="button" data-activity="pending" aria-pressed="false">Pending</button>
+      <button type="button" data-activity="closed" aria-pressed="false">Closed</button>
+    </div>
+    <div id="wsActivityMount" data-view="open"></div>
+    <p class="ws-context-note" id="wsPendingEmpty" hidden>Pending orders unavailable.</p></section>
   <div class="sec-head"><h2 class="sec-label">Performance</h2><div class="sec-meta" id="analyticsMeta">All trades</div></div>
   <div class="stat-row" id="analyticsStats">
     <div class="stat-box" style="position:relative"><div class="stat-box-label">Win Rate</div><div class="skel skel-r sk-fade sk-in" id="skelWr" style="width:70px;height:28px;margin-bottom:6px"></div><div class="stat-box-val txt-white sk-fade sk-out" id="wr">—</div><div class="stat-box-sub" id="wrSub">—</div></div>
@@ -1989,6 +1996,11 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 <!-- WORKSPACE: owned account directory; existing account management and sign-in retained. -->
 <section id="page-accounts" class="page" aria-labelledby="wsAccountsTitle">
   <div class="ws-heading"><div><h1 id="wsAccountsTitle">Accounts</h1><p>All your linked accounts, in one place.</p></div><button type="button" class="btn btn-blue rip" onclick="openAddAccountFlow()">+ Add account</button></div>
+  <div class="ws-account-overview" id="wsAccountOverview" hidden>
+    <section class="ws-context-card"><h2>Account overview</h2><p id="wsAccountStages"></p></section>
+    <section class="ws-context-card"><h2>Connection status</h2><p id="wsAccountConnections"></p></section>
+  </div>
+  <h2 class="ws-directory-title">Account directory</h2>
   <div class="ws-directory-controls">
     <div class="ws-control-group" role="group" aria-label="Account stage">
       <button type="button" data-ws-filter="all" aria-pressed="true">All</button>
@@ -2580,6 +2592,9 @@ function renderWorkspaceDirectory(){
   if(!page||!results||!status)return;
   // Clear even hidden DOM on loss/replacement of session. Account data only comes from the accepted map.
   if(!taliSessionAccepted||!getSessionToken()||workspaceDirectorySession!==getSessionToken()){
+    document.getElementById('wsAccountOverview').hidden=true;
+    document.getElementById('wsAccountStages').textContent='';
+    document.getElementById('wsAccountConnections').textContent='';
     results.replaceChildren();delete results.dataset.rendered;status.textContent='Waiting for your account list.';return;
   }
   if(!page.classList.contains('active'))return;
@@ -2587,6 +2602,15 @@ function renderWorkspaceDirectory(){
   const view=page.querySelector('[data-ws-view][aria-pressed="true"]')?.dataset.wsView||'cards';
   const rows=workspaceDirectoryRows(ACCOUNTS,activeAcct,filter,workspaceAccountIdentity,workspaceAccountFigures,id=>!!window.TaliMatchTrader?.cardFor(id));
   const all=workspaceDirectoryRows(ACCOUNTS,activeAcct,'all',workspaceAccountIdentity,workspaceAccountFigures,id=>!!window.TaliMatchTrader?.cardFor(id));
+  document.getElementById('wsAccountOverview').hidden=!all.length;
+  const funded=all.filter(row=>row.identity.stage==='Funded').length;
+  const evaluation=all.filter(row=>row.identity.stage==='Evaluation').length;
+  const attention=all.filter(row=>row.figures.state==='attention').length;
+  const reported=all.filter(row=>row.figures.state==='reported').length;
+  document.getElementById('wsAccountStages').textContent=
+    funded+' funded · '+evaluation+' evaluation · '+(all.length-funded-evaluation)+' unclassified';
+  document.getElementById('wsAccountConnections').textContent=
+    reported+' reported · '+attention+' need attention · '+(all.length-reported-attention)+' unknown';
   const esc=escapeHtml;
   const state=r=>'<span class="ws-sync" data-state="'+esc(r.figures.state)+'">'+esc(r.figures.sync)+'</span>';
   const open=r=>'<button type="button" class="btn btn-ghost ws-open" data-ws-open="'+esc(r.id)+'">'+(r.active?'View active account':'View account')+'</button>';
@@ -2628,6 +2652,19 @@ function moveWorkspaceActivityPanel(page){
   else if(panel.parentNode!==home)home.insertBefore(panel,link);
   renderWorkspaceActivityState();
 }
+function selectActivityView(view){
+  const mount=document.getElementById('wsActivityMount');
+  mount.dataset.view=view;
+  document.querySelectorAll('#wsActivityFilters button').forEach(button=>{
+    button.setAttribute('aria-pressed', String(button.dataset.activity===view));
+  });
+}
+document.getElementById('wsActivityFilters').addEventListener('click',event=>{
+  const button=event.target.closest('button[data-activity]');
+  if(!button)return;
+  selectActivityView(button.dataset.activity);
+  renderWorkspaceActivityState();
+});
 function renderWorkspaceActivityState(){
   const note=document.getElementById('wsActivityUnavailable');
   if(!note)return;
@@ -2635,6 +2672,17 @@ function renderWorkspaceActivityState(){
   const panel=document.getElementById('mtApiPanel');
   const available=selected&&dashIsApi()&&panel&&panel.style.display!=='none';
   note.hidden=!!available;
+  const filters=document.getElementById('wsActivityFilters');
+  filters.hidden=!available;
+  const mount=document.getElementById('wsActivityMount');
+  const pending=document.getElementById('wsPendingEmpty');
+  pending.hidden=!available||mount.dataset.view!=='pending'||!!panel.querySelector('#mtApiPendingOrders');
+  if(!pending.hidden){
+    const snapshot=window.TaliMatchTrader.snapshotFor(activeAcct);
+    const confirmed=snapshot?.connection?.account_key===activeAcct&&snapshot.freshness?.pending_orders?.status==='fresh'
+      &&Array.isArray(snapshot.pending_orders)&&snapshot.pending_orders.length===0;
+    pending.textContent=confirmed?'No pending orders in the latest report.':'Pending orders unavailable.';
+  }
   if(!available)note.textContent=!selected?'Connect an account to view activity.':dashIsApi()?'Waiting for broker-reported positions and orders.':'This connection does not supply the detailed positions and orders panel. Review supported account metrics and trade history below.';
 }
 function openWorkspaceRiskDetails(){
@@ -3028,6 +3076,7 @@ function switchAccount(id){
   if(id===activeAcct){closeAcctSheet();return;}
   closeAcctSheet();
   activeAcct=id;
+  selectActivityView('open');
   legacyFreshness=null; clearTimeout(legacyFreshnessTimer);
   payoutLiveness={acct:id,live:null};
   payoutFetchSeq++; challengesFetchSeq++;
