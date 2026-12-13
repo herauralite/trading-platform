@@ -149,6 +149,13 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 
+### 2026-12-13 UTC — Narrow Premium V1 release: disclosure dependency incorporated
+
+- Founder reconfirmed proceeding with the styling-only release path, conditional on applicable verification. #239 previous head 7f265549880774c31d05b7a97950d35dd550c9b5 remains 4/4 hosted PASS and actual-app Chromium 74/74 from prior evidence. Main unchanged at 6d45247.
+- Updated draft #239 to `bdccdc33eddcc248150f9c059203f4b77854b6ff` (tree `db65f42f23e707aadd2f8447241d59af0cb303ee`). Incorporated the previously reviewed #223 API alert-disclosure source, test and audit verbatim, with existing Premium stylesheet link retained, both regression registrations preserved, and an additional real-browser empty Risk alerts tab assertion. Five changed files relative to prior head; no change to the approved premium stylesheets, backend, credentials, account operations or alert delivery. #223 itself remains untouched; no C1/C2, larger UI or unrelated drafts imported. This is the minimum known safety-disclosure dependency, not a new feature or aesthetic change.
+- New head requires fresh hosted CI and independent exact-head review; prior green checks do not transfer. Device/Telegram, spoken accessibility, authorized live S1–S5 and recovery readiness remain open. No current signed-in production browser access in this session. Keep HOLD; distinguish current-production preflight from post-cutover verification. Do not merge/promote solely on green CI. Existing founder approval remains conditional; no new spend, writes to customer data, auth bypass or restricted feature activation. #186 held; Discipline/Intelligence/public release NO-GO; D1 blocked; Neon INCONCLUSIVE.
+- After the scoped release is verified, resume ChatGPT-owned development of original UI concepts as a separate track; no handoff of aesthetic implementation to other agents.
+
 ### 2026-12-13 UTC — Founder prioritizes existing-site Premium V1 release before new UI
 
 - Founder confirms Premium V1 is the visual refresh of the current live site and authorizes its scoped production rollout when all applicable release checks are green. The larger interface concepts and integrated RC 282533a are separate future work; preserve their branches, evidence and project design sources. ChatGPT retains direct design/implementation ownership. No expanded functionality, production Discipline, Intelligence or public launch authorized.
