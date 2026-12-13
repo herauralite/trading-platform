@@ -148,6 +148,13 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 ## 6. Progress log
 
+### 2026-12-13 UTC — Adaptive Workspace completion scope for Claude Code
+
+- News restrictions start with FundingPips 2 Step Standard Master. Require an authorized firm calendar with restricted-event identifiers, source and freshness, confirmed program/stage and instrument applicability, and versioned policy. Keep the general feed as calendar context. Missing or ambiguous inputs display “Restriction status unavailable” with a link to the firm calendar. Validate event start/end, window edges, revised or cancelled events, and the five-hour closing exception with synthetic fixtures. Live matching remains blocked until authorized provider access is verified.
+- Intelligence product scope for later approval is one read-only performance observation over verified, account-scoped closed-trade history, with date range, sample size, coverage and supporting records. Gate any implementation on Phase 1 acceptance and owner approval. No inference of plan adherence from self-reported reflections.
+- Parity follows #240 Workspace Review 2 with Telegram avatars and the existing gated application contracts. Claude Code should compare Home, Accounts, Activity and Review at 360/390/834/1180/1440 px, correct supported differences, and record intentional limitations. Capture physical Safari separately. Use #241 as the baseline and preserve release holds. No completion or production authorization is implied by this handoff.
+
+
 ### 2026-12-13 UTC — Private routine in Adaptive Workspace Review
 
 - Founder confirmed Telegram profile photos are the product direction. Custom uploads and storage are out of scope. Continued draft [#241](https://github.com/herauralite/trading-platform/pull/241) to `ffe5ed3862282e384c0943f7806dcdbf34bbd45b`, tree `f67cbbb9c16e10b3a7a41fe237549797b90b150c` on the existing #239 base. Reused the Phase 1 #186 service, additive tables and default-off owner gate. Review integrates Prepare, Plan, Learn, Reflect, the private reflection journal and routine calendar alongside recorded trades. Review is available even when private routine access is disabled. No production flag changes, merge, deployment or access to customer data.
