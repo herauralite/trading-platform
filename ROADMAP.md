@@ -148,6 +148,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 ## 6. Progress log
 
+
+### 2026-12-12 — Premium V1 scoped production authorization / preflight HOLD
+
+- Founder accepted the iPad offline Premium V1 presentation and authorized rollout of that presentation across the existing site. This is not public-launch, Discipline, Intelligence, D1, or unrelated PR authorization. The offline recreation is not the actual authenticated app.
+- Exact #235 previous head `d62594ea49cd9869c2bc9358a88035f86f9d4d01`: 4/4 hosted workflows passed. Confirmed all four route HTML files differ from main solely by stylesheet links. New head `736600b6f7a5a050195869149878572bea79aa35` adds loopback-only real Chromium presentation smoke to CI; styling and product logic unchanged. New exact-head checks pending confirmation; independent review and real-browser evidence remain required. Preview auth restriction remains intact.
+- Production preflight: both custom domains still resolve to Vercel deployment `dpl_4p4ks9pMmdbkMzxtETVpLwjDegR6`, main `6d452476b6665560f38f581fe2f7a7ef9094773a`, rollback eligible per Vercel. Railway backend and Postgres online, no reported failures or pending work in the queried window. Runtime readiness, operator recovery, authenticated actual-app acceptance, dependency reconciliation and independent review not yet established for cutover. No production changes.
+- **HOLD until required verification passes.** Owner authorization recorded; no repeat approval of unchanged styling needed unless scope changes. Preserve C1/C2 drafts, #186 unmerged, Discipline/public release NO-GO, D1 blocked, historical Neon INCONCLUSIVE. Do not bypass auth or release gates.
+
 ### 2026-12-12 — Founder-directed Premium V1 presentation track
 
 - Founder selected the premium ChatGPT preview aesthetic (proportional, tabular financial typography, refined navy cards, spacing and hierarchy) and authorized implementation work toward the existing live site. This revises the visual direction, not the product's safety scope or release gates. ChatGPT leads the design and initial implementation; a separate reviewer verifies it.
