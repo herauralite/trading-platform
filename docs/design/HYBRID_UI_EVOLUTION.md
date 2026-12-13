@@ -6,6 +6,10 @@ Founder-directed initiative: evolve the existing TaliTrade interface (GUI → ad
 
 **Founder directive · UI expansion paused.** The [Visual Identity Preservation gate](VISUAL_IDENTITY_PRESERVATION.md) governs this document and supersedes contrary proposal language. Improve navigation, responsiveness, organization, verified state and interaction without changing the established appearance or voice. Founder visual acceptance precedes separate merge authorization.
 
+## Permanent direction · 13 December
+
+Use the [original founder-supplied proposal](TaliTrade_Original_Hybrid_UI_Proposal.md) for structure and interaction. The authenticated founder-approved application governs appearance and voice. The proposal is preserved verbatim as historical input. Its feature, schedule and release suggestions convey no authorization. C1 and C2 lay the foundation. Future design can rethink navigation, layout, information hierarchy, responsive and unified account experiences, adaptive interactions, motion and generative assembly of native components. Keep the existing aesthetic throughout. D1 remains blocked.
+
 ## 1. Baseline
 
 | Item | Observed |

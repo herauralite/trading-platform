@@ -150,6 +150,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-13, Hybrid UI final development corrections · HOLD
+
+- #232 `e765627` restores phone label typography. #233 `3c90941` keeps truthful red outages, full financial styling and explicit last-known context. Meter explanations follow server statuses. #234 consolidates [one mandatory visual check](docs/design/VISUAL_IDENTITY_PRESERVATION.md) and the [structural reference](docs/design/TaliTrade_Original_Hybrid_UI_Proposal.md). This supersedes the pending archive note below.
+- Synthetic C1, C2 and combined units passed 214, 231 and 238 tests. Browser checks covered focus, rollover, capability withdrawal, outage and account switching. No new database evidence. Main remains provisional. Resolve #209 separately first, reconcile motion #217–221 and #223, then repeat on each resulting head.
+- Development only. Claude checks visuals independently. ChatGPT reviews technical evidence. D1 stays BLOCKED pending independent, founder visual and five-trader usability acceptance. Critical stale-data or alert misunderstandings require correction and retest. Merges and deployments on HOLD. Separate founder merge authorization required. Keep #186 unmerged and production TALITRADE_DISCIPLINE unset. Production Discipline and public release NO-GO. Historical Neon revocation INCONCLUSIVE.
+
 ### 2026-12-12, visual reconciliation · HOLD
 
 - Use the [state and component gate](docs/design/VISUAL_IDENTITY_PRESERVATION.md#state-and-component-checks) for every UI revision. Codex owns GitHub integration, Claude independently checks design, ChatGPT independently checks technical acceptance and the founder decides visual acceptance before any separate merge approval.

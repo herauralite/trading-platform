@@ -1,4 +1,4 @@
-"""Fail closed on state-specific changes. Run after visual_state_capture.cjs."""
+"""Fail closed on state-specific changes. Internal verifier called by visual_identity_check.mjs."""
 import argparse
 import hashlib
 import json
@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[2] / 'docs/qa-evidence/hybrid-ui-integration/gate'
-STATES = ['normal', 'positions', 'delayed', 'critical', 'critical-outage', 'disconnected', 'unknown', 'recovered']
+STATES = ['normal', 'positions', 'delayed', 'critical', 'critical-outage', 'disconnected', 'unknown', 'recovered', 'stale', 'analytics', 'empty']
 SIZES = {360: 800, 390: 844, 834: 1112, 1440: 900}
 
 
@@ -22,13 +22,13 @@ def require(condition, message):
 
 def changes(a, b):
     """Compare the same component and property, never a global bag of allowed values."""
-    for section in ('tokens', 'styles', 'glyphs', 'layout'):
+    for section in ('tokens', 'styles', 'glyphs', 'layout', 'looks', 'boxes'):
         old, new = a[section], b[section]
         for key in sorted(old.keys() | new.keys()):
             l, r = old.get(key), new.get(key)
             if l == r:
                 continue
-            if section == 'styles' and l and r:
+            if section in ('styles','looks','boxes') and l and r:
                 for prop in sorted(l.keys() | r.keys()):
                     if l.get(prop) != r.get(prop):
                         yield [section, key, prop, l.get(prop), r.get(prop)]
@@ -74,50 +74,73 @@ def controls(sample, scope):
     return tests
 
 
+def pixel_diff(first, second, target):
+    result = subprocess.run(['magick', 'compare', '-metric', 'AE', '-highlight-color', '#ff3e65',
+                             '-lowlight-color', '#101822', first, second, target], capture_output=True, text=True)
+    require(result.returncode in (0, 1), result.stderr)
+    return int(float(result.stderr.split()[0]))
+
+
 def audit(folder, heads):
-    approvals = json.loads((GATE / 'exceptions.json').read_text())
+    approvals = json.loads((GATE.parents[2] / 'design/visual-identity-exceptions.json').read_text())['approved']
     allowed = set()
     for entry in approvals:
         require(entry['decision'] == 'approved' and entry['founderEvidence'].strip(), 'missing founder decision')
         allowed.add(fingerprint(entry['scope'], entry['delta']))
     report = {'heads': heads, 'checks': [], 'blockers': [], 'unapproved': 0}
+    report['browserControls'] = json.loads((folder / 'mutations.json').read_text())
+    require(len(report['browserControls']) == 6 and all(x['before'] != x['after'] for x in report['browserControls']), 'mutation missed')
     for width, height in SIZES.items():
         for state in STATES:
             stem = folder / f'{width}-{state}'
             paths = [Path(f'{stem}-{side}') for side in ('main', 'pair')]
             a, b = [json.loads(p.with_suffix('.json').read_text()) for p in paths]
+            repeat = json.loads(Path(f'{stem}-repeat.json').read_text())
             c = a['conditions']
+            require(c == repeat['conditions'], 'unstable baseline inputs')
+            require(c['stale'] == (state == 'stale'), 'stale simulation mismatch')
             require(c == b['conditions'], f'{stem} render conditions differ')
             require((c['width'], c['height'], c['dpr'], c['state']) == (width, height, 1, state), 'wrong frame')
-            require(c['fontManifest'] == digest((GATE / 'fonts.sha256').read_bytes()), 'font drift')
+            require(c['fontManifest'] == digest((GATE / 'font-assets.json').read_bytes()), 'font drift')
             require(a['amounts'] == b['amounts'] and a['disclosure'] == b['disclosure'], 'financial or disclosure drift')
-            for p, data in zip(paths, (a, b)):
+            for p, data in zip(paths + [Path(f'{stem}-repeat')], (a, b, repeat)):
                 require(digest(p.with_suffix('.png').read_bytes()) == data['png'], 'image changed')
-                require(data['overflow'] == 0 and data['styles']['card'] and data['glyphs']['heading'], 'missing evidence')
+                require(digest(Path(f'{p}-full.png').read_bytes()) == data['full'], 'full image changed')
+                require(data['overflow'] <= 0 and data['looks'] and data['boxes'] and data['faces'], 'missing evidence')
+                if c['engine'] == 'chromium':
+                    require(data['glyphs']['account'], 'missing glyphs')
             require(c['offline'] == (state in ('delayed', 'critical-outage')), 'outage mismatch')
             require(c['disconnected'] == (state == 'disconnected'), 'connection mismatch')
             require(c['clock'] == a['clock'] == b['clock'] and a['dpr'] == b['dpr'] == 1, 'clock/DPR mismatch')
-            require(c['payloads'].keys() >= {'progress', 'connections', 'snapshot'}, 'missing response hash')
+            require(c['payloads'].keys() >= ({'connections'} if state == 'empty' else {'progress', 'connections', 'snapshot'}), 'missing response hash')
             scope = {'heads': heads, **c}
             if state == 'normal' and width == 390:
                 report['controls'] = controls(a, scope)
             if any('past the limit' in text and 'can still be lost today' in text for text in b['meterText']):
                 report['blockers'].append(f'{width} {state} contradictory daily room note')
-            result = subprocess.run(['magick', 'compare', '-metric', 'AE', '-highlight-color', '#ff3e65',
-                                     '-lowlight-color', '#101822', *[str(p.with_suffix('.png')) for p in paths],
-                                     f'{stem}-diff.png'], capture_output=True, text=True)
-            require(result.returncode in (0, 1), result.stderr)
-            pixels = int(float(result.stderr.split()[0]))
             differences = list(changes(a, b))
-            if pixels:
-                differences.append(['pixels', 'viewport', 'sha256', a['png'], b['png']])
+            unstable = list(changes(a, repeat))
+            if a['faces'] != repeat['faces']:
+                unstable.append(['fonts','page','faces',a['faces'],repeat['faces']])
+            if a['faces'] != b['faces']:
+                differences.append(['fonts','page','faces',a['faces'],b['faces']])
+            stability, pixels = {}, {}
+            for mode, suffix in [('png',''), ('full','-full')]:
+                first = f'{stem}-main{suffix}.png'
+                stability[mode] = pixel_diff(first, f'{stem}-repeat{suffix}.png', f'{stem}-stability{suffix}.png')
+                pixels[mode] = pixel_diff(first, f'{stem}-pair{suffix}.png', f'{stem}-diff{suffix}.png')
+                if pixels[mode]:
+                    differences.append(['pixels',mode,'sha256',a[mode],b[mode]])
+            if unstable or any(stability.values()):
+                report['blockers'].append(f'{width} {state} baseline variation')
             pending = pending_changes(scope, differences, allowed)
-            report['checks'].append({'scope': scope, 'pixels': pixels, 'changes': differences, 'pending': pending})
+            report['checks'].append({'scope': scope, 'pixels': pixels, 'baselinePixels': stability, 'baselineDrift': unstable,
+                                     'changes': differences, 'pendingCount': len(pending)})
             report['unapproved'] += len(pending)
     # This tool cannot grant founder acceptance, even with zero machine differences.
     blocked = bool(report['unapproved'] or report['blockers'])
     report['result'] = 'HOLD' if blocked else 'Ready for independent review'
-    (folder / 'audit.json').write_text(json.dumps(report, indent=2))
+    (folder / 'audit.json').write_text(json.dumps(report, ensure_ascii=False))
     print(report['result'], len(report['checks']), 'frames,', report['unapproved'], 'unapproved differences')
     return 2 if blocked else 0
 
