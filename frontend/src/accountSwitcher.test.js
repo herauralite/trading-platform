@@ -132,3 +132,44 @@ test('the add-account form sends an explicit reconnect; the automatic sign-in re
   assert.match(signIn, /\/auth\/link-account\?/)
   assert.doesNotMatch(signIn, /reconnect/)
 })
+
+
+test('workspace identity shows explicit legacy stages and never assumes a demo or generic program is an evaluation', () => {
+  const w=sheet({'254683':{idx:1,label:'My funded account',accountType:'2_step_master',accountSize:100000,currency:'USD'},'254917':{idx:2,label:'Second account',accountType:'2step_eval',accountSize:50000,currency:'USD'},'unknown':{idx:3,label:'Unclassified',accountType:'DEMO'}},'254683')
+  const row=id=>w.document.querySelector('[data-acct="'+id+'"]')
+  assert.equal(row('254683').querySelector('.as-acct-id').textContent,'254683')
+  assert.match(row('254683').querySelector('.as-acct-stage').textContent,/\$100K · Funded/)
+  assert.match(row('254917').querySelector('.as-acct-stage').textContent,/\$50K · Evaluation/)
+  assert.match(row('unknown').querySelector('.as-acct-stage').textContent,/Allocation not confirmed · Stage not confirmed/)
+  assert.equal(w.workspaceStageLabel('REAL'),'')
+  assert.equal(w.workspaceStageLabel('2_step'),'')
+  w.close()
+})
+
+test('API identity uses saved metadata, not an internal connector key, and keeps masked numbers masked', () => {
+  const w=sheet({},'')
+  w.TaliMatchTrader={cardFor:()=>({masked_login:'…1842',broker_name:'FundingPips',currency:'USD'})}
+  w.TaliAccountSetup={savedSwitcherProfile:()=>({type:'master',size:{amount:'50000',currency:'USD'}}),profile:()=>({type:'evaluation',size:{amount:'100000'}})}
+  const identity=w.workspaceAccountIdentity('mtapi:7',{connectorType:'matchtrader_api',providerAccountType:'DEMO'})
+  assert.equal(identity.number,'…1842')
+  assert.equal(identity.stageLine,'$50K · Funded')
+  w.TaliAccountSetup.savedSwitcherProfile=()=>null
+  assert.equal(w.workspaceAccountIdentity('mtapi:7',{connectorType:'matchtrader_api',providerAccountType:'REAL'}).stage,'')
+  w.TaliMatchTrader.cardFor=()=>null
+  assert.equal(w.workspaceAccountIdentity('mtapi:7',{connectorType:'matchtrader_api'}).number,'Account number unavailable')
+  w.close()
+})
+
+test('account readout preserves signed and zero amounts, unknown equity and connection error', () => {
+  const w=sheet({},'')
+  const seen=[]
+  w.TaliMatchTrader={accountSheetReadout:key=>{seen.push(key);return {balance:'-25.5',equity:null,currency:'USD',state:'attention',sync:'Connection error · Last sync 1m ago'}}}
+  const view=w.workspaceAccountFigures('mtapi:8',{connectorType:'matchtrader_api'})
+  assert.deepEqual(seen,['mtapi:8'])
+  assert.equal(view.balance,'-$25.50')
+  assert.equal(view.equity,'—')
+  assert.equal(view.state,'attention')
+  assert.equal(w.workspaceMoney(0,'USD'),'$0.00')
+  assert.equal(w.workspaceMoney('', 'USD'),'—')
+  w.close()
+})

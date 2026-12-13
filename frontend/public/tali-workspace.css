@@ -1,0 +1,28 @@
+/* Adaptive Workspace slice 1: founder-approved account identity and switcher.
+   Loaded after the unchanged Premium V1 stylesheet. No auth/feature or global token changes. */
+body .tb-avatar.tt-workspace-mark{background:none;color:#70caff;border-radius:0;width:36px;height:36px}
+body .tb-avatar.tt-workspace-mark::after{content:none}
+body .tt-workspace-mark svg{width:36px;height:36px;display:block}
+body .tb-logo .tt-workspace-wordmark{display:none;font-weight:650;font-size:19px;letter-spacing:-.65px;color:var(--tt-ink);white-space:nowrap}
+body .tt-workspace-wordmark>span{color:var(--tt-focus)}
+@media(min-width:760px){body .tb-logo .tt-workspace-wordmark{display:inline}}
+body #acct-sheet{max-height:88vh;max-height:88dvh;overflow:hidden}
+body #acct-sheet .as-header{flex:0 0 auto}
+body .as-workspace-intro{font-size:13px;line-height:1.4;color:var(--tt-secondary);padding:0 18px 12px;flex:0 0 auto}
+body #acctSheetBody{overflow-y:auto;min-height:0;overscroll-behavior:contain;padding:4px 14px 12px}
+body #acctSheetBody .as-acct{display:grid;grid-template-columns:40px minmax(0,1fr) auto;grid-template-areas:"avatar identity check" "detail detail detail";gap:12px;align-items:center;min-width:0}
+body #acctSheetBody .as-acct-avatar{grid-area:avatar}
+body #acctSheetBody .as-acct-switch{grid-area:identity;min-height:44px}
+body #acctSheetBody .as-check{grid-area:check;margin:0}
+body #acctSheetBody .as-acct-id{font-family:var(--tt-font);font-variant-numeric:tabular-nums;font-size:17px;font-weight:650;overflow-wrap:anywhere}
+body #acctSheetBody .as-acct-stage{font-size:14px;font-weight:600;color:var(--tt-ink);overflow-wrap:anywhere}
+body #acctSheetBody .as-acct-label,body #acctSheetBody .as-acct-source{font-size:12px;line-height:1.4;color:var(--tt-secondary);overflow-wrap:anywhere}
+body #acctSheetBody .as-acct-right{grid-area:detail;text-align:left;border-top:1px solid var(--tt-line);padding-top:12px;min-width:0}
+body .as-acct-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+body .as-metric-label{font-size:11px;line-height:1.4;color:var(--tt-secondary);display:block}
+body #acctSheetBody .as-acct-bal{font-family:var(--tt-font);font-variant-numeric:tabular-nums;color:var(--tt-ink);font-size:17px;overflow-wrap:anywhere}
+body #acctSheetBody .as-acct-sub{font-size:12px;line-height:1.45;color:var(--tt-secondary);margin-top:8px;overflow-wrap:anywhere}
+body #acctSheetBody .as-acct-sub[data-sync-state="attention"]{color:#f5b477}
+body .as-acct-capability{font-size:12px;color:var(--tt-secondary);line-height:1.4;margin-top:4px}
+body .as-acct-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;margin-top:8px}
+body #acctSheetBody .as-acct-actions .btn{min-height:44px}

@@ -1,0 +1,7 @@
+# Adaptive Workspace — slice 1: real application account identity
+
+Based on approved Premium release candidate bdccdc33eddcc248150f9c059203f4b77854b6ff, separate draft branch. The source implements the founder-reviewed switcher structure on the existing authenticated /app. The existing landing mark is reused, the Premium stylesheets are unchanged, and the existing provider and account controls remain. Existing Telegram profile photo handling stays in place; custom uploads and storage are not included.
+
+API account identity is the existing server-supplied masked login. Never expose internal connector keys as account numbers or retrieve additional credentials. Saved, acknowledged setup metadata supplies Funded/Evaluation and initial allocation; provider DEMO/REAL is not a prop-stage claim. Legacy explicitly mapped account types retain their account ID. Balance/equity are last reported, not a verified live state. Unknowns remain unknown; account-scoped cached reads only, no extra provider requests, no new API/backend or risk engine. Full API trading number requires separately reviewed server contract and ownership/privacy authorization.
+
+Tests extend existing accountSwitcher unit suite and actual Chromium smoke at five widths. This is the first real-app slice, not the entire four-destination navigation or a production release. Full account directory, combined Activity, Review routine integration, news context, custom profile storage and verified risk monitoring remain future scoped work. Preserve #186 and all production gates. Do not merge/deploy.

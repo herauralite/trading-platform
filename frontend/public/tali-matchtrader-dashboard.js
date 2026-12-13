@@ -669,6 +669,23 @@
       });
     }
 
+    // Read-only, account-keyed view of the existing authorized cache. No new requests or unmasking.
+    function accountSheetReadout(accountKey) {
+      var c=card(accountKey);
+      if (!c || !deps.getSessionToken()) return null;
+      var s=state.snapshots[accountKey];
+      if (!s || !s.connection || s.connection.account_key!==accountKey || s.connection.id!==c.id) s=null;
+      var summary=s&&s.summary, fresh=s&&s.freshness&&s.freshness.summary;
+      var stamp=(summary&&fresh&&fresh.last_success_at)||c.last_synced_at;
+      var age=relativeTime(stamp,now());
+      var stateLabel='reported', label='Last sync '+(age||'time unavailable');
+      if (state.fetchFailed[accountKey] || state.listError) {stateLabel='attention';label='Connection error · '+label;}
+      else if (c.status!=='active') {stateLabel='attention';label=(core.CONNECTION_STATUS_TEXT[c.status]||['Connection status unavailable'])[0]+' · '+label;}
+      else if (fresh&&fresh.is_stale) {stateLabel='attention';label='Delayed · '+label;}
+      else if (!age) {stateLabel='unknown';label='Connected · first sync pending';}
+      return {balance:summary?summary.balance:c.balance,equity:summary?summary.equity:null,currency:summary&&s.connection.currency?s.connection.currency:c.currency,sync:label,state:stateLabel};
+    }
+
     function sheetSubtitle(accountKey) {
       var c = card(accountKey);
       if (!c) return '';
@@ -682,7 +699,7 @@
       attach: attach, reset: reset, onContextChange: onContextChange, loadConnections: loadConnections, merge: merge,
       isApiAccount: isApiAccount, connectionIdForAccount: connectionIdForAccount, refreshSnapshot: refreshSnapshot,
       loadHistoryPage: loadHistoryPage, renderJournal: renderJournal, manualSync: manualSync, submitToken: submitToken,
-      openReconnect: openReconnect, disconnect: disconnect, sheetSubtitle: sheetSubtitle, clearTokenInput: clearTokenInput,
+      openReconnect: openReconnect, disconnect: disconnect, sheetSubtitle: sheetSubtitle, accountSheetReadout: accountSheetReadout, clearTokenInput: clearTokenInput,
       isAvailable: function () { return state.available === true; },
       serviceStatus: function () { return state.service; },
       lastConnectTimings: function () { return state.lastConnectTimings || null; },

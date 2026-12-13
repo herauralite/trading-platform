@@ -582,6 +582,7 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .ff-acts{display:flex;gap:12px;align-items:center;margin-top:8px;flex-wrap:wrap}.ff-review{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px;margin:8px 0}.ff-review dt{color:var(--t2)}.ff-review dd{margin:0;color:var(--text)}
 </style>
   <link rel="stylesheet" href="/tali-premium.css">
+  <link rel="stylesheet" href="/tali-workspace.css">
 </head>
 <body>
 
@@ -1387,14 +1388,16 @@ function hydrateAccountsMap(linkedAccounts, keepActive=true) {
   });
   deduped.forEach((acct, i) => {
     const sizeK = acct.accountSize ? Math.round(acct.accountSize/1000)+'K' : '';
-    const typeLabel = (acct.accountType||'').includes('master') ? 'Master' : 'Eval';
+    const typeLabel = workspaceStageLabel(acct.accountType);
     ACCOUNTS[acct.accountId] = {
-      label: acct.label || (sizeK ? sizeK+' '+typeLabel : acct.accountId),
+      label: acct.label || (sizeK ? sizeK+' '+(typeLabel||'account') : acct.accountId),
       short: typeLabel,
       color: colors[i % colors.length],
       idx: i + 1,
       accountType: acct.accountType || '',
       accountSize: acct.accountSize || null,
+      accountSizeSource: acct.accountSizeSource ?? acct.account_size_source ?? '',
+      currency: acct.currency || '',
       connectorType: String(acct.connectorType||acct.connector_type||''),
       isPrimary: Boolean(acct.is_primary || acct.isPrimary),
       isActive: acct.is_active,
@@ -1557,6 +1560,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
     </button>
   </div>
+  <div class="as-workspace-intro">Choose by account identifier, allocation and stage. Figures are last reported; check account details for current status.</div>
   <div class="as-body" id="acctSheetBody"></div>
 </div>
 
@@ -1620,7 +1624,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 
 <header class="topbar">
   <a id="tbBrandLanding" class="tb-brand tb-logo rip" href="/" aria-label="Open TaliTrade landing page">
-    <div class="tb-avatar" aria-hidden="true">T</div>
+    <div class="tb-avatar tt-workspace-mark" aria-hidden="true"><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M3 7h21v6h-7v18h-6V13H3z" fill="currentColor"/><path d="M16 7h17v6h-5v18h-6V13h-6z" fill="currentColor" opacity=".35"/></svg></div><span class="tt-workspace-wordmark" aria-hidden="true">Tali<span>Trade</span></span>
   </a>
   <!-- The account name and masked identifier appear once, here; the same button opens the account switcher. -->
   <button type="button" class="tb-acct rip" id="btnAccounts" onclick="openAcctSheet()" aria-haspopup="dialog" aria-label="Switch or add trading account">
@@ -2373,38 +2377,29 @@ function renderAcctSheet(){
   const gradients=['linear-gradient(135deg,var(--blue),var(--blue-dark))','linear-gradient(135deg,var(--t3),#3d5a6e)'];
   let html=Object.entries(ACCOUNTS).map(([id,info],i)=>{
     const isActive=id===activeAcct;
-    const bal=acctBalances[id];
     const isApi=info.connectorType==='matchtrader_api';
-    const balStr=info.balanceText||(bal!=null?usd(bal):'—');
-    const balColor=isActive?'var(--green)':'var(--t2)';
-    const liveAcct=liveAccountsCache[id];
-    const lastSeen=liveAcct?.last_updated;
+    const identity=workspaceAccountIdentity(id,info);
+    const figures=workspaceAccountFigures(id,info);
     const primaryPill=info.isPrimary?'<span class="chip chip-warn" style="padding:2px 8px;font-size:9px">Primary</span>':'';
-    let subTxt;
-    if(isApi){
-      subTxt='<span style="color:var(--t2)">'+escapeHtml(TaliMatchTrader.sheetSubtitle(id))+'</span>';
-    } else if(isActive){
-      subTxt='<span style="color:var(--blue)">Live · syncing</span>';
-    } else if(lastSeen){
-      const ageMins=Math.round((Date.now()-new Date(lastSeen).getTime())/60000);
-      subTxt=ageMins<5?'<span style="color:var(--t2)">Tap to switch · '+ageMins+'m ago</span>':'<span style="color:var(--t3)">Last seen '+ageMins+'m ago</span>';
-    } else {
-      subTxt='<span style="color:var(--t3)">Tap to switch</span>';
-    }
     const check=isActive?'<div class="as-check"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>':'';
     // The switch target is a real button (keyboard and screen readers); a click anywhere else on the row still
     // bubbles to the row's handler, as before.
     return`<div class="as-acct rip ${isActive?'active-acct':''}" data-acct="${escapeHtml(id)}" onclick="switchAccount(${jsq(id)})">
       <div class="as-acct-avatar" style="background:${gradients[i]||gradients[0]}">${info.idx}</div>
       <button type="button" class="as-acct-info as-acct-switch"${isActive?' aria-current="true"':''}>
-        <div class="as-acct-id">${escapeHtml(info.displayId||id)}</div>
-        <div class="as-acct-label">${escapeHtml(info.label)} ${primaryPill}</div>
-        ${isApi&&window.TaliAccountSetup&&TaliAccountSetup.switcherLine(id)?'<div class="as-acct-label" style="color:'+(TaliAccountSetup.hasPendingInvite(id)?'var(--blue)':'var(--t2)')+'">'+escapeHtml(TaliAccountSetup.switcherLine(id))+'</div>':''}
+        <div class="as-acct-id">${escapeHtml(identity.number)}</div>
+        <div class="as-acct-stage">${escapeHtml(identity.stageLine)} ${primaryPill}</div>
+        <div class="as-acct-label">${escapeHtml(identity.label)}</div>
+        <div class="as-acct-source">${escapeHtml(identity.source)}</div>
       </button>
       <div class="as-acct-right">
-        <div class="as-acct-bal" style="color:${balColor}">${balStr}</div>
-        <div class="as-acct-sub">${subTxt}</div>
-        <div style="margin-top:6px;display:flex;gap:6px;justify-content:flex-end">
+        <div class="as-acct-metrics">
+          <div><span class="as-metric-label">Last reported balance</span><div class="as-acct-bal">${escapeHtml(figures.balance)}</div></div>
+          <div><span class="as-metric-label">Last reported equity</span><div class="as-acct-bal">${escapeHtml(figures.equity)}</div></div>
+        </div>
+        <div class="as-acct-sub" data-sync-state="${escapeHtml(figures.state)}">${escapeHtml(figures.sync)}</div>
+        <div class="as-acct-capability">${isApi?'Limit alerts unavailable for API accounts':'Open dashboard for account risk details'}</div>
+        <div class="as-acct-actions">
           ${isApi?matchTraderSheetButtons(id):`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" onclick="event.stopPropagation();setPrimaryAccount(${jsq(id)})">Primary</button>
           <button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" onclick="event.stopPropagation();deactivateAccount(${jsq(id)})">Remove account</button>`}
         </div>
@@ -2432,6 +2427,67 @@ function renderAcctSheet(){
     const target=again&&[again,...again.querySelectorAll('button')][slot];
     if(target) target.focus({preventScroll:true});
   }
+}
+
+
+// Presentation of already-owned account metadata. Never infer a prop stage from a broker's DEMO/REAL flag,
+// a balance, an account label, or an internal connector key. An unknown stays unknown.
+function workspaceStageLabel(raw){
+  const t=String(raw||'').trim().toLowerCase();
+  if(/^(master|funded)$/.test(t)||/^(?:[123]_?step(?:_?pro)?|zero|pro)_(?:master|funded)$/.test(t)) return 'Funded';
+  if(/^(eval|evaluation)$/.test(t)||/^(?:[123]_?step(?:_?pro)?|zero|pro)_(?:eval|evaluation|phase[123])$/.test(t)) return 'Evaluation';
+  return '';
+}
+function workspaceCurrency(raw){
+  return typeof raw==='string'&&/^[A-Z]{3}$/.test(raw.trim().toUpperCase())?raw.trim().toUpperCase():'';
+}
+function workspaceNumber(raw){
+  return (typeof raw==='number'||(typeof raw==='string'&&raw.trim()!==''))&&Number.isFinite(Number(raw))?Number(raw):null;
+}
+function workspaceMoney(raw,currency,compact=false){
+  const n=workspaceNumber(raw); if(n===null)return '—';
+  const short=compact&&n>0&&n%1000===0;
+  const value=short?n/1000:n;
+  const opts={minimumFractionDigits:compact?0:2,maximumFractionDigits:2};
+  if(currency){opts.style='currency';opts.currency=currency;}
+  let amount;
+  try{amount=new Intl.NumberFormat('en-US',opts).format(value);}catch(_){amount=new Intl.NumberFormat('en-US',{minimumFractionDigits:opts.minimumFractionDigits,maximumFractionDigits:2}).format(value);}
+  return amount+(short?'K':'');
+}
+function workspaceAccountIdentity(id,info){
+  const api=info.connectorType==='matchtrader_api';
+  const bridge=window.TaliMatchTrader;
+  const card=api&&bridge&&typeof bridge.cardFor==='function'?bridge.cardFor(id):null;
+  const setup=window.TaliAccountSetup;
+  const profile=api&&setup&&typeof setup.savedSwitcherProfile==='function'?setup.savedSwitcherProfile(id):null;
+  const currency=workspaceCurrency(api?(profile?.size?.currency||card?.currency||info.currency):info.currency);
+  const stage=workspaceStageLabel(api?profile?.type:info.accountType);
+  const size=workspaceNumber(api?profile?.size?.amount:(['unknown','estimated','stale'].includes(info.accountSizeSource)?null:info.accountSize));
+  const allocation=size!==null&&size>0?workspaceMoney(size,currency,true):'Allocation not confirmed';
+  const number=api?(card?.masked_login||info.displayId||'Account number unavailable'):(info.displayId||String(id));
+  const label=api?(card?.broker_name||'Match-Trader'):(info.label||'Linked account');
+  const source=api?'Match-Trader · '+(profile?'Saved setup':'Stage/size need confirmation')+' · provider identifier as supplied':(info.connectorType==='fundingpips_extension'?'FundingPips · extension':'Linked account')+' · account record';
+  return {number:number==='…'?'Account number unavailable':number,stageLine:allocation+' · '+(stage||'Stage not confirmed'),label,source:source+(!currency?' · Currency not reported':''),currency,stage};
+}
+function workspaceAccountFigures(id,info){
+  const api=info.connectorType==='matchtrader_api',bridge=window.TaliMatchTrader;
+  if(api){
+    const row=bridge&&typeof bridge.accountSheetReadout==='function'?bridge.accountSheetReadout(id):null;
+    const currency=workspaceCurrency(row?.currency||info.currency);
+    return {balance:workspaceMoney(row?.balance,currency),equity:workspaceMoney(row?.equity,currency),sync:row?.sync||'Waiting for account data',state:row?.state||'unknown'};
+  }
+  const live=liveAccountsCache[id]||{};
+  const currency=workspaceCurrency(live.currency||info.currency);
+  const stamp=live.last_sync||live.last_updated||'';
+  const d=new Date(stamp);
+  const status=String(live.sync_state||live.connector_state||live.lifecycle_state||live.status||'').toLowerCase();
+  const problem=!!live.error||/error|fail|disconnect|stale|paused|forbidden/.test(status);
+  return {
+    balance:workspaceMoney(live.balance??acctBalances[id],currency),
+    equity:workspaceMoney(live.equity,currency),
+    sync:(problem?'Connection needs attention · ':'')+(Number.isFinite(d.getTime())?'Last report '+d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Update time unavailable'),
+    state:problem?'attention':'reported'
+  };
 }
 
 const ADD_ACCOUNT_PATHS={
@@ -3174,10 +3230,10 @@ function renderHeaderAccount(){
   if(!a){ name.textContent='TaliTrade'; idEl.textContent=''; btn.setAttribute('aria-label','Accounts: no account connected. Open to add an account'); return; }
   const card=dashIsApi()?TaliMatchTrader.cardFor(activeAcct):null;
   const broker=card?(card.broker_name||'Match-Trader'):(a.displayName||a.label||activeAcct);
-  const masked=card?(card.masked_login||''):(a.displayId||'');
+  const identity=workspaceAccountIdentity(activeAcct,a);
   name.textContent=broker;
-  idEl.textContent=masked?masked+(card&&card.provider_account_type?' · '+card.provider_account_type.toLowerCase():''):'';
-  btn.setAttribute('aria-label','Account: '+broker+(masked?' '+masked:'')+'. Switch or add account');
+  idEl.textContent=identity.number+(identity.stage?' · '+identity.stage:'');
+  btn.setAttribute('aria-label','Account: '+broker+' '+identity.number+'. '+identity.stageLine+'. Switch or add account');
 }
 function meterHtml(m,i){
   const tone=m.tone||'dim', st=m.state;

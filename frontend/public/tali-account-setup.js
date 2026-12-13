@@ -1551,6 +1551,13 @@
     open: open, isOpen: function () { return ui.open; }, isEnabled: enabled, runAction: runAction,
     refreshCard: function (key) { if (host && host.getActiveAccount() === key && !ui.open) refresh(key, false); },
     hasPendingInvite: function (key) { return !!pendingInvite[key]; },
+    // Only acknowledged, saved profile metadata; never expose unsaved working drafts as confirmed.
+    savedSwitcherProfile: function (key) {
+      if (!checkSession() || !enabled()) return null;
+      var e=cache[key], p=e&&e.loaded&&e.saved;
+      if (!p || p.status !== 'saved') return null;
+      return {type:p.type||null,size:p.size?clone(p.size):null};
+    },
     profile: function (key) { return cache[key] && cache[key].loaded ? clone(toServer(work(key))) : null; },
     _internals: { convert: convert, nextAction: nextAction, stepsFor: stepsFor, goalChoices: goalChoices, normalize: normalize, toServer: toServer }
   };
