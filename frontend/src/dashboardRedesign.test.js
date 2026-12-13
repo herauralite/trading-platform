@@ -184,3 +184,40 @@ test('history filters say exactly what they cover', () => {
   ctx.historyState = { rows: rows.slice(0, 5), hasMore: false, filter: 'wins', datePreset: '7d', loading: false }
   assert.equal(ctx.scope([]), '0 wins from the last 7 days among all 5 imported trades.')
 })
+
+for (const [rule, index, ordinary, reached, breached] of [
+  [daily, 1, 'can still be lost today', 'Today’s loss limit has been reached.', 'Over today’s loss limit.'],
+  [overall, 2, 'before the account floor', 'At the account floor.', 'Below the account floor.']
+]) {
+  const meter = extras => core.challengeView(progress([target, { ...rule, ...extras }]), { setupEnabled: true }).meters[index]
+  for (const [status, remaining, note, headline] of [
+    ['limit_reached', '0.00', reached, '$0.00 left'],
+    ['breached', '-140.25', breached, '$140.25 past the limit']
+  ]) {
+    test(rule.id + ' supporting text follows ' + status + ' even when delayed', () => {
+      for (const stale of [false, true]) {
+        const m = meter({ status, remaining, stale, tone: 'red', status_label: 'Limit', fraction: 1 })
+        assert.equal(m.headlineNote, note)
+        assert.equal(m.headline, headline)
+        assert.equal(m.statusLabel, stale ? 'Limit · balance delayed' : 'Limit')
+        assert.equal(m.tone, 'bad')
+        assert.equal(m.fraction, 1)
+      }
+      // The server can distinguish statuses even when the display value rounds to zero.
+      assert.equal(meter({ status, remaining: '0.00' }).headlineNote, note)
+    })
+  }
+  test(rule.id + ' retains ordinary and unconfirmed handling', () => {
+    assert.equal(meter({}).headlineNote, ordinary)
+    for (const status of ['unconfirmed', 'estimated']) {
+      for (const stale of [false, true]) {
+        const m = meter({ status, stale, remaining: '-1.00' })
+        assert.equal(m.headline, 'Not confirmed')
+        assert.equal(m.headlineNote, 'room left can’t be confirmed yet')
+        assert.equal(m.tone, 'dim')
+        assert.equal(m.fraction, 0)
+        assert.equal(meter({ status, stale, remaining: '0.00' }).headlineNote, ordinary)
+      }
+    }
+  })
+}

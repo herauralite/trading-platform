@@ -602,6 +602,40 @@ test('progress: first-load failure has no figures; a failed refresh keeps the la
   assert.equal(t.bridge.progressFor('mtapi:8'), null)                          // never borrows another account's figures
 })
 
+test('A → B → A retries immediately, ignores late A and evicts removed accounts during a poll', async () => {
+  const t = load()
+  const a = 'mtapi:7', b = 'mtapi:8'
+  let ids = [7, 8], release, defer = true
+  t.on('GET', '/connections', (_, r) => r(200, { service: READY, connections: ids.map(id => ({ id, card: card(id) })) }))
+  t.on('GET', '/connections/7/snapshot', (_, r) => defer
+    ? new Promise(resolve => { release = () => resolve(r(200, snapshot(7, { summary: { balance: '777' } }))) })
+    : r(200, snapshot(7)))
+  t.on('GET', '/connections/8/snapshot', (_, r) => r(200, snapshot(8, { summary: { balance: '888' } })))
+  t.on('GET', '/connections/7/progress', (_, r) => r(200, { connection_id: 7, rows: [{ id: 'daily_loss', status: 'breached' }] }))
+  await t.bridge.loadConnections()
+  const select = key => { t.env.active = key; t.bridge.onContextChange(); return t.bridge.refreshSnapshot(key) }
+  const delayed = select(a)
+  await select(b)
+  assert.equal(t.bridge.snapshotFor(b).summary.balance, '888')
+  assert.equal(t.bridge.progressFor(b), null)
+  defer = false
+  await select(a)
+  release()
+  await delayed
+  assert.equal(t.bridge.snapshotFor(a).summary.balance, '98000.5')
+  await t.bridge.refreshProgress(a)
+  assert.equal(t.bridge.progressFor(a).rows[0].status, 'breached')
+  defer = true
+  const pending = t.bridge.refreshSnapshot(a, { force: true })
+  ids = [8]
+  await t.bridge.loadConnections()
+  release()
+  await pending
+  assert.equal(t.bridge.snapshotFor(a), null)
+  assert.equal(t.bridge.progressFor(a), null)
+  assert.equal(t.bridge.snapshotFor(b).summary.balance, '888')
+})
+
 test('during an outage the status stays an error between polls and recovers on the next good read', async () => {
   const t = load()
   let offline = false
