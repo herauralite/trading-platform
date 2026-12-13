@@ -1354,7 +1354,8 @@ function getTaliUser() {
 let lastLegacyLinkedAccounts = [];
 function rehydrateAccountsMap() {
   const hadAccounts = hasLinkedAccounts();
-  hydrateAccountsMap(lastLegacyLinkedAccounts, true);
+  // A refreshed API list must never re-adopt the preceding session's legacy accounts.
+  hydrateAccountsMap(workspaceDirectorySession===getSessionToken()?lastLegacyLinkedAccounts:[], true);
   if (!hadAccounts && hasLinkedAccounts()) { fetchStatus(); fetchAnalytics(); fetchJournal(); fetchPayout(); }
 }
 

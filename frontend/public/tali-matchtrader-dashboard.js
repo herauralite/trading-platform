@@ -605,13 +605,16 @@
       f.loading = true; f.error = ''; f.success = '';
       host.renderAddAccountFlow();
       var submittedAt = now();
+      var submittedSession = deps.getSessionToken();
       var request = rotateId !== null ? api.rotate(rotateId, { token: token }) : api.connect({ token: token });
       token = '';                                        // not kept after the request is built
       return request.then(function (body) {
+        if(!submittedSession||submittedSession!==deps.getSessionToken()) return;
         var connection = body.connection || {};
         var key = 'mtapi:' + connection.id;
         if (connection.status !== 'active') {
           return loadConnections().then(function () {
+            if(submittedSession!==deps.getSessionToken()) return;
             fail(connection.status === 'forbidden' ? 'Connected, but this token cannot read everything TaliTrade needs (' + String(connection.status_detail || '').replace('missing_capabilities:', '') + '). Create a token with read access and reconnect.'
               : connection.status === 'pending_review' ? 'The account was saved but the broker platform could not be verified, so it will not sync yet.'
               : 'The account was saved but is not active (' + connection.status + ').');
@@ -626,6 +629,7 @@
           ? Promise.resolve(adoptCard(body.card))
           : loadConnections();                           // older server without the card: one list read instead
         return ready.then(function () {
+          if(submittedSession!==deps.getSessionToken()) return;
           f.loading = false;
           host.closeAddAccountFlow();
           host.activateAccount(key);
@@ -638,12 +642,14 @@
           var imported = body.initial_backfill && body.initial_backfill.resources && body.initial_backfill.resources.length;
           if (!imported) api.startRecentBackfill(connection.id, { fromMs: now() - core.RECENT_BACKFILL_DAYS * 86400000 }).then(null, function () { return null; });
           var started = firstRequest ? Promise.resolve({ request: firstRequest }) : api.sync(connection.id, {});
-          started.then(function (queued) { return watchSync(key, connection.id, queued && queued.request); }, function (err) {
+          started.then(function (queued) { if(submittedSession===deps.getSessionToken()) return watchSync(key, connection.id, queued && queued.request); }, function (err) {
+            if(submittedSession!==deps.getSessionToken()) return;
             host.setManualSyncState(key, { status: 'failed', label: 'failed', message: 'Failed. ' + ((err && err.message) || 'The first sync could not be requested.'), updatedAt: now() });
           });
           loadConnections();                             // refresh readiness/cards in the background
         });
       }, function (err) {
+        if(submittedSession!==deps.getSessionToken()) return;
         fail((err && err.message) || 'Could not connect this account.');
       });
     }

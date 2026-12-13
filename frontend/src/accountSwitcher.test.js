@@ -197,3 +197,20 @@ test('provider DEMO label remains visible as mode, never as evaluation classific
   assert.match(r.source,/Broker mode, not prop stage/)
   w.close()
 })
+
+
+test('API list refresh never re-adopts another session’s legacy accounts',()=>{
+  const w=sheet({},'')
+  w.eval(slice('function rehydrateAccountsMap(){','// /auth/me returns database rows'))
+  w.workspaceDirectorySession='previous';w.getSessionToken=()=> 'current'
+  w.lastLegacyLinkedAccounts=[{accountId:'old-account'}]
+  w.hasLinkedAccounts=()=>true
+  let adopted
+  w.hydrateAccountsMap=rows=>{adopted=rows}
+  w.rehydrateAccountsMap()
+  assert.equal(adopted.length,0)
+  w.workspaceDirectorySession='current'
+  w.rehydrateAccountsMap()
+  assert.equal(adopted[0].accountId,'old-account')
+  w.close()
+})
