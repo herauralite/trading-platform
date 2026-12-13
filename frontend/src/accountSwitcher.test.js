@@ -15,7 +15,7 @@ function slice(startMarker, endMarker) {
 }
 
 function sheet(accounts, active) {
-  const dom = new JSDOM('<!doctype html><body><div id="acctSheetBody"></div><button id="outside">x</button></body>', { runScripts: 'dangerously' })   // inline onclick handlers must run
+  const dom = new JSDOM('<!doctype html><body><div id="acctSheetBody"></div><div id="wsActivityFilters"></div><button id="outside">x</button></body>', { runScripts: 'dangerously' })   // inline onclick handlers must run
   const w = dom.window
   w.eval(slice('function escapeHtml(v){', 'function renderDashboardFocusCard('))
   w.eval(slice('function renderAcctSheet(){', 'const ADD_ACCOUNT_PATHS='))
@@ -131,4 +131,117 @@ test('the add-account form sends an explicit reconnect; the automatic sign-in re
   const signIn = slice('async function finishTelegramLogin(', 'function startAccountLinkWatcher(')
   assert.match(signIn, /\/auth\/link-account\?/)
   assert.doesNotMatch(signIn, /reconnect/)
+})
+
+
+test('workspace identity shows explicit legacy stages and never assumes a demo or generic program is an evaluation', () => {
+  const w=sheet({'254683':{idx:1,label:'My funded account',accountType:'2_step_master',accountSize:100000,currency:'USD'},'254917':{idx:2,label:'Second account',accountType:'2step_eval',accountSize:50000,currency:'USD'},'unknown':{idx:3,label:'Unclassified',accountType:'DEMO'}},'254683')
+  const row=id=>w.document.querySelector('[data-acct="'+id+'"]')
+  assert.equal(row('254683').querySelector('.as-acct-id').textContent,'254683')
+  assert.match(row('254683').querySelector('.as-acct-stage').textContent,/\$100K · Funded/)
+  assert.match(row('254917').querySelector('.as-acct-stage').textContent,/\$50K · Evaluation/)
+  assert.match(row('unknown').querySelector('.as-acct-stage').textContent,/Allocation not confirmed · Stage not confirmed/)
+  assert.equal(w.workspaceStageLabel('REAL'),'')
+  assert.equal(w.workspaceStageLabel('2_step'),'')
+  w.close()
+})
+
+test('API identity uses saved metadata, not an internal connector key, and keeps masked numbers masked', () => {
+  const w=sheet({},'')
+  w.TaliMatchTrader={cardFor:()=>({masked_login:'…1842',broker_name:'FundingPips',currency:'USD'})}
+  w.TaliAccountSetup={savedSwitcherProfile:()=>({type:'master',size:{amount:'50000',currency:'USD'}}),profile:()=>({type:'evaluation',size:{amount:'100000'}})}
+  const identity=w.workspaceAccountIdentity('mtapi:7',{connectorType:'matchtrader_api',providerAccountType:'DEMO'})
+  assert.equal(identity.number,'…1842')
+  assert.equal(identity.stageLine,'$50K · Funded')
+  w.TaliAccountSetup.savedSwitcherProfile=()=>null
+  assert.equal(w.workspaceAccountIdentity('mtapi:7',{connectorType:'matchtrader_api',providerAccountType:'REAL'}).stage,'')
+  w.TaliMatchTrader.cardFor=()=>null
+  assert.equal(w.workspaceAccountIdentity('mtapi:7',{connectorType:'matchtrader_api'}).number,'Account number unavailable')
+  w.close()
+})
+
+test('account readout preserves signed and zero amounts, unknown equity and connection error', () => {
+  const w=sheet({},'')
+  const seen=[]
+  w.TaliMatchTrader={accountSheetReadout:key=>{seen.push(key);return {balance:'-25.5',equity:null,currency:'USD',state:'attention',sync:'Connection error · Last sync 1m ago'}}}
+  const view=w.workspaceAccountFigures('mtapi:8',{connectorType:'matchtrader_api'})
+  assert.deepEqual(seen,['mtapi:8'])
+  assert.equal(view.balance,'-$25.50')
+  assert.equal(view.equity,'—')
+  assert.equal(view.state,'attention')
+  assert.equal(w.workspaceMoney(0,'USD'),'$0.00')
+  assert.equal(w.workspaceMoney('', 'USD'),'—')
+  w.close()
+})
+
+
+test('directory filters only confirmed stages and does not include API accounts without an owned card',()=>{
+  const w=sheet({},'')
+  const accounts={legacy:{accountType:'2_step_master'},evaluation:{accountType:'2step_eval'},unknown:{accountType:'DEMO'},'mtapi:7':{connectorType:'matchtrader_api'},'mtapi:8':{connectorType:'matchtrader_api'}}
+  const identity=(id,a)=>({number:id,stage:w.workspaceStageLabel(a.accountType)})
+  const rows=filter=>w.workspaceDirectoryRows(accounts,'legacy',filter,identity,()=>({balance:'—'}),id=>id==='mtapi:7')
+  assert.deepEqual(Array.from(rows('all'),r=>r.id),['legacy','evaluation','unknown','mtapi:7'])
+  assert.deepEqual(Array.from(rows('funded'),r=>r.id),['legacy'])
+  assert.deepEqual(Array.from(rows('evaluation'),r=>r.id),['evaluation'])
+  assert.deepEqual(Array.from(rows('unknown'),r=>r.id),['unknown','mtapi:7'])
+  assert.equal(rows('funded')[0].active,true)
+  w.close()
+})
+
+test('provider DEMO label remains visible as mode, never as evaluation classification',()=>{
+  const w=sheet({},'')
+  w.TaliMatchTrader={cardFor:()=>({masked_login:'…0001',broker_name:'Fake Broker',provider_account_type:'DEMO',currency:'USD'})}
+  const r=w.workspaceAccountIdentity('mtapi:7',{connectorType:'matchtrader_api'})
+  assert.equal(r.label,'Fake Broker · API · DEMO')
+  assert.equal(r.stage,'')
+  assert.match(r.source,/Broker mode, not prop stage/)
+  w.close()
+})
+
+
+test('API list refresh never re-adopts another session’s legacy accounts',()=>{
+  const w=sheet({},'')
+  w.eval(slice('function rehydrateAccountsMap() {','// /auth/me returns database rows'))
+  w.workspaceDirectorySession='previous';w.getSessionToken=()=> 'current'
+  w.lastLegacyLinkedAccounts=[{accountId:'old-account'}]
+  w.hasLinkedAccounts=()=>true
+  let adopted
+  w.hydrateAccountsMap=rows=>{adopted=rows}
+  w.rehydrateAccountsMap()
+  assert.equal(adopted.length,0)
+  w.workspaceDirectorySession='current'
+  w.rehydrateAccountsMap()
+  assert.equal(adopted[0].accountId,'old-account')
+  w.close()
+})
+
+
+test('workspace risk caption only reports an existing measured warning, never an estimated or stale breach',()=>{
+  const w=sheet({},'')
+  const warning={id:'daily',state:'ok',tone:'red',statusLabel:'Past the limit'}
+  assert.equal(w.workspaceRiskText({state:'ready',meters:[warning]},null),'Last measured: Past the limit')
+  assert.equal(w.workspaceRiskText({state:'ready',meters:[warning],stale:true},null),'Risk & limits')
+  assert.equal(w.workspaceRiskText({state:'ready',meters:[{...warning,state:'unconfirmed'}]},null),'Risk & limits')
+  assert.equal(w.workspaceRiskText({state:'ready',meters:[{...warning,statusLabel:'Past the limit · balance delayed'}]},null),'Risk & limits')
+  assert.equal(w.workspaceRiskText({state:'ready',meters:[warning]},{}),'Risk data needs attention')
+  w.close()
+})
+
+test('calendar after an account switch or backend rollback requires confirmed availability', async () => {
+  const run = new Function('fetch', `
+    const API = '', activeAcct = 'test', dashboardState = {news: [{title: 'previous'}]}
+    let newsFetchSeq = 0, workspaceNewsState, drawer
+    const document = {getElementById: () => null}
+    function renderWorkspaceNews() {}
+    function renderDashboardCards() {}
+    function renderNewsFeedList() {}
+    function pushNewsToDrawer(rows) { drawer = rows }
+    ${slice('async function fetchNews(){', 'function renderChallengesAwaitingUpdate()')}
+    return fetchNews().then(() => [workspaceNewsState.state, dashboardState.news, drawer])
+  `)
+  const check = payload => run(async () => ({ok: true, json: async () => payload}))
+  for (const payload of [{events: []}, {events: [{title: 'legacy'}]}, {events: [], available: false}, {events: [], available: 'true'}]) {
+    assert.deepEqual(await check(payload), ['error', [], []])
+  }
+  assert.deepEqual(await check({events: [], available: true, fetched_at: new Date().toISOString()}), ['ready', [], []])
 })

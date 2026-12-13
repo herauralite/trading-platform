@@ -4,7 +4,7 @@
 //   node scripts/qa/a11y_check.mjs [page origin] [role] [path/to/chrome.exe]
 //   default: http://127.0.0.1:5320 owner   (start qa_live_stack.py and qa-live.mjs first)
 //
-// Checks on the dashboard and on Discipline (if the identity has it):
+// Checks across Home, Accounts, Activity and Review:
 // * every focusable or interactive node (button, link, radio, checkbox, textbox, combobox, tab, summary)
 //   has a non-empty accessible name;
 // * radios are grouped (a named radiogroup or a group/fieldset with a legend);
@@ -77,7 +77,7 @@ try {
   fail = before
   await ev("document.getElementById('__a11ySelfTest').remove()")
   check('self-test: the audit detects an unnamed control', caught)
-  await audit('dashboard')
+  check('server accepted the synthetic session', await ev('taliSessionAccepted'))
   // Keyboard: Tab until each bottom-nav item has been focused; check visible focus and Enter activation.
   const navCount = await ev("document.querySelectorAll('.bnav-item:not([hidden])').length")
   const reached = new Set(), indicator = {}
@@ -87,22 +87,32 @@ try {
     const f = await ev("(() => { const a = document.activeElement; if (!a || !a.classList.contains('bnav-item')) return null; const cs = getComputedStyle(a); return { page: a.dataset.page, focusVisible: a.matches(':focus-visible'), outline: cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0, shadow: cs.boxShadow !== 'none' } })()")
     if (f) { reached.add(f.page); indicator[f.page] = f }
   }
-  check(`keyboard: Tab reaches all ${navCount} bottom-nav items`, reached.size === navCount, [...reached].join(','))
-  const noRing = Object.values(indicator).filter((f) => !(f.outline || f.shadow))
+  check(`keyboard: Tab reaches all ${navCount} bottom-nav items`, navCount === 4 && reached.size === navCount, [...reached].join(','))
+  const noRing = Object.values(indicator).filter((f) => !f.focusVisible || !(f.outline || f.shadow))
   check('keyboard: a focused bottom-nav item shows a visible focus indicator', noRing.length === 0, JSON.stringify(noRing))
-  const target = await ev("(() => { const n = [...document.querySelectorAll('.bnav-item:not([hidden])')].find((x) => x.dataset.page === 'analytics'); n.focus(); return !!n })()")
-  await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId)
-  await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId)
-  await sleep(500)
-  check('keyboard: Enter on a bottom-nav item opens its page and marks it current', target && await ev("document.getElementById('page-analytics').classList.contains('active') && document.querySelector('.bnav-item[data-page=analytics]').getAttribute('aria-current') === 'page'"))
-  const navNames = (await b.send('Accessibility.getFullAXTree', {}, sessionId)).result.nodes
-    .filter((n) => n.role?.value === 'button' && /^(Dashboard|Analytics|Discipline|Challenges)/.test(String(n.name?.value || ''))).map((n) => n.name.value)
-  check('the bottom-nav items are exposed as named buttons', navNames.length >= 3, navNames.join(', '))
-
-  if (await ev("!document.querySelector('.bnav-item[data-page=discipline]').hidden")) {
-    await ev("document.querySelector('.bnav-item[data-page=discipline]').click()")
-    await sleep(2500)
-    await audit('discipline')
+  const pages = { accounts: 'Accounts', analytics: 'Activity', challenges: 'Review', dash: 'Home' }
+  const send = async (method, params) => (await b.send(method, params, sessionId)).result
+  const { root } = await send('DOM.getDocument', {})
+  for (const [page, label] of Object.entries(pages)) {
+    const selector = '.bnav-item[data-page=' + page + ']'
+    const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector })
+    const { nodes } = await send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false })
+    check(label + ': navigation button has its accessible name', nodes[0]?.role?.value === 'button' && nodes[0]?.name?.value === label)
+    await send('DOM.focus', { nodeId })
+    for (const type of ['keyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+    }
+    await sleep(page === 'challenges' ? 2500 : 600)
+    check(label + ': Enter opens the page and marks it current', await ev(`document.querySelector('#page-${page}.active')?.getClientRects().length > 0 &&
+      document.querySelectorAll('.bnav-item[aria-current=page]').length === 1 &&
+      document.querySelector('${selector}').getAttribute('aria-current') === 'page'`))
+    if (page === 'challenges') {
+      const enabled = ['owner', 'returning'].includes(role)
+      check('Review: journal visibility matches role', await ev(enabled
+        ? "document.querySelector('#page-discipline .dsc-reflect')?.getClientRects().length > 0"
+        : "document.getElementById('page-discipline').hidden && !document.querySelector('#page-discipline .dsc-reflect')"))
+    }
+    await audit(label)
   }
   b.close()
 } catch (e) {

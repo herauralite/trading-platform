@@ -582,6 +582,7 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 .ff-acts{display:flex;gap:12px;align-items:center;margin-top:8px;flex-wrap:wrap}.ff-review{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px;margin:8px 0}.ff-review dt{color:var(--t2)}.ff-review dd{margin:0;color:var(--text)}
 </style>
   <link rel="stylesheet" href="/tali-premium.css">
+  <link rel="stylesheet" href="/tali-workspace.css">
 </head>
 <body>
 
@@ -874,6 +875,7 @@ function clearStoredSession() {
   localStorage.removeItem(TALI_USER_KEY);
   sessionStorage.removeItem(TALI_TG_DONE_KEY);
   if (window.TaliMatchTrader) TaliMatchTrader.reset();
+  document.dispatchEvent(new Event('tali:session'));
 }
 
 async function validateStoredSession() {
@@ -951,6 +953,7 @@ async function restoreSessionOrShowSignIn() {
     localStorage.setItem(TALI_USER_KEY, JSON.stringify(result.user));
     sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
     taliSessionAccepted = true;
+    document.dispatchEvent(new Event('tali:session'));
     applyUserToTopbar(result.user);
     unlockGate();
     loadAccountsForSession(result.user.telegramUserId);
@@ -1247,10 +1250,12 @@ async function finishTelegramLogin(data, widgetUser = null) {
   let user = normalizeTaliUserShape(data.user) || normalizeTaliUserShape(normalizeWidgetUserShape(widgetUser));
   const token = String(data.access_token || '');
   if (!token) throw new Error('missing_session_token');
-  hydrateAccountsMap(data.accounts || []);
   localStorage.setItem(TALI_SESSION_TOKEN_KEY, token);
   sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
   taliSessionAccepted = true;      // the backend just issued this session
+  hydrateAccountsMap(data.accounts || []);
+  document.dispatchEvent(new Event('tali:session'));
+  const current = () => localStorage.getItem(TALI_SESSION_TOKEN_KEY) === token;
 
   try {
     const meRes = await fetch(getBaseApiUrl() + '/auth/me', {
@@ -1267,6 +1272,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
     pushGateDiagnostic(`/auth/me_failure=${meErr?.message || meErr}`);
   }
 
+  if (!current()) return;
   if (!user) throw new Error('missing_or_invalid_user');
   localStorage.setItem(TALI_USER_KEY, JSON.stringify(user));
 
@@ -1279,6 +1285,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
         const tokenRes = await fetch(getBaseApiUrl() + '/auth/extension-token', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
         if (tokenRes.ok) ingestToken = String((await tokenRes.json()).token || '');
       } catch (_) {}
+      if (!current()) return;
       chrome.runtime.sendMessage(
         TALI_EXTENSION_ID,
         { type: 'TALI_SET_SESSION', telegramUserId: user.telegramUserId, sessionToken: token, ingestToken },
@@ -1293,6 +1300,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
       const statusData = await statusRes.json();
       const liveAccounts = statusData.accounts || {};
       for (const [acctId, acct] of Object.entries(liveAccounts)) {
+        if (!current()) return;
         const params = new URLSearchParams({
           account_id: acctId,
           account_type: acct.accountType || '',
@@ -1308,6 +1316,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
     }
   } catch (_) {}
 
+  if (!current()) return;
   applyUserToTopbar(user);
   // API connections load on sign-in as well as on page boot: the watcher below skips users who already
   // have a linked account, which used to hide their API accounts until a reload.
@@ -1353,7 +1362,8 @@ function getTaliUser() {
 let lastLegacyLinkedAccounts = [];
 function rehydrateAccountsMap() {
   const hadAccounts = hasLinkedAccounts();
-  hydrateAccountsMap(lastLegacyLinkedAccounts, true);
+  // A refreshed API list must never re-adopt the preceding session's legacy accounts.
+  hydrateAccountsMap(workspaceDirectorySession===getSessionToken()?lastLegacyLinkedAccounts:[], true);
   if (!hadAccounts && hasLinkedAccounts()) { fetchStatus(); fetchAnalytics(); fetchJournal(); fetchPayout(); }
 }
 
@@ -1372,6 +1382,9 @@ function normalizeLinkedAccount(a) {
 }
 
 function hydrateAccountsMap(linkedAccounts, keepActive=true) {
+  const currentToken=getSessionToken();
+  if(workspaceDirectorySession!==currentToken){ liveAccountsCache={}; acctBalances={}; }
+  workspaceDirectorySession=currentToken;
   const prevActive = activeAcct;
   linkedAccounts = (Array.isArray(linkedAccounts) ? linkedAccounts : []).map(normalizeLinkedAccount).filter(Boolean);
   lastLegacyLinkedAccounts = linkedAccounts;
@@ -1387,14 +1400,16 @@ function hydrateAccountsMap(linkedAccounts, keepActive=true) {
   });
   deduped.forEach((acct, i) => {
     const sizeK = acct.accountSize ? Math.round(acct.accountSize/1000)+'K' : '';
-    const typeLabel = (acct.accountType||'').includes('master') ? 'Master' : 'Eval';
+    const typeLabel = workspaceStageLabel(acct.accountType);
     ACCOUNTS[acct.accountId] = {
-      label: acct.label || (sizeK ? sizeK+' '+typeLabel : acct.accountId),
+      label: acct.label || (sizeK ? sizeK+' '+(typeLabel||'account') : acct.accountId),
       short: typeLabel,
       color: colors[i % colors.length],
       idx: i + 1,
       accountType: acct.accountType || '',
       accountSize: acct.accountSize || null,
+      accountSizeSource: acct.accountSizeSource ?? acct.account_size_source ?? '',
+      currency: acct.currency || '',
       connectorType: String(acct.connectorType||acct.connector_type||''),
       isPrimary: Boolean(acct.is_primary || acct.isPrimary),
       isActive: acct.is_active,
@@ -1437,6 +1452,10 @@ function taliAuthHeaders(){
   return token?{Authorization:'Bearer '+token}:{};
 }
 
+function acceptedDisciplineSession(){
+  return taliSessionAccepted ? getSessionToken() : '';
+}
+
 async function authFetch(path, options={}){
   const token=getSessionToken();
   if(!token) throw new Error('missing_session');
@@ -1454,10 +1473,12 @@ async function syncLinkedAccountsFromBackend(telegramUserId) {
       headers: { Authorization: 'Bearer ' + token },
       credentials: 'include',
     });
+    if(token!==getSessionToken()) return false;
     pushGateDiagnostic(`/auth/me_status=${res.status} watcher`);
     if (res.status === 401) { handleSessionRejected(); return false; }
     if (!res.ok) return false;
     const data = await res.json();
+    if(token!==getSessionToken()) return false;
     const linkedAccounts = data.accounts || [];
     const hadAccounts = hasLinkedAccounts();
     hydrateAccountsMap(linkedAccounts, true);
@@ -1521,10 +1542,7 @@ function applyUserToTopbar(user) {
     document.getElementById('profileHandle').textContent = user.username ? '@' + user.username : '';
     document.getElementById('profileSignOut').onclick = (e) => {
       e.stopPropagation();
-      localStorage.removeItem(TALI_USER_KEY);
-      localStorage.removeItem(TALI_SESSION_TOKEN_KEY);
-      if (window.TaliMatchTrader) TaliMatchTrader.reset();   // drop API account data, timers and in-flight requests
-      sessionStorage.removeItem(TALI_TG_DONE_KEY);
+      clearStoredSession();
       sessionStorage.removeItem(TALI_AUTH_STATE_KEY);
       sessionStorage.removeItem(TALI_AUTH_NONCE_KEY);
       sessionStorage.removeItem(TALI_AUTH_FLOW_KEY);
@@ -1557,6 +1575,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
     </button>
   </div>
+  <div class="as-workspace-intro">Choose by account identifier, allocation and stage. Figures are last reported; check account details for current status.</div>
   <div class="as-body" id="acctSheetBody"></div>
 </div>
 
@@ -1620,7 +1639,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 
 <header class="topbar">
   <a id="tbBrandLanding" class="tb-brand tb-logo rip" href="/" aria-label="Open TaliTrade landing page">
-    <div class="tb-avatar" aria-hidden="true">T</div>
+    <div class="tb-avatar tt-workspace-mark" aria-hidden="true"><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M3 7h21v6h-7v18h-6V13H3z" fill="currentColor"/><path d="M16 7h17v6h-5v18h-6V13h-6z" fill="currentColor" opacity=".35"/></svg></div><span class="tt-workspace-wordmark" aria-hidden="true">Tali<span>Trade</span></span>
   </a>
   <!-- The account name and masked identifier appear once, here; the same button opens the account switcher. -->
   <button type="button" class="tb-acct rip" id="btnAccounts" onclick="openAcctSheet()" aria-haspopup="dialog" aria-label="Switch or add trading account">
@@ -1638,7 +1657,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 
 <!-- DASHBOARD -->
 <div id="page-dash" class="page active" data-mode="none">
-  <h1 class="sr-only">Dashboard</h1>
+  <div class="ws-heading ws-home-heading"><div><h1>Home</h1><p>A clear picture of your accounts and what needs attention.</p></div><button type="button" class="btn btn-ghost" data-goto="accounts">Manage accounts</button></div>
   <!-- Banners: the setup prompt (small, dismissible) and sync problems that need attention. -->
   <div id="dashBanners" class="dash-banners"></div>
   <!-- ONBOARDING CARD — shown only for users with no linked account data yet -->
@@ -1663,6 +1682,30 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     </div>
   </div>
   <div class="dash-layout" id="dashLayout">
+    <!-- 2. Account metrics: a 3-4 column grid on desktop, two columns on phones. -->
+    <section class="dash-metrics" aria-labelledby="metricsTitle">
+      <div class="ws-overview-head"><h2 id="metricsTitle">Account overview</h2><button type="button" class="ws-risk-link btn-reset" id="wsRiskDetails" onclick="openWorkspaceRiskDetails()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span id="wsRiskLabel">Risk &amp; limits</span></button></div>
+      <div class="overview-grid" id="overviewCards">
+        <div class="stat-box"><div class="stat-box-label" id="ovBalanceLabel">Balance</div><div class="stat-box-val txt-dim" id="ovBalance">$—</div><div class="stat-box-sub" id="ovBalanceSub">Active account</div>
+        <div id="ovEquityBox" hidden><div class="stat-box-label">Equity</div><div class="stat-box-val txt-dim" id="ovEquity">$—</div><div class="stat-box-sub" id="ovEquitySub">Balance plus open P&amp;L</div></div></div>
+        <div class="stat-box"><div class="stat-box-label">Today&rsquo;s P&amp;L</div><div class="stat-box-val txt-dim" id="ovDailyPnl">$—</div><div class="stat-box-sub" id="ovDailyPnlSub">Today</div></div>
+        <div class="stat-box legacy-only"><div class="stat-box-label">Challenge / Payout</div><div class="stat-box-val txt-dim" id="ovProgress">—</div><div class="stat-box-sub" id="ovProgressSub">Waiting for eligibility data</div></div>
+        <div class="stat-box legacy-only"><div class="stat-box-label">Sync</div><div class="stat-box-val txt-dim" id="ovSync">—</div><div class="stat-box-sub" id="ovSyncSub">Monitoring connection</div></div>
+        <div class="stat-box legacy-only"><div class="stat-box-label">Open positions</div><div class="stat-box-val txt-dim" id="ovPositions">—</div><div class="stat-box-sub" id="ovPositionsSub">Live account exposure</div></div>
+      </div>
+    </section>
+    <div class="ws-home-context">
+    <section class="ws-context-card" aria-labelledby="wsReviewHeading"><div class="ws-context-head"><h2 id="wsReviewHeading">Your daily routine</h2><button type="button" class="btn btn-ghost" data-goto="challenges">Open Review</button></div><p id="wsRoutineSummary" class="ws-context-note">Continue learning and review your closed-trade records.</p><progress id="wsRoutineProgress" aria-label="Daily routine" max="4" hidden></progress></section>
+      <section class="ws-context-card" aria-labelledby="wsPerformanceHeading">
+        <div class="ws-context-head"><h2 id="wsPerformanceHeading">Recent performance</h2><button type="button" class="btn btn-ghost" data-goto="analytics">View performance</button></div>
+        <div class="ws-performance-values">
+        <div class="stat-box"><div class="stat-box-label">Net P&amp;L</div><div class="stat-box-val txt-dim" id="ovOverallPnl">$—</div><div class="stat-box-sub" id="ovOverallPnlSub">Closed trades, after fees</div></div>
+        <div class="stat-box"><div class="stat-box-label">Win rate</div><div class="stat-box-val txt-dim" id="ovWinRate">—</div><div class="stat-box-sub" id="ovWinRateSub">Waiting for trade history</div></div>
+        </div>
+        <p class="ws-context-note" id="wsPerformanceEvidence" hidden></p>
+      </section>
+    <section class="ws-context-card" aria-labelledby="wsNewsHeading"><div class="ws-context-head"><h2 id="wsNewsHeading">Market news</h2><button type="button" class="btn btn-ghost" onclick="openWorkspaceNews()">View calendar</button></div><p id="wsNewsStatus" class="ws-context-note">Checking the calendar feed…</p><div id="wsNewsItems"></div><p class="ws-context-note">Restriction status unavailable · Verify events in your firm’s official calendar.</p><div id="wsNewsPolicy" class="ws-news-policy" hidden><strong>FundingPips 2 Step Standard · Master policy reference</strong><p class="ws-context-note">FundingPips may deduct profits for trades opened or closed within 5 minutes of restricted news on the affected currency. For restricted speeches, the window starts 5 minutes before the speech and ends 5 minutes after it finishes. The closing exception applies to positions opened at least 5 hours before the event. Partial closes can affect the entire order. Check the FundingPips dashboard for restricted events.</p><a href="https://help.fundingpips.com/hc/en-us/articles/34501809112081-2-Step-Standard" target="_blank" rel="noopener noreferrer">FundingPips policy</a></div></section>
+    </div>
     <!-- 1. Challenge progress: target, today's loss room, overall drawdown room. Rendered from /progress. -->
     <section id="challengeBlock" class="challenge card" aria-labelledby="challengeTitle" hidden>
       <div class="challenge-head"><h2 class="challenge-title" id="challengeTitle">Challenge progress</h2><span class="challenge-meta" id="challengeMeta"></span></div>
@@ -1671,26 +1714,13 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
            Monitoring and notification are different things: these figures are watched, but no limit alert is sent. -->
       <p class="capability-note" id="apiAlertCapability" role="note"><strong>Limit alerts: not available for this account.</strong> TaliTrade shows these figures but does not send a warning when you approach your daily loss or drawdown limit. Keep an eye on them yourself.</p>
     </section>
-    <!-- 2. Account metrics: a 3-4 column grid on desktop, two columns on phones. -->
-    <section class="dash-metrics" aria-labelledby="metricsTitle">
-      <h2 class="sr-only" id="metricsTitle">Account metrics</h2>
-      <div class="overview-grid" id="overviewCards">
-        <div class="stat-box"><div class="stat-box-label" id="ovBalanceLabel">Balance</div><div class="stat-box-val txt-dim" id="ovBalance">$—</div><div class="stat-box-sub" id="ovBalanceSub">Active account</div>
-        <div id="ovEquityBox" hidden><div class="stat-box-label">Equity</div><div class="stat-box-val txt-dim" id="ovEquity">$—</div><div class="stat-box-sub" id="ovEquitySub">Balance plus open P&amp;L</div></div></div>
-        <div class="stat-box"><div class="stat-box-label">Today&rsquo;s P&amp;L</div><div class="stat-box-val txt-dim" id="ovDailyPnl">$—</div><div class="stat-box-sub" id="ovDailyPnlSub">Today</div></div>
-        <div class="stat-box"><div class="stat-box-label">Net P&amp;L</div><div class="stat-box-val txt-dim" id="ovOverallPnl">$—</div><div class="stat-box-sub" id="ovOverallPnlSub">Closed trades, after fees</div></div>
-        <div class="stat-box"><div class="stat-box-label">Win rate</div><div class="stat-box-val txt-dim" id="ovWinRate">—</div><div class="stat-box-sub" id="ovWinRateSub">Waiting for trade history</div></div>
-        <div class="stat-box legacy-only"><div class="stat-box-label">Challenge / Payout</div><div class="stat-box-val txt-dim" id="ovProgress">—</div><div class="stat-box-sub" id="ovProgressSub">Waiting for eligibility data</div></div>
-        <div class="stat-box legacy-only"><div class="stat-box-label">Sync</div><div class="stat-box-val txt-dim" id="ovSync">—</div><div class="stat-box-sub" id="ovSyncSub">Monitoring connection</div></div>
-        <div class="stat-box legacy-only"><div class="stat-box-label">Open positions</div><div class="stat-box-val txt-dim" id="ovPositions">—</div><div class="stat-box-sub" id="ovPositionsSub">Live account exposure</div></div>
-      </div>
-    </section>
     <!-- 3. Account summary (what the broker reports and what you entered), beside the metrics on desktop. -->
     <aside class="dash-summary" aria-label="Account setup">
       <div id="mtApiSetupCard" class="card card-p" style="display:none"></div>
     </aside>
     <!-- 4. Open positions, broker-reported pending orders and recent trades, as tables. -->
     <div id="mtApiPanel" class="card card-p dash-trades" style="display:none"></div>
+    <div id="wsHomeActivityLink" class="ws-home-activity-link"><button type="button" class="btn btn-ghost" data-goto="analytics">View all trading activity</button></div>
   </div>
   <div id="legacyRisk" class="legacy-only">
   <div class="sec-head"><div class="sec-label">Risk Parameters</div><div class="sec-meta" id="riskMeta">—</div></div>
@@ -1781,7 +1811,16 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 
 <!-- ANALYTICS -->
 <div id="page-analytics" class="page">
-  <div class="sec-head"><h1 class="sec-label">Performance</h1><div class="sec-meta" id="analyticsMeta">All trades</div></div>
+  <div class="ws-heading"><div><h1>Activity</h1><p>Positions, orders, history and performance for the selected account.</p></div><button type="button" class="btn btn-ghost" onclick="openAcctSheet()">Switch account</button></div>
+  <section class="ws-activity-panel" aria-labelledby="wsActivityTitle"><h2 id="wsActivityTitle">Trading activity</h2><p id="wsActivityUnavailable" class="ws-context-note">Waiting for supported account data.</p>
+    <div id="wsActivityFilters" class="ws-control-group" role="group" aria-label="Trading activity" hidden>
+      <button type="button" data-activity="open" aria-pressed="true">Open</button>
+      <button type="button" data-activity="pending" aria-pressed="false">Pending</button>
+      <button type="button" data-activity="closed" aria-pressed="false">Closed</button>
+    </div>
+    <div id="wsActivityMount" data-view="open"></div>
+    <p class="ws-context-note" id="wsPendingEmpty" hidden>Pending orders unavailable.</p></section>
+  <div class="sec-head"><h2 class="sec-label">Performance</h2><div class="sec-meta" id="analyticsMeta">All trades</div></div>
   <div class="stat-row" id="analyticsStats">
     <div class="stat-box" style="position:relative"><div class="stat-box-label">Win Rate</div><div class="skel skel-r sk-fade sk-in" id="skelWr" style="width:70px;height:28px;margin-bottom:6px"></div><div class="stat-box-val txt-white sk-fade sk-out" id="wr">—</div><div class="stat-box-sub" id="wrSub">—</div></div>
     <div class="stat-box" style="position:relative"><div class="stat-box-label">Profit Factor</div><div class="skel skel-r sk-fade sk-in" id="skelPf" style="width:60px;height:28px;margin-bottom:6px"></div><div class="stat-box-val txt-white sk-fade sk-out" id="pf">—</div><div class="stat-box-sub" id="pfSub">Gross profit ÷ gross loss. Shown once there are closed trades.</div></div>
@@ -1813,8 +1852,6 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 
 <!-- JOURNAL (merged into analytics, hidden standalone) -->
 <div id="page-journal" class="page" style="display:none!important">
-  <div class="sec-head"><div class="sec-label">Trade Journal</div><div class="sec-meta" id="journalMeta">—</div></div>
-  <div id="journalEntries"><div style="text-align:center;padding:48px;color:var(--t3);font-size:12px;line-height:2"><svg style="display:block;margin:0 auto 10px;opacity:.4" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>Trades log automatically<br>when you close positions</div></div>
   <div class="footer-card"><span>TaliTrade</span><span></span><span>Journal</span></div>
 </div>
 
@@ -1934,7 +1971,11 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
 
 <!-- CHALLENGES -->
 <div id="page-challenges" class="page">
-  <div class="sec-head"><div class="sec-label">Challenge Status</div><div class="sec-meta" id="challengeMeta">Loading...</div></div>
+  <div class="ws-heading" id="wsReviewIntro"><div><h1>Review</h1><p>Daily routine and journal</p></div>
+    <button class="btn btn-ghost" type="button" id="wsOpenJournal">Open journal</button>
+  </div>
+  <section id="page-discipline" aria-label="Private routine and reflection journal" hidden></section>
+  <div class="sec-head"><div class="sec-label">Challenge Status</div><div class="sec-meta" id="reviewChallengeMeta">Loading...</div></div>
   <div id="challengeStatusList">
     <div class="card card-p" style="text-align:center;padding:20px;color:var(--t3);font-size:12px">Loading challenge status...</div>
   </div>
@@ -1943,22 +1984,56 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <div class="sec-head" style="margin-top:4px"><h2 class="sec-label">Leaderboard</h2><div class="tag tag-gold">Live</div></div>
   <div class="card" id="leaderboardList"></div>
   </div>
-  <div class="footer-card" style="margin-top:12px"><span>TaliTrade</span><span></span><span>Challenges</span></div>
+  <section class="ws-review-journal" aria-label="Recorded trade journal">
+    <p class="ws-context-note">Automatically recorded trades, not personal reflections or verified plan adherence.</p>
+  <div class="sec-head"><div class="sec-label">Trade Journal</div><div class="sec-meta" id="journalMeta">—</div></div>
+  <div id="journalEntries"><div style="text-align:center;padding:48px;color:var(--t3);font-size:12px;line-height:2"><svg style="display:block;margin:0 auto 10px;opacity:.4" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>Trades log automatically<br>when you close positions</div></div>
+  </section>
+  <div class="footer-card" style="margin-top:12px"><span>TaliTrade</span><span></span><span>Review</span></div>
 </div>
 
 <!-- CHARTS -->
+<!-- WORKSPACE: owned account directory; existing account management and sign-in retained. -->
+<section id="page-accounts" class="page" aria-labelledby="wsAccountsTitle">
+  <div class="ws-heading"><div><h1 id="wsAccountsTitle">Accounts</h1><p>All your linked accounts, in one place.</p></div><button type="button" class="btn btn-blue rip" onclick="openAddAccountFlow()">+ Add account</button></div>
+  <div class="ws-account-overview" id="wsAccountOverview" hidden>
+    <section class="ws-context-card"><h2>Account overview</h2><p id="wsAccountStages"></p></section>
+    <section class="ws-context-card"><h2>Connection status</h2><p id="wsAccountConnections"></p></section>
+  </div>
+  <h2 class="ws-directory-title">Account directory</h2>
+  <div class="ws-directory-controls">
+    <div class="ws-control-group" role="group" aria-label="Account stage">
+      <button type="button" data-ws-filter="all" aria-pressed="true">All</button>
+      <button type="button" data-ws-filter="funded" aria-pressed="false">Funded</button>
+      <button type="button" data-ws-filter="evaluation" aria-pressed="false">Evaluation</button>
+      <button type="button" data-ws-filter="unknown" aria-pressed="false">Unclassified</button>
+    </div>
+    <div class="ws-control-group" role="group" aria-label="Account view">
+      <button type="button" data-ws-view="cards" aria-pressed="true">Cards</button>
+      <button type="button" data-ws-view="table" aria-pressed="false">Table</button>
+    </div>
+  </div>
+  <p class="ws-directory-note" id="wsDirectoryNote">Last-reported account figures; missing values remain unavailable. No cross-currency totals.</p>
+  <div id="wsDirectoryStatus" role="status" class="ws-directory-status"></div>
+  <div id="wsDirectoryResults" class="ws-directory-results"></div>
+</section>
+
 <nav class="bnav" aria-label="Main">
   <div class="bnav-item active rip" data-page="dash" role="button" tabindex="0" aria-current="page">
     <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg></div>
-    <div class="bnav-label">Dashboard</div>
+    <div class="bnav-label">Home</div>
   </div>
+  <button type="button" class="bnav-item rip ws-accounts-nav" data-page="accounts">
+    <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 9h18M7 15h4M17 15h1"/></svg></div>
+    <div class="bnav-label">Accounts</div>
+  </button>
   <div class="bnav-item rip" data-page="analytics" role="button" tabindex="0">
     <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/><line x1="2" y1="20" x2="22" y2="20"/></svg></div>
-    <div class="bnav-label">Analytics</div>
+    <div class="bnav-label">Activity</div>
   </div>
   <div class="bnav-item rip" data-page="challenges" role="button" tabindex="0">
-    <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14v8"/><path d="M14 14v8"/><path d="M6 4h12v10a6 6 0 0 1-12 0Z"/></svg></div>
-    <div class="bnav-label">Challenges</div>
+    <div class="bnav-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 3v18M11 8h5M11 12h5M11 16h3"/></svg></div>
+    <div class="bnav-label">Review</div>
   </div>
 </nav>
 
@@ -1991,11 +2066,23 @@ document.querySelectorAll('.rip').forEach(el=>{
   });
 });
 
+document.getElementById('wsOpenJournal').addEventListener('click',()=>{
+  const journal=document.querySelector('#page-discipline:not([hidden]) .dsc-reflect h2') ||
+    document.querySelector('.ws-review-journal');
+  journal.tabIndex=-1;
+  journal.focus({preventScroll:true});
+  journal.scrollIntoView({block:'start'});
+});
+
 // NAV
 function showPage(p){
   document.querySelectorAll('.page').forEach(pg=>pg.classList.remove('active'));
   const el=document.getElementById('page-'+p);if(el)el.classList.add('active');
-  window.scrollTo({top:0,behavior:'smooth'});
+  moveWorkspaceActivityPanel(p);
+  if(p==='accounts')renderWorkspaceDirectory();
+  document.getElementById('page-discipline').classList.toggle('active',p==='challenges');
+  if(p==='challenges')fetchJournal();
+  window.scrollTo({top:0,behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
 }
 document.querySelectorAll('.bnav-item').forEach(item=>{
   item.addEventListener('click',()=>{
@@ -2020,6 +2107,7 @@ document.getElementById('btnProfile').addEventListener('click',()=>{
 let acctBalances={};
 let tradesCache={};
 let liveAccountsCache={};  // stores last-seen data for all accounts, for the sheet
+let workspaceDirectorySession='';
 const HISTORY_PAGE_SIZE=20;
 const historyState={
   filter:'all',
@@ -2334,6 +2422,7 @@ function refreshAccountSettingsSurface(reason='state'){
   }
   refreshDashboardQuickActions();
 
+  renderWorkspaceDirectory();
   if(reason==='manual') showAccountActionStatus('Account settings refreshed.','info');
 }
 
@@ -2373,38 +2462,31 @@ function renderAcctSheet(){
   const gradients=['linear-gradient(135deg,var(--blue),var(--blue-dark))','linear-gradient(135deg,var(--t3),#3d5a6e)'];
   let html=Object.entries(ACCOUNTS).map(([id,info],i)=>{
     const isActive=id===activeAcct;
-    const bal=acctBalances[id];
     const isApi=info.connectorType==='matchtrader_api';
-    const balStr=info.balanceText||(bal!=null?usd(bal):'—');
-    const balColor=isActive?'var(--green)':'var(--t2)';
-    const liveAcct=liveAccountsCache[id];
-    const lastSeen=liveAcct?.last_updated;
+    const identity=workspaceAccountIdentity(id,info);
+    const figures=workspaceAccountFigures(id,info);
+    const setupLine=isApi&&!window.TaliAccountSetup?.savedSwitcherProfile(id) ? window.TaliAccountSetup?.switcherLine(id) : '';
     const primaryPill=info.isPrimary?'<span class="chip chip-warn" style="padding:2px 8px;font-size:9px">Primary</span>':'';
-    let subTxt;
-    if(isApi){
-      subTxt='<span style="color:var(--t2)">'+escapeHtml(TaliMatchTrader.sheetSubtitle(id))+'</span>';
-    } else if(isActive){
-      subTxt='<span style="color:var(--blue)">Live · syncing</span>';
-    } else if(lastSeen){
-      const ageMins=Math.round((Date.now()-new Date(lastSeen).getTime())/60000);
-      subTxt=ageMins<5?'<span style="color:var(--t2)">Tap to switch · '+ageMins+'m ago</span>':'<span style="color:var(--t3)">Last seen '+ageMins+'m ago</span>';
-    } else {
-      subTxt='<span style="color:var(--t3)">Tap to switch</span>';
-    }
     const check=isActive?'<div class="as-check"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></div>':'';
     // The switch target is a real button (keyboard and screen readers); a click anywhere else on the row still
     // bubbles to the row's handler, as before.
     return`<div class="as-acct rip ${isActive?'active-acct':''}" data-acct="${escapeHtml(id)}" onclick="switchAccount(${jsq(id)})">
       <div class="as-acct-avatar" style="background:${gradients[i]||gradients[0]}">${info.idx}</div>
       <button type="button" class="as-acct-info as-acct-switch"${isActive?' aria-current="true"':''}>
-        <div class="as-acct-id">${escapeHtml(info.displayId||id)}</div>
-        <div class="as-acct-label">${escapeHtml(info.label)} ${primaryPill}</div>
-        ${isApi&&window.TaliAccountSetup&&TaliAccountSetup.switcherLine(id)?'<div class="as-acct-label" style="color:'+(TaliAccountSetup.hasPendingInvite(id)?'var(--blue)':'var(--t2)')+'">'+escapeHtml(TaliAccountSetup.switcherLine(id))+'</div>':''}
+        <div class="as-acct-id">${escapeHtml(identity.number)}</div>
+        <div class="as-acct-stage">${escapeHtml(identity.stageLine)} ${primaryPill}</div>
+        <div class="as-acct-label">${escapeHtml(identity.label)}</div>
+        <div class="as-acct-source">${escapeHtml(identity.source)}</div>
+        ${setupLine?'<div class="as-acct-source">'+escapeHtml(setupLine)+'</div>':''}
       </button>
       <div class="as-acct-right">
-        <div class="as-acct-bal" style="color:${balColor}">${balStr}</div>
-        <div class="as-acct-sub">${subTxt}</div>
-        <div style="margin-top:6px;display:flex;gap:6px;justify-content:flex-end">
+        <div class="as-acct-metrics">
+          <div><span class="as-metric-label">Last reported balance</span><div class="as-acct-bal">${escapeHtml(figures.balance)}</div></div>
+          <div><span class="as-metric-label">Last reported equity</span><div class="as-acct-bal">${escapeHtml(figures.equity)}</div></div>
+        </div>
+        <div class="as-acct-sub" data-sync-state="${escapeHtml(figures.state)}">${escapeHtml(figures.sync)}</div>
+        <div class="as-acct-capability">${isApi?'Limit alerts unavailable for API accounts':'Open dashboard for account risk details'}</div>
+        <div class="as-acct-actions">
           ${isApi?matchTraderSheetButtons(id):`<button class="btn btn-ghost" style="padding:4px 8px;font-size:10px" onclick="event.stopPropagation();setPrimaryAccount(${jsq(id)})">Primary</button>
           <button class="btn btn-ghost" style="padding:4px 8px;font-size:10px;color:var(--red)" onclick="event.stopPropagation();deactivateAccount(${jsq(id)})">Remove account</button>`}
         </div>
@@ -2420,6 +2502,7 @@ function renderAcctSheet(){
   // Polling re-renders the open sheet every few seconds. Rebuilding identical markup used to replace the
   // element under the user's finger or keyboard focus (focus fell to <body>); skip it, and when the content
   // did change, put focus back on the same control of the same account.
+  renderWorkspaceDirectory();
   if(body.dataset.rendered===html) return;
   const focused=body.contains(document.activeElement)?document.activeElement:null;
   const row=focused&&focused.closest('[data-acct]');
@@ -2432,6 +2515,215 @@ function renderAcctSheet(){
     const target=again&&[again,...again.querySelectorAll('button')][slot];
     if(target) target.focus({preventScroll:true});
   }
+}
+
+
+// Presentation of already-owned account metadata. Never infer a prop stage from a broker's DEMO/REAL flag,
+// a balance, an account label, or an internal connector key. An unknown stays unknown.
+function workspaceStageLabel(raw){
+  const t=String(raw||'').trim().toLowerCase();
+  if(/^(master|funded)$/.test(t)||/^(?:[123]_?step(?:_?pro)?|zero|pro)_(?:master|funded)$/.test(t)) return 'Funded';
+  if(/^(eval|evaluation)$/.test(t)||/^(?:[123]_?step(?:_?pro)?|zero|pro)_(?:eval|evaluation|phase[123])$/.test(t)) return 'Evaluation';
+  return '';
+}
+function workspaceCurrency(raw){
+  return typeof raw==='string'&&/^[A-Z]{3}$/.test(raw.trim().toUpperCase())?raw.trim().toUpperCase():'';
+}
+function workspaceNumber(raw){
+  return (typeof raw==='number'||(typeof raw==='string'&&raw.trim()!==''))&&Number.isFinite(Number(raw))?Number(raw):null;
+}
+function workspaceMoney(raw,currency,compact=false){
+  const n=workspaceNumber(raw); if(n===null)return '—';
+  const short=compact&&n>0&&n%1000===0;
+  const value=short?n/1000:n;
+  const opts={minimumFractionDigits:compact?0:2,maximumFractionDigits:2};
+  if(currency){opts.style='currency';opts.currency=currency;}
+  let amount;
+  try{amount=new Intl.NumberFormat('en-US',opts).format(value);}catch(_){amount=new Intl.NumberFormat('en-US',{minimumFractionDigits:opts.minimumFractionDigits,maximumFractionDigits:2}).format(value);}
+  return amount+(short?'K':'');
+}
+function workspaceAccountIdentity(id,info){
+  const api=info.connectorType==='matchtrader_api';
+  const bridge=window.TaliMatchTrader;
+  const card=api&&bridge&&typeof bridge.cardFor==='function'?bridge.cardFor(id):null;
+  const setup=window.TaliAccountSetup;
+  const profile=api&&setup&&typeof setup.savedSwitcherProfile==='function'?setup.savedSwitcherProfile(id):null;
+  const currency=workspaceCurrency(api?(profile?.size?.currency||card?.currency||info.currency):info.currency);
+  const stage=workspaceStageLabel(api?profile?.type:info.accountType);
+  const size=workspaceNumber(api?profile?.size?.amount:(['unknown','estimated','stale'].includes(info.accountSizeSource)?null:info.accountSize));
+  const allocation=size!==null&&size>0?workspaceMoney(size,currency,true):'Allocation not confirmed';
+  const number=api?(card?.masked_login||info.displayId||'Account number unavailable'):(info.displayId||String(id));
+  const mode=String(card?.provider_account_type||info.providerAccountType||'').trim().toUpperCase();
+  const providerMode=api&&['REAL','DEMO'].includes(mode)?' · '+mode:'';
+  const label=api?(card?.broker_name||'Match-Trader')+' · API'+providerMode:(info.label||'Linked account');
+  const source=api?'Match-Trader · '+(profile?'Saved setup':'Stage/size need confirmation')+' · provider identifier as supplied'+(providerMode?' · Broker mode, not prop stage':''):(info.connectorType==='fundingpips_extension'?'FundingPips · extension':'Linked account')+' · account record';
+  return {number:number==='…'?'Account number unavailable':number,stageLine:allocation+' · '+(stage||'Stage not confirmed'),label,source:source+(!currency?' · Currency not reported':''),currency,stage};
+}
+function workspaceAccountFigures(id,info){
+  const api=info.connectorType==='matchtrader_api',bridge=window.TaliMatchTrader;
+  if(api){
+    const row=bridge&&typeof bridge.accountSheetReadout==='function'?bridge.accountSheetReadout(id):null;
+    const currency=workspaceCurrency(row?.currency||info.currency);
+    return {balance:workspaceMoney(row?.balance,currency),equity:workspaceMoney(row?.equity,currency),sync:row?.sync||'Waiting for account data',state:row?.state||'unknown'};
+  }
+  const live=liveAccountsCache[id]||{};
+  const currency=workspaceCurrency(live.currency||info.currency);
+  const stamp=live.last_sync||live.last_updated||'';
+  const d=new Date(stamp);
+  const status=String(live.sync_state||live.connector_state||live.lifecycle_state||live.status||'').toLowerCase();
+  const problem=!!live.error||/error|fail|disconnect|stale|paused|forbidden/.test(status);
+  return {
+    balance:workspaceMoney(live.balance??acctBalances[id],currency),
+    equity:workspaceMoney(live.equity,currency),
+    sync:(problem?'Connection needs attention · ':'')+(Number.isFinite(d.getTime())?'Last report '+d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Update time unavailable'),
+    state:problem?'attention':'reported'
+  };
+}
+
+
+function workspaceDirectoryRows(accounts, selected, filter, identityFor, figuresFor, allowApi){
+  return Object.entries(accounts).filter(([id,info])=>info&&(!((info.connectorType==='matchtrader_api'))||allowApi(id))).map(([id,info])=>{
+    const identity=identityFor(id,info);
+    return {id,identity,figures:figuresFor(id,info),active:id===selected,primary:!!info.isPrimary,api:info.connectorType==='matchtrader_api'};
+  }).filter(row=>filter==='all'||(filter==='unknown'?!row.identity.stage:row.identity.stage.toLowerCase()===filter));
+}
+function renderWorkspaceDirectory(){
+  const page=document.getElementById('page-accounts'),results=document.getElementById('wsDirectoryResults'),status=document.getElementById('wsDirectoryStatus');
+  if(!page||!results||!status)return;
+  // Clear even hidden DOM on loss/replacement of session. Account data only comes from the accepted map.
+  if(!taliSessionAccepted||!getSessionToken()||workspaceDirectorySession!==getSessionToken()){
+    document.getElementById('wsAccountOverview').hidden=true;
+    document.getElementById('wsAccountStages').textContent='';
+    document.getElementById('wsAccountConnections').textContent='';
+    results.replaceChildren();delete results.dataset.rendered;status.textContent='Waiting for your account list.';return;
+  }
+  if(!page.classList.contains('active'))return;
+  const filter=page.querySelector('[data-ws-filter][aria-pressed="true"]')?.dataset.wsFilter||'all';
+  const view=page.querySelector('[data-ws-view][aria-pressed="true"]')?.dataset.wsView||'cards';
+  const rows=workspaceDirectoryRows(ACCOUNTS,activeAcct,filter,workspaceAccountIdentity,workspaceAccountFigures,id=>!!window.TaliMatchTrader?.cardFor(id));
+  const all=workspaceDirectoryRows(ACCOUNTS,activeAcct,'all',workspaceAccountIdentity,workspaceAccountFigures,id=>!!window.TaliMatchTrader?.cardFor(id));
+  document.getElementById('wsAccountOverview').hidden=!all.length;
+  const funded=all.filter(row=>row.identity.stage==='Funded').length;
+  const evaluation=all.filter(row=>row.identity.stage==='Evaluation').length;
+  const attention=all.filter(row=>row.figures.state==='attention').length;
+  const reported=all.filter(row=>row.figures.state==='reported').length;
+  document.getElementById('wsAccountStages').textContent=
+    funded+' funded · '+evaluation+' evaluation · '+(all.length-funded-evaluation)+' unclassified';
+  document.getElementById('wsAccountConnections').textContent=
+    reported+' reported · '+attention+' need attention · '+(all.length-reported-attention)+' unknown';
+  const esc=escapeHtml;
+  const state=r=>'<span class="ws-sync" data-state="'+esc(r.figures.state)+'">'+esc(r.figures.sync)+'</span>';
+  const open=r=>'<button type="button" class="btn btn-ghost ws-open" data-ws-open="'+esc(r.id)+'">'+(r.active?'View active account':'View account')+'</button>';
+  const capability=r=>r.api?'Limit alerts unavailable for API accounts':'Risk details on account dashboard';
+  const mark=r=>r.active?'<span class="ws-active-marker">Active</span>':'';
+  const html=rows.length?(view==='table'?'<div class="ws-table-wrap" tabindex="0" role="region" aria-label="Account comparison, scroll horizontally"><table class="ws-table"><thead><tr><th scope="col">Account</th><th scope="col">Allocation / stage</th><th scope="col">Last reported balance</th><th scope="col">Last reported equity</th><th scope="col">Status / coverage</th><th scope="col">Details</th></tr></thead><tbody>'+rows.map(r=>'<tr><td><strong>'+esc(r.identity.number)+'</strong> '+mark(r)+'<small>'+esc(r.identity.label)+'</small></td><td>'+esc(r.identity.stageLine)+'<small>'+esc(r.identity.source)+'</small></td><td class="ws-amount">'+esc(r.figures.balance)+'</td><td class="ws-amount">'+esc(r.figures.equity)+'</td><td>'+state(r)+'<small>'+capability(r)+'</small></td><td>'+open(r)+'</td></tr>').join('')+'</tbody></table></div>':'<div class="ws-card-grid">'+rows.map(r=>'<article class="ws-account-card'+(r.active?' is-active':'')+'"><div class="ws-account-top"><strong class="ws-number">'+esc(r.identity.number)+'</strong>'+mark(r)+'</div><h2>'+esc(r.identity.stageLine)+'</h2><p>'+esc(r.identity.label)+'</p><p class="ws-source">'+esc(r.identity.source)+'</p><div class="ws-account-values"><div><span>Last reported balance</span><strong class="ws-amount">'+esc(r.figures.balance)+'</strong></div><div><span>Last reported equity</span><strong class="ws-amount">'+esc(r.figures.equity)+'</strong></div></div>'+state(r)+'<p class="ws-capability">'+capability(r)+'</p>'+open(r)+'</article>').join('')+'</div>'):'<div class="ws-directory-empty">'+(all.length?'No accounts match this filter.':'No linked accounts. Add an account to get started.')+'</div>';
+  const count=rows.length+' of '+all.length+' linked accounts';
+  if(status.textContent!==count)status.textContent=count;
+  if(results.dataset.rendered===html)return;
+  const focused=results.contains(document.activeElement)?document.activeElement?.dataset.wsOpen:null;
+  results.innerHTML=html;results.dataset.rendered=html;
+  if(focused!==null&&focused!==undefined){
+    const next=Array.from(results.querySelectorAll('[data-ws-open]')).find(e=>e.dataset.wsOpen===focused);
+    if(next)next.focus({preventScroll:true});
+  }
+}
+function bindWorkspaceDirectory(){
+  const page=document.getElementById('page-accounts');if(!page)return;
+  page.addEventListener('click',e=>{
+    const btn=e.target.closest('button');if(!btn)return;
+    const group=btn.hasAttribute('data-ws-filter')?'data-ws-filter':btn.hasAttribute('data-ws-view')?'data-ws-view':null;
+    if(group){page.querySelectorAll('['+group+']').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)));renderWorkspaceDirectory();return;}
+    if(!btn.hasAttribute('data-ws-open'))return;
+    const id=btn.dataset.wsOpen;
+    if(!taliSessionAccepted||!getSessionToken()||workspaceDirectorySession!==getSessionToken()||!Object.hasOwn(ACCOUNTS,id))return;
+    if(ACCOUNTS[id].connectorType==='matchtrader_api'&&!window.TaliMatchTrader?.cardFor(id))return;
+    switchAccount(id);
+    const home=document.querySelector('.bnav-item[data-page="dash"]');if(home)home.click();
+  });
+  window.addEventListener('storage',e=>{if(e.key===TALI_SESSION_TOKEN_KEY||e.key===null)renderWorkspaceDirectory();});
+}
+bindWorkspaceDirectory();
+
+
+function moveWorkspaceActivityPanel(page){
+  const panel=document.getElementById('mtApiPanel'),mount=document.getElementById('wsActivityMount'),home=document.getElementById('dashLayout'),link=document.getElementById('wsHomeActivityLink');
+  if(!panel||!mount||!home||!link)return;
+  if(page==='analytics'){if(panel.parentNode!==mount)mount.appendChild(panel);}
+  else if(panel.parentNode!==home)home.insertBefore(panel,link);
+  renderWorkspaceActivityState();
+}
+function selectActivityView(view){
+  const mount=document.getElementById('wsActivityMount');
+  mount.dataset.view=view;
+  document.querySelectorAll('#wsActivityFilters button').forEach(button=>{
+    button.setAttribute('aria-pressed', String(button.dataset.activity===view));
+  });
+}
+document.getElementById('wsActivityFilters').addEventListener('click',event=>{
+  const button=event.target.closest('button[data-activity]');
+  if(!button)return;
+  selectActivityView(button.dataset.activity);
+  renderWorkspaceActivityState();
+});
+function renderWorkspaceActivityState(){
+  const note=document.getElementById('wsActivityUnavailable');
+  if(!note)return;
+  const selected=activeAcct&&Object.hasOwn(ACCOUNTS,activeAcct);
+  const panel=document.getElementById('mtApiPanel');
+  const available=selected&&dashIsApi()&&panel&&panel.style.display!=='none';
+  note.hidden=!!available;
+  const filters=document.getElementById('wsActivityFilters');
+  filters.hidden=!available;
+  const mount=document.getElementById('wsActivityMount');
+  const pending=document.getElementById('wsPendingEmpty');
+  pending.hidden=!available||mount.dataset.view!=='pending'||!!panel.querySelector('#mtApiPendingOrders');
+  if(!pending.hidden){
+    const snapshot=window.TaliMatchTrader.snapshotFor(activeAcct);
+    const confirmed=snapshot?.connection?.account_key===activeAcct&&snapshot.freshness?.pending_orders?.status==='fresh'
+      &&Array.isArray(snapshot.pending_orders)&&snapshot.pending_orders.length===0;
+    pending.textContent=confirmed?'No pending orders in the latest report.':'Pending orders unavailable.';
+  }
+  if(!available)note.textContent=!selected?'Connect an account to view activity.':dashIsApi()?'Waiting for broker-reported positions and orders.':'This connection does not supply the detailed positions and orders panel. Review supported account metrics and trade history below.';
+}
+function openWorkspaceRiskDetails(){
+  if(!activeAcct)return;
+  const target=document.getElementById(dashIsApi()?'challengeBlock':'legacyRisk');
+  if(target&&!target.hidden){
+    target.scrollIntoView({block:'start',behavior:'auto'});
+    target.setAttribute('tabindex','-1');target.focus({preventScroll:true});
+  }
+}
+function workspaceRiskText(view, attention){
+  if(attention)return 'Risk data needs attention';
+  if(!view||view.state!=='ready'||view.stale||view.error)return 'Risk & limits';
+  const meters=(view.meters||[]).filter(m=>m.id==='daily'||m.id==='overall');
+  // Only surface explicitly measured warnings. Never invent a healthy overall state or treat estimates as breaches.
+  const alert=meters.find(m=>m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||'')&&m.tone==='red')||meters.find(m=>m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||'')&&m.tone==='orange');
+  return alert&&alert.statusLabel?'Last measured: '+alert.statusLabel:'Risk & limits';
+}
+function renderWorkspaceRisk(){
+  const label=document.getElementById('wsRiskLabel'),btn=document.getElementById('wsRiskDetails');
+  if(!label||!btn)return;
+  btn.disabled=!activeAcct;
+  label.textContent=workspaceRiskText(dashIsApi()?dashChallenge:null,dashAttention);
+}
+function openWorkspaceNews(){
+  const tab=document.getElementById('dtabNews');if(tab)tab.click();
+  openDrawer();
+  fetchNews();
+}
+function renderWorkspaceNews(){
+  const status=document.getElementById('wsNewsStatus'),items=document.getElementById('wsNewsItems');
+  if(!status||!items)return;
+  const policy=document.getElementById('wsNewsPolicy');
+  const account=workspaceDirectorySession===getSessionToken()&&taliSessionAccepted ? ACCOUNTS[activeAcct] : null;
+  if(policy) policy.hidden=!(account?.connectorType==='fundingpips_extension' && account.accountType==='2_step_master');
+  const state=workspaceNewsState;
+  const events=state.state==='ready'?(dashboardState.news||[]).slice(0,3):[];
+  status.textContent=state.state==='ready'?(events.length?'Events returned by the calendar feed':'No events returned in the feed’s covered window')+' · checked '+new Date(state.checkedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):state.state==='error'?'Calendar currently unavailable.':'Checking the calendar feed…';
+  if(state.state==='ready'&&state.sourceTime)status.textContent+=' · Feed retrieved '+new Date(state.sourceTime).toLocaleString();
+  const html=events.map(e=>'<div class="ws-news-row"><strong>'+escapeHtml(e.title||'Scheduled event')+'</strong><span>'+escapeHtml(e.time_et||formatAbsoluteShort(e.time_utc||e.start_at||e.event_time||e.datetime||e.starts_at))+' · '+escapeHtml(e.impact||e.severity||'Impact not reported')+'</span></div>').join('');
+  if(items.dataset.rendered!==html){items.innerHTML=html;items.dataset.rendered=html;}
 }
 
 const ADD_ACCOUNT_PATHS={
@@ -2784,6 +3076,7 @@ function switchAccount(id){
   if(id===activeAcct){closeAcctSheet();return;}
   closeAcctSheet();
   activeAcct=id;
+  selectActivityView('open');
   legacyFreshness=null; clearTimeout(legacyFreshnessTimer);
   payoutLiveness={acct:id,live:null};
   payoutFetchSeq++; challengesFetchSeq++;
@@ -2941,6 +3234,7 @@ let analyticsFetchSeq=0;
 let journalFetchSeq=0;
 let payoutFetchSeq=0;
 let newsFetchSeq=0;
+let workspaceNewsState={state:'loading',checkedAt:0};
 
 function setOverviewStat(id,val,sub,tone='txt-dim'){
   const valEl=document.getElementById(id);
@@ -2952,7 +3246,36 @@ function setOverviewStat(id,val,sub,tone='txt-dim'){
   if(subEl)subEl.textContent=sub;
 }
 
+// Reuse the authenticated snapshot. The account and close history must both be current.
+function renderPerformanceEvidence(){
+  const output=document.getElementById('wsPerformanceEvidence');
+  if(!output)return;
+  output.hidden=true;
+  output.textContent='';
+  const bridge=window.TaliMatchTrader;
+  if(!taliSessionAccepted||!activeAcct||workspaceDirectorySession!==getSessionToken())return;
+  const card=bridge?.cardFor?.(activeAcct);
+  if(!card||card.status!=='active'||bridge.accountSheetReadout?.(activeAcct)?.state!=='reported')return;
+  const snapshot=bridge.snapshotFor(activeAcct);
+  if(!snapshot?.connection||snapshot.connection.id!==card.id||snapshot.connection.account_key!==activeAcct)return;
+  const history=snapshot.history, stats=history?.period_stats;
+  const freshness=snapshot.freshness?.closed_positions;
+  if(freshness?.is_stale!==false||freshness.status!=='fresh'||!freshness.last_success_at)return;
+  if(history?.queued_intervals!==0||history?.coverage_status!=='complete_for_requested_range'||history.gap_count!==0||stats?.is_complete_for_requested_range!==true)return;
+  const count=stats.closed_entries, wins=stats.winning_entries, losses=stats.losing_entries;
+  if(history.closed_entry_count!==count||![count,wins,losses].every(n=>Number.isSafeInteger(n)&&n>=0)||!count||wins+losses>count)return;
+  const first=Date.parse(stats.first_close_time), last=Date.parse(stats.last_close_time);
+  if(!Number.isFinite(first)||!Number.isFinite(last)||first>last)return;
+  const date=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric'});
+  const range=date.formatRange?date.formatRange(first,last):date.format(first)+' – '+date.format(last);
+  output.textContent=range+' · '+count+' closes · '+wins+' won · '+losses+' lost · Complete for the requested range';
+  output.hidden=false;
+}
+document.addEventListener('tali:session',renderPerformanceEvidence);
+window.addEventListener('storage',renderPerformanceEvidence);
+
 function renderOverviewCards(){
+  renderPerformanceEvidence();
   const hasActive=!!(activeAcct&&hasLinkedAccounts());
   const emptyEl=document.getElementById('overviewEmptyState');
   const cardsEl=document.getElementById('overviewCards');
@@ -3153,6 +3476,8 @@ function renderDashboardCards(){
   renderDashboardFocusCard();
   renderDashboardAlertsPanel();
   renderDashboardEventsPanel();
+  renderWorkspaceNews();
+  renderWorkspaceActivityState();
   refreshDashboardQuickActions();
 }
 
@@ -3174,10 +3499,10 @@ function renderHeaderAccount(){
   if(!a){ name.textContent='TaliTrade'; idEl.textContent=''; btn.setAttribute('aria-label','Accounts: no account connected. Open to add an account'); return; }
   const card=dashIsApi()?TaliMatchTrader.cardFor(activeAcct):null;
   const broker=card?(card.broker_name||'Match-Trader'):(a.displayName||a.label||activeAcct);
-  const masked=card?(card.masked_login||''):(a.displayId||'');
+  const identity=workspaceAccountIdentity(activeAcct,a);
   name.textContent=broker;
-  idEl.textContent=masked?masked+(card&&card.provider_account_type?' · '+card.provider_account_type.toLowerCase():''):'';
-  btn.setAttribute('aria-label','Account: '+broker+(masked?' '+masked:'')+'. Switch or add account');
+  idEl.textContent=identity.number+(identity.stage?' · '+identity.stage:'');
+  btn.setAttribute('aria-label','Account: '+broker+' '+identity.number+'. '+identity.stageLine+'. Switch or add account');
 }
 function meterHtml(m,i){
   const tone=m.tone||'dim', st=m.state;
@@ -3210,13 +3535,14 @@ var dashChallenge=null;
 function renderChallengeBlock(){
   const box=document.getElementById('challengeBlock'),body=document.getElementById('challengeBody'),meta=document.getElementById('challengeMeta');
   if(!box||!body) return;
-  if(!dashIsApi()){ box.hidden=true; body.innerHTML=''; delete body.dataset.rendered; dashChallenge=null; return; }
+  if(!dashIsApi()){ box.hidden=true; body.innerHTML=''; delete body.dataset.rendered; dashChallenge=null; renderWorkspaceRisk(); return; }
   box.hidden=false;
   const snap=TaliMatchTrader.snapshotFor(activeAcct);
   const view=TaliMatchTraderCore.challengeView(TaliMatchTrader.progressFor(activeAcct),{
     setupEnabled:!!(TaliMatchTrader.serviceStatus()||{}).account_setup,
     error:TaliMatchTrader.progressErrorFor(activeAcct), waitingForSync:!!(snap&&!snap.summary), currency:(ACCOUNTS[activeAcct]||{}).currency});
   dashChallenge=view;
+  renderWorkspaceRisk();
   if(meta){
     const p=TaliMatchTrader.progressFor(activeAcct);
     meta.textContent=view.state==='ready'&&p&&p.server_time?'Checked '+TaliMatchTraderCore.formatDateTime(p.server_time):'';
@@ -3276,7 +3602,7 @@ document.addEventListener('click',(ev)=>{
   const sync=()=>{ if(el.classList.contains('open')) el.removeAttribute('inert'); else el.setAttribute('inert',''); };
   sync(); new MutationObserver(sync).observe(el,{attributes:true,attributeFilter:['class']});
 });
-function renderDashboardLayout(){ setDashMode(); renderHeaderAccount(); renderChallengeBlock(); renderDashBanners(); }
+function renderDashboardLayout(){ renderPerformanceEvidence(); setDashMode(); renderHeaderAccount(); renderChallengeBlock(); renderDashBanners(); }
 
 // ── TRADING RULES SHEET for API accounts: built from the saved setup as the server measured it ──
 var rulesLoadTimer=null;
@@ -3458,6 +3784,7 @@ if(window.TaliMatchTrader){
     renderHistoryPanel:()=>renderHistoryPanel(),
     reloadHistory:()=>{resetHistoryState(true);loadHistoryPage(true);fetchJournal();},
     rerenderAccountSheet:()=>renderAcctSheet(),
+    onWorkspaceActivityRendered:()=>renderWorkspaceActivityState(),
     setManualSyncState:(id,next)=>setManualSyncState(id,next),
     showAccountActionStatus:(message,tone)=>showAccountActionStatus(message,tone),
     setTopStatus:(text,color)=>{const el=document.getElementById('tb-status');if(el){el.textContent=text;el.style.color=color;}},
@@ -3536,6 +3863,7 @@ if(window.TaliMatchTrader){
       renderDashboardLayout();   // the account label lives in the header only
       if(view.accountKey&&ACCOUNTS[view.accountKey]&&view.balanceText){
         ACCOUNTS[view.accountKey].balanceText=view.balanceText;
+        renderWorkspaceDirectory();
         if(document.getElementById('acct-sheet').classList.contains('open'))renderAcctSheet();
       }
     }
@@ -3727,15 +4055,16 @@ async function fetchStatus(){
   if(!taliSessionAccepted) return;   // nothing to show before sign-in or while the stored session is being checked
   const requestSeq=++statusFetchSeq;
   const requestedAcct=activeAcct;
+  const requestedSession=getSessionToken();
   const started=performance.now();
   if(window.TaliMatchTrader && TaliMatchTrader.isApiAccount(activeAcct)) return TaliMatchTrader.refreshSnapshot(activeAcct);
   try{
     const res=await fetch(API+'/extension/status',{headers:taliAuthHeaders()});
-    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct||requestedSession!==getSessionToken()) return;
     if(res.status===401){ handleSessionRejected(); return; }   // the session expired or was revoked while the page was open
     if(!res.ok) throw new Error('status '+res.status);
     const data=await res.json();
-    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct||requestedSession!==getSessionToken()) return;
     // A stale account (feed stopped) is listed separately with its last known values and age; show them,
     // clearly labelled as stale, instead of hiding the numbers. Never treat it as live.
     const liveAcct=data.accounts&&data.accounts[activeAcct];
@@ -3921,7 +4250,7 @@ async function fetchStatus(){
     }
     refreshAccountSettingsSurface();
   }catch(e){
-    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct) return;
+    if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct||requestedSession!==getSessionToken()) return;
     expireLegacyFreshness();
     document.getElementById('tb-status').textContent='connection error';
     document.getElementById('tb-status').style.color='var(--red)';
@@ -5026,7 +5355,8 @@ function renderHistoryPanel(){
 async function fetchJournal(){
   const requestSeq=++journalFetchSeq;
   const requestedAcct=activeAcct;
-  const isCurrent=()=>requestSeq===journalFetchSeq&&requestedAcct===activeAcct;
+  const requestedSession=getSessionToken();
+  const isCurrent=()=>requestSeq===journalFetchSeq&&requestedAcct===activeAcct&&requestedSession===getSessionToken();
   if(!activeAcct||!hasLinkedAccounts()){
     renderNoAccountState('journal');
     return;
@@ -5048,11 +5378,11 @@ async function fetchJournal(){
       return`<div class="journal-entry rip">
         <div class="je-head">
           <div class="je-ico" style="background:${win?'var(--green-dim)':'var(--red-dim)'};color:${win?'var(--green)':'var(--red)'}">${win?winIco:lossIco}</div>
-          <div class="je-info"><div class="je-sym" style="color:${win?'var(--green)':'var(--red)'}">${t.symbol||'?'} · ${t.direction||'?'}</div><div class="je-date">${dt}</div></div>
+          <div class="je-info"><div class="je-sym" style="color:${win?'var(--green)':'var(--red)'}">${escapeHtml(t.symbol||'?')} · ${escapeHtml(t.direction||'?')}</div><div class="je-date">${dt}</div></div>
           <div class="je-pl" style="color:${win?'var(--green)':'var(--red)'}">${pnl(t.pnl)}</div>
         </div>
         <div class="je-stats">
-          <div class="je-stat-cell"><div class="je-stat-l">Volume</div><div class="je-stat-v">${t.volume||'?'} lot</div></div>
+          <div class="je-stat-cell"><div class="je-stat-l">Volume</div><div class="je-stat-v">${escapeHtml(t.volume||'?')} lot</div></div>
           <div class="je-stat-cell"><div class="je-stat-l">Balance</div><div class="je-stat-v">${usd(t.balanceAfter)}</div></div>
           <div class="je-stat-cell"><div class="je-stat-l">Daily Used</div><div class="je-stat-v">${t.dailyPct!=null?Math.round(t.dailyPct)+'%':'—'}</div></div>
         </div>
@@ -5236,17 +5566,19 @@ function renderNewsFeedList(){
     let cls='',pillCls='news-pill-now',when=formatStartsIn(m).replace('starts in ','');
     if(m==null||m>60){cls='news-later';pillCls='news-pill-later';}
     else if(m>15){cls='news-soon';pillCls='news-pill-soon';}
-    const fc=e.forecast?`<div style="font-size:10px;color:var(--t3);margin-top:4px;font-family:'JetBrains Mono',monospace">F: ${e.forecast} · P: ${e.previous||'—'}</div>`:'';
+    const fc=e.forecast?`<div style="font-size:10px;color:var(--t3);margin-top:4px;font-family:'JetBrains Mono',monospace">F: ${escapeHtml(e.forecast)} · P: ${escapeHtml(e.previous||'—')}</div>`:'';
     const baseTime=e.time_et||formatAbsoluteShort(e.start_at||e.event_time||e.datetime||e.starts_at);
     return`<div class="news-item ${cls} rip">
-      <div class="news-title">${e.title}${fc}</div>
-      <div class="news-meta"><div class="news-time-str"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ${baseTime}</div><div class="news-pill ${pillCls}">${when}</div></div>
+      <div class="news-title">${escapeHtml(e.title||'Event')}${fc}</div>
+      <div class="news-meta"><div class="news-time-str"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ${escapeHtml(baseTime)}</div><div class="news-pill ${pillCls}">${when}</div></div>
     </div>`;
   }).join('');
 }
 async function fetchNews(){
   const requestSeq=++newsFetchSeq;
   const requestedAcct=activeAcct;
+  workspaceNewsState={state:'loading',checkedAt:0};
+  renderWorkspaceNews();
   const el=document.getElementById('newsList');
   if(el&&(!dashboardState.news||!dashboardState.news.length)){
     el.innerHTML='<div style="text-align:center;padding:26px;color:var(--t3);font-size:12px">Loading economic calendar…</div>';
@@ -5257,14 +5589,17 @@ async function fetchNews(){
     const data=await res.json();
     if(requestSeq!==newsFetchSeq||requestedAcct!==activeAcct) return;
     const fetchedAt=Date.now();
-    const events=(data.events||[]).map(e=>({...e,_fetchedAt:fetchedAt}));
+    if(!Array.isArray(data.events)||data.available!==true)throw new Error('Unavailable calendar');
+    const events=data.events.map(e=>({...e,_fetchedAt:fetchedAt}));
     dashboardState.news=events;
+    workspaceNewsState={state:'ready',checkedAt:fetchedAt,sourceTime:data.fetched_at};
     pushNewsToDrawer(events);
     renderDashboardCards();
     renderNewsFeedList();
   }catch(e){
     if(requestSeq!==newsFetchSeq||requestedAcct!==activeAcct) return;
     dashboardState.news=[];
+    workspaceNewsState={state:'error',checkedAt:0};
     pushNewsToDrawer([]);
     renderDashboardCards();
     if(el)el.innerHTML='<div style="text-align:center;padding:20px;color:var(--red);font-size:12px">Could not load calendar right now. Pull to refresh later.</div>';
@@ -5276,13 +5611,13 @@ async function fetchNews(){
 function renderChallengesAwaitingUpdate(){
   const host=document.getElementById('challengeStatusList');
   if(!host||!activeAcct||(window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct)))return;
-  const meta=document.getElementById('challengeMeta');
+  const meta=document.getElementById('reviewChallengeMeta');
   if(meta) meta.textContent='Account '+activeAcct;
   host.innerHTML='<div class="card card-p" style="text-align:center;color:var(--t3);font-size:12px">Challenge checks need a recent update from this account. They refresh when your trading platform is open with the TaliTrade extension active.</div>';
 }
 async function fetchChallenges(){
   const host=document.getElementById('challengeStatusList');
-  const meta=document.getElementById('challengeMeta');
+  const meta=document.getElementById('reviewChallengeMeta');
   if(!host||!meta)return;
   // A late response for another account, or one overtaken by a newer request or a liveness change, is dropped.
   const seq=++challengesFetchSeq, requestedAcct=activeAcct;
@@ -5452,7 +5787,7 @@ function renderDrawer(){
   if(!items.length){
     // An API account has no limit alerts at all, so an empty list says nothing about its limits.
     const apiAcct=!!(activeAcct&&window.TaliMatchTrader&&TaliMatchTrader.isApiAccount(activeAcct));
-    const msg=drawerTab==='alerts'?(apiAcct?'Limit alerts are not available for API accounts. Check daily loss and drawdown on the dashboard.':'No active risk alerts'):drawerTab==='news'?'No upcoming news events':'All clear — nothing to report';
+    const msg=drawerTab==='alerts'?(apiAcct?'Limit alerts are not available for API accounts. Check daily loss and drawdown on the dashboard.':'No active risk alerts'):drawerTab==='news'?(workspaceNewsState.state==='error'?'Calendar currently unavailable':workspaceNewsState.state==='ready'?'No events returned in the calendar feed’s covered window':'Checking the calendar feed…'):'No notifications returned';
     body.innerHTML=`<div class="notif-empty"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><p>${msg}</p></div>`;
     return;
   }
@@ -5482,7 +5817,7 @@ function renderNotifItem(item){
       :`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
     const symbol=item.symbol||item.currency||'';
     const stamp=item.updated_at?prettyRelativeFromIso(item.updated_at):(item.created_at?prettyRelativeFromIso(item.created_at):'active');
-    return`<div class="notif-item ${unread?'unread':''}" data-read-key="${escapeHtml(getNotifIdentity(item))}"><div class="notif-icon" style="background:${bg};color:${col}">${icon}</div><div class="notif-content"><div class="notif-title">${item.title}</div><div class="notif-sub">${item.sub}</div><div class="notif-meta">${unread?'<span class="notif-dot"></span>':''}<span class="notif-time">${stamp}</span>${symbol?`<span class="notif-time">${escapeHtml(symbol)}</span>`:''}</div><div class="notif-pill" style="background:${bg};color:${col};border:1px solid ${border}">${item.tag}</div></div></div>`;
+    return`<div class="notif-item ${unread?'unread':''}" data-read-key="${escapeHtml(getNotifIdentity(item))}"><div class="notif-icon" style="background:${bg};color:${col}">${icon}</div><div class="notif-content"><div class="notif-title">${escapeHtml(item.title)}</div><div class="notif-sub">${escapeHtml(item.sub)}</div><div class="notif-meta">${unread?'<span class="notif-dot"></span>':''}<span class="notif-time">${stamp}</span>${symbol?`<span class="notif-time">${escapeHtml(symbol)}</span>`:''}</div><div class="notif-pill" style="background:${bg};color:${col};border:1px solid ${border}">${escapeHtml(item.tag)}</div></div></div>`;
   }
   if(item.type==='news'){
     const mins=eventMinutesUntil(item);
@@ -5493,7 +5828,7 @@ function renderNotifItem(item){
     const when=formatStartsIn(mins);
     const symbol=item.symbol||item.currency||'';
     const impact=item.impact||item.severity||'News';
-    return`<div class="notif-item ${unread?'unread':''}" data-read-key="${escapeHtml(getNotifIdentity(item))}"><div class="notif-icon" style="background:${bg};color:${col}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div><div class="notif-content"><div class="notif-title">${item.title}</div><div class="notif-sub">${item.time}${item.forecast?' · F: '+item.forecast:''}${symbol?' · '+symbol:''}</div><div class="notif-meta">${unread?'<span class="notif-dot"></span>':''}<span class="notif-time">${escapeHtml(impact)}</span></div><div class="notif-pill" style="background:${bg};color:${col};border:1px solid ${border}">${when}</div></div></div>`;
+    return`<div class="notif-item ${unread?'unread':''}" data-read-key="${escapeHtml(getNotifIdentity(item))}"><div class="notif-icon" style="background:${bg};color:${col}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div><div class="notif-content"><div class="notif-title">${escapeHtml(item.title)}</div><div class="notif-sub">${escapeHtml(item.time)}${item.forecast?' · F: '+escapeHtml(item.forecast):''}${symbol?' · '+escapeHtml(symbol):''}</div><div class="notif-meta">${unread?'<span class="notif-dot"></span>':''}<span class="notif-time">${escapeHtml(impact)}</span></div><div class="notif-pill" style="background:${bg};color:${col};border:1px solid ${border}">${when}</div></div></div>`;
   }
   return'';
 }
@@ -5504,7 +5839,7 @@ function updateBellDot(){
   const unreadTotal=[...drawerNotifs.alerts,...drawerNotifs.news].filter(isDrawerItemUnread).length;
   const dot=document.getElementById('bellDot');
   const bell=document.getElementById('btnBell');
-  if(bell) bell.setAttribute('aria-label',unreadTotal>0?'Notifications, '+unreadTotal+' unread':'Notifications, all clear');
+  if(bell) bell.setAttribute('aria-label',unreadTotal>0?'Notifications, '+unreadTotal+' unread':'Notifications, no unread items');
   if(unreadTotal>0){
     dot.style.display='block';
     dot.style.background=unreadAlerts.length?'var(--red)':'var(--orange)';
@@ -5561,5 +5896,6 @@ function pushNewsToDrawer(events){
 </script>
 
 <script defer src="/tali-challenges.js"></script>
+<script defer src="/tali-discipline.js"></script>
 </body>
 </html>

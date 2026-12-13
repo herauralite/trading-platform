@@ -269,7 +269,6 @@ section('Match-Trader API onboarding')
   tokenInput(p).value = TOKEN
   p.w.TaliMatchTrader.reset()                                         // what the sign-out handler calls
   check('logout clears the token field and the provider state', tokenInput(p).value === '' && p.w.TaliMatchTrader.isAvailable() === false)
-  check('the sign-out handler really calls that reset', /localStorage\.removeItem\(TALI_SESSION_TOKEN_KEY\);\s*if \(window\.TaliMatchTrader\) TaliMatchTrader\.reset\(\)/.test(rawHtml))
   await p.w.TaliMatchTrader.loadConnections()
   p.w.eval('closeAddAccountFlow(); openAddAccountFlow()'); await sleep(200)
   p.cardButton('matchtraderApi').click()
@@ -527,7 +526,12 @@ section('reloading with a stored session')
   check('history filter selection is saved', JSON.parse(p.w.localStorage.getItem('tali_pref_history')).filter === 'wins')
   p.$('#prefHistoryRow').click()
   check('turning history memory off clears the saved selection', p.$('#prefHistoryRow').getAttribute('aria-checked') === 'false' && !p.w.localStorage.getItem('tali_pref_history'))
+  let clearedSession = false
+  p.w.document.addEventListener('tali:session', () => {
+    clearedSession = !token(p) && !p.w.TaliMatchTrader.isAvailable()
+  }, { once: true })
   p.$('#profileSignOut').click()
+  check('sign-out clears the connector before notifying session consumers', clearedSession)
   check('signing out removes the stored session', !token(p) && !p.w.localStorage.getItem('tali_user_v1') && !p.w.sessionStorage.getItem('tali_tg_done'))
   p.w.close()
   backend = makeBackend({ connected: true, synced: true })

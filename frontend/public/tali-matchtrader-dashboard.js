@@ -13,7 +13,7 @@
     var state = freshState();
 
     function freshState() {
-      return { available: null, service: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null };
+      return { available: null, service: null, cardsSession: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null };
     }
     function now() { return deps.now ? deps.now() : Date.now(); }
     function controller() {
@@ -38,6 +38,7 @@
       var date = doc && doc.getElementById('mtApiHistoryFrom');
       if (date) date.value = '';
       renderPanel(null);
+      if(host&&host.onWorkspaceActivityRendered) host.onWorkspaceActivityRendered();
     }
     function reset() {
       onContextChange();
@@ -48,6 +49,7 @@
     }
     function attach(pageHost) { host = pageHost; }
     function card(accountKey) {
+      if (!deps.getSessionToken() || state.cardsSession!==deps.getSessionToken()) return null;
       for (var i = 0; i < state.cards.length; i++) if (state.cards[i].account_key === accountKey) return state.cards[i];
       return null;
     }
@@ -60,6 +62,7 @@
 
     function loadConnections() {
       var session = deps.getSessionToken();
+      if (state.cardsSession!==session) { state.cards=[]; state.snapshots={}; state.fetchFailed={}; state.lastFetch={}; state.cardsSession=session; }
       if (!session) { state.cards = []; return Promise.resolve(false); }
       return api.listConnections({}).then(function (body) {
         if (session !== deps.getSessionToken()) return false;
@@ -72,6 +75,7 @@
         if (before !== fingerprint() && host) host.rehydrateAccounts();
         return true;
       }, function (err) {
+        if (session!==deps.getSessionToken()) return false;
         if (err && err.status === 404) {   // feature is off on this server: hide it, break nothing
           state.available = false;
           state.service = null;
@@ -82,9 +86,12 @@
         return false;
       });
     }
-    function merge(accounts) { return core.mergeAccounts(accounts, state.cards); }
+    function merge(accounts) { return core.mergeAccounts(accounts, state.cardsSession===deps.getSessionToken()&&deps.getSessionToken()?state.cards:[]); }
     // A card the server just returned for a connection this session created.
     function adoptCard(newCard) {
+      var session=deps.getSessionToken();
+      if (!session) return false;
+      if(state.cardsSession!==session){state.cards=[];state.snapshots={};state.fetchFailed={};state.lastFetch={};state.cardsSession=session;}
       state.cards = state.cards.filter(function (c) { return c.account_key !== newCard.account_key; }).concat([newCard]);
       if (host) host.rehydrateAccounts();
       return true;
@@ -131,6 +138,7 @@
                            balanceText: view.balanceText, accountKey: snapshot.connection.account_key, label: snapshot.connection.display_label,
                            attention: view.attention, topTone: view.topStatus.tone, connection: snapshot.connection });
       renderPanel(snapshot);
+      if (host.onWorkspaceActivityRendered) host.onWorkspaceActivityRendered();
     }
 
     function el(tag, text, style) {
@@ -599,13 +607,16 @@
       f.loading = true; f.error = ''; f.success = '';
       host.renderAddAccountFlow();
       var submittedAt = now();
+      var submittedSession = deps.getSessionToken();
       var request = rotateId !== null ? api.rotate(rotateId, { token: token }) : api.connect({ token: token });
       token = '';                                        // not kept after the request is built
       return request.then(function (body) {
+        if(!submittedSession||submittedSession!==deps.getSessionToken()) return;
         var connection = body.connection || {};
         var key = 'mtapi:' + connection.id;
         if (connection.status !== 'active') {
           return loadConnections().then(function () {
+            if(submittedSession!==deps.getSessionToken()) return;
             fail(connection.status === 'forbidden' ? 'Connected, but this token cannot read everything TaliTrade needs (' + String(connection.status_detail || '').replace('missing_capabilities:', '') + '). Create a token with read access and reconnect.'
               : connection.status === 'pending_review' ? 'The account was saved but the broker platform could not be verified, so it will not sync yet.'
               : 'The account was saved but is not active (' + connection.status + ').');
@@ -620,6 +631,7 @@
           ? Promise.resolve(adoptCard(body.card))
           : loadConnections();                           // older server without the card: one list read instead
         return ready.then(function () {
+          if(submittedSession!==deps.getSessionToken()) return;
           f.loading = false;
           host.closeAddAccountFlow();
           host.activateAccount(key);
@@ -632,12 +644,14 @@
           var imported = body.initial_backfill && body.initial_backfill.resources && body.initial_backfill.resources.length;
           if (!imported) api.startRecentBackfill(connection.id, { fromMs: now() - core.RECENT_BACKFILL_DAYS * 86400000 }).then(null, function () { return null; });
           var started = firstRequest ? Promise.resolve({ request: firstRequest }) : api.sync(connection.id, {});
-          started.then(function (queued) { return watchSync(key, connection.id, queued && queued.request); }, function (err) {
+          started.then(function (queued) { if(submittedSession===deps.getSessionToken()) return watchSync(key, connection.id, queued && queued.request); }, function (err) {
+            if(submittedSession!==deps.getSessionToken()) return;
             host.setManualSyncState(key, { status: 'failed', label: 'failed', message: 'Failed. ' + ((err && err.message) || 'The first sync could not be requested.'), updatedAt: now() });
           });
           loadConnections();                             // refresh readiness/cards in the background
         });
       }, function (err) {
+        if(submittedSession!==deps.getSessionToken()) return;
         fail((err && err.message) || 'Could not connect this account.');
       });
     }
@@ -669,6 +683,23 @@
       });
     }
 
+    // Read-only, account-keyed view of the existing authorized cache. No new requests or unmasking.
+    function accountSheetReadout(accountKey) {
+      var c=card(accountKey);
+      if (!c || !deps.getSessionToken()) return null;
+      var s=state.snapshots[accountKey];
+      if (!s || !s.connection || s.connection.account_key!==accountKey || s.connection.id!==c.id) s=null;
+      var summary=s&&s.summary, fresh=s&&s.freshness&&s.freshness.summary;
+      var stamp=(summary&&fresh&&fresh.last_success_at)||c.last_synced_at;
+      var age=relativeTime(stamp,now());
+      var stateLabel='reported', label='Last sync '+(age||'time unavailable');
+      if (state.fetchFailed[accountKey] || state.listError) {stateLabel='attention';label='Connection error · '+label;}
+      else if (c.status!=='active') {stateLabel='attention';label=(core.CONNECTION_STATUS_TEXT[c.status]||['Connection status unavailable'])[0]+' · '+label;}
+      else if (fresh&&fresh.is_stale) {stateLabel='attention';label='Delayed · '+label;}
+      else if (!age) {stateLabel='unknown';label='Connected · first sync pending';}
+      return {balance:summary?summary.balance:c.balance,equity:summary?summary.equity:null,currency:summary&&s.connection.currency?s.connection.currency:c.currency,sync:label,state:stateLabel};
+    }
+
     function sheetSubtitle(accountKey) {
       var c = card(accountKey);
       if (!c) return '';
@@ -682,7 +713,7 @@
       attach: attach, reset: reset, onContextChange: onContextChange, loadConnections: loadConnections, merge: merge,
       isApiAccount: isApiAccount, connectionIdForAccount: connectionIdForAccount, refreshSnapshot: refreshSnapshot,
       loadHistoryPage: loadHistoryPage, renderJournal: renderJournal, manualSync: manualSync, submitToken: submitToken,
-      openReconnect: openReconnect, disconnect: disconnect, sheetSubtitle: sheetSubtitle, clearTokenInput: clearTokenInput,
+      openReconnect: openReconnect, disconnect: disconnect, sheetSubtitle: sheetSubtitle, accountSheetReadout: accountSheetReadout, clearTokenInput: clearTokenInput,
       isAvailable: function () { return state.available === true; },
       serviceStatus: function () { return state.service; },
       lastConnectTimings: function () { return state.lastConnectTimings || null; },

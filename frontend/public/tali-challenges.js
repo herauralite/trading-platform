@@ -3,7 +3,11 @@
   if (!page) return;
   const root = document.createElement('section');
   root.className = 'quest';
-  page.prepend(root);
+  const workspaceIntro = page.querySelector("#wsReviewIntro");
+  const routine = page.querySelector("#page-discipline");
+  if (routine) routine.after(root);
+  else if (workspaceIntro) workspaceIntro.after(root);
+  else page.prepend(root);
   const style = document.createElement('style');
   style.textContent = `
     .quest{--mint:#82e3b8;--soft:#abc1ce;color:#ecf5fa;margin:0 auto 24px;max-width:900px}
@@ -158,6 +162,12 @@
       <i class="pace-shell pat-${turtle.pattern}"></i>${id==='cap'?'':decoration}</span></span></span></span><span class="pace-feedback" aria-live="polite"></span></${tag}>`;
 
   }
+  // Discipline shows the trader's own Pace (same drawing, no new art). Read-only: no XP or wardrobe here.
+  window.TaliPace={mini(turtle,skin){
+    const safe=turtle&&starters[turtle.body]&&starters[turtle.shell]?turtle:{body:'moss',shell:'moss',pattern:'plain'};
+    const look=looks.find(l=>l[0]===skin)||looks[0];
+    return portrait([look[0],look[1]],1,true,{...safe,pattern:patterns[safe.pattern]?safe.pattern:'plain'});
+  }};
   const goals={risk:'Review my risk limits',evaluation:'Pass an evaluation',payout:'Receive my first payout'};
   function quiz(kind){return state.quizzes[kind].item;}
   function periodKey(kind){return state.quizzes[kind].period;}
@@ -289,6 +299,7 @@
       const kind=option.dataset.quiz, [id]=quiz(kind),pick=Number(option.dataset.option);
       openPanel=kind;
       if(await act(kind,String(pick),{question:id,period:option.dataset.period})){
+        if (kind==='daily') document.dispatchEvent(new Event('tali:daily-answered'));
         const result=state.quizzes[kind].result||{};
         if(result.correct){const win=root.querySelector('.quiz-win');win?.classList.add('celebrate');win?.focus();if(result.xp)greet('+'+result.xp+' XP');}
         else root.querySelector('.quiz-miss')?.focus();

@@ -488,6 +488,15 @@ async def ensure_users_tables():
     logger.info("users + prop_accounts tables ready")
 
 
+async def ensure_discipline_tables():
+    """Discipline Phase 1 tables (additive, IF NOT EXISTS). Created whether or not TALITRADE_DISCIPLINE
+    is on, so turning the feature on or off never needs a schema step and never deletes saved data."""
+    from app.core.database import engine
+    from app.services import discipline
+    async with engine.begin() as conn:
+        await discipline.ensure_schema(conn)
+
+
 async def ensure_waitlist_table():
     from app.core.database import engine
     async with engine.begin() as conn:
@@ -1468,6 +1477,7 @@ async def _run_schema_steps(step):
     await step("ensure_waitlist_table", ensure_waitlist_table)
     await step("ensure_demo_scores_table", ensure_demo_scores_table)
     await step("auth_rate_limit_schema", auth_rate_limit.ensure_schema)
+    await step("discipline_schema", ensure_discipline_tables)
     await step("community_bot_setup", community_bot.setup)
 
 
@@ -1582,6 +1592,8 @@ from app.routers import ingest
 app.include_router(ingest.router)
 app.include_router(mt_api_routes.router)
 app.include_router(setup_routes.router)
+from app.routers import discipline as discipline_routes
+app.include_router(discipline_routes.router)
 from app.core.database import engine
 
 logger.info(
@@ -2605,13 +2617,19 @@ def is_index_relevant(event: dict) -> bool:
 async def fetch_news_calendar() -> list:
     global news_cache, news_last_fetch
     now = datetime.now(timezone.utc)
-    if news_last_fetch and (now - news_last_fetch).seconds < 3600 and news_cache:
+    if news_last_fetch and 0 <= (now - news_last_fetch).total_seconds() < 3600:
         return news_cache
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             res = await client.get("https://nfs.faireconomy.media/ff_calendar_thisweek.json", headers={"User-Agent": "Mozilla/5.0"})
             if res.status_code == 200:
-                news_cache     = res.json()
+                rows = res.json()
+                if not isinstance(rows, list) or not all(
+                    isinstance(row, dict) and all(isinstance(row.get(k), str) for k in ("country", "title", "impact", "date"))
+                    for row in rows
+                ):
+                    return news_cache
+                news_cache = rows
                 news_last_fetch = now
                 logger.info(f"News calendar: {len(news_cache)} events fetched")
                 return news_cache
@@ -3225,20 +3243,28 @@ async def extension_status(principal: Principal = Depends(ingest_auth.require_in
 
 @app.get("/extension/news")
 async def get_news():
+    from zoneinfo import ZoneInfo
     events = await fetch_news_calendar()
-    now    = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    available = bool(news_last_fetch and 0 <= (now - news_last_fetch).total_seconds() < 3600)
     upcoming = []
-    for event in events:
-        if not is_index_relevant(event): continue
+    for event in events if available else []:
+        if not is_index_relevant(event):
+            continue
         et = parse_event_time(event)
-        if not et: continue
+        if not et:
+            continue
         mins = (et - now).total_seconds() / 60
         if -60 < mins < 480:
-            et_offset = -4 if 3 <= et.month <= 11 else -5
-            et_time   = et + timedelta(hours=et_offset)
-            upcoming.append({"title": event.get("title"), "currency": event.get("country"), "time_et": et_time.strftime("%I:%M %p ET"), "time_utc": et.isoformat(), "minutes_until": round(mins), "forecast": event.get("forecast"), "previous": event.get("previous")})
-    upcoming.sort(key=lambda x: x["minutes_until"])
-    return {"events": upcoming[:10]}
+            upcoming.append({
+                "title": event.get("title"), "currency": event.get("country"),
+                "impact": "High", "time_et": et.astimezone(ZoneInfo("America/New_York")).strftime("%I:%M %p ET"),
+                "time_utc": et.isoformat(), "minutes_until": round(mins),
+                "forecast": event.get("forecast"), "previous": event.get("previous"),
+            })
+    upcoming.sort(key=lambda event: event["time_utc"])
+    return {"events": upcoming[:10], "available": available, "fetched_at": news_last_fetch,
+            "source": "Fair Economy", "firm_restrictions_verified": False}
 
 
 @app.get("/extension/payout")
