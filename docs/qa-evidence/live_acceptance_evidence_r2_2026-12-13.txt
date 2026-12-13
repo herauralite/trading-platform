@@ -1,0 +1,76 @@
+# scripts/qa/live_acceptance.py — reproducible evidence, round 2 (2026-12-13T08:17:24Z)
+backend under test: main 6d452476b6665560f38f581fe2f7a7ef9094773a via qa_live_stack.py --provision (fresh random QA database, TLS verify-full scratch PostgreSQL 16, loopback only)
+branch base: #238 13927010f36fb74d8e1d4c21668bcaa774546334
+scripts/qa/live_acceptance.py sha256: 91123f47bbcde8d48ab3f503e65a7ee1dbde79eced9bae17bbe2267520479cb1
+scripts/qa/test_live_acceptance_guards.py sha256: 052ac7d39a0180c457f768a3795a76d32c9cbbbe7efa6a0d64ec8258efe154fc
+.github/workflows/backend-tests.yml sha256: a488dc9dbe12cef44806560655462090c9b04e564696f6ebe751eb45adedc3ea
+launcher artifacts: 755 qa/.local, 700 <run>, 600 <run>/sessions.json
+
+$ python -m pytest -q scripts/qa/test_live_acceptance_guards.py      # as root (ownership tests run)
+56 passed in 0.66s
+
+$ QA_SESSIONS=<run>/sessions.json python scripts/qa/live_acceptance.py --mode core
+live acceptance: mode=core, API=http://127.0.0.1:8011 (loopback), identities=['new', 'ordinary', 'owner', 'returning']
+SKIP owner: 200, private no-store  (mode core: Discipline excluded)
+SKIP ordinary: not in rollout -> 404 on GET and PUT  (mode core: Discipline excluded)
+SKIP new: not in rollout -> 404 on GET and PUT  (mode core: Discipline excluded)
+SKIP no session -> 401  (mode core: Discipline excluded)
+SKIP extension ingest token cannot read Discipline -> 401  (mode core: Discipline excluded)
+SKIP a body owner id is ignored (identity comes from the session)  (mode core: Discipline excluded)
+SKIP late reflection offered for yesterday  (mode core: Discipline excluded)
+SKIP late reflection saved to yesterday, not today  (mode core: Discipline excluded)
+SKIP late check-in for yesterday refused (409 day_changed)  (mode core: Discipline excluded)
+SKIP network retry (same request id) applied once  (mode core: Discipline excluded)
+SKIP 6 concurrent edits: all saved, unique revisions, one completion  (mode core: Discipline excluded)
+SKIP account link to another user's account refused (422)  (mode core: Discipline excluded)
+SKIP Discipline learn step mirrors the attempt and shows no XP  (mode core: Discipline excluded)
+PASS 8 concurrent answers -> exactly 1 accepted
+PASS 10 concurrent CORRECT answers -> 1 accepted, reward paid once
+PASS retried correct answer -> 409, XP unchanged
+PASS 3 identical heartbeats -> 1 account
+PASS another user cannot claim the owner's account (403)
+PASS the owner's accounts are not visible to another user
+
+6/6 applicable live acceptance checks passed (mode core: 6 pass, 0 fail, 0 not run, 13 skipped by mode; 19 registered)
+exit=0
+
+$ ... --mode core again     # XP question now used: the 3 XP checks must be NOT RUN and the run must fail
+live acceptance: mode=core, API=http://127.0.0.1:8011 (loopback), identities=['new', 'ordinary', 'owner', 'returning']
+NOT RUN 8 concurrent answers -> exactly 1 accepted  (today's daily question was already answered: recreate the QA database first)
+NOT RUN 10 concurrent CORRECT answers -> 1 accepted, reward paid once  (today's daily question was already answered: recreate the QA database first)
+NOT RUN retried correct answer -> 409, XP unchanged  (today's daily question was already answered: recreate the QA database first)
+PASS 3 identical heartbeats -> 1 account
+PASS another user cannot claim the owner's account (403)
+PASS the owner's accounts are not visible to another user
+
+3/6 applicable live acceptance checks passed (mode core: 3 pass, 0 fail, 3 not run, 13 skipped by mode; 19 registered)
+exit=1
+
+$ ... --mode full     # main has no Discipline
+live acceptance: mode=full, API=http://127.0.0.1:8011 (loopback), identities=['new', 'ordinary', 'owner', 'returning']
+mode full needs a backend that serves Discipline (owner GET /discipline/today -> 404); use --mode core to run the checks that apply without it
+exit=1
+
+$ QA_SESSIONS='<run>//sessions.json' ... --mode core     # lexical alias
+QA_SESSIONS must be the canonical absolute path (no symlinks, aliases, '..', '.', '//' or trailing separator)
+exit=1
+
+$ QA_SESSIONS='<run>/./sessions.json' ... --mode core     # lexical alias
+QA_SESSIONS must be the canonical absolute path (no symlinks, aliases, '..', '.', '//' or trailing separator)
+exit=1
+
+$ QA_SESSIONS='<run>/../run-4uahjlib/sessions.json' ... --mode core     # lexical alias
+QA_SESSIONS must be the canonical absolute path (no symlinks, aliases, '..', '.', '//' or trailing separator)
+exit=1
+
+$ QA_SESSIONS='<run>/sessions.json/' ... --mode core     # lexical alias
+QA_SESSIONS must be the canonical absolute path (no symlinks, aliases, '..', '.', '//' or trailing separator)
+exit=1
+
+$ QA_SESSIONS='qa/.local/run-4uahjlib/sessions.json' ... --mode core     # lexical alias
+QA_SESSIONS must be the canonical absolute path (no symlinks, aliases, '..', '.', '//' or trailing separator)
+exit=1
+
+$ chmod 750 <run>; ... --mode core     # run directory readable by the group
+QA run directory must not be accessible by other users
+exit=1
