@@ -201,7 +201,7 @@ test('provider DEMO label remains visible as mode, never as evaluation classific
 
 test('API list refresh never re-adopts another session’s legacy accounts',()=>{
   const w=sheet({},'')
-  w.eval(slice('function rehydrateAccountsMap(){','// /auth/me returns database rows'))
+  w.eval(slice('function rehydrateAccountsMap() {','// /auth/me returns database rows'))
   w.workspaceDirectorySession='previous';w.getSessionToken=()=> 'current'
   w.lastLegacyLinkedAccounts=[{accountId:'old-account'}]
   w.hasLinkedAccounts=()=>true
@@ -212,5 +212,17 @@ test('API list refresh never re-adopts another session’s legacy accounts',()=>
   w.workspaceDirectorySession='current'
   w.rehydrateAccountsMap()
   assert.equal(adopted[0].accountId,'old-account')
+  w.close()
+})
+
+
+test('workspace risk caption only reports an existing measured warning, never an estimated or stale breach',()=>{
+  const w=sheet({},'')
+  const warning={id:'daily',state:'ok',tone:'red',statusLabel:'Past the limit'}
+  assert.equal(w.workspaceRiskText({state:'ready',meters:[warning]},null),'Last measured: Past the limit')
+  assert.equal(w.workspaceRiskText({state:'ready',meters:[warning],stale:true},null),'Risk & limits')
+  assert.equal(w.workspaceRiskText({state:'ready',meters:[{...warning,state:'unconfirmed'}]},null),'Risk & limits')
+  assert.equal(w.workspaceRiskText({state:'ready',meters:[{...warning,statusLabel:'Past the limit · balance delayed'}]},null),'Risk & limits')
+  assert.equal(w.workspaceRiskText({state:'ready',meters:[warning]},{}),'Risk data needs attention')
   w.close()
 })

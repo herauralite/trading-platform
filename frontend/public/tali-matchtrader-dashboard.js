@@ -38,6 +38,7 @@
       var date = doc && doc.getElementById('mtApiHistoryFrom');
       if (date) date.value = '';
       renderPanel(null);
+      if(host&&host.onWorkspaceActivityRendered) host.onWorkspaceActivityRendered();
     }
     function reset() {
       onContextChange();
@@ -137,6 +138,7 @@
                            balanceText: view.balanceText, accountKey: snapshot.connection.account_key, label: snapshot.connection.display_label,
                            attention: view.attention, topTone: view.topStatus.tone, connection: snapshot.connection });
       renderPanel(snapshot);
+      if (host.onWorkspaceActivityRendered) host.onWorkspaceActivityRendered();
     }
 
     function el(tag, text, style) {

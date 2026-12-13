@@ -3,7 +3,8 @@
   if (!page) return;
   const root = document.createElement('section');
   root.className = 'quest';
-  page.prepend(root);
+  const workspaceIntro = page.querySelector("#wsReviewIntro");
+  if (workspaceIntro) workspaceIntro.after(root); else page.prepend(root);
   const style = document.createElement('style');
   style.textContent = `
     .quest{--mint:#82e3b8;--soft:#abc1ce;color:#ecf5fa;margin:0 auto 24px;max-width:900px}

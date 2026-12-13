@@ -62,3 +62,23 @@ body .ws-table td{font-size:13px}
 body .ws-table small{display:block;margin-top:4px}
 body .ws-directory-empty{padding:30px 16px;border:1px dashed var(--tt-line);border-radius:var(--tt-radius);text-align:center;color:var(--tt-secondary)}
 @media(max-width:759px){body .ws-card-grid{grid-template-columns:minmax(0,1fr)}body .ws-heading h1{font-size:24px}body .ws-control-group button{padding:8px 9px}}
+
+/* Task-based workspace surfaces, retaining the approved Premium palette. */
+body .ws-home-heading{margin-bottom:12px}
+body #page-dash .dash-layout{grid-template-areas:"metrics" "challenge" "summary" "trades" "activity"}
+body .ws-home-activity-link{grid-area:activity}
+@media(min-width:1024px){body #page-dash .dash-layout{grid-template-columns:minmax(0,1.75fr) minmax(270px,1fr);grid-template-areas:"metrics summary" "challenge summary" "trades summary" "activity summary"}}
+body .ws-overview-head,body .ws-context-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+body .ws-overview-head h2,body .ws-context-head h2,body .ws-activity-panel h2,body .ws-review-note h2{font-size:17px;letter-spacing:-.25px;font-weight:620}
+body .ws-risk-link{display:inline-flex;gap:6px;align-items:center;color:var(--tt-focus);font-size:12px;min-height:44px;padding:7px 10px;border:1px solid var(--tt-line);border-radius:10px}
+body .ws-home-context{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+body .ws-context-card{min-width:0;background:var(--tt-card);border:1px solid var(--tt-line);border-radius:var(--tt-radius);padding:16px}
+body .ws-context-note{font-size:12px;color:var(--tt-secondary);line-height:1.5;margin:6px 0}
+body .ws-context-card .btn,body .ws-heading .btn,body .ws-home-activity-link .btn{min-height:44px}
+body .ws-news-row{display:flex;flex-direction:column;gap:3px;padding:10px 0;border-bottom:1px solid var(--tt-line);overflow-wrap:anywhere}
+body .ws-news-row strong{font-size:13px;font-weight:600}body .ws-news-row span{font-size:12px;color:var(--tt-secondary)}
+body .ws-activity-panel{margin-bottom:18px;min-width:0}
+body #wsActivityMount{min-width:0}
+body #wsActivityMount .dash-trades{margin-top:12px}
+body .ws-review-note,body .ws-review-journal{margin:16px 0}
+@media(max-width:759px){body .ws-home-context{grid-template-columns:minmax(0,1fr)}}
