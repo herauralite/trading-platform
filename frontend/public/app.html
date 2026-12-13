@@ -5589,7 +5589,7 @@ async function fetchNews(){
     const data=await res.json();
     if(requestSeq!==newsFetchSeq||requestedAcct!==activeAcct) return;
     const fetchedAt=Date.now();
-    if(!Array.isArray(data.events)||data.available===false)throw new Error('Unavailable calendar');
+    if(!Array.isArray(data.events)||data.available!==true)throw new Error('Unavailable calendar');
     const events=data.events.map(e=>({...e,_fetchedAt:fetchedAt}));
     dashboardState.news=events;
     workspaceNewsState={state:'ready',checkedAt:fetchedAt,sourceTime:data.fetched_at};

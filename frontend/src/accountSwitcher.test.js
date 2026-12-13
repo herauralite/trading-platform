@@ -226,3 +226,22 @@ test('workspace risk caption only reports an existing measured warning, never an
   assert.equal(w.workspaceRiskText({state:'ready',meters:[warning]},{}),'Risk data needs attention')
   w.close()
 })
+
+test('calendar after an account switch or backend rollback requires confirmed availability', async () => {
+  const run = new Function('fetch', `
+    const API = '', activeAcct = 'test', dashboardState = {news: [{title: 'previous'}]}
+    let newsFetchSeq = 0, workspaceNewsState, drawer
+    const document = {getElementById: () => null}
+    function renderWorkspaceNews() {}
+    function renderDashboardCards() {}
+    function renderNewsFeedList() {}
+    function pushNewsToDrawer(rows) { drawer = rows }
+    ${slice('async function fetchNews(){', 'function renderChallengesAwaitingUpdate()')}
+    return fetchNews().then(() => [workspaceNewsState.state, dashboardState.news, drawer])
+  `)
+  const check = payload => run(async () => ({ok: true, json: async () => payload}))
+  for (const payload of [{events: []}, {events: [{title: 'legacy'}]}, {events: [], available: false}, {events: [], available: 'true'}]) {
+    assert.deepEqual(await check(payload), ['error', [], []])
+  }
+  assert.deepEqual(await check({events: [], available: true, fetched_at: new Date().toISOString()}), ['ready', [], []])
+})

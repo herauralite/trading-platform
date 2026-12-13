@@ -267,7 +267,7 @@ export function createPreviewBackend(name, { now = () => Date.now(), discipline 
       if (fromDiscipline) return fromDiscipline
       if (p === '/auth/telegram/config') return ok({ ok: true, config: { botUsername: 'PreviewBot', loginDomain: 'localhost', authMode: 'legacy_widget', hasBotToken: false } })
       if (p === '/auth/me') return ok({ user: { telegram_user_id: '424242', first_name: 'Preview' }, accounts: [] })
-      if (p === '/extension/news') return ok({ events: [] })
+      if (p === '/extension/news') return ok({ events: [], available: true, fetched_at: new Date().toISOString() })
       if (p === '/extension/status') return ok({ accounts: {}, count: 0 })
       if (p === '/leaderboard') return ok({ leaderboard: [], total: 0 })
       if (p === '/account-setup/profiles') return ok({ profiles: accounts.map((a) => ({ connection_id: a.id, version: profiles[a.id].version, profile: profiles[a.id].profile })) })
