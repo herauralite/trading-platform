@@ -22,6 +22,7 @@ Run the [single entry point](../../scripts/qa/visual_identity_check.mjs) for eve
 Verify the source trees before starting. SHA arguments are evidence labels. Use the synthetic preview server only. Run each server in its own terminal from its checkout, with PREVIEW_PORT set to 5360 for main and 5361 for the candidate. Use the same temporary preload for both.
 
 ```sh
+: "${TMPDIR:=/tmp}"
 printf '%s\n' 'Date.now=()=>Date.parse("2026-12-12T16:00:00Z")' > "$TMPDIR/visual-clock.mjs"
 PREVIEW_PORT=5360 node --import "$TMPDIR/visual-clock.mjs" frontend/preview/server.mjs
 ```
@@ -39,7 +40,7 @@ do
 done
 ```
 
-Inspect both exit codes. Exit 1 means verification failed. Exit 2 means HOLD. Zero allows independent review only. Require both audit.json files and inspect every blocker. Each engine compares main twice and the pair at 360×800, 390×844, 834×1112 and 1440×900, DPR 1, fixed UTC, en-US and reduced motion. Inspect normal (within limits), positions (fresh caution), critical, delayed (failed request), critical-outage, stale (14 minutes), disconnected, unknown, recovered, empty and Analytics. Recheck actual motion separately. Each frame includes response hashes, viewport and full pixels, differences, root variables, component styles, visible elements and generated labels, boxes and content. Chromium records rendered fonts and glyph counts for selected nodes. WebKit records loaded faces only. Neither run establishes physical-device or Safari acceptance.
+Inspect both exit codes. Exit 1 means verification failed. Exit 2 means HOLD. Zero allows independent review only. Require both audit.json files and inspect every blocker. Each engine compares main twice and the pair at 360×800, 390×844, 834×1112 and 1440×900, DPR 1, fixed UTC, en-US and reduced motion. Inspect normal (within limits), positions (fresh caution), critical, delayed (failed request), critical-outage, stale (14 minutes), disconnected, unknown, recovered, empty and Analytics. Static capture defers recurring intervals of five seconds or more to avoid replacing nodes mid-measurement. It drives refresh explicitly. Verify live polling and motion separately. Each frame includes response hashes, viewport and full pixels, differences, root variables, component styles, visible elements and generated labels, boxes and content. Chromium records rendered fonts and glyph counts for selected nodes. WebKit records loaded faces only. Neither run establishes physical-device or Safari acceptance.
 
 Review geometry separately from paint. A stacked row or added summary shifts later content and can change many pixel and element records. Check every unmatched item. Six live mutations and eight comparator probes test drift including reuse of a legitimate style on the wrong element. Check the [register](visual-identity-exceptions.json). Its reviewItems describe intent only. For a founder-approved exception add an entry to approved with exact scope and one delta copied from the audit check and its changes array, decision "approved" and a founderEvidence reference. Never approve a pattern. Scope binds the heads, engine, viewport, state and fixture. A changed component or property needs its own decision. Baseline instability cannot be waived this way.
 

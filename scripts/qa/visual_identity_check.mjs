@@ -125,6 +125,12 @@ async function exercise(browser, side, size, scenario) {
   let offline = false, disconnected = false, stale = false, successes = 0, failures = 0
   page.on('pageerror', e => errors.push(e.message))
   await page.clock.setFixedTime(new Date(clock))
+  // Static snapshots drive refresh explicitly. A live five-second poll can replace
+  // the measured nodes between DOM.querySelector and CSS.getPlatformFontsForNode.
+  await page.addInitScript(() => {
+    const interval = window.setInterval.bind(window)
+    window.setInterval = (fn, ms, ...args) => interval(fn, ms >= 5000 ? 2147483647 : ms, ...args)
+  })
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())
     if (url.origin !== origin) {
@@ -225,7 +231,8 @@ async function exercise(browser, side, size, scenario) {
         const {nodeId} = await cdp.send('DOM.querySelector',{nodeId:root.nodeId,selector:selectors[key]})
         if (!nodeId || !observed.layout[key][2]) continue
         const {fonts} = await cdp.send('CSS.getPlatformFontsForNode',{nodeId})
-        glyphs[key] = fonts.map(f => f.postScriptName).sort()
+        glyphs[key] = fonts.map(f => [f.postScriptName, f.glyphCount]).sort()
+        assert(fonts.every(f => f.glyphCount > 0), key)
         assert(fonts.length && fonts.every(f => f.isCustomFont && /^(Inter|JetBrainsMono)-/.test(f.postScriptName)), key)
       }
       assert(glyphs.account && Object.keys(observed.tokens).length)
