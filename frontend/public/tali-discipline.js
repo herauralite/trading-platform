@@ -555,8 +555,13 @@
   function renderSummary() {
     var summary = doc.getElementById('wsRoutineSummary');
     if (!summary) return;
+    var bar = doc.getElementById('wsRoutineProgress');
+    if (bar) {
+      bar.hidden = !state;
+      bar.value = state ? progress(state).done : 0;
+    }
     summary.textContent = state
-      ? progress(state).text + (notice === STALE_NOTICE ? ' · Last loaded' : '')
+      ? formatDay(state.date) + ' · ' + progress(state).text + (notice === STALE_NOTICE ? ' · Last loaded' : '')
       : 'Continue learning and review your closed-trade records.';
   }
 

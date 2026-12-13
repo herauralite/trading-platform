@@ -65,9 +65,9 @@ body .ws-directory-empty{padding:30px 16px;border:1px dashed var(--tt-line);bord
 
 /* Task-based workspace surfaces, retaining the approved Premium palette. */
 body .ws-home-heading{margin-bottom:12px}
-body #page-dash .dash-layout{grid-template-areas:"metrics" "challenge" "summary" "trades" "activity"}
+body #page-dash .dash-layout{grid-template-areas:"metrics" "context" "challenge" "summary" "trades" "activity"}
 body .ws-home-activity-link{grid-area:activity}
-@media(min-width:1024px){body #page-dash .dash-layout{grid-template-columns:minmax(0,1.75fr) minmax(270px,1fr);grid-template-areas:"metrics summary" "challenge summary" "trades summary" "activity summary"}}
+@media(min-width:1024px){body #page-dash .dash-layout{grid-template-columns:minmax(0,1.75fr) minmax(270px,1fr);grid-template-areas:"metrics metrics" "context context" "challenge summary" "trades summary" "activity summary"}}
 body .ws-overview-head,body .ws-context-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
 body .ws-overview-head h2,body .ws-context-head h2,body .ws-activity-panel h2,body .ws-review-note h2{font-size:17px;letter-spacing:-.25px;font-weight:620}
 body .ws-risk-link{display:inline-flex;gap:6px;align-items:center;color:var(--tt-focus);font-size:12px;min-height:44px;padding:7px 10px;border:1px solid var(--tt-line);border-radius:10px}
@@ -87,3 +87,41 @@ body #page-discipline{margin:16px 0 24px;min-width:0}
 body #page-discipline[hidden],body .ws-news-policy[hidden]{display:none}
 body .ws-news-policy{border-top:1px solid var(--tt-line);margin-top:12px;padding-top:12px;overflow-wrap:anywhere}
 body .ws-news-policy a{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+
+body .ws-home-context{grid-area:context;margin:0}
+body .ws-home-context [aria-labelledby="wsNewsHeading"]{grid-column:1/-1}
+body .ws-home-context [aria-labelledby="wsReviewHeading"]{border-left:3px solid var(--gold)}
+body .ws-performance-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+body .ws-performance-values .stat-box{background:transparent;padding:0;border:0;min-width:0}
+body .ws-performance-values .stat-box-val{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+body #wsRoutineProgress{width:100%;height:9px;accent-color:var(--gold);margin-top:14px}
+body #page-dash[data-mode="none"] .ws-performance-values{display:none}
+body #page-dash[data-mode="api"] #overviewCards{grid-template-columns:repeat(2,minmax(0,1fr))}
+body .ws-home-context .ws-context-head .btn{color:var(--tt-focus);background:none;border:0;padding-inline:0}
+body .ws-context-head{margin-bottom:6px}
+@media(min-width:1120px){
+  body .bnav::before{content:none}
+  body .bnav{padding-top:82px}
+  body .topbar .tb-logo{position:fixed;left:22px;top:16px;z-index:205}
+  body .topbar{z-index:201}
+}
+@media(min-width:1120px){
+  body .topbar{backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+@media(max-width:759px){
+  body .topbar{display:grid;grid-template-columns:minmax(0,1fr) auto;height:auto;padding-block:8px;gap:6px}
+  body .tb-logo .tt-workspace-wordmark{display:inline;font-size:17px}
+  body .topbar .tb-acct{grid-column:1/-1;grid-row:2;width:100%;padding:7px 10px;background:var(--tt-track);border-radius:10px}
+  body .tb-actions{grid-column:2;grid-row:1}
+  body .topbar .tb-logo{width:fit-content}
+}
+body #page-discipline h2,body .ws-review-journal{scroll-margin-top:140px}
+@media(min-width:1024px){
+  body #page-discipline .dsc{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    grid-template-areas:"hero hero" "prev prev" "progress guardian" "prepare plan" "learn reflect" "history history";
+  }
+  body #page-discipline .dsc.is-late-done{
+    grid-template-areas:"hero hero" "progress guardian" "prepare plan" "learn reflect" "history history" "prev prev";
+  }
+}
