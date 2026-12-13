@@ -32,3 +32,9 @@ jobs:
         run: node --test preview/qa-live.test.mjs
       - name: Extension queue behavior (content.js) and service-worker relay (background.js)
         run: node --test ../extension/content.queue.test.mjs ../extension/background.relay.test.mjs
+      - name: Premium V1 real Chromium smoke (loopback only)
+        working-directory: .
+        run: |
+          CHROME="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$CHROME"
+          node scripts/qa/premium_browser_check.mjs "$CHROME"

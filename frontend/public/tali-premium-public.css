@@ -1,0 +1,39 @@
+/* TaliTrade Premium v1 — public routes only; retains existing copy, links, forms and assets. */
+:root{--tt-font:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Arial,sans-serif;--font:var(--tt-font);--display:var(--tt-font);--bg:#17212b;--surface:#1e2c3a;--line:#344452;--text:#e8f4fd;--muted:#a3c0d4;--blue:#2aabee;--green:#4dcd8a;color-scheme:dark;}
+html,body{background:var(--bg);color:var(--text);font-family:var(--tt-font);font-size:15px;line-height:1.55;-webkit-font-smoothing:antialiased;}
+button,input,textarea,select{font-family:inherit;}
+a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #70caff;outline-offset:3px;}
+body .site-header{height:78px;border-color:rgba(232,244,253,.075);}
+body .brand{font-weight:700;letter-spacing:-.6px;}
+body .button{border-radius:11px;min-height:44px;background:#2aabee;color:#071922;font-weight:650;gap:18px;}
+body .button:hover{background:#70caff;transform:none;}
+body .hero{padding-block:clamp(54px,7vw,100px);min-height:auto;gap:22px;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);align-items:center;}
+body .hero h1{font-size:clamp(46px,5.4vw,80px);font-weight:650;line-height:1.04;letter-spacing:-.055em;}
+body .hero-intro{font-size:19px;color:var(--text);line-height:1.5;}
+body .hero-detail,body .microcopy,body .hero-notes{color:var(--muted);}
+body .hero-visual{margin:0;padding:0;}
+body .hero-visual:before,body .orbit{display:none;}
+body .dashboard{background:#1e2c3a;border-color:#344452;border-radius:16px;transform:none;box-shadow:0 20px 50px #0002;}
+body .dash-header,body .dash-rail{border-color:#344452;}
+body .metric-row strong,body .dash-title h2{font-family:var(--tt-font);font-variant-numeric:tabular-nums;}
+body .metric-row strong{letter-spacing:-.6px;}
+body .dash-rail .rail-active{border-radius:9px;background:#243c50;}
+body .connection-float{background:#242f3d;border-color:#344452;border-radius:12px;box-shadow:0 10px 24px #0002;}
+body .feature,body .waitlist-form{background:#1e2c3a;border-color:#344452;border-radius:16px;box-shadow:none;}
+body .feature h3{font-weight:650;letter-spacing:-.5px;}
+body .feature p,body .steps p,body .faq details p{font-size:14px;line-height:1.65;}
+body .stack-row,body .history-day,body .input-wrap{background:#242f3d;border-color:#344452;border-radius:11px;}
+body .stack-row:last-child{background:#242f3d;transform:none;}
+body .section-heading h2,body .workflow h2,body .faq h2,body .waitlist-inner h2{font-family:var(--tt-font);font-weight:650;letter-spacing:-.035em;}
+body .waitlist-section{background:#1e2c3a;border-color:#344452;}
+body .waitlist-section:before{display:none;}
+body .principles,body .steps li,body footer,body .faq details{border-color:#344452;}
+body .form-help,body .sample-note,body .feature-footnote{color:var(--muted);}
+/* Existing privacy and not-found content — typography and spacing only. */
+body:not(:has(.site-header)) main{max-width:46rem;margin:clamp(24px,6vw,80px) auto;padding:24px;line-height:1.7;}
+body:not(:has(.site-header)) h1{font-size:clamp(30px,4vw,42px);letter-spacing:-.035em;line-height:1.2;font-weight:650;}
+body:not(:has(.site-header)) h2{font-size:21px;letter-spacing:-.025em;font-weight:600;}
+body:not(:has(.site-header)) a{color:#70caff;}
+@media(max-width:900px){body .hero{display:block;}body .hero-visual{margin:36px auto 24px;max-width:620px;}body .connection-float{position:relative;inset:auto;margin:10px auto 0;}}
+@media(max-width:600px){body .hero h1{font-size:clamp(40px,10vw,56px);}body .hero-intro{font-size:17px;}body .site-header{height:66px;}body .feature,body .waitlist-form{padding:22px;}body .hero-actions{flex-wrap:wrap;}body .button{padding:12px 16px;} }
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important;}}
