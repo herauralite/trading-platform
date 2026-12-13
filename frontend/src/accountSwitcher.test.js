@@ -15,7 +15,7 @@ function slice(startMarker, endMarker) {
 }
 
 function sheet(accounts, active) {
-  const dom = new JSDOM('<!doctype html><body><div id="acctSheetBody"></div><button id="outside">x</button></body>', { runScripts: 'dangerously' })   // inline onclick handlers must run
+  const dom = new JSDOM('<!doctype html><body><div id="acctSheetBody"></div><div id="wsActivityFilters"></div><button id="outside">x</button></body>', { runScripts: 'dangerously' })   // inline onclick handlers must run
   const w = dom.window
   w.eval(slice('function escapeHtml(v){', 'function renderDashboardFocusCard('))
   w.eval(slice('function renderAcctSheet(){', 'const ADD_ACCOUNT_PATHS='))
