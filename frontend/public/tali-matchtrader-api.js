@@ -209,7 +209,7 @@
     } else if (!summaryFresh.last_success_at) {
       syncVal = 'Connected'; syncTone = 'txt-dim';
       syncSub = summaryFresh.last_error ? 'First sync failed (' + summaryFresh.last_error + '). Try Sync now.' : 'First sync pending';
-      topText = 'connected · first sync pending'; topColor = 'var(--t3)';
+      topText = 'first sync pending'; topColor = 'var(--t3)';   // short enough to show whole in a phone header (C1)
     } else if (summaryFresh.is_stale) {
       syncVal = 'Delayed'; syncTone = 'txt-orange';
       syncSub = 'Last synced ' + age + (summaryFresh.last_error ? ' · ' + summaryFresh.last_error : '');

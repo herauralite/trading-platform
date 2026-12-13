@@ -177,19 +177,24 @@
       panel = content;
       var currency = (snapshot.connection && snapshot.connection.currency) || 'USD';
       var nowMs = now();
-      // Tables: real <table> markup so desktop reads in columns; on narrow screens CSS drops the
-      // optional columns (class "opt") instead of scrolling the page sideways.
+      // Tables: real <table> markup so desktop reads in columns. Between 480 and 699px CSS drops the "opt2" columns;
+      // below 480px each row stacks onto two lines and keeps the "opt" columns (lots, prices) with their labels.
       function pnlClass(v) { var n = toNumber(v); return n === null ? 'dt-num dt-dim' : n > 0 ? 'dt-num dt-pos' : n < 0 ? 'dt-num dt-neg' : 'dt-num'; }
       function table(caption, cols, rows, cells) {
-        var t = el('table'); t.className = 'dash-table';
+        // Explicit roles: on phones the rows are restyled as stacked lines, which some browsers treat as layout, not a table.
+        var t = el('table'); t.className = 'dash-table'; t.setAttribute('role', 'table');
         var cap = el('caption', caption); cap.className = 'sr-only'; t.appendChild(cap);
-        var thead = el('thead'), hr = el('tr');
-        cols.forEach(function (c) { var th = el('th', c[0]); th.scope = 'col'; if (c[1]) th.className = c[1]; hr.appendChild(th); });
+        var thead = el('thead'), hr = el('tr'); thead.setAttribute('role', 'rowgroup'); hr.setAttribute('role', 'row');
+        cols.forEach(function (c) { var th = el('th', c[0]); th.scope = 'col'; th.setAttribute('role', 'columnheader'); if (c[1]) th.className = c[1]; hr.appendChild(th); });
         thead.appendChild(hr); t.appendChild(thead);
-        var tbody = el('tbody');
+        var tbody = el('tbody'); tbody.setAttribute('role', 'rowgroup');
         rows.forEach(function (row) {
-          var tr = el('tr');
-          cells(row).forEach(function (c, i) { var td = el('td', c[0]); td.className = [cols[i][1], c[1]].filter(Boolean).join(' '); tr.appendChild(td); });
+          var tr = el('tr'); tr.setAttribute('role', 'row');
+          cells(row).forEach(function (c, i) {
+            var td = el('td', c[0]); td.className = [cols[i][1], c[1]].filter(Boolean).join(' ');
+            td.setAttribute('role', 'cell'); td.setAttribute('data-l', cols[i][0]);   // the column name, shown beside the value on phones
+            tr.appendChild(td);
+          });
           tbody.appendChild(tr);
         });
         t.appendChild(tbody);
