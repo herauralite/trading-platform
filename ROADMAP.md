@@ -148,6 +148,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 ## 6. Progress log
 
+### 2026-12-13 UTC — Private routine in Adaptive Workspace Review
+
+- Founder confirmed Telegram profile photos are the product direction. Custom uploads and storage are out of scope. Continued draft [#241](https://github.com/herauralite/trading-platform/pull/241) to `cd9d3d136137d60c93ca33f22915e7b7c3715a00`, tree `8be6d13e632c973428ba825fa87192908501df58` on the existing #239 base. Reused the Phase 1 #186 service, additive tables and default-off owner gate. Review integrates Prepare, Plan, Learn, Reflect, the private reflection journal and routine calendar alongside recorded trades. Review is available even when private routine access is disabled. No production flag changes, merge, deployment or access to customer data.
+- This exact tree passed 257 frontend unit checks, 98 account setup flow checks, 106 dashboard flow checks, 43 Discipline flow checks, 20 preview/extension checks, 114 Chromium smoke checks at 360/390/834/1180/1440px, and 37 targeted backend checks with a disposable loopback PostgreSQL. Hosted exact-head verification and independent acceptance are separate. The previous candidate's frontend browser-flow failure involved the lost setup cue and assertions for the old Home ordering, drawer copy and navigation. The new candidate restores the cue and verifies the approved workspace behavior.
+- Home shows the [official 2 Step Standard Master policy](https://help.fundingpips.com/hc/en-us/articles/34501809112081-2-Step-Standard) for the matching linked legacy account classification. Event-level restrictions remain blocked until there is an authorized FundingPips calendar source and a verified account, instrument and event applicability contract. Additional programs need verified mappings. No trade permission, confirmed restricted event, adherence judgment or alert is inferred from the general calendar.
+- Still open: full visual parity and physical-device acceptance, exact-head hosted CI review, independent technical acceptance, live-account release gates, and embedded Intelligence pending accepted Phase 1 and trustworthy account/history provenance. #186 remains unmerged, Discipline and public release NO-GO, D1 blocked, historical Neon INCONCLUSIVE.
+
+
 
 ### 2026-12-13 UTC — Adaptive Workspace four-destination actual-app integration
 
