@@ -149,6 +149,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 
+### 2026-12-12 — Premium V1 CI retry and Claude test correction
+
+- #235 exact head `736600b6f7a5a050195869149878572bea79aa35`: all four hosted workflows PASS after backend integration retry (run 49059779599). Original failure retained in evidence. Actual-app Chromium smoke 53/53 remains applicable. Main unchanged at `6d45247`.
+- Claude reports deterministic reproduction of the minute rollover test flake, 11/11 targeted checks and local PostgreSQL 760 passed/6 skipped. ChatGPT confirmed the failed test file is identical on main and #235, inspected the supplied patch and preserved its exact resulting blob `972bafd0aa1184205dc54becd6c60625d6511f31` in separate draft [#237](https://github.com/herauralite/trading-platform/pull/237), head `c8f986ae7e3996d95f000f4123037a1252925e1b`. Test-only change, no aesthetic or runtime changes. Claude's original commit is not independently available; local reproduction not rerun by ChatGPT. New exact-head hosted CI and independent runtime review remain required. Coordinate sequencing with Claude; do not silently bundle this fix into Premium V1.
+- Claude's session lacks push/API access; founder controls any new grants. ChatGPT handled the patch publication using its existing repository access. Technical acceptance, real isolated backend verification, device checks and production recovery remain open. No merges, production promotion, or new access grants. Existing release restrictions remain unchanged.
+
 ### 2026-12-12 — Founder-directed technical ownership handoff
 
 - Founder assigns Claude technical engineering lead for Premium V1 and ongoing roadmap-aligned reliability/security work: frontend/backend integration, QA, regression diagnosis, security and operational verification. ChatGPT retains creative/design ownership; founder retains product decisions and release authority. Coordinate existing Codex branches before touching them; one integration lead per branch.
