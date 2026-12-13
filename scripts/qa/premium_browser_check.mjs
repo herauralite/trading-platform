@@ -124,6 +124,8 @@ async function checkDrawerTargets(w) {
   }
   await click('#dtabAlerts')
   await until(()=>evaluate('document.querySelector("#dtabAlerts").getAttribute("aria-pressed")==="true"'),'risk tab active')
+  await until(()=>evaluate('document.querySelector("#drawerBody .notif-empty")?.textContent.includes("Limit alerts are not available for API accounts.")'),'API account empty risk tab explains unsupported limit alerts')
+  pass(w+' API risk-alert capability disclosure')
   await click('#dtabAll')
   await until(()=>evaluate('document.querySelector("#dtabAll").getAttribute("aria-pressed")==="true"'),'all tab active')
   await click('#drawerClose')
