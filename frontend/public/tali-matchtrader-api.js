@@ -551,7 +551,11 @@
       var hide = unsure && left !== null && left < 0;
       m.headline = hide ? 'Not confirmed' : left !== null && left < 0 ? formatMoney(-left, cur) + ' past the limit' : formatMoney(row.remaining, cur) + ' left';
       m.headlineTone = unsure ? 'plain' : left !== null && left <= 0 ? 'neg' : 'plain';
-      m.headlineNote = hide ? 'room left can\u2019t be confirmed yet' : kind === 'daily' ? 'can still be lost today' : 'before the account floor';
+      // The server distinguishes a reached limit from a breach even at the same displayed amount.
+      m.headlineNote = hide ? 'room left can’t be confirmed yet'
+        : row.status === 'limit_reached' ? (kind === 'daily' ? 'Today’s loss limit has been reached.' : 'At the account floor.')
+        : row.status === 'breached' ? (kind === 'daily' ? 'Over today’s loss limit.' : 'Below the account floor.')
+        : kind === 'daily' ? 'can still be lost today' : 'before the account floor';
       if (unsure) m.fraction = 0;
       m.barLabel = estimated ? 'Estimate \u00b7 not used for alerts' : unsure || row.ratio_percent == null ? 'Usage not confirmed' : formatMoney(row.used, cur) + ' used of ' + formatMoney(row.limit, cur) + ' (' + formatPercent(row.ratio_percent) + ')';
       m.detail = kind === 'overall' && row.floor ? 'Floor ' + formatMoney(row.floor, cur) + (row.mode === 'trailing' ? ', trails your highest balance' : ', fixed') : kind === 'daily' && row.reset ? 'Resets at ' + row.reset + ' ' + (row.reset_zone || '') : '';

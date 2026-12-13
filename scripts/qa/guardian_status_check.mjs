@@ -73,6 +73,7 @@ try {
     const r = note.getBoundingClientRect(); return { title: document.getElementById('challengeTitle').textContent, sub: document.getElementById('challengeSubTitle').textContent,
       label: pill.textContent, state: pill.dataset.state, tone: pill.dataset.tone, notes: sum.textContent, noteText: note.textContent.replace(/\\s+/g, ' ').trim(),
       noteVisible: !note.hidden && getComputedStyle(note).display !== 'none' && r.height > 0, lastKnown: box.classList.contains('is-last-known'),
+      appearance: [...document.querySelectorAll('#challengeBody .meter-value, #challengeBody .meter-bar')].map(m => [getComputedStyle(m).color, getComputedStyle(m).opacity]),
       meters: [...document.querySelectorAll('#challengeBody .meter-value')].map((m) => m.textContent), header: document.getElementById('tb-status').textContent } })()`
 
   for (const [scenario, state, label, note] of EXPECT) {
@@ -100,7 +101,7 @@ try {
   check('outage: header shows connection error', /connection error/.test(during.header), during.header)
   check('outage: verified caution stays, marked last known', during.state === 'caution' && during.label === 'Caution · last known', JSON.stringify(during))
   check('outage: summary says last known, with account and age', /cannot load fresh data right now\. Figures shown are last known for .*4417, updated .+ ago/.test(during.notes), during.notes)
-  check('outage: last known figures stay visible, dimmed', during.meters.join('|') === before.meters.join('|') && during.meters.length === 3 && during.lastKnown, JSON.stringify(during.meters))
+  check('outage: last known figures stay visible with their original styling', during.meters.join('|') === before.meters.join('|') && during.meters.length === 3 && during.lastKnown && JSON.stringify(during.appearance) === JSON.stringify(before.appearance), JSON.stringify(during.meters))
   await ev('TaliMatchTrader.refreshSnapshot(activeAcct, { force: true })'); await sleep(600)
   const still = await ev(read)
   check('outage continues: still last known, not current', still.label === 'Caution · last known' && still.lastKnown, still.label)
