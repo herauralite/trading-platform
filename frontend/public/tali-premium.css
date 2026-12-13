@@ -1,0 +1,123 @@
+/* TaliTrade Premium v1 — isolated visual candidate, 2026-12-12.
+   Presentation only. Load after the current app stylesheet; never use to change rule data or permissions. */
+:root {
+  --tt-font: -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Arial,sans-serif;
+  --tt-ink:#e8f4fd; --tt-secondary:#a3c0d4; --tt-muted:#9ab3c7;
+  --tt-bg:#17212b; --tt-card:#1e2c3a; --tt-raised:#242f3d; --tt-track:#2b3a4d;
+  --tt-blue:#2aabee; --tt-green:#4dcd8a; --tt-red:#ef7676; --tt-orange:#e8924a;
+  --tt-line:rgba(232,244,253,.075); --tt-radius:15px; --tt-small-radius:11px;
+  --tt-space:16px; --tt-focus:#70caff;
+}
+/* The screenshot reference uses proportional, tabular financial numbers rather than monospace display type. */
+html {color-scheme:dark;}
+body {font-family:var(--tt-font); -webkit-font-smoothing:antialiased; font-size:15px; line-height:1.48;}
+button,input,textarea,select {font-family:inherit;}
+.mono,.meter-value,.stat-box-val,.ph-hero-amount,.as-acct-bal,.history-pnl,.history-prices,.dash-table .dt-num,.rules-val,.cc-size,.cc-price,.cc-rule-v,.rs-pct,.phase-stat-v,.pcheck-val,.lb-profit,.lb-rank,.tb-acct-id,.sec-meta,.footer-card span {font-family:var(--tt-font);font-variant-numeric:tabular-nums lining-nums;}
+/* Real controls remain real controls. Do not change display/hidden logic or account ownership. */
+button:focus-visible,a:focus-visible,[tabindex]:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--tt-focus);outline-offset:3px;}
+body .card,body .settings-group,body .phase-card,body .challenge-card{border-radius:var(--tt-radius);border-color:var(--tt-line);box-shadow:none;}
+body .card:hover{border-color:var(--tt-line);}
+body .topbar{height:68px;gap:10px;padding-inline:clamp(12px,2vw,24px);background:var(--tt-card);border-bottom:1px solid var(--tt-line);}
+body .tb-name{font-size:17px;line-height:1.25;font-weight:600;letter-spacing:-.3px;}
+body .tb-sub,body .tb-status,body .tb-acct-id{font-size:13px;line-height:1.35;}
+body .tb-acct-id{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;}
+body .tb-status{flex:0 0 auto;max-width:100%;}
+body .tb-btn,body .tb-profile-btn{min-width:44px;min-height:44px;}
+body .page{max-width:1040px;padding:18px 16px calc(98px + env(safe-area-inset-bottom,0px));}
+body .sec-head{padding:6px 2px 12px;gap:12px;flex-wrap:wrap;}
+body .sec-label,body h1.sec-label,body h2.sec-label{font-size:13px;font-weight:600;letter-spacing:.45px;color:var(--tt-secondary);}
+body .sec-meta{font-size:12px;color:var(--tt-secondary);}
+body .card-p,body .challenge,body .dash-trades{padding:18px;}
+body .challenge-head{justify-content:flex-start;align-items:center;gap:9px;margin-bottom:12px;}
+body .challenge-title{font-size:20px;letter-spacing:-.45px;font-weight:650;}
+body .challenge-meta{font-size:13px;margin-left:auto;color:var(--tt-secondary);}
+body .guardian-summary{margin:0 0 15px;}
+body .challenge-sub{font-size:15px;letter-spacing:-.1px;color:var(--tt-secondary);}
+body .meter{padding:17px;border:0;border-radius:var(--tt-small-radius);gap:8px;background:var(--tt-raised);}
+body .meter-top{gap:9px;flex-wrap:wrap;align-items:flex-start;}
+body .meter-q{font-size:15px;font-weight:600;letter-spacing:0;line-height:1.3;}
+body .meter-sub{font-size:13px;line-height:1.4;margin-top:3px;}
+body .meter-status{font-size:12px;font-weight:500;line-height:1.3;padding:2px 8px;border-width:1px;border-radius:999px;}
+body .meter-value{font-size:clamp(24px,2.1vw,30px);line-height:1.18;font-weight:650;letter-spacing:-.65px;overflow-wrap:anywhere;}
+body .meter-note,body .meter-foot,body .meter-next,body .meter-help p{font-size:13px;line-height:1.45;color:var(--tt-secondary);}
+body .meter-why{font-size:15px;line-height:1.5;}
+body .meter-bar{height:7px;margin-top:3px;}
+body .capability-note{background:var(--tt-raised);border:1px solid var(--tt-line);font-size:13px;line-height:1.5;border-radius:var(--tt-small-radius);padding:13px 14px;}
+body .dash-layout{gap:16px;}
+body .dash-metrics .overview-grid{gap:12px;}
+body .stat-box{border-radius:var(--tt-radius);padding:16px;border-color:transparent;min-width:0;}
+body .stat-box-label{font-size:12px;letter-spacing:.25px;font-weight:500;color:var(--tt-secondary);}
+body .stat-box-val{font-size:26px;line-height:1.15;font-weight:650;letter-spacing:-.55px;overflow-wrap:anywhere;}
+body .stat-box-sub{font-size:13px;line-height:1.45;margin-top:5px;}
+body #ovEquityBox .stat-box-val,body #ovEquityBox .stat-box-label{font-size:13px;letter-spacing:0;font-weight:500;}
+body .dash-sec-title{font-size:18px;font-weight:650;letter-spacing:-.3px;}
+body .dash-sec-meta,body .dash-note{font-size:13px;}
+body .dash-table{font-size:14px;}
+body .dash-table th{font-size:12px;font-weight:600;}
+body .dash-table td{padding-block:12px;}
+body .dash-table .dt-num{font-weight:500;}
+body .dash-table td.opt::before{font-family:var(--tt-font);}
+body .dash-sec+.dash-sec{margin-top:20px;padding-top:16px;}
+body .dash-link{font-size:14px;font-weight:600;text-decoration:none;}
+body .bnav{background:var(--tt-card);border-color:var(--tt-line);padding-top:8px;}
+body .bnav-item{min-height:52px;gap:4px;}
+body .bnav-label{font-size:12px;letter-spacing:0;font-weight:500;}
+body .bnav-icon svg{width:22px;height:22px;}
+body .btn,body .meter-act,body .dash-banner-btn{min-height:44px;border-radius:var(--tt-small-radius);font-size:14px;font-weight:600;}
+body .btn-blue{color:#071922;}
+body .btn-ghost{border-color:var(--tt-line);}
+body .history-row{padding:15px 14px;border-radius:var(--tt-small-radius);}
+body .history-symbol{font-size:15px;}
+body .history-pnl{font-size:17px;font-weight:600;letter-spacing:-.25px;}
+body .history-meta,body .history-prices,body .history-scope{font-size:13px;line-height:1.45;}
+body .history-chip,body .history-input{min-height:44px;font-size:13px;}
+body .as-title,body .drawer-title{font-size:20px;letter-spacing:-.35px;font-weight:650;}
+body .as-acct,body .as-add,body .account-row{border-radius:var(--tt-small-radius);padding:14px;}
+body .as-acct-bal{font-size:17px;font-weight:600;}
+body .as-acct-label,body .as-acct-sub,body .as-acct-id{font-size:13px;}
+body .as-close,body .drawer-close{min-width:44px;min-height:44px;}
+body .sg-item{min-height:58px;padding:16px;gap:14px;}
+body .sg-title,body .rules-name{font-size:15px;font-weight:600;}
+body .sg-sub,body .rules-src,body .rules-why,body .rules-foot{font-size:13px;line-height:1.45;}
+body .rules-val{font-size:15px;}
+body .profile-hero{background:var(--tt-card);}
+body .profile-hero h1{font-size:28px;letter-spacing:-.6px;}
+body .cc-size,body .ph-hero-amount{font-weight:650;letter-spacing:-.6px;}
+body .cc-rule-l,body .ph-hero-label,body .rs-label{font-size:12px;letter-spacing:.15px;}
+body .cc-rule-v,body .pcheck-val,body .phase-stat-v{font-size:14px;}
+body .phase-title,body .pcheck-label{font-size:15px;}
+body .dash-banner{font-size:14px;line-height:1.45;}
+/* Layout: make the tablet/desktop genuinely different without reordering the DOM. */
+@media(min-width:760px){
+ body .page{padding-inline:24px;}
+ body .meters{gap:12px;}
+ body .meters>.meter{display:flex;grid-row:auto;row-gap:8px;}
+ body .dash-metrics .overview-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+@media(min-width:1120px){
+ body #page-dash{max-width:1440px;padding-inline:30px;}
+ body .dash-layout{grid-template-columns:minmax(0,1.75fr) minmax(270px,1fr);grid-template-areas:"challenge challenge" "metrics summary" "trades summary";gap:20px;}
+ body .dash-metrics .overview-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+ body .dash-summary{top:86px;}
+}
+@media(max-width:759px){
+ body .page{padding:14px 12px calc(90px + env(safe-area-inset-bottom,0px));}
+ body .card-p,body .challenge,body .dash-trades{padding:14px;}
+ body .meter{padding:14px;}
+ body .stat-box{padding:13px;}
+ body .stat-box-val{font-size:23px;}
+ body .challenge-meta{margin-left:0;flex-basis:100%;}
+}
+@media(max-width:390px){body .tb-name{font-size:15px;}body .tb-sub,body .tb-status,body .tb-acct-id{font-size:12px;}body .stat-box-val{font-size:21px;}body .meter-value{font-size:25px;}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important;}}
+/* Existing destinations, desktop rail only; small screens keep their bottom navigation. */
+@media(min-width:1120px){
+ body{padding-left:192px;}
+ body .bnav{width:192px;top:0;bottom:0;right:auto;left:0;flex-direction:column;justify-content:flex-start;align-items:stretch;gap:5px;padding:24px 12px;border-top:0;border-right:1px solid var(--tt-line);}
+ body .bnav::before{content:"TaliTrade";font-weight:650;font-size:21px;letter-spacing:-.6px;padding:4px 12px 22px;color:var(--tt-ink);}
+ body .bnav-item{flex:0 0 auto;flex-direction:row;justify-content:flex-start;gap:12px;padding:12px 14px;border-radius:11px;}
+ body .bnav-item.active{background:var(--tt-track);}
+ body .bnav-label{font-size:14px;}
+ body #page-analytics .stat-row{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;}
+ body #page-analytics{max-width:1240px;}
+}
