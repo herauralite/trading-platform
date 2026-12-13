@@ -59,6 +59,79 @@ async function layout(label,selector) {
   assert.ok(state.left>=-2&&state.right<=state.viewport+2,label+' content outside viewport '+JSON.stringify(state))
   pass(label)
 }
+
+// Measure the actual painted colors, including translucent backgrounds and both blue-gradient endpoints.
+// Only these approved controls are checked; no global recoloring or changes to alert/status meanings.
+const blueAvatar = '#acct-sheet .as-acct-avatar[style*="var(--blue)"]'
+const removeAccount = '#acct-sheet .as-acct button.btn-ghost[onclick*="deactivateAccount("],#acct-sheet .as-acct button.btn-ghost[onclick*="TaliMatchTrader.disconnect("]'
+const profileRemove = '#page-account .account-row button.btn-ghost[onclick*="deactivateAccount("]'
+const guardianAction = '#challengeBlock .meter-act[data-meter-act]'
+async function checkContrast(label, selector, requiredColor) {
+  const samples = await evaluate('('+function(selector) {
+    function rgb(s) {
+      const m = /^rgba?\(([^)]+)\)$/.exec(s)
+      if (!m) throw Error('Unsupported computed color: '+s)
+      const p = m[1].split(',').map(Number)
+      if (p.length !== 3 && p.length !== 4 || p.some(v => !Number.isFinite(v))) throw Error('Invalid computed color: '+s)
+      return [p[0],p[1],p[2],p[3] ?? 1]
+    }
+    function over(top,bottom) {
+      return top.slice(0,3).map((x,i)=>x*top[3]+bottom[i]*(1-top[3])).concat(1)
+    }
+    function lum(c) {
+      return c.slice(0,3).map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4)
+        .reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0)
+    }
+    function ratio(fg,bg) {
+      const a=lum(over(fg,bg)),b=lum(bg)
+      return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)
+    }
+    return Array.from(document.querySelectorAll(selector)).filter(e=>!e.disabled && e.getClientRects().length && getComputedStyle(e).visibility==='visible').map(e=>{
+      const c=getComputedStyle(e), chain=[]
+      for(let p=e;p;p=p.parentElement) chain.unshift(p)
+      let bg=[255,255,255,1],gradients=[]
+      for(const p of chain) {
+        const s=getComputedStyle(p)
+        if(Number(s.opacity)!==1) throw Error('Unexpected opacity in contrast probe')
+        bg=over(rgb(s.backgroundColor),bg)
+        if(s.backgroundImage!=='none') {
+          if(p!==e||!s.backgroundImage.startsWith('linear-gradient(')) throw Error('Unsupported background image in contrast probe')
+          gradients=(s.backgroundImage.match(/rgba?\([^)]+\)/g)||[]).map(v=>over(rgb(v),bg))
+          if(gradients.length!==2) throw Error('Expected exactly two gradient stops')
+        }
+      }
+      const colors=gradients.length?gradients:[bg]
+      return {text:e.textContent.trim(),color:c.color,ratio:Math.min(...colors.map(v=>ratio(rgb(c.color),v)))}
+    })
+  }.toString()+')('+JSON.stringify(selector)+')')
+  assert.ok(samples.length,label+' target present')
+  for(const s of samples) {
+    assert.equal(s.color,requiredColor,label+' exact localized color')
+    assert.ok(s.ratio>=4.5,label+' AA contrast '+JSON.stringify(s))
+  }
+  pass(label+' contrast >= 4.5:1 ('+samples.map(s=>s.ratio.toFixed(2)).join(', ')+')')
+}
+async function checkDrawerTargets(w) {
+  await click('#btnBell')
+  await until(()=>evaluate('document.querySelector("#notif-drawer").classList.contains("open")'),'notification drawer open')
+  await pause(350)
+  const tabs=await evaluate('Array.from(document.querySelectorAll("#notif-drawer .drawer-tabs > .drawer-tab")).map(e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {id:e.id,width:r.width,height:r.height,left:r.left,right:r.right,hit:hit===e||e.contains(hit)}})')
+  assert.equal(tabs.length,3,'all original drawer tabs present')
+  for(const [i,t] of tabs.entries()) {
+    assert.ok(t.height>=36&&t.width>=44&&t.hit,w+' usable drawer target '+JSON.stringify(t))
+    assert.ok(t.left>=0&&t.right<=w+1,w+' drawer target inside viewport')
+    if(i)assert.ok(t.left>=tabs[i-1].right,w+' drawer tabs do not overlap')
+  }
+  await click('#dtabAlerts')
+  await until(()=>evaluate('document.querySelector("#dtabAlerts").getAttribute("aria-pressed")==="true"'),'risk tab active')
+  await click('#dtabAll')
+  await until(()=>evaluate('document.querySelector("#dtabAll").getAttribute("aria-pressed")==="true"'),'all tab active')
+  await click('#drawerClose')
+  await until(()=>evaluate('!document.querySelector("#notif-drawer").classList.contains("open")'),'notification drawer closed')
+  await pause(350)
+  pass(w+' drawer tab size, hit testing and existing tab interactions')
+}
+
 const errors=[]
 try {
   server=spawn(process.execPath,[join(root,'frontend/preview/server.mjs')],{env:{...process.env,PREVIEW_PORT:'0'},stdio:['ignore','pipe','inherit']})
@@ -103,13 +176,17 @@ try {
     assert.ok(await evaluate('document.querySelector("#ovBalance").textContent.includes("51,325.40")'),'fixture balance preserved')
     assert.equal(await evaluate('getComputedStyle(document.querySelector(".bnav")).flexDirection'),w>=1120?'column':'row')
     pass(w+' typography, fixture balance and navigation layout')
+    await checkContrast(w+' active navigation label','.bnav-item.active .bnav-label','rgb(112, 202, 255)')
     await click('#btnAccounts')
     await until(()=>evaluate('document.querySelector("#acct-sheet").classList.contains("open")'),'switcher open')
     await pause(300)
     await layout(w+' account sheet','#acct-sheet')
+    await checkContrast(w+' blue account avatar',blueAvatar,'rgb(11, 22, 32)')
+    await checkContrast(w+' account sheet removal',removeAccount,'rgb(242, 139, 139)')
     await click('#acctSheetClose')
     await until(()=>evaluate('!document.querySelector("#acct-sheet").classList.contains("open")'),'switcher close')
     await pause(350)
+    await checkDrawerTargets(w)
     await click('.bnav-item[data-page="analytics"]')
     await until(()=>evaluate('document.querySelector("#page-analytics").classList.contains("active")'),'analytics')
     await layout(w+' analytics','#page-analytics')
@@ -119,6 +196,9 @@ try {
     await click('#btnProfile')
     await until(()=>evaluate('document.querySelector("#page-account").classList.contains("active")'),'profile')
     await layout(w+' profile','#page-account')
+    if(await evaluate('Array.from(document.querySelectorAll('+JSON.stringify(profileRemove)+')).some(e=>!e.disabled&&e.getClientRects().length)')) {
+      await checkContrast(w+' profile removal',profileRemove,'rgb(242, 139, 139)')
+    }
     for(const file of ['landing.html','privacy.html','404.html']) {
       await navigate('/'+file)
       assert.ok(await evaluate('Array.from(document.styleSheets).some(s=>s.href&&s.href.endsWith("/tali-premium-public.css")&&s.cssRules.length>0)'),'public stylesheet loaded')
@@ -131,6 +211,10 @@ try {
     await until(()=>evaluate('getComputedStyle(document.querySelector("#gate")).display==="none"&&document.querySelector("#page-dash").classList.contains("active")'),scenario+' signed in fixture')
     await pause(1000)
     await layout('390 '+scenario,'#page-dash')
+    if(scenario==='unconfirmed') {
+      await until(()=>evaluate('Boolean(document.querySelector('+JSON.stringify(guardianAction)+'))'),'Guardian actions ready')
+      await checkContrast('390 Guardian action',guardianAction,'rgb(112, 202, 255)')
+    }
   }
   assert.deepEqual(errors,[],'uncaught browser errors')
   console.log(count+' real-browser premium smoke checks passed; external page requests blocked; synthetic loopback only.')

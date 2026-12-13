@@ -121,3 +121,15 @@ body .dash-banner{font-size:14px;line-height:1.45;}
  body #page-analytics .stat-row{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;}
  body #page-analytics{max-width:1240px;}
 }
+
+/* Founder-approved accessibility exceptions (2026-12-13).
+   Keep the existing palette, typography, layouts and all other components unchanged. */
+body #acct-sheet .as-acct-avatar[style*="var(--blue)"] { color:#0b1620; }
+body #acct-sheet .as-acct button.btn-ghost[onclick*="deactivateAccount("],
+body #acct-sheet .as-acct button.btn-ghost[onclick*="TaliMatchTrader.disconnect("],
+body #page-account .account-row button.btn-ghost[onclick*="deactivateAccount("] {
+  color:#f28b8b !important; /* override only these existing inline destructive labels */
+}
+body #challengeBlock .meter-act[data-meter-act] { color:#70caff; }
+body .bnav-item.active .bnav-label { color:#70caff; }
+body #notif-drawer .drawer-tabs > .drawer-tab { min-height:36px; min-width:44px; flex-shrink:0; }
