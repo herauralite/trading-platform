@@ -149,6 +149,13 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 
+### 2026-12-12 — Founder-directed technical ownership handoff
+
+- Founder assigns Claude technical engineering lead for Premium V1 and ongoing roadmap-aligned reliability/security work: frontend/backend integration, QA, regression diagnosis, security and operational verification. ChatGPT retains creative/design ownership; founder retains product decisions and release authority. Coordinate existing Codex branches before touching them; one integration lead per branch.
+- Approved premium presentation is frozen for technical work. Preserve both Premium V1 stylesheets, typography, colors, spacing, layout, components, motion and product copy. Use existing data/DOM contracts. If a functional, accessibility, or security defect cannot be fixed without a visible change, report the minimum necessary change for design/founder review; do not silently restyle or weaken safeguards.
+- First task: #235 at `736600b6f7a5a050195869149878572bea79aa35`, actual app Chromium smoke 53/53, three hosted workflows passed; backend integration retry 49059779599 in progress at handoff. Diagnose the candle-count failure (five expected, six returned) without masking assertions; isolate unrelated backend fixes in separate scoped drafts. Verify real isolated API/database behavior, account ownership, polling, financial truthfulness, authentication, accessibility and recovery; obtain separate independent review. No mock or production auth bypasses. Use existing QA infrastructure; no new spend.
+- Founder post-preview authorization remains recorded for unchanged Premium V1 scope, but production HOLD until required technical gates pass and final release evidence is returned. Existing #232–234/#209 dependencies, #186 unmerged, Discipline/public release NO-GO, D1 blocked and Neon INCONCLUSIVE remain. No unrelated merges, production changes or feature activation.
+
 ### 2026-12-12 — Premium V1 post-preview approval and browser evidence
 
 - Founder explicitly approved the scoped Premium V1 cutover after the offline preview. This closes the owner preview-approval gate for the unchanged presentation only. No authorization to merge unrelated drafts, enable restricted features, or waive verification.
