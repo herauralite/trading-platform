@@ -2,7 +2,7 @@
 
     python scripts/qa/live_acceptance.py
 
-Reads qa/.local/sessions.json (synthetic identities), talks only to the loopback API in that file, and prints
+Reads the launcher run's sessions file named by QA_SESSIONS (qa/.local/run-*/sessions.json, synthetic identities), talks only to the loopback API in that file, and prints
 PASS/FAIL lines. Run it on a freshly created QA database for the XP checks (each identity can answer today's
 daily question once). Never prints tokens.
 """
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
@@ -17,7 +18,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[2]
-S = json.loads((REPO / "qa" / ".local" / "sessions.json").read_text(encoding="utf-8"))
+_sessions = os.environ.get("QA_SESSIONS")
+if not _sessions:
+    sys.exit("set QA_SESSIONS to the sessions.json path reported by qa_live_stack.py")
+_sessions = Path(_sessions).resolve()
+if _sessions.parent.parent != (REPO / "qa" / ".local").resolve() or not _sessions.parent.name.startswith("run-") or _sessions.name != "sessions.json":
+    sys.exit("QA_SESSIONS must name a launcher run under qa/.local")
+S = json.loads(_sessions.read_text(encoding="utf-8"))
 API = S["api"]
 if urlsplit(API).hostname not in ("127.0.0.1", "localhost"):
     sys.exit("refusing: the QA API must be loopback")
