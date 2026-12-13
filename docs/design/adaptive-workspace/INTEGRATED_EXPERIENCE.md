@@ -1,0 +1,11 @@
+# Integrated experience — founder-directed design refinement
+
+December 13, 2026. ChatGPT implementation, offline design development only.
+
+Founder direction: Guardian, Discipline and Intelligence are product pillars, not a requirement for three primary tabs. Intelligence is a cross-cutting contextual information layer, not an AI chat wrapper. Guardian monitors account conditions and remains accessible via risk details. Discipline retains a dedicated routine and private journal destination.
+
+Five main destinations: Home, Accounts, Activity, Review, Discipline. Contextual Risk center is reachable from account cards, priority state, activity, notifications and the routine. Performance context appears in Home, Activity (closed trades) and Review; drill-down uses the same sample account, same loaded records and current Review filters. No AI page, chatbot or free-form prompts. No claims of causal attribution, predictive signals or account enforcement. Missing/disconnected history suppresses explanations; delayed data is explicitly last-known. Actual risk alert support remains provider-dependent.
+
+Discipline reuses the existing #186 Phase 1 four-step routine design and displays the saved sample reflection as a journal entry. Self-reported plan adherence is not verified adherence. No trade required; wrong-answer learning counts, no XP. Calendar is a fixed one-day sample, not real attendance history. Entries are in memory only; don't enter private notes. No real persistence, server, account-risk editing, AI/model calls, new feature rollout or Phase 2.
+
+Prototype: integrated-experience.html (Git blob 6711d6938d4f97e856137ea6e185b416e4b6e936). Chromium verification: 30 layout checks (5 primary pages + contextual Risk center at five widths), five interaction suites (contextual source-row/Review scope, journal and rest-day routine, account switching, delayed/disconnected states); no JS exceptions or HTTP requests. Layout scope checks only; physical Safari, complete accessibility and authenticated application integration remain outstanding. Source stored outside served frontend. Original #240 prototype retained. #239 and #186 unchanged; no merges, deployments or feature activation. Discipline/Intelligence/public release NO-GO; historical Neon INCONCLUSIVE.
