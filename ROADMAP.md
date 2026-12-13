@@ -148,6 +148,13 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 ## 6. Progress log
 
+### 2026-12-13 UTC — Vercel rollback target verified, ChatGPT Work
+
+- PASS for current frontend eligibility only. After founder sign-in, the [project overview](https://vercel.com/herauralites-projects/trading-platform) showed Hobby, production branch `main`, verified apex and www domains and current deployment `dpl_4p4ks9pMmdbkMzxtETVpLwjDegR6` (#230, 6d45247). The Instant Rollback dialog explicitly offered `dpl_4CXJWhdjfDjbX4sMFSCx3yatHp3Z` (#229, eeb54b4) as Previous. Earlier targets required an upgrade. Canceled before Continue and rechecked 6d45247. This resolves the earlier 403 evidence gap for target selection. No rollback, promotion, deployment or configuration change.
+- [Vercel recovery constraints](https://vercel.com/docs/instant-rollback): Hobby exposes only the immediately previous deployment. Before each authorized cutover, record the current pair. Verify the actual rollback target after each promotion and before advancing again. If #239 then #241 ship separately, do not assume a direct return from #241 to today's main. A rollback disables automatic production domain assignment until promotion. Require separate owner authorization for recovery actions and verify aliases and backend compatibility before resuming.
+- Final execution permissions, operator availability and coordinated recovery remain unproven. #239 and #241 remain on HOLD pending independent acceptance and applicable device, live and recovery checks. #186 remains held. Production Discipline and public launch remain NO-GO. Historical Neon revocation remains inconclusive.
+
+
 ### 2026-12-13 UTC — Workspace release checks, ChatGPT Work
 
 - [#241](https://github.com/herauralite/trading-platform/pull/241) at `5a1e45e770711450e56e43a3c7c73b1e19d88940` changes only the Chromium accessibility test from 7f413be. The old test looked for the retired Discipline tab. The new test checks actual accessible names, keyboard activation, focus and current page across Home, Accounts, Activity and Review, plus private journal visibility. Vercel preview `dpl_2PxWWCbDhjFJo89SxGL5cmE5PmVq` READY. All four hosted checks passed — [secret-scan](https://github.com/herauralite/trading-platform/actions/runs/49144082449), [backend-tests](https://github.com/herauralite/trading-platform/actions/runs/49144082469), [frontend-tests](https://github.com/herauralite/trading-platform/actions/runs/49144082376), [backend-integration-tests](https://github.com/herauralite/trading-platform/actions/runs/49144082394).
