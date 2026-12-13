@@ -72,7 +72,8 @@ account is used.
 
 ## Automated checks (run after steps 1-2)
 ```
-python scripts/qa/live_acceptance.py               # 19 API checks; use a freshly created QA database for the XP part
+python scripts/qa/live_acceptance.py               # 19 API checks (needs a Discipline backend); fresh QA database for the XP part
+python scripts/qa/live_acceptance.py --mode core   # backends without Discipline (main): 6 checks, the 13 Discipline checks listed as SKIP
 node scripts/qa/a11y_check.mjs                    # accessibility tree, keyboard, focus (owner); add "ordinary" to check another identity
 node scripts/qa/build_qa_extension.mjs           # LOCAL QA copy of extension v1.2 -> qa/.local/run-*/extension-qa
 node scripts/qa/extension_runtime_check.mjs      # 7 checks; needs the API from step 1
