@@ -148,6 +148,15 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 ## 6. Progress log
 
+### 2026-12-12 — Founder-directed Premium V1 presentation track
+
+- Founder selected the premium ChatGPT preview aesthetic (proportional, tabular financial typography, refined navy cards, spacing and hierarchy) and authorized implementation work toward the existing live site. This revises the visual direction, not the product's safety scope or release gates. ChatGPT leads the design and initial implementation; a separate reviewer verifies it.
+- [#235](https://github.com/herauralite/trading-platform/pull/235), candidate `d62594ea49cd9869c2bc9358a88035f86f9d4d01`, is an isolated draft on main `6d452476b6665560f38f581fe2f7a7ef9094773a`: two additive stylesheets for the existing app, landing, privacy and 404 routes, existing desktop destinations arranged as a rail, and scoped frontend tests. No financial, auth, backend or permission logic changed. A Vercel non-production preview reached READY; hosted CI was in progress at this checkpoint. Preview readiness is not release approval.
+- The offline premium prototype's dedicated Accounts/Guardian workspaces, adaptive Home and segmented activity are design references only, not implemented in #235. C1/C2 #232/#233 and #234 remain unchanged and held; reconcile #209, motion/disclosure dependencies and all test registrations before integration. Do not duplicate or overwrite these branches.
+- Next: exact-head CI, full-app synthetic loopback regression and visual checks, separate review, actual-device and founder acceptance, dependency reconciliation, known-good deployment recovery evidence and scoped cutover authorization. Never host fixture authentication or connect QA to customer data. No paid provisioning or production cutover at this checkpoint.
+- **Release decision unchanged:** #186 unmerged, production Discipline/public release NO-GO, D1 remains blocked, historical Neon revocation INCONCLUSIVE. No feature activation or backend change.
+
+
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 ### 2026-12-05, cloud-based roadmap continuation
