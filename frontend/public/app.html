@@ -3961,12 +3961,14 @@ if(window.TaliMatchTrader){
       if(aPill){aPill.textContent='Not set up';aPill.style.cssText='color:var(--t3);background:transparent;border:1px solid var(--border)';}
       if(aIco){aIco.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';aIco.style.background='transparent';aIco.style.border='1px solid var(--border)';aIco.style.color='var(--t3)';}
       if(aBar)aBar.style.borderColor='';
-      renderDashboardLayout();   // the account label lives in the header only
+      renderDashboardLayout();
       if(view.accountKey&&ACCOUNTS[view.accountKey]&&view.balanceText){
         ACCOUNTS[view.accountKey].balanceText=view.balanceText;
-        renderWorkspaceDirectory();
-        if(document.getElementById('acct-sheet').classList.contains('open'))renderAcctSheet();
       }
+      // Error and progress-only updates also invalidate the portfolio. A failed poll must
+      // not leave a formerly fresh total or measured warning on the Home overview.
+      renderWorkspaceDirectory();
+      if(document.getElementById('acct-sheet').classList.contains('open'))renderAcctSheet();
     }
   });
 }
