@@ -85,6 +85,10 @@ function makeBackend(options = {}) {
     const meRow = (a) => ({ id: 1, telegram_user_id: '1001', account_id: a.account_id || a.accountId, broker: a.broker || 'fundingpips', account_type: a.account_type || a.accountType || null,
       account_size: a.account_size ?? a.accountSize ?? null, label: a.label || null, is_active: a.is_active ?? a.isActive ?? true, is_primary: false, connector_type: a.connector_type || a.connectorType || 'fundingpips_extension' })
     if (p === '/auth/me') return json(200, { user: { telegram_user_id: '1001', first_name: 'Tali' }, accounts: (options.legacyAccounts || []).map(meRow) })
+    if (p === '/extension/status' && db.legacyStatus) {
+      if (db.holdLegacyStatus) await db.holdLegacyStatus
+      return json(db.legacyStatus.code, db.legacyStatus.body)
+    }
     if (p === '/extension/news') return json(200, { events: db.news })
     if (options.legacyAccounts && p.startsWith('/extension/journal')) return json(200, { trades: [], entries: [], total: 0 })   // the older account's own (empty) data
     if (p === '/leaderboard') return json(200, { leaderboard: [], total: 0 })
@@ -411,6 +415,27 @@ section('existing accounts with the simplified picker')
   check('switching to the older account uses its own routes and hides the API panel', p.w.eval('activeAcct') === '900100' && afterLegacy.some((r) => r.path.startsWith('/extension/')) && !afterLegacy.some((r) => /\/7\/(snapshot|trades)/.test(r.path)) && (p.w.document.getElementById('mtApiPanel') || { style: { display: 'none' } }).style.display === 'none', afterLegacy.map((r) => r.path).join(' ').slice(0, 300))
   p.w.eval("switchAccount('mtapi:7')"); await sleep(700)
   check('switching back restores the API account without reconnecting', p.w.eval('activeAcct') === 'mtapi:7' && p.text('ovBalance') === '$50,123.45' && !backend.db.requests.some((r) => r.method === 'POST' || r.method === 'DELETE'))
+  // Exercise the mixed-workspace background read without switching the selected dashboard.
+  const report={accountId:'900100',balance:99123,equity:99000,freshness:{state:'live',age_seconds:10,ttl_seconds:120,last_updated:new Date().toISOString()}}
+  const legacyRow=()=>p.$('#wsHomeAccountRows [data-ws-home-open="900100"]')?.closest('article')
+  const selectedBalance=p.text('ovBalance')
+  backend.db.legacyStatus={code:200,body:{accounts:{'900100':report,foreign:{...report,accountId:'foreign',balance:777777}},stale_accounts:{}}}
+  await p.w.eval('refreshWorkspaceLegacyPortfolio()')
+  check('mixed Home reads the linked extension report without replacing API selected metrics', legacyRow()?.textContent.includes('99,123.00') && legacyRow()?.querySelector('.ws-sync').dataset.state==='reported' && p.text('ovBalance')===selectedBalance && p.w.eval('activeAcct')==='mtapi:7')
+  check('unknown-currency legacy and foreign rows never enter combined totals', !p.text('wsHomeAccountRows').includes('777,777') && !p.text('wsHomePortfolioTotals').includes('99,123') && /1 of 2 linked accounts included/.test(p.text('wsHomePortfolioCoverage')), p.text('wsHomePortfolioCoverage'))
+  backend.db.legacyStatus={code:503,body:{detail:'Unavailable'}}
+  await p.w.eval('refreshWorkspaceLegacyPortfolio()')
+  check('mixed legacy outage retains last report but marks it attention', legacyRow()?.textContent.includes('99,123.00') && /Connection error/.test(legacyRow()?.textContent) && legacyRow()?.querySelector('.ws-sync').dataset.state==='attention')
+  backend.db.legacyStatus={code:200,body:{accounts:{},stale_accounts:{'900100':{...report,freshness:{...report.freshness,state:'stale',age_seconds:150}}}}}
+  await p.w.eval('refreshWorkspaceLegacyPortfolio()')
+  check('mixed legacy stale response cannot appear current', /Delayed/.test(legacyRow()?.textContent) && legacyRow()?.querySelector('.ws-sync').dataset.state==='attention')
+  backend.db.legacyStatus={code:200,body:{accounts:{'900100':{...report,balance:99200}},stale_accounts:{}}}
+  await p.w.eval('refreshWorkspaceLegacyPortfolio()')
+  check('mixed legacy recovers on the next good read without reload or selection change', legacyRow()?.textContent.includes('99,200.00') && legacyRow()?.querySelector('.ws-sync').dataset.state==='reported' && p.text('ovBalance')===selectedBalance)
+  backend.db.legacyStatus={code:200,body:{accounts:{},stale_accounts:{}}}
+  await p.w.eval('refreshWorkspaceLegacyPortfolio()')
+  check('missing legacy telemetry clears the old report', !legacyRow()?.textContent.includes('99,200') && legacyRow()?.querySelector('.ws-sync').dataset.state==='unknown')
+
   p.w.eval('openAddAccountFlow()'); await sleep(300)
   check('the picker still offers only Match-Trader API', [...p.w.document.querySelectorAll('#addAcctFlowBody [data-broker-card]')].map((b) => b.getAttribute('data-broker-card')).join() === 'matchtraderApi')
   check('no page errors while switching between accounts', p.allErrors().length === 0, p.allErrors().join(' | '))
