@@ -44,3 +44,35 @@ test('replacement shell contains no fixture injection, legacy UI assets or masco
  assert.equal(inline.length,1)
  new vm.Script(inline[0][1])
 })
+
+vm.runInContext(fs.readFileSync(new URL('./review-data.js',import.meta.url),'utf8'),context)
+const R=context.TaliRevisionReview
+const routine={enabled:true,date:'2026-12-14',activities:{prepare:{at:stamp},plan:null,learn:null,reflect:null},prepare:{revision:2,data:{emotion:'focused',intention:'Stay patient'}},plan:{revision:1,data:{day_type:'trading',risk_per_trade_pct:0.5,instruments:'EURUSD',account_ref:'mtapi:7'}},consistency:{history:[]}}
+test('Review reflects only gated server-confirmed routine completion',()=>{
+ assert.equal(R.valid({enabled:false}),false)
+ assert.equal(R.completion(null),0)
+ assert.equal(R.completion(routine),1)
+ assert.equal(R.project(routine).prepare.emotion,'Focused')
+ assert.equal(R.project(routine).learn,null)
+ assert.equal(R.project({...routine,activities:{...routine.activities,learn:{at:stamp}}}).learn.recorded,true)
+})
+test('Review preserves revision and request identity, including undisplayed plan fields',()=>{
+ const p=R.payload('plan',{dayType:'trading',risk:'0.7',maxTrades:'3',dailyStop:'2',dailyUnit:'percent',notes:'Wait'},routine,'stable-request-1')
+ assert.equal(p.expected_revision,1);assert.equal(p.date,routine.date);assert.equal(p.request_id,'stable-request-1')
+ assert.equal(p.risk_per_trade_pct,0.7);assert.equal(p.instruments,'EURUSD');assert.equal(p.account_ref,'mtapi:7')
+ assert.equal(p.daily_stop_value,2)
+ const rest=R.payload('plan',{dayType:'rest',risk:'0.7',maxTrades:'3',dailyStop:'2',dailyUnit:'percent'},routine,'stable-request-2')
+ assert.equal(rest.day_type,'rest');assert.ok(!Object.hasOwn(rest,'risk_per_trade_pct'));assert.ok(!Object.hasOwn(rest,'account_ref'));assert.ok(!Object.hasOwn(rest,'instruments'))
+ assert.throws(()=>R.payload('plan',{dayType:'trading',maxTrades:'101'},routine,'stable-request-3'))
+ assert.throws(()=>R.payload('reflect',{followed:'',lesson:''},routine,'stable-request-4'))
+})
+test('learning only submits real current daily question; no client-side completion',()=>{
+ const response={revision:4,quizzes:{daily:{period:routine.date,item:['q1','Question',['A','B','C']]}}}
+ const q=R.lesson(routine,response)
+ assert.equal(q.result,null)
+ assert.equal(R.quizPayload(q,'1',routine).question,'q1')
+ assert.equal(R.quizPayload(q,'1',routine).revision,4)
+ assert.equal(R.lesson({...routine,date:'2026-12-15'},response),null)
+ assert.throws(()=>R.quizPayload({...q,result:{completed:true}},'1',routine))
+ assert.throws(()=>R.quizPayload(q,'1',{...routine,activities:{learn:{at:stamp}}}))
+})
