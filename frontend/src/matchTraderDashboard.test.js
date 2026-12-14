@@ -657,3 +657,39 @@ test('compact Guardian measurement expires when snapshot inputs change and canno
   assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
   assert.equal(t.bridge.snapshotFor('mtapi:7'),null)
 })
+
+test('Home portfolio reads only owned non-selected saved snapshots, never renders them into selected account', async () => {
+  const t=load()
+  t.on('GET','/connections',(c,r)=>r(200,{service:READY,connections:[{id:7,card:card(7)},{id:8,card:card(8)}]}))
+  t.on('GET','/connections/8/snapshot',(c,r)=>r(200,snapshot(8)))
+  await t.bridge.loadConnections()
+  t.env.active='mtapi:7'
+  assert.equal(await t.bridge.refreshPortfolioSnapshot(),true)
+  assert.equal(t.bridge.snapshotFor('mtapi:8').connection.account_key,'mtapi:8')
+  assert.equal(t.bridge.snapshotFor('mtapi:7'),null)
+  assert.equal(t.applied.length,0)
+  assert.equal(await t.bridge.refreshPortfolioSnapshot(),false,'workspace-wide throttle')
+  assert.equal(t.calls.filter(c=>c.url.includes('/snapshot')).length,1)
+  assert.ok(t.calls.every(c=>c.method==='GET'))
+  t.env.session='session-2'
+  assert.equal(t.bridge.snapshotFor('mtapi:8'),null)
+  assert.equal(await t.bridge.refreshPortfolioSnapshot(),false)
+})
+test('Home portfolio drops late responses after account selection or session changes', async () => {
+  for (const change of ['selection','session']) {
+    const t=load()
+    t.on('GET','/connections',(c,r)=>r(200,{service:READY,connections:[{id:7,card:card(7)},{id:8,card:card(8)}]}))
+    let release
+    t.on('GET','/connections/8/snapshot',(c,r)=>new Promise(resolve=>{release=()=>resolve(r(200,snapshot(8)))}))
+    await t.bridge.loadConnections()
+    t.env.active='mtapi:7'
+    const pending=t.bridge.refreshPortfolioSnapshot()
+    assert.equal(await t.bridge.refreshPortfolioSnapshot(),false,'one in-flight request')
+    if(change==='selection'){t.env.active='mtapi:8';t.bridge.onContextChange()}
+    else t.env.session='session-2'
+    release()
+    assert.equal(await pending,false)
+    assert.equal(t.bridge.snapshotFor('mtapi:8'),null)
+    assert.equal(t.applied.length,0)
+  }
+})
