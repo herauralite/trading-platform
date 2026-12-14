@@ -174,6 +174,11 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 
 
+### 2026-12-14 UTC — First Home parity slice — #244
+
+- Created separate draft [#244](https://github.com/herauralite/trading-platform/pull/244) at `3482e455615e06705dc8769bdf0a88f168808a4a`, stacked on unchanged #241 `6ecf8d34643d46ccdfc66ca781b049a354ff61a1`. Three files only: app HTML/JS, scoped workspace CSS, existing account switcher tests. Source adds compact all-account Home overview above selected-account metrics, shares accepted-session directory rows, keeps masked IDs and last-reported labels, preserves API alert limitation disclosure, clears hidden panel on session loss/replacement, and uses existing account selection with ownership checks. New regression covers escaping, connection error, focus retention, no implied compliance, and clearing. No aggregate totals, per-account new risk measurements, notification delivery, new provider requests or feature activation.
+- Exact-head four workflows observed in progress; local checkout unavailable (GitHub hostname resolution failed), so no new local test or screenshot result claimed. Require exact-head CI, rendered founder comparison, session replacement/switch/recovery, responsive and keyboard/touch acceptance before integration. Existing #233 Guardian work remains separate; reconcile its authoritative limit semantics before expanding all-account shields or notices. #239/#241/#244 HOLD; all release restrictions unchanged. Main still `6d45247`. No merge/deploy or production activity.
+
 ### 2026-12-14 UTC — Adaptive Workspace founder-design continuity review (ChatGPT project)
 
 - Founder requested direct continuation of the original Types of UI chat and comparison against Work's Dec 13–14 report. Preserve the latest founder-reviewed #240 Workspace Review 2 at `23f01d8d3126e90d873b4b12967cbbfe53434955` (offline HTML), not the earlier five-destination concept. Sources: project Types of UI.txt, unified-account and daily-companion design notes, recovered Dec 13 founder feedback, and Work session report. Older blueprint architecture is historical, not current authorization.
