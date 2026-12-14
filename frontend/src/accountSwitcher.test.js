@@ -245,3 +245,28 @@ test('calendar after an account switch or backend rollback requires confirmed av
   }
   assert.deepEqual(await check({events: [], available: true, fetched_at: new Date().toISOString()}), ['ready', [], []])
 })
+
+test('Home account overview uses the directory rows, labels last-reported data, and clears hidden data',()=>{
+  const w=sheet({},'');
+  w.document.body.insertAdjacentHTML('beforeend','<section id="wsHomeAccounts" hidden><p id="wsHomeAccountCount"></p><div id="wsHomeAccountRows"></div></section>');
+  const panel=w.document.getElementById('wsHomeAccounts'), host=w.document.getElementById('wsHomeAccountRows');
+  const row={id:'mtapi:1',active:true,api:true,identity:{number:'…1234',stageLine:'$10K · Funded',label:'<img src=x>'},figures:{balance:'$10,100.00',state:'attention',sync:'Connection error'}};
+  w.renderWorkspaceHomeAccounts([row]);
+  assert.equal(panel.hidden,false);
+  assert.equal(host.querySelector('img'),null);
+  assert.match(host.textContent,/…1234/);
+  assert.match(host.textContent,/Last reported balance/);
+  assert.match(host.textContent,/Connection error/);
+  assert.match(host.textContent,/Limit alerts unavailable for API accounts/);
+  assert.doesNotMatch(host.textContent,/Within limits|No violations/);
+  const btn=host.querySelector('button');btn.focus();
+  w.renderWorkspaceHomeAccounts([row]);
+  assert.equal(host.querySelector('button'),btn);
+  w.renderWorkspaceHomeAccounts([{...row,figures:{...row.figures,balance:'$10,200.00'}}]);
+  assert.equal(w.document.activeElement.dataset.wsHomeOpen,'mtapi:1');
+  w.renderWorkspaceHomeAccounts([]);
+  assert.equal(panel.hidden,true);
+  assert.equal(host.textContent,'');
+  assert.equal(host.dataset.rendered,undefined);
+  w.close();
+});
