@@ -20,7 +20,7 @@ function sheet(accounts, active) {
   w.eval(slice('function escapeHtml(v){', 'function renderDashboardFocusCard('))
   w.eval(slice('function renderAcctSheet(){', 'const ADD_ACCOUNT_PATHS='))
   Object.assign(w, {
-    ACCOUNTS: accounts, activeAcct: active, acctBalances: {}, liveAccountsCache: {},
+    ACCOUNTS: accounts, activeAcct: active, acctBalances: {}, liveAccountsCache: {}, workspaceLegacyReports: {},
     usd: (v) => '$' + v, switched: [], switchAccount: (id) => w.switched.push(id),
     setPrimaryAccount: () => {}, deactivateAccount: () => {}, openAddAccountFlow: () => {},
   })
@@ -333,3 +333,23 @@ test('compact Guardian consumes real challenge meter contract, including caution
   assert.equal(status().tone,'neutral');
   w.close();
 });
+
+test('legacy account status is owner-scoped, ages out, and never assumes currency',()=>{
+  const w=sheet({},'');
+  const accounts={a:{connectorType:'fundingpips_extension'},b:{connectorType:'fundingpips_extension'},c:{connectorType:'fundingpips_extension',isActive:false},api:{connectorType:'matchtrader_api'}};
+  const fresh={state:'live',age_seconds:20,ttl_seconds:120,last_updated:'2026-12-13T20:00:00Z'};
+  const row=id=>({accountId:id,balance:100,equity:99,freshness:fresh});
+  const reports=w.workspaceLegacyRows(accounts,{accounts:{a:row('a'),b:row('wrong'),c:row('c'),api:row('api'),foreign:row('foreign')}},1000);
+  assert.deepEqual(Object.keys(reports),['a']);
+  assert.equal(w.workspaceLegacyReadout(reports.a,accounts.a,2000).state,'reported');
+  assert.equal(w.workspaceLegacyReadout(reports.a,accounts.a,101000).state,'attention');
+  assert.equal(w.workspaceLegacyReadout(reports.a,accounts.a,2000).balance,'100.00');
+  assert.equal(w.workspacePortfolioGroups([{id:'a',api:false,figures:{state:'reported'}}],null).included,0);
+  const failed=w.workspaceLegacyRows(accounts,null,3000,reports);
+  assert.equal(w.workspaceLegacyReadout(failed.a,accounts.a,3000).state,'attention');
+  assert.match(w.workspaceLegacyReadout(failed.a,accounts.a,3000).sync,/Connection error/);
+  const stale=w.workspaceLegacyRows(accounts,{accounts:{},stale_accounts:{a:row('a')}},3000,reports);
+  assert.equal(w.workspaceLegacyReadout(stale.a,accounts.a,3000).state,'attention');
+  assert.equal(Object.keys(w.workspaceLegacyRows(accounts,{accounts:{}},4000,reports)).length,0);
+  w.close();
+})
