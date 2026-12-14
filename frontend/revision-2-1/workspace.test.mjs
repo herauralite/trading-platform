@@ -76,3 +76,24 @@ test('learning only submits real current daily question; no client-side completi
  assert.throws(()=>R.quizPayload({...q,result:{completed:true}},'1',routine))
  assert.throws(()=>R.quizPayload(q,'1',{...routine,activities:{learn:{at:stamp}}}))
 })
+
+test('same-session sync failure preserves last known amounts but removes unsupported live claims',()=>{
+ const old=D.fromApi(card,profile,snap,closed,now);
+ const delayed=D.fromApi(card,profile,null,null,now);
+ const recovered=D.reconcileAccounts([old],[delayed],true)[0];
+ assert.equal(recovered.balance,50000);assert.equal(recovered.equity,49900);
+ assert.equal(recovered.freshness,'delayed');assert.equal(recovered.closed,null);assert.equal(recovered.today,null);
+ const missing=D.reconcileAccounts([old],[],false)[0];
+ assert.equal(missing.balance,50000);assert.equal(missing.freshness,'delayed');assert.equal(missing.rules[0].status,'unknown');
+ assert.equal(D.reconcileAccounts([old],[],true).length,0);
+ assert.equal(D.reconcileAccounts([old],[{...delayed,currency:'EUR'}],true)[0].balance,null);
+ assert.equal(D.reconcileAccounts([old],[{...delayed,id:'mtapi:8'}],true)[0].balance,null);
+ assert.equal(D.reconcileAccounts([old],[old],true)[0].freshness,'fresh');
+})
+test('rejected or missing identity stops before account reads',async()=>{
+ for(const status of [401,403,404]){
+  const calls=[];await assert.rejects(D.readWorkspace(async p=>{calls.push(p);throw Object.assign(Error('rejected'),{status})}),e=>e.status===401);
+  assert.deepEqual(calls,['/auth/me']);
+ }
+ await assert.rejects(D.readWorkspace(async()=>({user:{}})),e=>e.status===401);
+})
