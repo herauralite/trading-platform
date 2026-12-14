@@ -28,20 +28,22 @@ def main():
     with sync_playwright() as pw:
         browser=pw.chromium.launch(headless=True,args=["--disable-background-networking","--disable-component-update","--disable-sync","--no-first-run"])
         context=browser.new_context(viewport={"width":1280,"height":900},service_workers="block")
-        state={"offline":False,"expired":False,"snapshots":0}
+        state={"offline":False,"expired":False,"snapshots":0,"founder":False,"account_reads":0}
         errors=[]
         def handle(route):
             req=route.request
             url=req.url.split("?")[0]
             if url.startswith(SITE+"/"):
                 path=url[len(SITE):]
+                if path in ("/founder-beta","/founder-beta/"):
+                    return route.fulfill(status=200,content_type="text/html",body=(ROOT.parent/"dist"/"founder-beta.html").read_text())
                 if path in ("/app","/app/accounts","/app/connections"):
                     html=(ROOT/"index.html").read_text()
                     for name in ("workspace-data.js","review-data.js","entry-data.js"):
                         html=html.replace("./"+name,"/revision-2-1/"+name)
                     return route.fulfill(status=200,content_type="text/html",body=html)
                 if path in tuple("/revision-2-1/"+n for n in ("workspace-data.js","review-data.js","entry-data.js")):
-                    return route.fulfill(status=200,content_type="application/javascript",body=(ROOT/path.rsplit("/",1)[-1]).read_text())
+                    return route.fulfill(status=200,content_type="application/javascript",body=(ROOT.parent/"dist"/"revision-2-1"/path.rsplit("/",1)[-1]).read_text())
                 return route.fulfill(status=404,body="")
             if not url.startswith(API+"/"):
                 return route.abort()
@@ -55,7 +57,10 @@ def main():
                 return reply({})
             if req.headers.get("authorization")!="Bearer "+SESSION or state["expired"]:
                 return reply({},401)
+            if path=="/discipline/founder-access":
+                return reply({"allowed":True}) if state["founder"] else reply({},404)
             if path=="/auth/me":
+                state["account_reads"]+=1
                 return reply({"user":{"telegram_user_id":"900000001","first_name":"Fixture"},"accounts":[]})
             if path=="/connectors/matchtrader-api/connections":
                 return reply({"connections":[{"card":card(i)} for i in (7,8)],"service":{"accepting_connections":False}})
@@ -116,6 +121,23 @@ def main():
         assert page.locator("#dialogTitle").inner_text()=="Sign in required"
         assert not errors,errors
         print("PASS rejected session clears account data; no page errors")
+        state["expired"]=False
+        before=state["account_reads"]
+        evaluate("localStorage.setItem('tali_session_token_v1','chromium-fixture-session')")
+        page.goto(SITE+"/founder-beta")
+        wait("document.getElementById('dialogTitle')?.textContent==='Founder access unavailable'")
+        assert evaluate("accounts.length===0 && !workspaceAccepted")
+        assert state["account_reads"]==before
+        assert evaluate("localStorage.getItem('tali_session_token_v1')==='chromium-fixture-session'")
+        state["founder"]=True
+        evaluate("refreshWorkspace()")
+        wait("workspaceAccepted && accounts.length===2 && !workspaceBusy")
+        state["founder"]=False
+        evaluate("refreshWorkspace()")
+        wait("!workspaceAccepted && accounts.length===0 && document.getElementById('dialogTitle')?.textContent==='Founder access unavailable'")
+        assert evaluate("localStorage.getItem('tali_session_token_v1')==='chromium-fixture-session'")
+        assert not errors,errors
+        print("PASS built founder beta denies non-owner and clears revoked owner access")
         context.close()
         browser.close()
 if __name__=="__main__":
