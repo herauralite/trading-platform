@@ -68,7 +68,7 @@ function newsRows(){if(!workspaceNews.available||Date.now()>=workspaceNews.valid
 function ruleContext(a){return !a?'No account selected.':'News-trading restrictions have not been confirmed for this account. Do not infer permission from an empty calendar.'}
 function newsPanel(){const a=current();return `<section class="card span12 news-home">${section('Market news',btn('Open calendar '+icon('arrow'),'data-news','link'))}${workspaceNews.available&&Date.now()<workspaceNews.validUntil&&workspaceNews.events.length?`<div class="row news-brief"><span class="event-time num">${esc(workspaceNews.events[0].time)}</span><div><h3>${esc(workspaceNews.events[0].name)}</h3><p class="small muted">${esc(workspaceNews.events[0].currency)} · ${esc(workspaceNews.events[0].impact)}</p></div></div>`: '<p class="small muted">No current event to display.</p>'}<p class="small muted">${esc(ruleContext(a))}</p></section>`}
 function notificationContent(){const a=current();let rows=accounts.filter(x=>guardianState(x).tone!=='green').map(x=>{let g=guardianState(x);return `<article class="notice-row"><div class="notice-icon ${g.tone}">${icon('guardian')}</div><div><h3>${esc(g.label)}</h3><p class="small muted">${accountIdentity(x)} · ${esc(x.firm)}</p><p class="small">${esc(g.detail)}</p>${btn('Risk details',`data-guardian="${x.id}"`,'link')}<p class="small muted">${x.limitAlerts===false?'In-app account status; API limit push alerts unavailable.':'In-app account status; delivery capability unconfirmed.'}</p></div></article>`});return `<div class="tabs notice-tabs" aria-label="Notification type">${['All','Account alerts','Market news'].map(n=>`<button class="tab ${noticeTab===n?'active':''}" data-notice="${n}" aria-pressed="${noticeTab===n}">${n}</button>`).join('')}</div>${noticeTab!=='Market news'?`<h3 class="notice-section">Account monitoring</h3>${rows.join('')||'<p class="empty">No account notices. This is not a guarantee of rule compliance.</p>'}`:''}${noticeTab!=='Account alerts'?`<h3 class="notice-section">Market news</h3><p class="small muted">${esc(ruleContext(a))}</p>${newsRows()}`:''}<p class="small muted">In-app status only; delivery capability is not implied.</p>`}
-function profileDialog(){openDialog('Your profile',`<div class="profile-preview"><div class="profile-avatar">${avatarMarkup()}</div><div><h2>${esc(workspaceUser.name)}</h2><p class="small muted">Authenticated session</p></div></div>${btn('Workspace settings','data-open="settings"','link')}`)}
+function profileDialog(){if(!workspaceAccepted){refreshWorkspace();return;}openDialog('Your profile',`<div class="profile-preview"><div class="profile-avatar">${avatarMarkup()}</div><div><h2>${esc(workspaceUser.name)}</h2><p class="small muted">Authenticated session</p></div></div>${btn('Workspace settings','data-open="settings"','link')}`)}
 function discoveryDialog(){openDialog('Add account','<p class="small muted">Provider onboarding is not wired in this replacement candidate. No connection has been created.</p>')}
 
 function shell(){const a=current();$('#rail').innerHTML=`<div class="brand">${brandLogo}</div><nav aria-label="Main navigation">${nav.map(([id,n])=>navButton(id,n)).join('')}</nav><div class="railnote"><b>Premium design foundation</b>Adaptive workspace<br>Read-only candidate</div>`;$('#mobile').innerHTML=nav.map(([id,n])=>navButton(id,n)).join('');$('#top').innerHTML=`<div class="mobile-brand" aria-label="TaliTrade">${brandLogo}</div><button class="acctpick" data-open="switch" aria-label="Switch account"><div><b class="num">${esc(accountIdentity(a))}</b><small class="muted">${a?esc(a.firm+' · '+a.provider):'Workspace'}</small><small class="${a?.freshness==='fresh'?'green':'amber'}">${a?(a.freshness==='fresh'?'Synced '+a.age:a.freshness==='delayed'?'Delayed · '+a.age:'Reconnect needed'):'No account'}</small></div><span class="chev muted">${icon('chev')}</span></button><div class="topright"><span class="lab"><span>REPLACEMENT · QA</span><button data-reset>Refresh</button></span><button class="iconbtn bell" data-open="notifications" aria-label="Notifications">${icon('bell')}<i class="bell-dot"></i></button><button class="profile-avatar" data-open="profile" aria-label="Your profile">${avatarMarkup()}</button></div>`}
@@ -121,13 +121,13 @@ function analytics(){const a=current(),source=a&&a.freshness!=='disconnected'?a.
 function render(keep=false){let y=scrollY;shell();$('#main').innerHTML=({home,accounts:accountsPage,guardian:guardianPage,trade:tradePage,review:routinePage,discipline:routinePage}[page]||home)();if(page==='discipline')restoreReviewDrafts();scrollTo(0,keep?y:0)}
 function openDialog(title,body){if($('#overlay').hidden)opener=document.activeElement;$('#dialog').innerHTML=`<div class="sectionhead"><h2 id="dialogTitle">${esc(title)}</h2><button class="iconbtn" data-close aria-label="Close">${icon('close')}</button></div>${body}`;$('#overlay').hidden=false;$('#shell').inert=true;$('#dialog button').focus()}
 function closeDialog(){if($('#overlay').hidden)return;$('#overlay').hidden=true;$('#shell').inert=false;if(opener?.isConnected)opener.focus();opener=null}
-function select(id,destination){if(!accounts.some(a=>a.id===id))return;selected=id;symbolFilter='All';resultFilter='All';activity='Open';if(destination)page=destination;closeDialog();render();$('#announce').textContent='Selected '+accountIdentity(current())}
+function select(id,destination){if(!accounts.some(a=>a.id===id))return;selected=id;symbolFilter='All';resultFilter='All';activity='Open';if(destination)page=destination;closeDialog();render();$('#announce').textContent='Selected '+accountIdentity(current());refreshWorkspace()}
 function open(name){const a=current();if(name==='performance-evidence'){performanceEvidence();return}if(name==='more'){moreMenu();return}if(name==='discipline'){closeDialog();page=name;render();return}if(name==='switch')openDialog('Switch account',`<p class="small muted">Choose by trading account number, allocation and stage.</p><div class="switch-list">${accountPicker()}</div>`+btn('Manage accounts','data-page="accounts"'));else if(name==='notifications')openDialog('Notifications',notificationContent());else if(name==='profile')profileDialog();else if(name==='add')discoveryDialog();else if(name==='settings')openDialog('Workspace settings','<p class="muted">Replacement candidate. Account data is read-only.</p>'+btn('Refresh account data','data-reset'));}
 function reset(){closeDialog();refreshWorkspace()}
 document.addEventListener('click',e=>{let b=e.target.closest('button');if(!b){if(e.target===$('#overlay'))closeDialog();return}let d=b.dataset;if('performance'in d){closeDialog();page='trade';render();$('#performance')?.scrollIntoView({block:'start'});return}if(d.ack){const a=accounts.find(x=>x.id===d.ack);if(a)seenRisk.add(riskKey(a));render(true);return}if(d.notice){noticeTab=d.notice;openDialog('Notifications',notificationContent());$('#dialog').querySelector('[data-notice="'+noticeTab+'"]')?.focus();return}if('news'in d){noticeTab='Market news';open('notifications');return}if('openJournal'in d){closeDialog();page='discipline';render();$('#journal')?.scrollIntoView({block:'start'});return}if('journal'in d){$('#journal')?.scrollIntoView({block:'start'});return}if(d.step){$('#routine-'+d.step)?.scrollIntoView({block:'center'});$('#routine-'+d.step)?.querySelector('input,select,textarea,button')?.focus();return}if('close'in d){closeDialog();return}if('reviewRefresh'in d){loadReview({lesson:true});return}if(d.page){closeDialog();page=d.page==='review'?'discipline':d.page;render();if(page==='discipline')loadReview({lesson:true});return}if(d.open){open(d.open);return}if(d.guardian){const a=accounts.find(x=>x.id===d.guardian);if(a)seenRisk.add(riskKey(a));select(d.guardian,'guardian');return}if(d.select){select(d.select);return}if(d.activity){activity=d.activity;render(true);return}if(d.filter){accountFilter=d.filter;render(true);return}if(d.view){view=d.view;render(true);return}if(d.result){resultFilter=d.result;render(true);return}if(d.symbol){symbolFilter=d.symbol;render(true);return}if('reset'in d){reset();return}if('detail'in d){const a=current();if(!a)return;const t=({Open:a.positions,Pending:a.pending,Closed:a.closed}[activity]||[])[Number(d.detail)];if(t)openDialog(t.symbol+' · '+t.side,`<div class="metricgrid">${metric('Size',t.lots,'Lots')}${metric('Price',t.entry,activity==='Pending'?'Order price':'Entry price')}${t.exit?metric('Exit',t.exit,'Closed price'):''}${Number.isFinite(t.pnl)?metric('P&L',money(t.pnl,a.currency,true),'Reported value',color(t.pnl)):''}</div><p class="note">Read-only activity. No order execution.</p>`);return}});
 document.addEventListener('keydown',e=>{if($('#overlay').hidden)return;if(e.key==='Escape')closeDialog();if(e.key==='Tab'){const f=[...$('#dialog').querySelectorAll('button:not(:disabled),select:not(:disabled),input:not(:disabled),textarea:not(:disabled),[href]')];if(e.shiftKey&&document.activeElement===f[0]){e.preventDefault();f.at(-1).focus()}else if(!e.shiftKey&&document.activeElement===f.at(-1)){e.preventDefault();f[0].focus()}}});
 
-let workspaceUser={name:'Trader'},workspaceNews={available:false,events:[],validUntil:0},workspaceGeneration=0,workspaceBusy=false,acceptedToken=null;
+let workspaceUser={name:'Trader'},workspaceNews={available:false,events:[],validUntil:0},workspaceGeneration=0,workspaceBusy=false,acceptedToken=null,workspaceController=null,workspaceRetryAt=0,workspaceFailures=0;
 const API_BASE='https://api.talitrade.com';
 
 function clearReview(){reviewEpoch++;reviewLoadSeq++;reviewConflict=false;routineState=null;lessonState=null;routine=TaliRevisionReview.project(null);routineDrafts={};reviewPending={};reviewNotice='';reviewBusy=false;}
@@ -154,7 +154,7 @@ async function loadReview({lesson=false}={}){
     adoptReview(state);reviewConflict=false;
     if(lesson&&routineState){try{const response=await reviewRequest('/challenges/companion?tz='+encodeURIComponent(reviewZone()),token,epoch);if(epoch===reviewEpoch&&seq===reviewLoadSeq&&!reviewBusy)lessonState=TaliRevisionReview.lesson(routineState,response);}catch(e){if(e.status===401)throw e;lessonState=null;}}
     if(epoch===reviewEpoch&&seq===reviewLoadSeq&&!reviewBusy){reviewNotice='';render(true);}
-  }catch(e){if(epoch!==reviewEpoch||seq!==reviewLoadSeq||reviewBusy)return;if(e.status===401){clearWorkspace();return;}if(e.status===404)clearReview();else{reviewConflict=true;lessonState=null;}reviewNotice='Routine unavailable. Refresh to retry.';render(true);}
+  }catch(e){if(epoch!==reviewEpoch||seq!==reviewLoadSeq||reviewBusy)return;if(e.status===401){rejectSession(token);return;}if(e.status===404)clearReview();else{reviewConflict=true;lessonState=null;}reviewNotice='Routine unavailable. Refresh to retry.';render(true);}
 }
 document.addEventListener('submit',async e=>{
   const form=e.target.closest('form[data-routine]');if(!form)return;e.preventDefault();
@@ -170,39 +170,84 @@ document.addEventListener('submit',async e=>{
     if(kind==='learn'){const state=await reviewRequest('/discipline/today?tz='+encodeURIComponent(reviewZone()),token,epoch);if(epoch!==reviewEpoch)return;if(!TaliRevisionReview.valid(state)||!state.activities.learn)throw Error('Learning not confirmed');adoptReview(state);lessonState=TaliRevisionReview.lesson(routineState,result);}
     else{if(!TaliRevisionReview.valid(result)||!result.activities[kind])throw Error('Save not confirmed');adoptReview(result);}
     delete routineDrafts[kind];delete reviewPending[kind];reviewNotice='Saved.';
-  }catch(err){if(epoch!==reviewEpoch)return;if(err.status===401){clearWorkspace();return;}if(err.status===404){clearReview();reviewNotice='Routine unavailable for this session.';}else if(err.status===409){delete reviewPending[kind];reviewConflict=true;reviewNotice='Your routine changed elsewhere. Refresh and review before saving again.';}else reviewNotice='Could not save. Your draft is retained; retry when ready.';}
+  }catch(err){if(epoch!==reviewEpoch)return;if(err.status===401){rejectSession(token);return;}if(err.status===404){clearReview();reviewNotice='Routine unavailable for this session.';}else if(err.status===409){delete reviewPending[kind];reviewConflict=true;reviewNotice='Your routine changed elsewhere. Refresh and review before saving again.';}else reviewNotice='Could not save. Your draft is retained; retry when ready.';}
   finally{if(epoch===reviewEpoch){reviewBusy=false;render(true);}}
 });
 
 // Unpublished candidate. Do not deploy or expose the QA harness.
 function clearWorkspace(){workspaceAccepted=false;clearReview();accounts=[];selected=null;workspaceUser={name:'Trader'};workspaceNews={available:false,events:[],validUntil:0};seenRisk.clear();closeDialog();render();}
+function storedToken(){try{return localStorage.getItem('tali_session_token_v1')||null}catch(_){return null}}
+function invalidateWorkspace(token){
+  workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;
+  acceptedToken=token;workspaceFailures=0;workspaceRetryAt=0;clearWorkspace();
+}
+function rejectSession(token){
+  if(storedToken()===token){try{localStorage.removeItem('tali_session_token_v1');localStorage.removeItem('tali_user_v1');sessionStorage.removeItem('tali_tg_done')}catch(_){}}
+  invalidateWorkspace(storedToken());
+  if(!acceptedToken)showSignInRequired();else refreshWorkspace();
+}
+function showSignInRequired(){openDialog('Sign in required','<p>This unpublished replacement requires an authenticated TaliTrade session. Fresh Telegram sign-in is not yet wired.</p>'+btn('Check session','data-reset'));}
+function markWorkspaceDelayed(){
+  accounts=accounts.map(TaliRevisionData.staleAccount);workspaceNews={available:false,events:[],validUntil:0};
+  if(page!=='discipline'){closeDialog();render(true)}
+  $('#announce').textContent='Connection unavailable. Last-known account values are not current.';
+}
 async function refreshWorkspace(){
+  const token=storedToken();
+  if(token!==acceptedToken)invalidateWorkspace(token);
   if(workspaceBusy)return;
-  const mine=++workspaceGeneration;
-  let token;try{token=localStorage.getItem('tali_session_token_v1')}catch(_){}
-  if(token!==acceptedToken){clearWorkspace();acceptedToken=token||null;}
-  if(!token){clearWorkspace();openDialog('Sign in required','<p>This replacement candidate requires an existing authenticated TaliTrade session. Telegram sign-in wiring is not complete.</p>');return;}
+  if(!token){showSignInRequired();return;}
+  const mine=++workspaceGeneration,controller=new AbortController();workspaceController=controller;
   workspaceBusy=true;
   const request=async path=>{
-    if(mine!==workspaceGeneration||localStorage.getItem('tali_session_token_v1')!==token)throw Object.assign(Error('Session changed'),{status:401});
-    const res=await fetch(API_BASE+path,{headers:{Authorization:'Bearer '+token},cache:'no-store',credentials:'omit'});
-    if(!res.ok)throw Object.assign(Error('Request unavailable'),{status:res.status});
-    return res.json();
+    if(mine!==workspaceGeneration||storedToken()!==token)throw Object.assign(Error('Session changed'),{status:401});
+    const perRequest=new AbortController();
+    const abort=()=>perRequest.abort();
+    controller.signal.addEventListener('abort',abort,{once:true});
+    const timeout=setTimeout(abort,8000);
+    try{
+      if(controller.signal.aborted)abort();
+      const res=await fetch(API_BASE+path,{headers:{Authorization:'Bearer '+token},cache:'no-store',credentials:'omit',signal:perRequest.signal});
+      if(!res.ok)throw Object.assign(Error('Request unavailable'),{status:res.status});
+      const data=await res.json();
+      if(mine!==workspaceGeneration||storedToken()!==token)throw Object.assign(Error('Session changed'),{status:401});
+      return data;
+    }finally{clearTimeout(timeout);controller.signal.removeEventListener('abort',abort)}
   };
   try{
     const next=await TaliRevisionData.readWorkspace(request,{selected});
-    if(mine!==workspaceGeneration||localStorage.getItem('tali_session_token_v1')!==token){if(mine===workspaceGeneration)clearWorkspace();return;}
-    workspaceAccepted=true;accounts=next.accounts;workspaceUser=next.user;workspaceNews=next.news;
+    if(mine!==workspaceGeneration)return;
+    if(storedToken()!==token){invalidateWorkspace(storedToken());return;}
+    workspaceAccepted=true;accounts=TaliRevisionData.reconcileAccounts(accounts,next.accounts,next.apiListingAvailable);
+    workspaceUser=next.user;workspaceNews=next.news;
     if(!accounts.some(a=>a.id===selected))selected=accounts[0]?.id??null;
-    render(true);$('#announce').textContent=next.partial?'Some account data is unavailable.':'Account data refreshed.';if(!reviewBusy)await loadReview({lesson:page==='discipline'});
+    workspaceFailures=0;workspaceRetryAt=Date.now()+10000;
+    // Avoid destroying private Review edits or an open modal on a background refresh.
+    if(page!=='discipline'&&$('#overlay').hidden)render(true);
+    $('#announce').textContent=next.partial?'Some account data is unavailable.':'Account data refreshed.';
+    if(!routineState&&!reviewBusy&&page==='discipline'&&$('#overlay').hidden)void loadReview({lesson:true});
   }catch(e){
     if(mine!==workspaceGeneration)return;
-    clearWorkspace();
-    openDialog('Workspace unavailable','<p>Account data could not be verified. No previous session data is displayed.</p>'+btn('Retry','data-reset'));
-  }finally{if(mine===workspaceGeneration)workspaceBusy=false;}
+    if(storedToken()!==token){invalidateWorkspace(storedToken());return;}
+    if(e.status===401){rejectSession(token);return;}
+    workspaceFailures++;workspaceRetryAt=Date.now()+Math.min(30000,5000*workspaceFailures);
+    if(workspaceAccepted)markWorkspaceDelayed();
+    else openDialog('Workspace unavailable','<p>Session and account data could not be verified.</p>'+btn('Retry','data-reset'));
+  }finally{if(mine===workspaceGeneration){workspaceBusy=false;workspaceController=null;}}
 }
-window.addEventListener('storage',e=>{if(e.key==='tali_session_token_v1'||e.key===null){workspaceGeneration++;workspaceBusy=false;acceptedToken=null;clearWorkspace();}});
-setInterval(()=>{let token=null;try{token=localStorage.getItem('tali_session_token_v1')}catch(_){}if(token!==acceptedToken){workspaceGeneration++;workspaceBusy=false;acceptedToken=token;clearWorkspace();return;}let changed=false;for(const a of accounts){if(a.freshness==='fresh'&&Date.now()>=a.validUntil){a.freshness='delayed';a.age='report expired';a.rules=a.rules.map(r=>({...r,status:'unknown',remaining:null}));a.positions=a.pending=a.closed=null;a.today=null;changed=true}}if(workspaceNews.available&&Date.now()>=workspaceNews.validUntil){workspaceNews.available=false;changed=true}if(changed){closeDialog();render(true)}},1000);
+window.addEventListener('storage',e=>{if(e.key==='tali_session_token_v1'||e.key===null){invalidateWorkspace(storedToken());refreshWorkspace()}});
+window.addEventListener('offline',()=>{if(workspaceAccepted)markWorkspaceDelayed()});
+window.addEventListener('online',()=>{workspaceRetryAt=0;refreshWorkspace()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&storedToken()){workspaceRetryAt=0;refreshWorkspace()}});
+setInterval(()=>{
+  const token=storedToken();
+  if(token!==acceptedToken){invalidateWorkspace(token);refreshWorkspace();return;}
+  let changed=false;
+  accounts=accounts.map(a=>{if(a.freshness==='fresh'&&Date.now()>=a.validUntil){changed=true;return TaliRevisionData.staleAccount(a)}return a});
+  if(workspaceNews.available&&Date.now()>=workspaceNews.validUntil){workspaceNews.available=false;changed=true}
+  if(changed&&page!=='discipline'){closeDialog();render(true)}
+  if(token&&!document.hidden&&navigator.onLine!==false&&Date.now()>=workspaceRetryAt&&!workspaceBusy)refreshWorkspace();
+},1000);
 render();
 refreshWorkspace();
 
