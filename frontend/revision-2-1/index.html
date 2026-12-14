@@ -187,9 +187,16 @@ function rejectSession(token){
   if(!acceptedToken)showSignInRequired();else refreshWorkspace();
 }
 function showSignInRequired(){openDialog('Sign in required','<p>This unpublished replacement requires an authenticated TaliTrade session. Fresh Telegram sign-in is not yet wired.</p>'+btn('Check session','data-reset'));}
+function renderSync(){
+  if(!$('#overlay').hidden)return;
+  const active=document.activeElement,form=active?.closest('form[data-routine]'),name=active?.name,value=active?.value;
+  let selection=null;try{if(typeof active?.selectionStart==='number')selection=[active.selectionStart,active.selectionEnd]}catch(_){}
+  render(true);
+  if(form&&name){const next=[...document.querySelectorAll('form[data-routine]')].find(f=>f.dataset.routine===form.dataset.routine);const field=[...(next?.elements||[])].find(e=>e.name===name&&(e.type!=='radio'||e.value===value));if(field&&!field.disabled){field.focus({preventScroll:true});if(selection)try{field.setSelectionRange(...selection)}catch(_){}}}
+}
 function markWorkspaceDelayed(){
   accounts=accounts.map(TaliRevisionData.staleAccount);workspaceNews={available:false,events:[],validUntil:0};
-  if(page!=='discipline'){closeDialog();render(true)}
+  closeDialog();renderSync();
   $('#announce').textContent='Connection unavailable. Last-known account values are not current.';
 }
 async function refreshWorkspace(){
@@ -197,6 +204,7 @@ async function refreshWorkspace(){
   if(token!==acceptedToken)invalidateWorkspace(token);
   if(workspaceBusy)return;
   if(!token){showSignInRequired();return;}
+  if(navigator.onLine===false){if(workspaceAccepted)markWorkspaceDelayed();return;}
   const mine=++workspaceGeneration,controller=new AbortController();workspaceController=controller;
   workspaceBusy=true;
   const request=async path=>{
@@ -223,7 +231,7 @@ async function refreshWorkspace(){
     if(!accounts.some(a=>a.id===selected))selected=accounts[0]?.id??null;
     workspaceFailures=0;workspaceRetryAt=Date.now()+10000;
     // Avoid destroying private Review edits or an open modal on a background refresh.
-    if(page!=='discipline'&&$('#overlay').hidden)render(true);
+    renderSync();
     $('#announce').textContent=next.partial?'Some account data is unavailable.':'Account data refreshed.';
     if(!routineState&&!reviewBusy&&page==='discipline'&&$('#overlay').hidden)void loadReview({lesson:true});
   }catch(e){
@@ -236,7 +244,7 @@ async function refreshWorkspace(){
   }finally{if(mine===workspaceGeneration){workspaceBusy=false;workspaceController=null;}}
 }
 window.addEventListener('storage',e=>{if(e.key==='tali_session_token_v1'||e.key===null){invalidateWorkspace(storedToken());refreshWorkspace()}});
-window.addEventListener('offline',()=>{if(workspaceAccepted)markWorkspaceDelayed()});
+window.addEventListener('offline',()=>{workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;if(workspaceAccepted)markWorkspaceDelayed()});
 window.addEventListener('online',()=>{workspaceRetryAt=0;refreshWorkspace()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&storedToken()){workspaceRetryAt=0;refreshWorkspace()}});
 setInterval(()=>{
@@ -245,7 +253,7 @@ setInterval(()=>{
   let changed=false;
   accounts=accounts.map(a=>{if(a.freshness==='fresh'&&Date.now()>=a.validUntil){changed=true;return TaliRevisionData.staleAccount(a)}return a});
   if(workspaceNews.available&&Date.now()>=workspaceNews.validUntil){workspaceNews.available=false;changed=true}
-  if(changed&&page!=='discipline'){closeDialog();render(true)}
+  if(changed){closeDialog();renderSync()}
   if(token&&!document.hidden&&navigator.onLine!==false&&Date.now()>=workspaceRetryAt&&!workspaceBusy)refreshWorkspace();
 },1000);
 render();
