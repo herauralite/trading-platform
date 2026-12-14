@@ -150,6 +150,11 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-14, Founder-beta review transition
+
+- Founder reiterated request to proceed with live founder access. #247 remains frozen at `d0f7773480e885ab4b5e65a9325078d6809135dd`, all five hosted workflows PASS. No independent review submission or assigned reviewer was available at inspection. Repository auto-merge disabled. Moved #247 from draft to ready for review; this does not approve or merge it. No code changes. Existing HOLD in PR body remains binding.
+- Next dependency is an actual separate reviewer and normal authenticated founder/control-user session. HQ mission draft is not evidence of execution. No production deployment, flag activation, public release or additional approval request. Preserve pre-activation gates and existing /app; do not treat green CI as live acceptance.
+
 ### 2026-12-14, Freeze green founder-beta candidate for independent review
 
 - #247 exact head `d0f7773480e885ab4b5e65a9325078d6809135dd`: all five hosted workflows PASS. PostgreSQL/PgBouncer integration logs: 795 passed, 2 skipped (private bot command DB unavailable; Python <3.13 TLS default behavior), 869 warnings, no failures. Replacement job: 22/22 contract/DOM tests, original CSS, build/rehearsal, actual Chromium desktop/tablet/mobile, 30-second intercepted outage and recovery, session rejection, packaged founder route denial and revocation all PASS. Evidence: [replacement](https://github.com/herauralite/trading-platform/actions/runs/49256098513), [PostgreSQL](https://github.com/herauralite/trading-platform/actions/runs/49256098621). These are CI and synthetic-browser evidence, not live acceptance.
