@@ -13,7 +13,7 @@
     var state = freshState();
 
     function freshState() {
-      return { available: null, service: null, cardsSession: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null };
+      return { available: null, service: null, cardsSession: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null, portfolioInFlight: null, portfolioAttemptAt: null, portfolioAttempts: {} };
     }
     function now() { return deps.now ? deps.now() : Date.now(); }
     function controller() {
@@ -70,6 +70,7 @@
       state.rolloverTimer = null;
       state.cards = []; state.snapshots = {}; state.fetchFailed = {}; state.lastFetch = {};
       state.progress = {}; state.progressInFlight = {}; state.progressError = {};
+      state.portfolioInFlight = null; state.portfolioAttemptAt = null; state.portfolioAttempts = {};
       state.listError = null; state.service = null; state.available = null; state.cardsSession = session;
     }
     function loadConnections() {
@@ -107,6 +108,46 @@
       state.cards = state.cards.filter(function (c) { return c.account_key !== newCard.account_key; }).concat([newCard]);
       if (host) host.rehydrateAccounts();
       return true;
+    }
+
+    // Portfolio-only saved-data reads. No broker sync, no progress calculation, and never
+    // render an unselected account into the selected dashboard. One request at a time,
+    // at most one per 10 seconds across the workspace; prioritize least recently attempted.
+    function refreshPortfolioSnapshot() {
+      if (!host || !deps.getSessionToken() || state.cardsSession !== deps.getSessionToken() || state.listError || state.portfolioInFlight) return Promise.resolve(false);
+      var stamp = now();
+      if (state.portfolioAttemptAt !== null && stamp - state.portfolioAttemptAt < 10000) return Promise.resolve(false);
+      var selected = host.getActiveAccount();
+      var candidates = state.cards.filter(function (c) { return c.status === 'active' && c.account_key !== selected && !!card(c.account_key); });
+      candidates.sort(function (a,b) { return (state.portfolioAttempts[a.account_key] ?? -1) - (state.portfolioAttempts[b.account_key] ?? -1); });
+      var candidate = candidates[0];
+      if (!candidate) return Promise.resolve(false);
+      var key = candidate.account_key, id = candidate.id, captured = state, context = captureContext(key);
+      state.portfolioAttemptAt = stamp; state.portfolioAttempts[key] = stamp;
+      function stillOwned() {
+        var c = card(key);
+        return state === captured && context.session === deps.getSessionToken() && context.generation === state.generation &&
+          !!host && host.getActiveAccount() !== key && !!c && c.id === id && c.status === 'active';
+      }
+      var request = api.getSnapshot(id, { signal: context.signal }).then(function (snapshot) {
+        if (!stillOwned()) return false;
+        if (!snapshot || !snapshot.connection || snapshot.connection.id !== id || snapshot.connection.account_key !== key) {
+          state.fetchFailed[key] = true; return false;
+        }
+        state.snapshots[key] = snapshot;
+        delete state.fetchFailed[key];
+        return true;
+      }, function (err) {
+        if (!stillOwned() || (err && err.name === 'AbortError')) return false;
+        state.fetchFailed[key] = true;
+        if (err && err.status === 401 && err.code !== 'no_session' && host.onSessionRejected) host.onSessionRejected();
+        return false;
+      }).finally(function () {
+        if (captured.portfolioInFlight === request) captured.portfolioInFlight = null;
+        if (stillOwned() && host.onPortfolioSnapshot) host.onPortfolioSnapshot();
+      });
+      state.portfolioInFlight = request;
+      return request;
     }
 
     // ── snapshot -> screen ──
@@ -723,7 +764,7 @@
 
     return {
       attach: attach, reset: reset, onContextChange: onContextChange, loadConnections: loadConnections, merge: merge,
-      isApiAccount: isApiAccount, connectionIdForAccount: connectionIdForAccount, refreshSnapshot: refreshSnapshot,
+      isApiAccount: isApiAccount, connectionIdForAccount: connectionIdForAccount, refreshSnapshot: refreshSnapshot, refreshPortfolioSnapshot: refreshPortfolioSnapshot,
       loadHistoryPage: loadHistoryPage, renderJournal: renderJournal, manualSync: manualSync, submitToken: submitToken,
       openReconnect: openReconnect, disconnect: disconnect, sheetSubtitle: sheetSubtitle, accountSheetReadout: accountSheetReadout, clearTokenInput: clearTokenInput,
       isAvailable: function () { return state.available === true; },
