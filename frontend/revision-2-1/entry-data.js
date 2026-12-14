@@ -5,7 +5,7 @@
 (function(global){
   'use strict';
   const origin='https://www.talitrade.com';
-  const routes=Object.freeze({'/app':'home','/app/':'home','/app/accounts':'accounts','/app/accounts/':'accounts','/app/connections':'accounts','/app/connections/':'accounts'});
+  const routes=Object.freeze({'/app':'home','/app/':'home','/app/accounts':'accounts','/app/accounts/':'accounts','/app/connections':'accounts','/app/connections/':'accounts','/founder-beta':'home','/founder-beta/':'home'});
   function initialPage(path){return Object.hasOwn(routes,path)?routes[path]:null;}
   function canonical(location){return location?.origin===origin&&initialPage(location.pathname)!==null;}
   function authConfig(c,location){
