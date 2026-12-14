@@ -1660,11 +1660,6 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <div class="ws-heading ws-home-heading"><div><h1>Home</h1><p>A clear picture of your accounts and what needs attention.</p></div><button type="button" class="btn btn-ghost" data-goto="accounts">Manage accounts</button></div>
   <!-- Banners: the setup prompt (small, dismissible) and sync problems that need attention. -->
   <div id="dashBanners" class="dash-banners"></div>
-  <section class="ws-context-card ws-home-accounts" id="wsHomeAccounts" aria-labelledby="wsHomeAccountsTitle" hidden>
-    <div class="ws-context-head"><div><h2 id="wsHomeAccountsTitle">Account overview</h2><p class="ws-context-note" id="wsHomeAccountCount"></p></div><button type="button" class="btn btn-ghost" data-goto="accounts">All accounts</button></div>
-    <div id="wsHomeAccountRows"></div>
-    <p class="ws-context-note">Last reported figures by account. Connection status is not confirmation of rule compliance.</p>
-  </section>
   <!-- ONBOARDING CARD — shown only for users with no linked account data yet -->
   <div id="onboardCard" style="display:none;background:linear-gradient(135deg,rgba(42,171,238,0.08),rgba(42,171,238,0.03));border:1px solid rgba(42,171,238,0.2);border-radius:14px;padding:20px;margin-bottom:14px">
     <div style="font-size:13px;font-weight:700;color:var(--blue);margin-bottom:12px">👋 Get started in 2 steps</div>
@@ -1687,6 +1682,12 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     </div>
   </div>
   <div class="dash-layout" id="dashLayout">
+    <section class="ws-context-card ws-home-portfolio" id="wsHomePortfolio" aria-labelledby="wsPortfolioTitle" hidden>
+      <div class="ws-context-head"><h2 id="wsPortfolioTitle">Account overview</h2><button type="button" class="btn btn-ghost" data-goto="accounts">All accounts</button></div>
+      <div class="ws-compact-guardian" id="wsHomeRiskTiles"></div>
+      <div id="wsHomePortfolioTotals"></div>
+      <p class="ws-context-note" id="wsHomePortfolioCoverage"></p>
+    </section>
     <!-- 2. Account metrics: a 3-4 column grid on desktop, two columns on phones. -->
     <section class="dash-metrics" aria-labelledby="metricsTitle">
       <div class="ws-overview-head"><h2 id="metricsTitle">Selected account</h2><button type="button" class="ws-risk-link btn-reset" id="wsRiskDetails" onclick="openWorkspaceRiskDetails()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span id="wsRiskLabel">Risk &amp; limits</span></button></div>
@@ -1711,6 +1712,11 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
       </section>
     <section class="ws-context-card" aria-labelledby="wsNewsHeading"><div class="ws-context-head"><h2 id="wsNewsHeading">Market news</h2><button type="button" class="btn btn-ghost" onclick="openWorkspaceNews()">View calendar</button></div><p id="wsNewsStatus" class="ws-context-note">Checking the calendar feed…</p><div id="wsNewsItems"></div><p class="ws-context-note">Restriction status unavailable · Verify events in your firm’s official calendar.</p><div id="wsNewsPolicy" class="ws-news-policy" hidden><strong>FundingPips 2 Step Standard · Master policy reference</strong><p class="ws-context-note">FundingPips may deduct profits for trades opened or closed within 5 minutes of restricted news on the affected currency. For restricted speeches, the window starts 5 minutes before the speech and ends 5 minutes after it finishes. The closing exception applies to positions opened at least 5 hours before the event. Partial closes can affect the entire order. Check the FundingPips dashboard for restricted events.</p><a href="https://help.fundingpips.com/hc/en-us/articles/34501809112081-2-Step-Standard" target="_blank" rel="noopener noreferrer">FundingPips policy</a></div></section>
     </div>
+  <section class="ws-context-card ws-home-accounts" id="wsHomeAccounts" aria-labelledby="wsHomeAccountsTitle" hidden>
+    <div class="ws-context-head"><div><h2 id="wsHomeAccountsTitle">Your accounts</h2><p class="ws-context-note" id="wsHomeAccountCount"></p></div><button type="button" class="btn btn-ghost" data-goto="accounts">All accounts</button></div>
+    <div id="wsHomeAccountRows"></div>
+    <p class="ws-context-note">Last reported figures by account. Connection status is not confirmation of rule compliance.</p>
+  </section>
     <!-- 1. Challenge progress: target, today's loss room, overall drawdown room. Rendered from /progress. -->
     <section id="challengeBlock" class="challenge card" aria-labelledby="challengeTitle" hidden>
       <div class="challenge-head"><h2 class="challenge-title" id="challengeTitle">Challenge progress</h2><span class="challenge-meta" id="challengeMeta"></span></div>
@@ -2594,7 +2600,67 @@ function workspaceDirectoryRows(accounts, selected, filter, identityFor, figures
 }
 // The Home overview shares the directory's accepted-session account rows. It makes
 // no new provider requests and does not infer Guardian measurements from connection state.
+// Revision 2.1: only session-owned, identity-matched, explicitly fresh API snapshots
+// can contribute to a comparable total. No new requests, currency conversion or inferred values.
+function workspacePortfolioCents(value){
+  if(typeof value!=='number'&&typeof value!=='string')return null;
+  const s=String(value).trim();if(!/^-?\d+(?:\.\d{1,2})?$/.test(s))return null;
+  const n=Math.round(Number(s)*100);return Number.isSafeInteger(n)?n:null;
+}
+function workspacePortfolioSnapshot(row,bridge,now){
+  if(!row.api||row.figures.state!=='reported'||!bridge)return null;
+  const card=bridge.cardFor?.(row.id),snap=bridge.snapshotFor?.(row.id),fresh=snap?.freshness?.summary;
+  if(!card||card.status!=='active'||!snap?.connection||snap.connection.id!==card.id||snap.connection.account_key!==row.id||snap.connection.status!=='active')return null;
+  // A conservative display-only cache age cap, not a firm rule or a broker refresh schedule.
+  const t=Date.parse(fresh?.last_success_at),observed=Date.parse(snap.summary?.fetched_at);
+  if(fresh?.status!=='fresh'||fresh.is_stale!==false||fresh.last_error||snap.background_refresh?.enabled===false||![t,observed].every(x=>Number.isFinite(x)&&x<=now&&now-x<=60000))return null;
+  const currency=workspaceCurrency(snap.connection.currency);
+  if(!currency||currency!==workspaceCurrency(card.currency))return null;
+  try{if(new Intl.NumberFormat('en-US',{style:'currency',currency}).resolvedOptions().maximumFractionDigits!==2)return null;}catch(_){return null;}
+  const balance=workspacePortfolioCents(snap.summary.balance),equity=workspacePortfolioCents(snap.summary.equity);
+  if(balance===null||equity===null)return null;
+  return {currency,balance,equity,card,snap};
+}
+function workspacePortfolioGroups(rows,bridge,now=Date.now()){
+  const groups=new Map();let included=0;
+  for(const row of rows){
+    const v=workspacePortfolioSnapshot(row,bridge,now);if(!v)continue;
+    const g=groups.get(v.currency)||{balance:0,equity:0,count:0};
+    const balance=g.balance+v.balance,equity=g.equity+v.equity;
+    if(![balance,equity,equity-balance].every(Number.isSafeInteger))continue;
+    groups.set(v.currency,{balance,equity,count:g.count+1});included++;
+  }
+  return {groups:Array.from(groups.entries()),included,excluded:rows.length-included};
+}
+function workspaceCompactRisk(row,bridge,core,now=Date.now()){
+  if(row.figures.state==='attention')return {tone:'attention',short:'Data needs attention',detail:row.figures.sync};
+  const v=workspacePortfolioSnapshot(row,bridge,now);
+  const p=v&&bridge.progressFor?.(row.id),stamp=Date.parse(p?.server_time),dayEnd=Date.parse(p?.daily_pnl?.day_end);
+  if(!p||p.connection_id!==v.card.id||!Number.isFinite(stamp)||stamp>now||now-stamp>60000||(Number.isFinite(dayEnd)&&dayEnd<=now)||bridge.progressErrorFor?.(row.id)||!core?.challengeView)return {tone:'neutral',short:'Risk details',detail:'Current rule status not confirmed here; open the account for details.'};
+  const view=core.challengeView(p,{setupEnabled:!!bridge.serviceStatus?.()?.account_setup,currency:v.currency});
+  const label=workspaceRiskText(view,null);
+  if(label.startsWith('Last measured: ')){
+    const meters=(view.meters||[]).filter(m=>(m.id==='daily'||m.id==='overall')&&m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||''));
+    return {tone:meters.some(m=>m.tone==='red')?'critical':'attention',short:label,detail:label+' · '+new Date(stamp).toLocaleTimeString()};
+  }
+  return {tone:'neutral',short:'Risk details',detail:'No overall compliance claim; open the account for measured rules.'};
+}
+function renderWorkspacePortfolio(rows){
+  const panel=document.getElementById('wsHomePortfolio'),tiles=document.getElementById('wsHomeRiskTiles'),totals=document.getElementById('wsHomePortfolioTotals'),coverage=document.getElementById('wsHomePortfolioCoverage');
+  if(!panel||!tiles||!totals||!coverage)return;
+  if(!rows.length){panel.hidden=true;tiles.replaceChildren();totals.replaceChildren();coverage.textContent='';delete tiles.dataset.rendered;delete totals.dataset.rendered;return;}
+  panel.hidden=false;
+  const bridge=window.TaliMatchTrader,core=window.TaliMatchTraderCore,now=Date.now(),esc=escapeHtml;
+  const markup=rows.map(row=>{const status=workspaceCompactRisk(row,bridge,core,now);return '<button type="button" class="ws-compact-risk" data-tone="'+esc(status.tone)+'" data-ws-home-open="'+esc(row.id)+'" aria-label="'+esc('Select account '+row.identity.number+' · '+status.detail)+'" title="'+esc(status.detail)+'"><span class="ws-compact-identity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>'+esc(row.identity.number)+'</span></span><span class="ws-compact-status">'+esc(status.short)+'</span></button>';}).join('');
+  if(tiles.dataset.rendered!==markup){const focused=tiles.contains(document.activeElement)?document.activeElement?.dataset.wsHomeOpen:null;tiles.innerHTML=markup;tiles.dataset.rendered=markup;if(focused){Array.from(tiles.querySelectorAll('[data-ws-home-open]')).find(e=>e.dataset.wsHomeOpen===focused)?.focus({preventScroll:true});}}
+  const result=workspacePortfolioGroups(rows,bridge,now);
+  const figures=result.groups.map(([c,g])=>'<div class="ws-portfolio-group"><p class="ws-context-note">'+esc(c)+' · '+g.count+' current cached '+(g.count===1?'account':'accounts')+'</p><span class="ws-context-note">Balance</span><strong class="ws-portfolio-balance">'+esc(workspaceMoney(g.balance/100,c))+'</strong><div class="ws-portfolio-metrics"><div><span>Equity</span><strong>'+esc(workspaceMoney(g.equity/100,c))+'</strong></div><div><span>Equity − balance</span><strong>'+esc(workspaceMoney((g.equity-g.balance)/100,c))+'</strong></div></div></div>').join('')||'<p class="ws-context-note">No comparable current balances available.</p>';
+  if(totals.dataset.rendered!==figures){totals.innerHTML=figures;totals.dataset.rendered=figures;}
+  const note=result.included+' of '+rows.length+' linked accounts included. '+result.excluded+' excluded (legacy or unconfirmed/stale/missing data). Current cached API figures only; currencies stay separate. Equity minus balance is not realized P&L. Select a shield for account details; API limit alerts remain unavailable.';
+  if(coverage.textContent!==note)coverage.textContent=note;
+}
 function renderWorkspaceHomeAccounts(rows){
+  renderWorkspacePortfolio(rows);
   const panel=document.getElementById('wsHomeAccounts'), host=document.getElementById('wsHomeAccountRows'), count=document.getElementById('wsHomeAccountCount');
   if(!panel||!host||!count)return;
   if(!rows.length){panel.hidden=true;host.replaceChildren();delete host.dataset.rendered;count.textContent='';return;}
@@ -2665,7 +2731,7 @@ function bindWorkspaceDirectory(){
     switchAccount(id);
     const home=document.querySelector('.bnav-item[data-page="dash"]');if(home)home.click();
   });
-  document.getElementById('wsHomeAccounts')?.addEventListener('click',e=>{
+  document.getElementById('page-dash')?.addEventListener('click',e=>{
     const btn=e.target.closest('button[data-ws-home-open]');
     if(!btn)return;
     const id=btn.dataset.wsHomeOpen;
