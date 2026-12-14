@@ -120,3 +120,16 @@ test('Discipline complete loop, rest day, private late reflection and concurrent
   denied=true;await w.eval('loadReview({lesson:true})');assert.equal(w.eval('routineState'),null);assert.ok(!q(w,'#main').textContent.includes('Other tab edit'));assert.ok(!q(w,'#main').textContent.includes('Unsaved local edit'));
  }finally{w.close()}
 })
+
+test('founder beta denies non-owner before any account data and preserves normal session',async()=>{
+ const a=api();a.fetch=async(url,opts={})=>{const path=new URL(url).pathname;a.calls.push({path});assert.equal(path,'/discipline/founder-access');return {ok:false,status:404,json:async()=>({})}};
+ const w=await boot(a,{token:session,url:'https://www.talitrade.com/founder-beta'});
+ try{await until(()=>title(w)==='Founder access unavailable');assert.equal(w.eval('accounts.length'),0);assert.equal(w.localStorage.getItem('tali_session_token_v1'),session);assert.deepEqual(a.calls.map(c=>c.path),['/discipline/founder-access'])}finally{w.close()}
+})
+test('founder beta revocation clears workspace without signing out ordinary app',async()=>{
+ const a=api(),base=a.fetch;let allowed=true;
+ a.connected=true;
+ a.fetch=async(url,opts={})=>{const path=new URL(url).pathname;if(path==='/discipline/founder-access'){assert.equal(opts.headers.Authorization,'Bearer '+session);return {ok:allowed,status:allowed?200:404,json:async()=>({allowed})}}return base(url,opts)};
+ const w=await boot(a,{token:session,url:'https://www.talitrade.com/founder-beta'});
+ try{await until(()=>w.eval('workspaceAccepted&&accounts.length===1&&!workspaceBusy'));allowed=false;await w.eval('refreshWorkspace()');assert.equal(w.eval('accounts.length'),0);assert.equal(w.eval('routineState'),null);assert.equal(title(w),'Founder access unavailable');assert.equal(w.localStorage.getItem('tali_session_token_v1'),session)}finally{w.close()}
+})
