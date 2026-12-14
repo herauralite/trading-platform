@@ -70,6 +70,7 @@ function signOut(){reviewStorage.removeItem('tali_session_token_v1');invalidateW
 function openConnectionForm(){openDialog('Add account','<p>Live onboarding is intentionally disabled in this offline sample. The candidate includes the gated Match-Trader form.</p>')}
 `+code.slice(end)
  code=code.replace("const canonicalEntry=()=>TaliRevisionEntry.canonical(location);","const canonicalEntry=()=>true;")
+ .replace("globalThis.TaliRevisionEntry?.initialPage(location.pathname)||'home'","'home'")
  .replace("const API_BASE='https://api.talitrade.com';","const API_BASE='https://offline.invalid';")
  .replace(/\blocalStorage\b|\bsessionStorage\b/g,'reviewStorage').replace(/\bfetch\(/g,'reviewFetch(')
  .replaceAll('navigator.onLine===false','false').replaceAll('navigator.onLine!==false','true')
