@@ -150,6 +150,15 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-14, Revision 2.1 replacement continuation (ChatGPT project)
+
+- Founder direction: original Revision 2.1 (#246) is the replacement, not a hybrid of the legacy app. Candidate remains isolated from public/dist in draft [#247](https://github.com/herauralite/trading-platform/pull/247); original stylesheet unchanged by this session. Main observed at `6d452476b6665560f38f581fe2f7a7ef9094773a`. No production routing, flag, deployment, or customer-data changes authorized.
+- Starting head `49cbabdd5425d8182d7c37809a5969bc71415cd5`: all five hosted workflows passed, including the replacement contract and CSS check. Review bindings remain subject to isolated persistence and browser acceptance.
+- Ending candidate `3ac210a36db3f6ae9025f9fda03d6882166addd5`: bounded automatic refresh and retry, session invalidation, same-session stale balance reconciliation, focus handling, and additional contract tests committed. Intermediate `1cdd373` replacement, backend and secret-scan workflows passed; latest exact-head results not yet established. No live browser or database tests run by this session. S1–S5 remain open; verify request timing for multiple accounts, outage recovery, dialog/focus behavior and cross-session privacy.
+- Telegram and read-only Match-Trader onboarding contract helpers prepared, not yet wired to the candidate UI. Canonical login host and provider acceptance gates must be preserved; never collect real credentials in an exposed preview. Next: wire entry UI and test against isolated synthetic services, then produce a downloadable interactive review of the actual replacement with explicit evidence labels. No fresh Telegram sign-in or connection creation performed.
+- #247 remains HOLD; preserve the existing production release and Discipline NO-GO, Intelligence restrictions and unresolved historical Neon gate. No merge, rollout, production access, broker writes, spending, or flag changes in this session. Separate roadmap PR only; coordinate with other documentation branches before merging.
+
+
 ### 2026-12-05, cloud-based roadmap continuation
 
 - The founder's laptop is temporarily disconnected. Use cloud GitHub, Railway, Vercel and authorized browser sessions for coordination and verification. The existing TaliTrade UI/UX remains the official baseline. Project Calm and both experimental redesigns are deferred. Guardian protects capital, Discipline builds habits, and Intelligence improves decisions.
