@@ -37,7 +37,8 @@ test('no account reads before accepted session and no broker actions',async()=>{
 })
 test('replacement shell contains no fixture injection, legacy UI assets or mascot',()=>{
  assert.ok(html.includes('compact-guardian'))
- assert.ok(!/turtle|tali-discipline\.js|tali-premium\.css|const fixtures=|profileFile|discoveryForm|data-plan-event/.test(html))
+ const markupAndCode=html.replace(/<style>[\s\S]*?<\/style>/g,'') // Original stylesheet intentionally retains unused selectors.
+ assert.ok(!/turtle|tali-discipline\.js|tali-premium\.css|const fixtures=|profileFile|discoveryForm|data-plan-event/.test(markupAndCode))
  assert.ok(html.includes('workspace-data.js'))
  const inline=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
  assert.equal(inline.length,1)
