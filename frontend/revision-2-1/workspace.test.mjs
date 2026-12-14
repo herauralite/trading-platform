@@ -97,3 +97,28 @@ test('rejected or missing identity stops before account reads',async()=>{
  }
  await assert.rejects(D.readWorkspace(async()=>({user:{}})),e=>e.status===401);
 })
+
+const entryContext=vm.createContext({URL,URLSearchParams})
+vm.runInContext(fs.readFileSync(new URL('./entry-data.js',import.meta.url),'utf8'),entryContext)
+const E=entryContext.TaliRevisionEntry
+test('entry contracts restrict Telegram to canonical app and validate callback state and nonce',()=>{
+ const loc={origin:'https://www.talitrade.com',pathname:'/app'}
+ const cfg={canonicalLoginDomain:'www.talitrade.com',loginDomain:'www.talitrade.com',authMode:'oidc',oidcEnabled:true,oidcAuthorizeUrl:'https://oauth.telegram.org/auth',oidcClientId:'12345'}
+ assert.throws(()=>E.authConfig(cfg,{...loc,origin:'https://preview.example'}))
+ assert.throws(()=>E.authConfig({...cfg,oidcAuthorizeUrl:'https://oauth.telegram.org.attacker.example/auth'},loc))
+ const url=new URL(E.oidcUrl(E.authConfig(cfg,loc),'state','nonce'))
+ assert.equal(url.searchParams.get('redirect_uri'),'https://www.talitrade.com/app')
+ assert.throws(()=>E.callback('#id_token=synthetic&state=wrong','state','nonce'))
+ assert.throws(()=>E.callback('#id_token=synthetic&state=state','state',''))
+ assert.equal(E.callback('#id_token=synthetic&state=state','state','nonce').nonce,'nonce')
+ assert.throws(()=>E.sessionToken({ok:false,access_token:'synthetic'}))
+})
+test('connection contract honors explicit service availability and verified account identity',()=>{
+ assert.equal(E.canConnect({accepting_connections:true}),true)
+ assert.equal(E.canConnect({accepting_connections:'true'}),false)
+ assert.throws(()=>E.connectionPayload('short'))
+ assert.throws(()=>E.connectionPayload('synthetic invalid token with spaces'))
+ assert.equal(E.connectionPayload('x'.repeat(20)).token.length,20)
+ assert.throws(()=>E.connectionResult({ok:true,card:{id:7,account_key:'mtapi:8',status:'active'}}))
+ assert.equal(E.connectionResult({ok:true,card:{id:7,account_key:'mtapi:7',status:'pending_review'}}).active,false)
+})
