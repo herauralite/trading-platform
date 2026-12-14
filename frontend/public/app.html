@@ -2635,13 +2635,14 @@ function workspacePortfolioGroups(rows,bridge,now=Date.now()){
 function workspaceCompactRisk(row,bridge,core,now=Date.now()){
   if(row.figures.state==='attention')return {tone:'attention',short:'Data needs attention',detail:row.figures.sync};
   const v=workspacePortfolioSnapshot(row,bridge,now);
-  const p=v&&bridge.progressFor?.(row.id),stamp=Date.parse(p?.server_time),dayEnd=Date.parse(p?.daily_pnl?.day_end);
+  const p=v&&bridge.currentProgressFor?.(row.id),stamp=Date.parse(p?.server_time),dayEnd=Date.parse(p?.daily_pnl?.day_end);
   if(!p||p.connection_id!==v.card.id||!Number.isFinite(stamp)||stamp>now||now-stamp>60000||(Number.isFinite(dayEnd)&&dayEnd<=now)||bridge.progressErrorFor?.(row.id)||!core?.challengeView)return {tone:'neutral',short:'Risk details',detail:'Current rule status not confirmed here; open the account for details.'};
   const view=core.challengeView(p,{setupEnabled:!!bridge.serviceStatus?.()?.account_setup,currency:v.currency});
   const label=workspaceRiskText(view,null);
   if(label.startsWith('Last measured: ')){
     const meters=(view.meters||[]).filter(m=>(m.id==='daily'||m.id==='overall')&&m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||''));
-    return {tone:meters.some(m=>m.tone==='red')?'critical':'attention',short:label,detail:label+' · '+new Date(stamp).toLocaleTimeString()};
+    const critical=meters.some(m=>m.tone==='red');
+    return {tone:critical?'critical':'attention',short:critical?'Limit needs attention':'Near limit',detail:label+' · '+new Date(stamp).toLocaleTimeString()};
   }
   return {tone:'neutral',short:'Risk details',detail:'No overall compliance claim; open the account for measured rules.'};
 }
@@ -2738,7 +2739,8 @@ function bindWorkspaceDirectory(){
     if(!taliSessionAccepted||!getSessionToken()||workspaceDirectorySession!==getSessionToken()||!Object.hasOwn(ACCOUNTS,id))return;
     if(ACCOUNTS[id].connectorType==='matchtrader_api'&&!window.TaliMatchTrader?.cardFor(id))return;
     switchAccount(id);
-    document.getElementById('metricsTitle')?.scrollIntoView({block:'start',behavior:'auto'});
+    if(btn.classList.contains('ws-compact-risk'))openWorkspaceRiskDetails();
+    else document.getElementById('metricsTitle')?.scrollIntoView({block:'start',behavior:'auto'});
   });
   document.addEventListener('tali:session',renderWorkspaceDirectory);
   window.addEventListener('storage',e=>{if(e.key===TALI_SESSION_TOKEN_KEY||e.key===null)renderWorkspaceDirectory();});
