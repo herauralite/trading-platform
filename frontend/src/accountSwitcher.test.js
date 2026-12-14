@@ -289,3 +289,22 @@ test('Revision 2.1 totals only count fresh owned API snapshots, grouped by curre
   assert.equal(w.workspaceCompactRisk({...row('a'),figures:{state:'attention',sync:'Connection error'}},bridge,null,now).tone,'attention');
   w.close();
 });
+
+test('compact Guardian uses only snapshot-matched measurements and retains neutral fallback',()=>{
+  const w=sheet({},'');
+  const now=Date.parse('2026-12-13T20:00:00Z'),at=new Date(now-20000).toISOString();
+  const row={id:'mtapi:7',api:true,figures:{state:'reported'}};
+  const card={id:7,status:'active',currency:'USD'};
+  const snap={connection:{...card,account_key:row.id},summary:{balance:'100.00',equity:'99.00',fetched_at:at},freshness:{summary:{status:'fresh',is_stale:false,last_success_at:at}},background_refresh:{enabled:true}};
+  const progress={connection_id:7,server_time:at};
+  const b={cardFor:()=>card,snapshotFor:()=>snap,progressFor:()=>progress,currentProgressFor:()=>null,serviceStatus:()=>({account_setup:true})};
+  const core={challengeView:()=>({state:'ready',meters:[{id:'daily',state:'ok',tone:'orange',statusLabel:'Close to limit'}]})};
+  assert.equal(w.workspaceCompactRisk(row,b,core,now).tone,'neutral');
+  b.currentProgressFor=()=>progress;
+  assert.equal(w.workspaceCompactRisk(row,b,core,now).short,'Near limit');
+  b.currentProgressFor=()=>({...progress,connection_id:8});
+  assert.equal(w.workspaceCompactRisk(row,b,core,now).tone,'neutral');
+  b.currentProgressFor=()=>({...progress,server_time:new Date(now-61000).toISOString()});
+  assert.equal(w.workspaceCompactRisk(row,b,core,now).tone,'neutral');
+  w.close();
+});
