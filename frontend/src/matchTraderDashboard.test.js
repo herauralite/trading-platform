@@ -624,48 +624,50 @@ test('during an outage the status stays an error between polls and recovers on t
   assert.match(t.env.top, /^synced/)
 })
 
-test('compact Guardian measurement expires when snapshot inputs change and cannot cross sessions', async () => {
+test('compact Guardian accepts only the bundled transaction result and cannot cross sessions', async () => {
   const t = load()
-  let snap = snapshot(7), delayProgress = false, releaseProgress
+  const base = snapshot(7)
+  const payload = {connection_id:7,currency:'USD',server_time:base.server_time,daily_pnl:{day_end:'2026-11-15T08:00:00Z'},rows:[]}
+  let snap = {...base,guardian_progress:payload}
   t.on('GET','/connections',(c,r)=>r(200,{service:{...READY,account_setup:true},connections:[{id:7,card:card(7)}]}))
   t.on('GET','/connections/7/snapshot',(c,r)=>r(200,snap))
-  const payload = {connection_id:7,currency:'USD',server_time:'2026-11-14T22:00:30Z',rows:[]}
-  t.on('GET','/connections/7/progress',(c,r)=>delayProgress
-    ? new Promise(resolve=>{releaseProgress=()=>resolve(r(200,payload))})
-    : r(200,payload))
+  t.on('GET','/connections/7/progress',(c,r)=>r(200,payload))
   await t.bridge.loadConnections()
   t.env.active='mtapi:7'
   await t.bridge.refreshSnapshot('mtapi:7',{force:true})
   await settle()
   assert.ok(t.bridge.currentProgressFor('mtapi:7'))
-  // A new snapshot changes the measurement inputs while the next progress response is pending.
-  delayProgress=true
-  snap={...snap,summary:{...snap.summary,balance:'97999.50'}}
+  assert.ok(t.calls.some(c=>c.url.includes('/snapshot?guardian=true&tz=')))
+  // An older backend or independently calculated progress must not authorize a shield.
+  snap={...base,summary:{...base.summary,balance:'97999.50'}}
   await t.bridge.refreshSnapshot('mtapi:7',{force:true})
-  assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
-  assert.ok(t.bridge.progressFor('mtapi:7'),'old measurement remains available only as cached detail')
-  assert.equal(typeof releaseProgress,'function')
-  releaseProgress()
   await settle()
+  assert.ok(t.bridge.progressFor('mtapi:7'))
+  assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
+  for(const invalid of [{...payload,connection_id:8},{...payload,currency:'EUR'},{...payload,server_time:'2026-11-14T22:00:29Z'},{...payload,daily_pnl:{day_end:base.server_time}}]){
+    snap={...base,guardian_progress:invalid}
+    await t.bridge.refreshSnapshot('mtapi:7',{force:true})
+    assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
+  }
+  snap={...base,guardian_progress:payload}
+  await t.bridge.refreshSnapshot('mtapi:7',{force:true})
   assert.ok(t.bridge.currentProgressFor('mtapi:7'))
   t.env.session='session-2'
   assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
   assert.equal(t.bridge.progressFor('mtapi:7'),null)
   assert.equal(t.bridge.snapshotFor('mtapi:7'),null)
   await t.bridge.loadConnections()
-  assert.equal(t.bridge.progressFor('mtapi:7'),null)
   assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
-  assert.equal(t.bridge.snapshotFor('mtapi:7'),null)
 })
-
 test('Home portfolio reads only owned non-selected saved snapshots, never renders them into selected account', async () => {
   const t=load()
   t.on('GET','/connections',(c,r)=>r(200,{service:READY,connections:[{id:7,card:card(7)},{id:8,card:card(8)}]}))
-  t.on('GET','/connections/8/snapshot',(c,r)=>r(200,snapshot(8)))
+  t.on('GET','/connections/8/snapshot',(c,r)=>{const base=snapshot(8);return r(200,{...base,guardian_progress:{connection_id:8,currency:'USD',server_time:base.server_time,daily_pnl:{day_end:'2026-11-15T08:00:00Z'},rows:[]}})})
   await t.bridge.loadConnections()
   t.env.active='mtapi:7'
   assert.equal(await t.bridge.refreshPortfolioSnapshot(),true)
   assert.equal(t.bridge.snapshotFor('mtapi:8').connection.account_key,'mtapi:8')
+  assert.equal(t.bridge.currentProgressFor('mtapi:8').connection_id,8)
   assert.equal(t.bridge.snapshotFor('mtapi:7'),null)
   assert.equal(t.applied.length,0)
   assert.equal(await t.bridge.refreshPortfolioSnapshot(),false,'workspace-wide throttle')
