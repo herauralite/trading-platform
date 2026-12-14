@@ -1660,6 +1660,11 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <div class="ws-heading ws-home-heading"><div><h1>Home</h1><p>A clear picture of your accounts and what needs attention.</p></div><button type="button" class="btn btn-ghost" data-goto="accounts">Manage accounts</button></div>
   <!-- Banners: the setup prompt (small, dismissible) and sync problems that need attention. -->
   <div id="dashBanners" class="dash-banners"></div>
+  <section class="ws-context-card ws-home-accounts" id="wsHomeAccounts" aria-labelledby="wsHomeAccountsTitle" hidden>
+    <div class="ws-context-head"><div><h2 id="wsHomeAccountsTitle">Account overview</h2><p class="ws-context-note" id="wsHomeAccountCount"></p></div><button type="button" class="btn btn-ghost" data-goto="accounts">All accounts</button></div>
+    <div id="wsHomeAccountRows"></div>
+    <p class="ws-context-note">Last reported figures by account. Connection status is not confirmation of rule compliance.</p>
+  </section>
   <!-- ONBOARDING CARD — shown only for users with no linked account data yet -->
   <div id="onboardCard" style="display:none;background:linear-gradient(135deg,rgba(42,171,238,0.08),rgba(42,171,238,0.03));border:1px solid rgba(42,171,238,0.2);border-radius:14px;padding:20px;margin-bottom:14px">
     <div style="font-size:13px;font-weight:700;color:var(--blue);margin-bottom:12px">👋 Get started in 2 steps</div>
@@ -1684,7 +1689,7 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
   <div class="dash-layout" id="dashLayout">
     <!-- 2. Account metrics: a 3-4 column grid on desktop, two columns on phones. -->
     <section class="dash-metrics" aria-labelledby="metricsTitle">
-      <div class="ws-overview-head"><h2 id="metricsTitle">Account overview</h2><button type="button" class="ws-risk-link btn-reset" id="wsRiskDetails" onclick="openWorkspaceRiskDetails()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span id="wsRiskLabel">Risk &amp; limits</span></button></div>
+      <div class="ws-overview-head"><h2 id="metricsTitle">Selected account</h2><button type="button" class="ws-risk-link btn-reset" id="wsRiskDetails" onclick="openWorkspaceRiskDetails()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span id="wsRiskLabel">Risk &amp; limits</span></button></div>
       <div class="overview-grid" id="overviewCards">
         <div class="stat-box"><div class="stat-box-label" id="ovBalanceLabel">Balance</div><div class="stat-box-val txt-dim" id="ovBalance">$—</div><div class="stat-box-sub" id="ovBalanceSub">Active account</div>
         <div id="ovEquityBox" hidden><div class="stat-box-label">Equity</div><div class="stat-box-val txt-dim" id="ovEquity">$—</div><div class="stat-box-sub" id="ovEquitySub">Balance plus open P&amp;L</div></div></div>
@@ -2079,7 +2084,7 @@ function showPage(p){
   document.querySelectorAll('.page').forEach(pg=>pg.classList.remove('active'));
   const el=document.getElementById('page-'+p);if(el)el.classList.add('active');
   moveWorkspaceActivityPanel(p);
-  if(p==='accounts')renderWorkspaceDirectory();
+  if(p==='accounts'||p==='dash')renderWorkspaceDirectory();
   document.getElementById('page-discipline').classList.toggle('active',p==='challenges');
   if(p==='challenges')fetchJournal();
   window.scrollTo({top:0,behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
@@ -2587,6 +2592,25 @@ function workspaceDirectoryRows(accounts, selected, filter, identityFor, figures
     return {id,identity,figures:figuresFor(id,info),active:id===selected,primary:!!info.isPrimary,api:info.connectorType==='matchtrader_api'};
   }).filter(row=>filter==='all'||(filter==='unknown'?!row.identity.stage:row.identity.stage.toLowerCase()===filter));
 }
+// The Home overview shares the directory's accepted-session account rows. It makes
+// no new provider requests and does not infer Guardian measurements from connection state.
+function renderWorkspaceHomeAccounts(rows){
+  const panel=document.getElementById('wsHomeAccounts'), host=document.getElementById('wsHomeAccountRows'), count=document.getElementById('wsHomeAccountCount');
+  if(!panel||!host||!count)return;
+  if(!rows.length){panel.hidden=true;host.replaceChildren();delete host.dataset.rendered;count.textContent='';return;}
+  panel.hidden=false;
+  const summary=rows.length+' linked '+(rows.length===1?'account':'accounts');
+  if(count.textContent!==summary)count.textContent=summary;
+  const esc=escapeHtml;
+  const markup=rows.map(r=>'<article class="ws-home-account-row"><div class="ws-home-account-id"><strong>'+esc(r.identity.number)+'</strong>'+(r.active?' <span class="ws-active-marker">Active</span>':'')+'<small>'+esc(r.identity.stageLine)+' · '+esc(r.identity.label)+'</small></div><div class="ws-home-account-figures"><small>Last reported balance</small><strong class="ws-amount">'+esc(r.figures.balance)+'</strong></div><div class="ws-home-account-status"><span class="ws-sync" data-state="'+esc(r.figures.state)+'">'+esc(r.figures.sync)+'</span><small>'+(r.api?'Limit alerts unavailable for API accounts':'Risk details on account dashboard')+'</small></div><button type="button" class="btn btn-ghost ws-home-open" data-ws-home-open="'+esc(r.id)+'" aria-label="'+esc('View account '+r.identity.number)+'">View account</button></article>').join('');
+  if(host.dataset.rendered===markup)return;
+  const focused=host.contains(document.activeElement)?document.activeElement?.dataset.wsHomeOpen:null;
+  host.innerHTML=markup;host.dataset.rendered=markup;
+  if(focused!==null&&focused!==undefined){
+    const next=Array.from(host.querySelectorAll('[data-ws-home-open]')).find(e=>e.dataset.wsHomeOpen===focused);
+    if(next)next.focus({preventScroll:true});
+  }
+}
 function renderWorkspaceDirectory(){
   const page=document.getElementById('page-accounts'),results=document.getElementById('wsDirectoryResults'),status=document.getElementById('wsDirectoryStatus');
   if(!page||!results||!status)return;
@@ -2595,13 +2619,14 @@ function renderWorkspaceDirectory(){
     document.getElementById('wsAccountOverview').hidden=true;
     document.getElementById('wsAccountStages').textContent='';
     document.getElementById('wsAccountConnections').textContent='';
-    results.replaceChildren();delete results.dataset.rendered;status.textContent='Waiting for your account list.';return;
+    results.replaceChildren();delete results.dataset.rendered;status.textContent='Waiting for your account list.';renderWorkspaceHomeAccounts([]);return;
   }
+  const all=workspaceDirectoryRows(ACCOUNTS,activeAcct,'all',workspaceAccountIdentity,workspaceAccountFigures,id=>!!window.TaliMatchTrader?.cardFor(id));
+  renderWorkspaceHomeAccounts(all);
   if(!page.classList.contains('active'))return;
   const filter=page.querySelector('[data-ws-filter][aria-pressed="true"]')?.dataset.wsFilter||'all';
   const view=page.querySelector('[data-ws-view][aria-pressed="true"]')?.dataset.wsView||'cards';
   const rows=workspaceDirectoryRows(ACCOUNTS,activeAcct,filter,workspaceAccountIdentity,workspaceAccountFigures,id=>!!window.TaliMatchTrader?.cardFor(id));
-  const all=workspaceDirectoryRows(ACCOUNTS,activeAcct,'all',workspaceAccountIdentity,workspaceAccountFigures,id=>!!window.TaliMatchTrader?.cardFor(id));
   document.getElementById('wsAccountOverview').hidden=!all.length;
   const funded=all.filter(row=>row.identity.stage==='Funded').length;
   const evaluation=all.filter(row=>row.identity.stage==='Evaluation').length;
@@ -2640,6 +2665,16 @@ function bindWorkspaceDirectory(){
     switchAccount(id);
     const home=document.querySelector('.bnav-item[data-page="dash"]');if(home)home.click();
   });
+  document.getElementById('wsHomeAccounts')?.addEventListener('click',e=>{
+    const btn=e.target.closest('button[data-ws-home-open]');
+    if(!btn)return;
+    const id=btn.dataset.wsHomeOpen;
+    if(!taliSessionAccepted||!getSessionToken()||workspaceDirectorySession!==getSessionToken()||!Object.hasOwn(ACCOUNTS,id))return;
+    if(ACCOUNTS[id].connectorType==='matchtrader_api'&&!window.TaliMatchTrader?.cardFor(id))return;
+    switchAccount(id);
+    document.getElementById('metricsTitle')?.scrollIntoView({block:'start',behavior:'auto'});
+  });
+  document.addEventListener('tali:session',renderWorkspaceDirectory);
   window.addEventListener('storage',e=>{if(e.key===TALI_SESSION_TOKEN_KEY||e.key===null)renderWorkspaceDirectory();});
 }
 bindWorkspaceDirectory();
