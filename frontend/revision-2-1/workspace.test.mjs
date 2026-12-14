@@ -122,3 +122,23 @@ test('connection contract honors explicit service availability and verified acco
  assert.throws(()=>E.connectionResult({ok:true,card:{id:7,account_key:'mtapi:8',status:'active'}}))
  assert.equal(E.connectionResult({ok:true,card:{id:7,account_key:'mtapi:7',status:'pending_review'}}).active,false)
 })
+
+test('late reflection targets only a started immediately preceding server day',()=>{
+ const yesterday={date:'2026-12-13',reflect_open_until:routine.date,activities:{prepare:{at:stamp}},reflect:{revision:2,data:{lesson:'prior lesson'}}};
+ const state={...routine,previous_day:yesterday};
+ assert.equal(R.previous(state).date,yesterday.date);
+ assert.equal(R.target(state,'prepare',yesterday.date),null);
+ assert.equal(R.target(state,'late-reflect',routine.date),null);
+ const target=R.target(state,'late-reflect',yesterday.date);
+ const p=R.payload('reflect',{followed:'No',boundaries:'Partly',impulsive:'some',feeling:'calm',lesson:'reflection',wentWell:'waited',improve:'patience'},target,'late-request');
+ assert.equal(p.date,yesterday.date);assert.equal(p.expected_revision,2);assert.equal(p.respected_boundaries,'partly');assert.equal(p.impulsive,'some');
+ assert.equal(R.previous({...state,previous_day:{...yesterday,date:'2026-12-12'}}),null);
+ assert.equal(R.previous({...state,previous_day:{...yesterday,activities:{guardian_review:{at:stamp}}}}),null);
+ assert.equal(R.previous({...state,previous_day:{...yesterday,reflect_open_until:'2026-12-13'}}),null);
+})
+test('personal plan preserves optional fields and records zero trade limits',()=>{
+ const p=R.payload('plan',{dayType:'observation',risk:'0.5',maxTrades:'0',dailyStop:'',accountRef:'mtapi:7',session:'Morning',instruments:'EURUSD',setups:'Wait',stopConditions:'Stop',notes:'Observe'},routine,'plan-request');
+ assert.equal(p.max_trades,0);assert.equal(p.account_ref,'mtapi:7');assert.equal(p.stop_conditions,'Stop');
+ const rest=R.payload('plan',{dayType:'rest',maxTrades:'0',accountRef:'mtapi:7',session:'Morning',instruments:'EURUSD',setups:'Wait',stopConditions:'Stop',notes:'Rest'},routine,'rest-request');
+ for(const k of ['max_trades','account_ref','session','instruments','setups','stop_conditions'])assert.ok(!Object.hasOwn(rest,k));
+})
