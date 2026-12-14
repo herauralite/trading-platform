@@ -29,15 +29,15 @@
     const matched=s?.connection?.id===card.id&&s.connection.account_key===card.account_key&&s.connection.currency===card.currency;
     if(!matched)s=null;
     const cur=currency(card.currency),fresh=card.status==='active'&&s?.connection.status==='active'&&s.background_refresh?.enabled!==false&&resources(s,'summary',now)&&recent(s.summary?.fetched_at,now);
-    const stage=profile?.status==='saved'?({master:'Funded',evaluation:'Evaluation'})[profile.type]:null;
+    const stage=profile?.status==='saved'?(profile.type==='master'?'Funded':profile.type==='evaluation'?'Evaluation':null):null;
     const size=profile?.status==='saved'&&profile.size?.currency===cur?number(profile.size.amount):null;
     const p=s?.guardian_progress,day=p?.daily_pnl;
     const validDay=fresh&&p?.connection_id===card.id&&p.currency===cur&&p.server_time===s.server_time&&recent(p.server_time,now)&&Date.parse(day?.day_end)>now&&day.status==='verified';
-    const available=fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&closed?.has_more===false&&Array.isArray(closed.trades)&&closed.trades.every(t=>number(t.net_profit)!==null);
+    const available=fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&closed?.has_more===false&&Array.isArray(closed.trades)&&closed.trades.length===s.history.closed_entry_count&&closed.trades.every(t=>typeof t.entry_key==='string'&&t.entry_key.startsWith(card.account_key+':')&&number(t.net_profit)!==null)&&new Set(closed.trades.map(t=>t.entry_key)).size===closed.trades.length;
     return {id:card.account_key,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
       starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
       limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',age:age(s?.summary?.fetched_at||card.last_synced_at,now),
-      rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      validUntil:fresh?Math.min(Date.parse(s.summary.fetched_at),Date.parse(s.freshness.summary.last_success_at))+60000:0,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
       closed:available?trades(closed.trades,'closed'):null};
   }
   function fromLegacy(a,report,now){
@@ -48,7 +48,7 @@
     const live=f?.state==='live'&&Number.isFinite(f.age_seconds)&&f.age_seconds>=0&&Number.isFinite(f.ttl_seconds)&&f.age_seconds<f.ttl_seconds&&recent(stamp,now,Math.min(f.ttl_seconds*1000,120000));
     // Legacy provider has no verified currency contract. Do not combine or invent currency.
     return {id:'legacy:'+id,number:text(id),name:text(a.label||a.broker,'Legacy account'),firm:text(a.broker,'Legacy'),type:'Unclassified',classification:'Stage not confirmed',newsRule:'unknown',provider:'Legacy connection',currency:null,starting:null,
-      balance:number(report?.balance),equity:number(report?.equity),net:null,today:null,limitAlerts:null,freshness:live?'fresh':'delayed',age:age(stamp,now),rules:rules(null,now),positions:null,pending:null,closed:null};
+      balance:number(report?.balance),equity:number(report?.equity),net:null,today:null,limitAlerts:null,freshness:live?'fresh':'delayed',age:age(stamp,now),validUntil:live?Math.min(now+1000*(f.ttl_seconds-f.age_seconds),Date.parse(stamp)+120000):0,rules:rules(null,now),positions:null,pending:null,closed:null};
   }
   async function readWorkspace(request,{now=Date.now,limit=6,selected=null}={}){
     // Auth is required before any account endpoint. The caller verifies session continuity at commit.
@@ -59,6 +59,7 @@
     const cards=(Array.isArray(listing?.connections)?listing.connections:[]).map(x=>x.card).filter(c=>Number.isSafeInteger(c?.id)&&c.id>0&&c.account_key==='mtapi:'+c.id);
     const profileMap=new Map((Array.isArray(profiles?.profiles)?profiles.profiles:[]).map(p=>[p.connection_id,p.profile]));
     const legacy=(Array.isArray(me.accounts)?me.accounts:[]).filter(a=>(a.connector_type??a.connectorType)==='fundingpips_extension');
+    const news=await optional('/extension/news');
     const status=legacy.length?await optional('/extension/status'):null;
     const prioritized=[...cards].sort((a,b)=>Number(b.account_key===selected)-Number(a.account_key===selected));
     const loaded=new Map();
@@ -69,7 +70,9 @@
     }
     const accounts=cards.map(c=>fromApi(c,profileMap.get(c.id),loaded.get(c.id)?.s,loaded.get(c.id)?.closed,now())).filter(Boolean);
     for(const a of legacy){const id=String(a.account_id??a.accountId);const report=Object.hasOwn(status?.accounts||{},id)?status.accounts[id]:Object.hasOwn(status?.stale_accounts||{},id)?status.stale_accounts[id]:null;const mapped=fromLegacy(a,report,now());if(mapped)accounts.push(mapped)}
-    return {accounts,user:{name:text(me.user.first_name??me.user.firstName,'Trader')},partial:!listing||cards.filter(c=>c.status==='active').length>loaded.size||!!legacy.length&&!status};
+    const newsReady=news?.available===true&&recent(news.fetched_at,now(),3600000)&&Array.isArray(news.events);
+    const events=newsReady?news.events.slice(0,10).map(e=>({name:text(e.title),time:text(e.time_et),currency:text(e.currency),impact:text(e.impact),state:'Reported calendar event'})):[];
+    return {accounts,user:{name:text(me.user.first_name??me.user.firstName,'Trader')},news:{available:newsReady,events,source:text(news?.source,'Calendar'),validUntil:newsReady?Date.parse(news.fetched_at)+3600000:0},partial:!listing||cards.filter(c=>c.status==='active').length>loaded.size||[...loaded.values()].some(x=>!x.s)||!!legacy.length&&!status};
   }
   global.TaliRevisionData=Object.freeze({readWorkspace,fromApi,fromLegacy,rules,number});
 })(globalThis);
