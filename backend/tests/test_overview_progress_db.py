@@ -166,3 +166,105 @@ def test_master_cash_and_trailing_peak_through_the_real_queries(ctx, monkeypatch
         pay = {x["id"]: x for x in (await ctx.http.get(f"{P}/{cid}/progress", params={"tz": "UTC"}, headers=auth(ALICE))).json()["rows"]}["payout_target"]
         assert pay["current"] == "600.00" and pay["your_share"] == "480.00" and pay["status_label"] == "In progress", pay   # 50,600 - 50,000
     run_db(ctx, scenario)
+
+
+def test_guardian_bundle_cost_in_disposable_postgres(ctx, monkeypatch, capsys):
+    """Measure, don't guess, the tradeoff of one coherent read vs two separate HTTP reads.
+
+    Synthetic imported history only. No timing threshold in CI: shared runner timings vary.
+    Query/transaction counts and no broker calls are deterministic invariants.
+    """
+    import json
+    import statistics
+    from sqlalchemy import event
+
+    monkeypatch.setenv("TALITRADE_ACCOUNT_SETUP_ENABLED", "true")
+    store = setup_store(ctx, monkeypatch)
+
+    async def scenario():
+        await fresh_setup_table(ctx, store)
+        acct = ctx.broker.accounts[TOKEN_A]
+        acct["account"]["createTime"] = int(time.time() * 1000) - 5 * 86_400_000
+        acct["summary"].update(balance=104000, equity=103500, profit=-500)
+        cid = (await connect(ctx)).json()["connection"]["id"]
+        await rounds(ctx, 2)
+        put = await ctx.http.put(f"/account-setup/connections/{cid}", headers=auth(ALICE),
+                                 json={"base_version": 0, "save_id": "bench-eval-0001", "profile": EVAL})
+        assert put.status_code == 200, put.text
+        engine = ctx.db.sync_engine
+        counters = {"statements": 0, "transactions": 0}
+
+        def count_sql(*args):
+            counters["statements"] += 1
+
+        def count_begin(*args):
+            counters["transactions"] += 1
+
+        async def sample(bundle):
+            counters.update(statements=0, transactions=0)
+            broker_calls = len(ctx.broker.requests)
+            start = time.perf_counter()
+            if bundle:
+                response = await ctx.http.get(f"{P}/{cid}/snapshot", params={"guardian": "true", "tz": TZ}, headers=auth(ALICE))
+                assert response.status_code == 200
+                snapshot = response.json()
+                progress = snapshot["guardian_progress"]
+                assert snapshot["server_time"] == progress["server_time"]
+                size = len(response.content)
+            else:
+                response = await ctx.http.get(f"{P}/{cid}/snapshot", headers=auth(ALICE))
+                detail = await ctx.http.get(f"{P}/{cid}/progress", params={"tz": TZ}, headers=auth(ALICE))
+                assert response.status_code == detail.status_code == 200
+                snapshot, progress = response.json(), detail.json()
+                size = len(response.content) + len(detail.content)
+            elapsed = (time.perf_counter() - start) * 1000
+            assert len(ctx.broker.requests) == broker_calls
+            assert snapshot["connection"]["id"] == progress["connection_id"] == cid
+            assert snapshot["connection"]["currency"] == progress["currency"] == "USD"
+            return {"ms": elapsed, "bytes": size, **counters}, snapshot, progress
+
+        def comparable(snapshot, progress):
+            rows = [(r["id"], r.get("status"), r.get("remaining"), r.get("current")) for r in progress["rows"]]
+            return snapshot["summary"], snapshot["history"], rows
+
+        for extra in (0, 1000):
+            if extra:
+                async with ctx.db.begin() as conn:
+                    await conn.execute(text("""
+                        INSERT INTO mtapi_closed_positions
+                            (connection_id, uid, position_id, symbol, side, net_profit, profit, open_time, close_time, raw)
+                        SELECT :id, 'bench-' || n, 'bench-position-' || n, 'SYNTH', 'BUY', 0, 0,
+                               NOW() - INTERVAL '2 days' - (n + 1) * INTERVAL '1 second',
+                               NOW() - INTERVAL '2 days' - n * INTERVAL '1 second', '{}'::jsonb
+                        FROM generate_series(1, :n) AS n
+                    """), {"id": cid, "n": extra})
+            event.listen(engine, "before_cursor_execute", count_sql)
+            event.listen(engine, "begin", count_begin)
+            try:
+                await sample(False)
+                await sample(True)
+                separate, bundled = [], []
+                for iteration in range(7):
+                    # Alternate order to reduce warm-cache bias.
+                    if iteration % 2:
+                        b, bs, bp = await sample(True)
+                        a, ass, ap = await sample(False)
+                    else:
+                        a, ass, ap = await sample(False)
+                        b, bs, bp = await sample(True)
+                    assert comparable(ass, ap) == comparable(bs, bp)
+                    assert b["transactions"] < a["transactions"]
+                    assert b["statements"] <= a["statements"]
+                    separate.append(a)
+                    bundled.append(b)
+                def summarize(values):
+                    return {key: round(statistics.median(v[key] for v in values), 2)
+                            for key in ("ms", "bytes", "statements", "transactions")}
+                with capsys.disabled():
+                    print("\nGUARDIAN_BENCH " + json.dumps({"extra_closed_rows": extra, "pairs": 7,
+                          "separate": summarize(separate), "bundled": summarize(bundled)}, sort_keys=True), flush=True)
+            finally:
+                event.remove(engine, "before_cursor_execute", count_sql)
+                event.remove(engine, "begin", count_begin)
+
+    run_db(ctx, scenario)
