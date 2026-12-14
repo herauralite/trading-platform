@@ -198,8 +198,8 @@ class ReadModels:
             out.append(card)
         return out
 
-    async def read_owned_snapshot(self, connection_id: int, user_id: str) -> dict:
-        """One coherent view of everything persisted for a connection (single repeatable-read transaction)."""
+    async def read_owned_snapshot(self, connection_id: int, user_id: str, *, guardian_tz: str | None = None, setup_enabled: bool = False) -> dict:
+        """One coherent view of persisted data, optionally including Guardian in the same read transaction."""
         engine = self._engine_getter()
         params = {"id": connection_id, "user": user_id}
         async with engine.connect() as conn:
@@ -258,7 +258,20 @@ class ReadModels:
                 SELECT r.request_id, r.state, r.detail, r.resources, r.requested_at, r.started_at, r.finished_at
                 FROM mtapi_sync_requests r JOIN mtapi_connections c ON c.id = r.connection_id WHERE {_OWNED}
             """), params)).mappings().first()
+            guardian = {}
+            if guardian_tz is not None and setup_enabled:
+                from app.services.matchtrader_api import progress
+                zone = progress.zone(guardian_tz)
+                if zone is None:
+                    raise BadRange("Unknown time zone")
+                facts = await progress.gather(conn, self, connection_id, user_id, tz=zone, setup_enabled=True)
+                if facts is None:
+                    raise NotFound()
+                # The account figures and calculation inputs share the same repeatable-read
+                # transaction. Do not use a separate read_owned_progress() transaction here.
+                guardian = {"guardian_progress": {"connection_id": connection_id, **progress.build(facts, guardian_tz)}}
         return {
+            **guardian,
             "sync_request": public_sync_request(dict(request) if request else None),
             "connection": _connection_public(row, freshness), "summary": summary, "positions": positions, "pending_orders": pending,
             "freshness": freshness, "history": history, "server_time": _iso(now),
