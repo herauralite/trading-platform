@@ -150,6 +150,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-14, Founder-only beta packaging and access gate (ChatGPT project)
+
+- Starting #247 `39d780d91b5eb5abd45ac065068f49c25b27ce66`: all five hosted workflows PASS. Actual Chromium with intercepted synthetic requests passed desktop/tablet/mobile, 30-second outage, last-known values, recovery without reload, account isolation, rejected-session clearing and no page errors. This is not authenticated production acceptance.
+- Founder-only testing is the immediate goal, not a general launch. Candidate `bde9bd4a6f27ba011b8dab9bd134cb3f159b2db9` adds temporary canonical /founder-beta packaging, using the same original Revision 2.1 renderer and existing normal /app authentication. Normal /app remains unchanged. New read-only /discipline/founder-access checks a session principal against exactly one numeric TALITRADE_DISCIPLINE allowlist entry; off, global and multiple-user values deny. Browser gate before workspace fetch and entry/Review actions; denial clears private UI without deleting normal session. Backend existing endpoint ownership controls remain authoritative; a static shell is not a private resource. No fixture data packaged for production.
+- Added backend eligibility and no-day-side-effect tests, DOM denial and revocation tests, and actual Chromium checks of built founder route. Exact-head CI pending at checkpoint. Need independent review, verified owner identity, authenticated owner/control-user acceptance, rollback/readiness and required release gates before any activation. Existing production app and flags unchanged; no merges, deployments, spending or production writes. The temporary founder route is a test bridge, not a change to the eventual replacement direction.
+
 ### 2026-12-14, Founder beta priority and Chromium acceptance (ChatGPT project)
 
 - Founder clarified the objective is real owner-only product testing with their own trading accounts, not a public launch or another visual prototype. All five hosted workflows passed on starting #247 head `373a445f8f38041b4ad9637a44e0bf0259059692`.
