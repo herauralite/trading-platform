@@ -2641,10 +2641,17 @@ function workspaceCompactRisk(row,bridge,core,now=Date.now()){
   const label=workspaceRiskText(view,null);
   if(label.startsWith('Last measured: ')){
     const meters=(view.meters||[]).filter(m=>(m.id==='daily'||m.id==='overall')&&m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||''));
-    const critical=meters.some(m=>m.tone==='red');
+    const critical=meters.some(m=>m.tone==='bad');
     return {tone:critical?'critical':'attention',short:critical?'Limit needs attention':'Near limit',detail:label+' · '+new Date(stamp).toLocaleTimeString()};
   }
-  return {tone:'neutral',short:'Risk details',detail:'No overall compliance claim; open the account for measured rules.'};
+  const limits=(view.meters||[]).filter(m=>m.id==='daily'||m.id==='overall');
+  // Only the two measured loss meters qualify for a green label. Never imply all firm rules,
+  // risk-per-trade coverage, alert delivery or future compliance.
+  if(view.state==='ready'&&!view.stale&&!view.error&&limits.length===2&&new Set(limits.map(m=>m.id)).size===2&&
+     limits.every(m=>m.state==='ok'&&m.tone==='ok'&&m.statusLabel==='Within limit')){
+    return {tone:'within',short:'Within measured limits',detail:'Daily loss and overall drawdown are within their measured limits. Other rules and notification coverage may differ.'};
+  }
+  return {tone:'neutral',short:'Not fully measured',detail:'No overall compliance claim; open the account for measured rules.'};
 }
 function renderWorkspacePortfolio(rows){
   const panel=document.getElementById('wsHomePortfolio'),tiles=document.getElementById('wsHomeRiskTiles'),totals=document.getElementById('wsHomePortfolioTotals'),coverage=document.getElementById('wsHomePortfolioCoverage');
@@ -2801,7 +2808,7 @@ function workspaceRiskText(view, attention){
   if(!view||view.state!=='ready'||view.stale||view.error)return 'Risk & limits';
   const meters=(view.meters||[]).filter(m=>m.id==='daily'||m.id==='overall');
   // Only surface explicitly measured warnings. Never invent a healthy overall state or treat estimates as breaches.
-  const alert=meters.find(m=>m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||'')&&m.tone==='red')||meters.find(m=>m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||'')&&m.tone==='orange');
+  const alert=meters.find(m=>m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||'')&&m.tone==='bad')||meters.find(m=>m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||'')&&m.tone==='warn');
   return alert&&alert.statusLabel?'Last measured: '+alert.statusLabel:'Risk & limits';
 }
 function renderWorkspaceRisk(){
