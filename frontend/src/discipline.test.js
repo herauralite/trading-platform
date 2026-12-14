@@ -109,9 +109,9 @@ function fakeServer ({ status = 200, state = baseState(), failNext = 0 } = {}) {
 const openWindows = []
 test.after(() => { for (const w of openWindows) w.close() })
 
-async function mount (server, { active = true, token = () => 'token' } = {}) {
+async function mount (server, { active = true, token = () => 'token', homeSummary = false } = {}) {
   const dom = new JSDOM(`<!doctype html><head></head><body>
-    <div id="page-dash" class="page${active ? '' : ' active'}"></div><div id="page-challenges" class="page"><details data-panel="daily"><summary>Daily risk quiz</summary></details></div>
+    <div id="page-dash" class="page${active ? '' : ' active'}">${homeSummary ? '<p id="wsRoutineSummary"></p><progress id="wsRoutineProgress" max="4" hidden></progress>' : ''}</div><div id="page-challenges" class="page"><details data-panel="daily"><summary>Daily risk quiz</summary></details></div>
     <div id="page-discipline" class="page${active ? ' active' : ''}"></div>
     <nav><div class="bnav-item" data-page="dash"></div><div class="bnav-item" data-page="challenges"></div><div class="bnav-item" data-page="discipline" hidden></div></nav></body>`,
   { runScripts: 'outside-only', url: 'https://www.talitrade.com/app', pretendToBeVisual: true })
@@ -591,4 +591,20 @@ test('a failed refresh keeps the routine on screen and says it could not be refr
   w.dispatchEvent(new w.Event('focus'))
   await settle()
   assert.equal($('.dsc-notice[role=status]').textContent, '', 'cleared once a refresh succeeds')
+})
+
+test('Home loads only gated routine progress without opening Review or rendering private journal', async () => {
+  const server=fakeServer({state:baseState({activities:ACTS(['prepare']),prepare:{revision:1,data:{intention:'PRIVATE-PLAN-TEXT'}}})})
+  const {w,$,settle}=await mount(server,{active:false,homeSummary:true})
+  assert.equal(server.requests.length,1)
+  assert.equal(server.requests[0].method,'GET')
+  assert.doesNotMatch(server.requests[0].url,/view=page/)
+  assert.match($('#wsRoutineSummary').textContent,/1 of 4 steps done/)
+  assert.equal($('#wsRoutineProgress').hidden,false)
+  assert.equal($('#wsRoutineProgress').value,1)
+  assert.doesNotMatch(w.document.body.textContent,/PRIVATE-PLAN-TEXT/)
+  server.status=404
+  w.dispatchEvent(new w.Event('focus'));await settle()
+  assert.equal($('#wsRoutineProgress').hidden,true)
+  assert.doesNotMatch($('#wsRoutineSummary').textContent,/1 of 4/)
 })
