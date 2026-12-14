@@ -150,6 +150,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-14, scoped re-review of Codex founder-beta corrections
+
+- Exact #247 head `5303fefabe769715ca6b31ca27b2150192633f66`: reviewed Codex delta (one commit, four frontend files); PASS for prior outage, history-cadence and coherent stale-pair findings. Posted SHA-anchored review comment. This is not full independent approval of earlier author code or production acceptance. All five hosted workflows PASS, 23/23 replacement tests, original CSS, packaged founder 30-second intercepted outage/recovery and denial/revocation; PostgreSQL 795 passed, 2 skipped (private bot DB and Python TLS default).
+- Vercel current alias READY on main `6d45247`; rollback-candidate listing again returned 403, no permission to verify via connector. Deployment rate-limit retry reported for Dec 15 10:08 UTC (04:08 Central); do not retry earlier. Owner/control authenticated sessions outstanding. Freeze candidate; no code changes, merge, deployment, spending or flag activation. Founder approval remains recorded. HOLD until remaining gates clear.
+
+
 ### 2026-12-14, Founder beta verification and release hold
 
 - Codex reviewed [#247](https://github.com/herauralite/trading-platform/pull/247#pullrequestreview-6328417614) at `d0f7773480e885ab4b5e65a9325078d6809135dd`. FAIL on packaged outage handling. A network error cleared the last known figures. Closed history also expired between normal worker polls. Updated #247 to `5303fefabe769715ca6b31ca27b2150192633f66` with same-session delayed values, no mixing of partial snapshots, history freshness aligned with worker cadence and packaged Chromium regression coverage. The original CSS and /app routing remain unchanged.
