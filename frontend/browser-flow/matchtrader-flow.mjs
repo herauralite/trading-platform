@@ -376,7 +376,7 @@ section('startup with a saved connection')
   check('the account is restored from the server without a token', p.w.eval('activeAcct') === 'mtapi:7' && p.text('ovBalance') === '$50,123.45' && !backend.db.requests.some((r) => r.method === 'POST'), p.w.eval('activeAcct') + ' ' + p.text('ovBalance'))
   // (One account-less /extension/status call happens at boot, before any account is known. That is the
   //  legacy page's own first poll; it carries no account id and stops once the API account is selected.)
-  const firstSnapshot = backend.db.requests.findIndex((r) => r.path.endsWith('/7/snapshot'))
+  const firstSnapshot = backend.db.requests.findIndex((r) => r.path.split('?')[0].endsWith('/7/snapshot'))
   check('no scraper route is polled for the API account', firstSnapshot >= 0 && !backend.db.requests.some((r) => /mtapi/.test(r.path)) && !backend.db.requests.slice(firstSnapshot).some((r) => /\/extension\/(status|journal|payout)/.test(r.path)), backend.db.requests.map((r) => r.path).join(' ').slice(0, 300))
   p.w.document.getElementById('btnBell').click()
   check('notification drawer opens with a saved connection too', p.w.document.getElementById('notif-drawer').classList.contains('open') && p.allErrors().length === 0, p.allErrors().join(' | '))
