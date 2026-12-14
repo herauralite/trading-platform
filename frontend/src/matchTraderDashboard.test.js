@@ -623,3 +623,37 @@ test('during an outage the status stays an error between polls and recovers on t
   await t.bridge.refreshSnapshot('mtapi:7')                                  // and ageing re-renders resume
   assert.match(t.env.top, /^synced/)
 })
+
+test('compact Guardian measurement expires when snapshot inputs change and cannot cross sessions', async () => {
+  const t = load()
+  let snap = snapshot(7), delayProgress = false, releaseProgress
+  t.on('GET','/connections',(c,r)=>r(200,{service:{...READY,account_setup:true},connections:[{id:7,card:card(7)}]}))
+  t.on('GET','/connections/7/snapshot',(c,r)=>r(200,snap))
+  const payload = {connection_id:7,currency:'USD',server_time:'2026-11-14T22:00:30Z',rows:[]}
+  t.on('GET','/connections/7/progress',(c,r)=>delayProgress
+    ? new Promise(resolve=>{releaseProgress=()=>resolve(r(200,payload))})
+    : r(200,payload))
+  await t.bridge.loadConnections()
+  t.env.active='mtapi:7'
+  await t.bridge.refreshSnapshot('mtapi:7',{force:true})
+  await settle()
+  assert.ok(t.bridge.currentProgressFor('mtapi:7'))
+  // A new snapshot changes the measurement inputs while the next progress response is pending.
+  delayProgress=true
+  snap={...snap,summary:{...snap.summary,balance:'97999.50'}}
+  await t.bridge.refreshSnapshot('mtapi:7',{force:true})
+  assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
+  assert.ok(t.bridge.progressFor('mtapi:7'),'old measurement remains available only as cached detail')
+  assert.equal(typeof releaseProgress,'function')
+  releaseProgress()
+  await settle()
+  assert.ok(t.bridge.currentProgressFor('mtapi:7'))
+  t.env.session='session-2'
+  assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
+  assert.equal(t.bridge.progressFor('mtapi:7'),null)
+  assert.equal(t.bridge.snapshotFor('mtapi:7'),null)
+  await t.bridge.loadConnections()
+  assert.equal(t.bridge.progressFor('mtapi:7'),null)
+  assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
+  assert.equal(t.bridge.snapshotFor('mtapi:7'),null)
+})
