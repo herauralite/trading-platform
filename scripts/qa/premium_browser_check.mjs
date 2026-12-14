@@ -173,6 +173,18 @@ try {
     await until(()=>evaluate('getComputedStyle(document.querySelector("#gate")).display==="none"&&/Northbridge Funded/.test(document.querySelector("#tbAcctName").textContent)&&/synced/i.test(document.querySelector("#tb-status").textContent)&&document.querySelectorAll(".meter").length>0'),w+' positions ready')
     assert.ok(await evaluate('Array.from(document.styleSheets).some(s=>s.href&&s.href.endsWith("/tali-premium.css")&&s.cssRules.length>0)'),'premium CSS loaded')
     await layout(w+' dashboard','#page-dash')
+    await until(()=>evaluate('document.querySelector("#wsHomePortfolio:not([hidden]) .ws-compact-risk")&&document.querySelector("#wsHomePortfolioTotals .ws-portfolio-balance")'),'Home portfolio ready')
+    await layout(w+' Home account overview','#wsHomePortfolio')
+    const overview=await evaluate('('+function(){
+      const a=document.querySelector('#wsHomePortfolio').getBoundingClientRect(),b=document.querySelector('.dash-metrics').getBoundingClientRect();
+      const tiles=[...document.querySelectorAll('#wsHomeRiskTiles .ws-compact-risk')].map(e=>({height:e.getBoundingClientRect().height,width:e.clientWidth,scroll:e.scrollWidth,label:e.getAttribute('aria-label'),tone:e.dataset.tone}));
+      return {left:a.left,right:a.right,top:a.top,bottom:a.bottom,selectedLeft:b.left,selectedTop:b.top,tiles};
+    }+')()')
+    assert.ok(overview.tiles.length>0&&overview.tiles.every(t=>t.height>=44&&t.scroll<=t.width+2&&t.label&&!t.label.includes('mtapi:')),'compact Guardian bounds and accessible account identity')
+    assert.ok(w>=760?overview.right<=overview.selectedLeft+2&&Math.abs(overview.top-overview.selectedTop)<=2:overview.bottom<=overview.selectedTop+2,'approved overview/selected layout: adjacent on wide screens, stacked on phones')
+    assert.ok(overview.tiles.some(t=>t.tone==='attention'),'measured near-limit fixture reaches compact shield')
+    pass(w+' Revision 2.1 portfolio layout and compact Guardian')
+
     await until(()=>evaluate('document.querySelector("#wsPerformanceEvidence").textContent.includes("38 closes")'),'account performance evidence')
     assert.ok(await evaluate('document.querySelector("#wsNewsHeading").parentElement.parentElement.textContent.includes("Restriction status unavailable")'))
     assert.ok(await evaluate('document.querySelector("#tbBrandLanding").getBoundingClientRect().right <= document.querySelector("#btnAccounts").getBoundingClientRect().left || document.querySelector("#tbBrandLanding").getBoundingClientRect().bottom <= document.querySelector("#btnAccounts").getBoundingClientRect().top'),'brand and account control have separate targets')
