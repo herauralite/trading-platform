@@ -135,3 +135,12 @@ body #wsActivityMount:not([data-view="open"]) #mtApiPositions,
 body #wsActivityMount:not([data-view="pending"]) #mtApiPendingOrders,
 body #wsActivityMount:not([data-view="closed"]) #mtApiRecentTrades{display:none}
 @media(max-width:759px){body .ws-account-overview{grid-template-columns:minmax(0,1fr)}}
+
+/* Revision 2: compact all-account Home overview; separate from selected-account metrics. */
+body .ws-home-accounts{margin:0 0 16px}
+body .ws-home-accounts[hidden]{display:none}
+body .ws-home-account-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.3fr) auto;gap:12px;align-items:center;border-top:1px solid var(--tt-line);padding:12px 0;min-width:0;overflow-wrap:anywhere}
+body .ws-home-account-row small{display:block;font-size:12px;color:var(--tt-secondary);line-height:1.45;margin-top:3px}
+body .ws-home-account-row .ws-home-open{min-height:44px}
+body #metricsTitle{scroll-margin-top:150px}
+@media(max-width:759px){body .ws-home-account-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px}body .ws-home-account-status{min-width:0}body .ws-home-open{justify-self:end}}
