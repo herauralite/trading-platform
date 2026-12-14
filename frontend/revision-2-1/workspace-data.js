@@ -50,10 +50,28 @@
     return {id:'legacy:'+id,number:text(id),name:text(a.label||a.broker,'Legacy account'),firm:text(a.broker,'Legacy'),type:'Unclassified',classification:'Stage not confirmed',newsRule:'unknown',provider:'Legacy connection',currency:null,starting:null,
       balance:number(report?.balance),equity:number(report?.equity),net:null,today:null,limitAlerts:null,freshness:live?'fresh':'delayed',age:age(stamp,now),validUntil:live?Math.min(now+1000*(f.ttl_seconds-f.age_seconds),Date.parse(stamp)+120000):0,rules:rules(null,now),positions:null,pending:null,closed:null};
   }
+  // Last-known amounts are permitted only within the same accepted session.
+  // Never retain live rule, position, pending-order or history claims on a failed read.
+  function staleAccount(a){
+    return {...a,freshness:a.freshness==='disconnected'?'disconnected':'delayed',age:'fresh read unavailable',validUntil:0,
+      today:null,net:null,positions:null,pending:null,closed:null,rules:rules(null,0)};
+  }
+  function reconcileAccounts(previous,next,apiListingAvailable){
+    const byId=new Map(previous.map(a=>[a.id,a]));
+    const result=next.map(a=>{
+      const old=byId.get(a.id);
+      if(!old||a.freshness!=='delayed'||old.currency!==a.currency||old.number!==a.number||old.provider!==a.provider)return a;
+      return {...a,balance:a.balance??old.balance,equity:a.equity??old.equity,
+        age:a.balance==null&&a.equity==null?'fresh read unavailable':a.age};
+    });
+    // A failed list is not an authoritative empty list. A successful empty list is.
+    if(!apiListingAvailable)for(const old of previous)if(old.id.startsWith('mtapi:')&&!result.some(a=>a.id===old.id))result.push(staleAccount(old));
+    return result;
+  }
   async function readWorkspace(request,{now=Date.now,limit=6,selected=null}={}){
     // Auth is required before any account endpoint. The caller verifies session continuity at commit.
-    const me=await request('/auth/me');
-    if(!me?.user||!String(me.user.telegram_user_id??me.user.telegramUserId??me.user.id??''))throw Error('Session not accepted');
+    let me;try{me=await request('/auth/me')}catch(e){if([401,403,404].includes(e.status))throw Object.assign(Error('Session rejected'),{status:401});throw e}
+    if(!me?.user||!String(me.user.telegram_user_id??me.user.telegramUserId??me.user.id??''))throw Object.assign(Error('Session not accepted'),{status:401});
     const optional=async path=>{try{return await request(path)}catch(e){if(e.status===401)throw e;return null}};
     const listing=await optional(BASE+'?view=cards'),profiles=await optional('/account-setup/profiles');
     const cards=(Array.isArray(listing?.connections)?listing.connections:[]).map(x=>x.card).filter(c=>Number.isSafeInteger(c?.id)&&c.id>0&&c.account_key==='mtapi:'+c.id);
@@ -72,7 +90,7 @@
     for(const a of legacy){const id=String(a.account_id??a.accountId);const report=Object.hasOwn(status?.accounts||{},id)?status.accounts[id]:Object.hasOwn(status?.stale_accounts||{},id)?status.stale_accounts[id]:null;const mapped=fromLegacy(a,report,now());if(mapped)accounts.push(mapped)}
     const newsReady=news?.available===true&&recent(news.fetched_at,now(),3600000)&&Array.isArray(news.events);
     const events=newsReady?news.events.slice(0,10).map(e=>({name:text(e.title),time:text(e.time_et),currency:text(e.currency),impact:text(e.impact),state:'Reported calendar event'})):[];
-    return {accounts,user:{name:text(me.user.first_name??me.user.firstName,'Trader')},news:{available:newsReady,events,source:text(news?.source,'Calendar'),validUntil:newsReady?Date.parse(news.fetched_at)+3600000:0},partial:!listing||cards.filter(c=>c.status==='active').length>loaded.size||[...loaded.values()].some(x=>!x.s)||!!legacy.length&&!status};
+    return {accounts,apiListingAvailable:Array.isArray(listing?.connections),user:{name:text(me.user.first_name??me.user.firstName,'Trader')},news:{available:newsReady,events,source:text(news?.source,'Calendar'),validUntil:newsReady?Date.parse(news.fetched_at)+3600000:0},partial:!Array.isArray(listing?.connections)||cards.filter(c=>c.status==='active').length>loaded.size||[...loaded.values()].some(x=>!x.s)||!!legacy.length&&!status};
   }
-  global.TaliRevisionData=Object.freeze({readWorkspace,fromApi,fromLegacy,rules,number});
+  global.TaliRevisionData=Object.freeze({readWorkspace,fromApi,fromLegacy,rules,number,staleAccount,reconcileAccounts});
 })(globalThis);
