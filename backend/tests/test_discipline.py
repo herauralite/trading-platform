@@ -212,6 +212,21 @@ def test_routes_end_to_end(monkeypatch, caplog):
                 assert (await http.get("/discipline/today", headers=carol)).status_code == 404     # not in rollout
                 assert (await http.put("/discipline/today/prepare", headers=carol, json={})).status_code == 404
 
+                # Founder route requires exactly one verified owner, even if Discipline is global.
+                assert (await http.get("/discipline/founder-access")).status_code == 401
+                assert (await http.get("/discipline/founder-access", headers={"Authorization": "Bearer tti_not-a-session"})).status_code == 401
+                for value in ("", "off", "all", "101,202"):
+                    monkeypatch.setenv(discipline.ENV_FLAG, value)
+                    assert (await http.get("/discipline/founder-access", headers=alice)).status_code == 404
+                monkeypatch.setenv(discipline.ENV_FLAG, "101")
+                founder = await http.get("/discipline/founder-access", headers=alice)
+                assert founder.status_code == 200 and founder.json() == {"allowed": True}
+                assert founder.headers["cache-control"] == "private, no-store"
+                assert (await http.get("/discipline/founder-access", headers=bob)).status_code == 404
+                async with db.begin() as c:
+                    assert (await c.execute(text("SELECT COUNT(*) FROM discipline_days"))).scalar() == 0
+                monkeypatch.setenv(discipline.ENV_FLAG, "101,202")
+
                 # New user: nothing done, nothing invented.
                 res = await http.get("/discipline/today?tz=UTC", headers=alice)
                 assert res.status_code == 200 and res.headers["cache-control"] == "private, no-store"
