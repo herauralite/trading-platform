@@ -88,6 +88,7 @@ function load({ session = 'session-1' } = {}) {
     },
     getBaseApiUrl: () => 'http://localhost:8000', getSessionToken: () => env.session, document, now: () => NOW,
     setInterval: (fn, ms) => { env.timers.push({ fn, ms }); return env.timers.length }, clearInterval: (id) => { if (env.timers[id - 1]) env.timers[id - 1].cleared = true },
+    setTimeout: (fn, ms) => { env.timers.push({ fn, ms, timeout:true }); return env.timers.length }, clearTimeout: (id) => { if (env.timers[id - 1]) env.timers[id - 1].cleared = true },
     delay: async (ms) => { env.delays.push(ms) },                            // sync-status polling waits; instant in tests
   }
   const bridge = window.TaliMatchTrader.createBridge(deps)
@@ -297,7 +298,7 @@ test('token submit: clears the field, binds the account, closes the sheet withou
   await settle()
   assert.equal(paths().filter((x) => x === 'POST /connections/7/sync').length, 0)   // the server already queued it: no second job
   assert.deepEqual(t.env.syncStates, ['syncing/queued', 'syncing/running', 'success/completed'])
-  assert.ok(paths().includes('GET /connections/7/snapshot'))               // saved data re-read once it completed
+  assert.ok(paths().some(p=>p.startsWith('GET /connections/7/snapshot?guardian=true&tz=')))               // saved data re-read once it completed
   assert.ok(paths().includes('GET /connections?view=cards'))               // the light list view
   // ...and nothing anywhere still holds the token
   const everything = JSON.stringify([t.env.flow, t.env.log, t.env.accounts, t.env.sync, t.calls.slice(1), timings])
@@ -399,7 +400,7 @@ test('status polling reads saved data at a bounded rate and never triggers a bro
   await t.bridge.loadConnections()
   t.env.active = 'mtapi:7'
   for (let i = 0; i < 6; i++) await t.bridge.refreshSnapshot('mtapi:7')    // the page calls this every 5 seconds
-  assert.equal(t.calls.filter((c) => c.url.endsWith('/snapshot')).length, 1)
+  assert.equal(t.calls.filter((c) => c.url.split('?')[0].endsWith('/snapshot')).length, 1)
   assert.equal(t.calls.filter((c) => c.method !== 'GET').length, 0)
   assert.equal(t.applied.length, 6)                                        // still re-rendered so "updated Xs ago" keeps ageing
 })
@@ -438,7 +439,7 @@ test('a refresh is queued, then followed: queued, running, partially updated, co
   assert.equal(view.liveReady, true)
   assert.equal(done.calls.filter((c) => c.method === 'POST' && c.url.endsWith('/sync')).length, 1)      // one request, then only status reads
   assert.ok(done.env.delays.every((ms) => ms === done.core.SYNC_POLL_MS) && done.env.delays.length === 3)
-  const order = done.calls.map((c) => `${c.method} ${c.url.split('/connections')[1]}`)
+  const order = done.calls.map((c) => `${c.method} ${c.url.split('/connections')[1].split('?')[0]}`)
   assert.ok(order.lastIndexOf('GET /7/snapshot') > order.lastIndexOf('GET /7/sync'))                     // saved data re-read only after the final state
   assert.ok(done.env.log.includes('reloadHistory'))
 
