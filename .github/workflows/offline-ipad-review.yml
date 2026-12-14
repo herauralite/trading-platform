@@ -1,0 +1,117 @@
+name: offline-ipad-review
+on:
+  push:
+    branches: [chatgpt/offline-ipad-review-2-1]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package pinned offline review
+        run: |
+          git fetch --no-tags origin 00b0c28fa765557fffe236201ec1c33874e0b1ac
+          git show 00b0c28fa765557fffe236201ec1c33874e0b1ac:docs/design/adaptive-workspace/workspace-review-2-compact.html > "$RUNNER_TEMP/reference.html"
+          test "$(git hash-object "$RUNNER_TEMP/reference.html")" = 3fecf9a7f0cd842aded7d9dfc37a52931a379f27
+          export REFERENCE="$RUNNER_TEMP/reference.html" OUT="$RUNNER_TEMP/review"
+          cat > "$RUNNER_TEMP/package.mjs" <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          function offlineBoot(){
+            const pick='positions';
+            const backend=createPreviewBackend(pick);
+            function storage(seed){
+              const values=Object.assign(Object.create(null),seed);
+              return new Proxy({getItem:k=>Object.hasOwn(values,k)?String(values[k]):null,setItem:(k,v)=>{values[k]=String(v)},removeItem:k=>{delete values[k]},clear:()=>{for(const k of Object.keys(values))delete values[k]},key:i=>Object.keys(values)[i]??null,get length(){return Object.keys(values).length}},
+                {ownKeys:()=>Object.keys(values),getOwnPropertyDescriptor:(_,k)=>Object.hasOwn(values,k)?{enumerable:true,configurable:true,value:values[k]}:undefined});
+            }
+            Object.defineProperty(window,'localStorage',{configurable:true,value:storage({'tali_session_token_v1':'preview-session-positions','tali_user_v1':JSON.stringify({telegramUserId:'424242',telegram_user_id:'424242',firstName:'Preview'})})});
+            Object.defineProperty(window,'sessionStorage',{configurable:true,value:storage({'tali_tg_done':'1','tali_pw_ok':'1'})});
+            window.__TALI_CONFIG__={apiBase:'https://preview.invalid'};
+            window.__TALI_PREVIEW__=pick;
+            window.fetch=async function(input,init={}){
+              const url=new URL(typeof input==='string'?input:input.url||String(input),'https://preview.invalid');
+              if(url.origin!=='https://preview.invalid')throw Error('External request blocked');
+              const out=await backend.handle(String(init.method||input.method||'GET').toUpperCase(),url.pathname+url.search,typeof init.body==='string'?init.body:'');
+              return new Response(JSON.stringify(out.body),{status:out.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
+            };
+            window.open=()=>null;
+            document.addEventListener('click',e=>{const a=e.target.closest?.('a[href]');if(a&&!a.getAttribute('href').startsWith('#'))e.preventDefault()},true);
+            window.addEventListener('error',e=>parent.postMessage({taliReview:'error',message:String(e.message).slice(0,160)},'*'));
+            let tries=0;
+            const probe=setInterval(()=>{
+              const gate=document.getElementById('gate'),bal=document.getElementById('ovBalance');
+              if(gate&&getComputedStyle(gate).display==='none'&&bal&&/51,325\.40/.test(bal.textContent)){
+                clearInterval(probe);parent.postMessage({taliReview:'ready',balance:bal.textContent},'*');
+              }else if(++tries>150){clearInterval(probe);parent.postMessage({taliReview:'failed'},'*')}
+            },100);
+          }
+          function viewer(reference,candidate){
+            const ref=document.getElementById("ref"),app=document.getElementById("app"),status=document.getElementById("status");
+            let selected="approved",ready=false,failed=false;
+            function choose(v){
+              selected=v;
+              ref.hidden=v!=="approved";
+              app.hidden=v!=="integrated";
+              document.getElementById("approved").setAttribute("aria-pressed",String(v==="approved"));
+              document.getElementById("integrated").setAttribute("aria-pressed",String(v==="integrated"));
+              status.textContent=v==="approved"?"Approved original · synthetic prototype":ready?"Integrated app · synthetic backend · offline":failed?"Preview did not initialize. Try Reset view.":"Integrated app · loading synthetic workspace";
+            }
+            window.addEventListener("message",e=>{
+              if(e.source!==app.contentWindow||!e.data)return;
+              if(e.data.taliReview==="ready"){ready=true;failed=false;document.body.dataset.integratedReady="true";if(selected==="integrated")choose(selected)}
+              else if(e.data.taliReview==="failed"){failed=true;document.body.dataset.integratedFailed="true";if(selected==="integrated")choose(selected)}
+              else if(e.data.taliReview==="error")document.body.dataset.integratedError=e.data.message;
+            });
+            document.getElementById("approved").onclick=()=>choose("approved");
+            document.getElementById("integrated").onclick=()=>choose("integrated");
+            document.getElementById("reset").onclick=()=>{if(selected==="approved")ref.srcdoc=reference;else{ready=false;failed=false;app.srcdoc=candidate;choose("integrated")}};
+            ref.srcdoc=reference;app.srcdoc=candidate;
+            choose(new URLSearchParams(location.search).has('test')?"integrated":"approved");
+          }
+          function build(){
+            const pub='frontend/public',preview='frontend/preview',read=p=>fs.readFileSync(p,'utf8');
+            const escScript=s=>s.replace(/<\/script/gi,'<\\/script');
+            let disc=read(preview+'/discipline-fake.mjs').replace(/^export /gm,'');
+            let fixtures=read(preview+'/fixtures.mjs').replace(/^import .*$/gm,'').replace(/^export /gm,'');
+            for(const [key,file] of [['LEDGER_CASES','ledger-cases.json'],['RESET_CASES','reset-cases.json']]){
+              const re=new RegExp('const '+key+' = JSON\\.parse\\(fs\\.readFileSync[^\\n]+');
+              if(!re.test(fixtures))throw Error('Missing fixture '+key);
+              fixtures=fixtures.replace(re,()=> 'const '+key+' = '+JSON.stringify(JSON.parse(read(preview+'/'+file))));
+            }
+            const boot='(function(){\nconst createDisciplineFake=(function(){\n'+disc+'\nreturn createDisciplineFake;})();\n'+fixtures+'\n('+offlineBoot.toString()+')();\n})();';
+            let app=read(pub+'/app.html');
+            app=app.replace(/<link\b[^>]*>/gi,tag=>{
+              const m=tag.match(/href="\/(tali-[^"]+\.css)"/);
+              return m?'<style>'+read(pub+'/'+m[1])+'</style>':'';
+            });
+            app=app.replace(/<script\b[^>]*src="([^"]+)"[^>]*><\/script>/gi,(tag,src)=>{
+              if(src==='/tali-app-update.js')return '';
+              if(!/^\/tali-[a-z-]+\.js$/.test(src))throw Error('Unexpected script '+src);
+              return '<script>'+escScript(read(pub+src))+'</script>';
+            });
+            const csp='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'unsafe-eval\'; style-src \'unsafe-inline\'; img-src data:; connect-src \'none\'; font-src \'none\'; form-action \'none\'; base-uri \'none\'; object-src \'none\'">';
+            if(!app.includes('<meta charset="UTF-8">'))throw Error('Boot anchor missing');
+            app=app.replace('<meta charset="UTF-8">','<meta charset="UTF-8">'+csp+'<script>'+escScript(boot)+'</script>');
+            const reference=read(process.env.REFERENCE);
+            if(!reference.includes("connect-src 'none'")||!reference.includes('Workspace Review 2.1'))throw Error('Wrong reference');
+            const json=s=>JSON.stringify(s).replace(/</g,'\\u003c');
+            const outer=`<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; frame-src 'self' about: data:; connect-src 'none'; img-src data:; base-uri 'none'; form-action 'none'"><title>TaliTrade — Interactive Revision 2.1 Review</title><style>
+          html,body{height:100%;margin:0;background:#17212b;color:#e8f4fd;font:14px system-ui,-apple-system,sans-serif}*{box-sizing:border-box}body{display:flex;flex-direction:column;height:100vh;height:100dvh;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}header{flex:none;background:#101923;border-bottom:1px solid #344452;padding:8px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}header strong{font-size:14px;color:#70caff;white-space:nowrap}nav{display:flex;gap:4px;flex:1}button{font:inherit;color:#a3c0d4;min-height:44px;padding:8px 14px;border:1px solid #344452;background:#1e2c3a;border-radius:9px;cursor:pointer}nav button{flex:1}button[aria-pressed=true]{background:#24465c;color:#e8f4fd;border-color:#70caff}button:focus-visible{outline:2px solid #70caff;outline-offset:2px}#status{font-size:11px;color:#a3c0d4;flex-basis:100%}main{position:relative;flex:1;min-height:0}iframe{position:absolute;width:100%;height:100%;border:0;background:#17212b;inset:0}iframe[hidden]{display:none}#help{font-size:12px;color:#a3c0d4;padding:6px 12px;background:#101923} @media(max-width:500px){header strong{flex-basis:100%}header{padding:6px 8px}button{padding:7px 9px;font-size:12px}}
+          </style></head><body><header><strong>TaliTrade · Design review</strong><nav aria-label="Version"><button id="approved" aria-pressed="true">Revision 2.1</button><button id="integrated" aria-pressed="false">Integrated app</button></nav><button id="reset">Reset view</button><span id="status">Offline synthetic review · no real accounts or network</span></header><main><iframe id="ref" title="Approved Revision 2.1" sandbox="allow-scripts"></iframe><iframe id="app" title="Integrated application, synthetic data" sandbox="allow-scripts" hidden></iframe></main><div id="help">Switch freely; each view keeps its current page. Reset restores the selected view. Changes are temporary.</div><script>(${viewer.toString()})(${json(reference)},${json(app)});</script></body></html>`;
+            fs.mkdirSync(process.env.OUT,{recursive:true});
+            fs.writeFileSync(path.join(process.env.OUT,'TaliTrade_Revision_2_1_Interactive_iPad.html'),outer);
+            console.log('Offline review generated:',Buffer.byteLength(outer),'bytes');
+          }
+          build();
+          
+          NODE
+          node "$RUNNER_TEMP/package.mjs"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: talitrade-interactive-ipad-review
+          path: ${{ runner.temp }}/review/*.html
+          if-no-files-found: error
+          retention-days: 7
