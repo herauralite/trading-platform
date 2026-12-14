@@ -218,7 +218,7 @@ test('API list refresh never re-adopts another session’s legacy accounts',()=>
 
 test('workspace risk caption only reports an existing measured warning, never an estimated or stale breach',()=>{
   const w=sheet({},'')
-  const warning={id:'daily',state:'ok',tone:'red',statusLabel:'Past the limit'}
+  const warning={id:'daily',state:'ok',tone:'bad',statusLabel:'Past the limit'}
   assert.equal(w.workspaceRiskText({state:'ready',meters:[warning]},null),'Last measured: Past the limit')
   assert.equal(w.workspaceRiskText({state:'ready',meters:[warning],stale:true},null),'Risk & limits')
   assert.equal(w.workspaceRiskText({state:'ready',meters:[{...warning,state:'unconfirmed'}]},null),'Risk & limits')
@@ -298,7 +298,7 @@ test('compact Guardian uses only snapshot-matched measurements and retains neutr
   const snap={connection:{...card,account_key:row.id},summary:{balance:'100.00',equity:'99.00',fetched_at:at},freshness:{summary:{status:'fresh',is_stale:false,last_success_at:at}},background_refresh:{enabled:true}};
   const progress={connection_id:7,server_time:at};
   const b={cardFor:()=>card,snapshotFor:()=>snap,progressFor:()=>progress,currentProgressFor:()=>null,serviceStatus:()=>({account_setup:true})};
-  const core={challengeView:()=>({state:'ready',meters:[{id:'daily',state:'ok',tone:'orange',statusLabel:'Close to limit'}]})};
+  const core={challengeView:()=>({state:'ready',meters:[{id:'daily',state:'ok',tone:'warn',statusLabel:'Close to limit'}]})};
   assert.equal(w.workspaceCompactRisk(row,b,core,now).tone,'neutral');
   b.currentProgressFor=()=>progress;
   assert.equal(w.workspaceCompactRisk(row,b,core,now).short,'Near limit');
@@ -306,5 +306,30 @@ test('compact Guardian uses only snapshot-matched measurements and retains neutr
   assert.equal(w.workspaceCompactRisk(row,b,core,now).tone,'neutral');
   b.currentProgressFor=()=>({...progress,server_time:new Date(now-61000).toISOString()});
   assert.equal(w.workspaceCompactRisk(row,b,core,now).tone,'neutral');
+  w.close();
+});
+
+test('compact Guardian consumes real challenge meter contract, including caution, breach, confirmed and unknown',()=>{
+  const w=sheet({},'');
+  w.eval(fs.readFileSync(new URL('../public/tali-matchtrader-api.js',import.meta.url),'utf8'));
+  const now=Date.parse('2026-12-13T20:00:00Z'),at=new Date(now-20000).toISOString();
+  const row={id:'mtapi:7',api:true,figures:{state:'reported'}},card={id:7,status:'active',currency:'USD'};
+  const snap={connection:{...card,account_key:row.id},summary:{balance:'100.00',equity:'99.00',fetched_at:at},freshness:{summary:{status:'fresh',is_stale:false,last_success_at:at}},background_refresh:{enabled:true}};
+  const meter=(id,tone,status_label,extra={})=>({id,tone,status_label,status:'active',measurable:true,remaining:'50',limit:'100',used:'50',fraction:0.5,...extra});
+  const daily=meter('daily_loss','green','Within limit'),overall=meter('overall_drawdown','green','Within limit');
+  let progress={connection_id:7,server_time:at,rows:[daily,overall]};
+  const bridge={cardFor:()=>card,snapshotFor:()=>snap,currentProgressFor:()=>progress,serviceStatus:()=>({account_setup:true})};
+  const status=()=>w.workspaceCompactRisk(row,bridge,w.TaliMatchTraderCore,now);
+  assert.equal(status().tone,'within');
+  progress.rows=[meter('daily_loss','amber','Close to limit'),overall];
+  assert.equal(status().tone,'attention');assert.equal(status().short,'Near limit');
+  progress.rows=[meter('daily_loss','red','Past the limit'),overall];
+  assert.equal(status().tone,'critical');
+  progress.rows=[meter('daily_loss','red','Past the limit',{stale:true}),overall];
+  assert.equal(status().tone,'neutral');
+  progress.rows=[meter('daily_loss','red','Past the limit',{status:'estimated'}),overall];
+  assert.equal(status().tone,'neutral');
+  progress.rows=[daily];
+  assert.equal(status().tone,'neutral');
   w.close();
 });
