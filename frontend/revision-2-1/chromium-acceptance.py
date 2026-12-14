@@ -75,7 +75,7 @@ def main():
         page.on("pageerror",lambda e: errors.append(str(e)))
         cdp=context.new_cdp_session(page)
         def evaluate(expression):
-            result=cdp.send("Runtime.evaluate",{"expression":expression,"returnByValue":True,"awaitPromise":True})
+            result=cdp.send("Runtime.evaluate",{"expression":expression,"returnByValue":True,"awaitPromise":True,"allowUnsafeEvalBlockedByCSP":False})
             if "exceptionDetails" in result:
                 raise AssertionError(result["exceptionDetails"].get("text","Evaluation failed"))
             return result["result"].get("value")
