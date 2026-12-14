@@ -1383,7 +1383,7 @@ function normalizeLinkedAccount(a) {
 
 function hydrateAccountsMap(linkedAccounts, keepActive=true) {
   const currentToken=getSessionToken();
-  if(workspaceDirectorySession!==currentToken){ liveAccountsCache={}; acctBalances={}; }
+  if(workspaceDirectorySession!==currentToken){ liveAccountsCache={}; acctBalances={}; workspaceLegacyReports={}; workspaceLegacyReadAt=-1; workspaceLegacyFlight=null; }
   workspaceDirectorySession=currentToken;
   const prevActive = activeAcct;
   linkedAccounts = (Array.isArray(linkedAccounts) ? linkedAccounts : []).map(normalizeLinkedAccount).filter(Boolean);
@@ -1682,9 +1682,15 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
     </div>
   </div>
   <div class="dash-layout" id="dashLayout">
+    <section class="ws-context-card ws-home-portfolio" id="wsHomePortfolio" aria-labelledby="wsPortfolioTitle" hidden>
+      <div class="ws-context-head"><h2 id="wsPortfolioTitle">Account overview</h2><button type="button" class="btn btn-ghost" data-goto="accounts">All accounts</button></div>
+      <div class="ws-compact-guardian" id="wsHomeRiskTiles"></div>
+      <div id="wsHomePortfolioTotals"></div>
+      <p class="ws-context-note" id="wsHomePortfolioCoverage"></p>
+    </section>
     <!-- 2. Account metrics: a 3-4 column grid on desktop, two columns on phones. -->
     <section class="dash-metrics" aria-labelledby="metricsTitle">
-      <div class="ws-overview-head"><h2 id="metricsTitle">Account overview</h2><button type="button" class="ws-risk-link btn-reset" id="wsRiskDetails" onclick="openWorkspaceRiskDetails()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span id="wsRiskLabel">Risk &amp; limits</span></button></div>
+      <div class="ws-overview-head"><h2 id="metricsTitle">Selected account</h2><button type="button" class="ws-risk-link btn-reset" id="wsRiskDetails" onclick="openWorkspaceRiskDetails()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span id="wsRiskLabel">Risk &amp; limits</span></button></div>
       <div class="overview-grid" id="overviewCards">
         <div class="stat-box"><div class="stat-box-label" id="ovBalanceLabel">Balance</div><div class="stat-box-val txt-dim" id="ovBalance">$—</div><div class="stat-box-sub" id="ovBalanceSub">Active account</div>
         <div id="ovEquityBox" hidden><div class="stat-box-label">Equity</div><div class="stat-box-val txt-dim" id="ovEquity">$—</div><div class="stat-box-sub" id="ovEquitySub">Balance plus open P&amp;L</div></div></div>
@@ -1706,6 +1712,11 @@ if (existingTaliUser) applyUserToTopbar(existingTaliUser);
       </section>
     <section class="ws-context-card" aria-labelledby="wsNewsHeading"><div class="ws-context-head"><h2 id="wsNewsHeading">Market news</h2><button type="button" class="btn btn-ghost" onclick="openWorkspaceNews()">View calendar</button></div><p id="wsNewsStatus" class="ws-context-note">Checking the calendar feed…</p><div id="wsNewsItems"></div><p class="ws-context-note">Restriction status unavailable · Verify events in your firm’s official calendar.</p><div id="wsNewsPolicy" class="ws-news-policy" hidden><strong>FundingPips 2 Step Standard · Master policy reference</strong><p class="ws-context-note">FundingPips may deduct profits for trades opened or closed within 5 minutes of restricted news on the affected currency. For restricted speeches, the window starts 5 minutes before the speech and ends 5 minutes after it finishes. The closing exception applies to positions opened at least 5 hours before the event. Partial closes can affect the entire order. Check the FundingPips dashboard for restricted events.</p><a href="https://help.fundingpips.com/hc/en-us/articles/34501809112081-2-Step-Standard" target="_blank" rel="noopener noreferrer">FundingPips policy</a></div></section>
     </div>
+  <section class="ws-context-card ws-home-accounts" id="wsHomeAccounts" aria-labelledby="wsHomeAccountsTitle" hidden>
+    <div class="ws-context-head"><div><h2 id="wsHomeAccountsTitle">Your accounts</h2><p class="ws-context-note" id="wsHomeAccountCount"></p></div><button type="button" class="btn btn-ghost" data-goto="accounts">All accounts</button></div>
+    <div id="wsHomeAccountRows"></div>
+    <p class="ws-context-note">Last reported figures by account. Connection status is not confirmation of rule compliance.</p>
+  </section>
     <!-- 1. Challenge progress: target, today's loss room, overall drawdown room. Rendered from /progress. -->
     <section id="challengeBlock" class="challenge card" aria-labelledby="challengeTitle" hidden>
       <div class="challenge-head"><h2 class="challenge-title" id="challengeTitle">Challenge progress</h2><span class="challenge-meta" id="challengeMeta"></span></div>
@@ -2079,7 +2090,7 @@ function showPage(p){
   document.querySelectorAll('.page').forEach(pg=>pg.classList.remove('active'));
   const el=document.getElementById('page-'+p);if(el)el.classList.add('active');
   moveWorkspaceActivityPanel(p);
-  if(p==='accounts')renderWorkspaceDirectory();
+  if(p==='accounts'||p==='dash')renderWorkspaceDirectory();
   document.getElementById('page-discipline').classList.toggle('active',p==='challenges');
   if(p==='challenges')fetchJournal();
   window.scrollTo({top:0,behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
@@ -2108,6 +2119,7 @@ let acctBalances={};
 let tradesCache={};
 let liveAccountsCache={};  // stores last-seen data for all accounts, for the sheet
 let workspaceDirectorySession='';
+let workspaceLegacyReports={}, workspaceLegacyReadAt=-1, workspaceLegacyFlight=null;
 const HISTORY_PAGE_SIZE=20;
 const historyState={
   filter:'all',
@@ -2559,6 +2571,42 @@ function workspaceAccountIdentity(id,info){
   const source=api?'Match-Trader · '+(profile?'Saved setup':'Stage/size need confirmation')+' · provider identifier as supplied'+(providerMode?' · Broker mode, not prop stage':''):(info.connectorType==='fundingpips_extension'?'FundingPips · extension':'Linked account')+' · account record';
   return {number:number==='…'?'Account number unavailable':number,stageLine:allocation+' · '+(stage||'Stage not confirmed'),label,source:source+(!currency?' · Currency not reported':''),currency,stage};
 }
+// Only the accepted, linked extension account set may consume the status feed.
+function workspaceLegacyRows(accounts,data,started,previous={}){
+  const out=Object.create(null);
+  for(const [id,info] of Object.entries(accounts)){
+    if(info?.connectorType!=='fundingpips_extension'||info.isActive===false||info.deactivated===true)continue;
+    if(data===null){
+      if(Object.hasOwn(previous,id))out[id]={...previous[id],feed:'error',until:0};
+      continue;
+    }
+    const live=Object.hasOwn(data?.accounts||{},id)?data.accounts[id]:null;
+    const stale=Object.hasOwn(data?.stale_accounts||{},id)?data.stale_accounts[id]:null;
+    const row=live||stale;
+    if(!row||String(row.accountId??'')!==id)continue;
+    const fresh=row.freshness;
+    const valid=!!live&&!stale&&fresh?.state==='live'&&Number.isFinite(fresh.age_seconds)&&fresh.age_seconds>=0&&
+      Number.isFinite(fresh.ttl_seconds)&&fresh.ttl_seconds>fresh.age_seconds;
+    out[id]={data:row,feed:valid?'live':'delayed',until:valid?started+(fresh.ttl_seconds-fresh.age_seconds)*1000:0};
+  }
+  return out;
+}
+function workspaceLegacyReadout(report,info,now){
+  if(!report)return {balance:'—',equity:'—',sync:'Waiting for account report',state:'unknown'};
+  const live=report.data||{},currency=workspaceCurrency(live.currency||info.currency);
+  const current=report.feed==='live'&&Number.isFinite(report.until)&&now<report.until;
+  const state=current?'reported':'attention';
+  const stamp=live.freshness?.last_updated||live.last_updated||'';
+  const d=new Date(stamp);
+  const prefix=current?'Last report':report.feed==='error'?'Connection error · last report':'Delayed · last report';
+  return {balance:workspaceMoney(live.balance,currency),equity:workspaceMoney(live.equity,currency),
+    sync:prefix+' '+(Number.isFinite(d.getTime())?d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'time unavailable'),state};
+}
+function acceptWorkspaceLegacyStatus(data,session,started){
+  if(!taliSessionAccepted||!session||session!==getSessionToken()||workspaceDirectorySession!==session||started<workspaceLegacyReadAt)return;
+  workspaceLegacyReadAt=started;
+  workspaceLegacyReports=workspaceLegacyRows(ACCOUNTS,data,started,workspaceLegacyReports);
+}
 function workspaceAccountFigures(id,info){
   const api=info.connectorType==='matchtrader_api',bridge=window.TaliMatchTrader;
   if(api){
@@ -2566,18 +2614,12 @@ function workspaceAccountFigures(id,info){
     const currency=workspaceCurrency(row?.currency||info.currency);
     return {balance:workspaceMoney(row?.balance,currency),equity:workspaceMoney(row?.equity,currency),sync:row?.sync||'Waiting for account data',state:row?.state||'unknown'};
   }
-  const live=liveAccountsCache[id]||{};
-  const currency=workspaceCurrency(live.currency||info.currency);
-  const stamp=live.last_sync||live.last_updated||'';
-  const d=new Date(stamp);
-  const status=String(live.sync_state||live.connector_state||live.lifecycle_state||live.status||'').toLowerCase();
-  const problem=!!live.error||/error|fail|disconnect|stale|paused|forbidden/.test(status);
-  return {
-    balance:workspaceMoney(live.balance??acctBalances[id],currency),
-    equity:workspaceMoney(live.equity,currency),
-    sync:(problem?'Connection needs attention · ':'')+(Number.isFinite(d.getTime())?'Last report '+d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Update time unavailable'),
-    state:problem?'attention':'reported'
-  };
+  if(info.connectorType==='fundingpips_extension'){
+    const report=Object.hasOwn(workspaceLegacyReports,id)?workspaceLegacyReports[id]:null;
+    return workspaceLegacyReadout(report,info,performance.now());
+  }
+  // Unsupported legacy identity: retain last-reported balance only, never call it current.
+  return {balance:workspaceMoney(acctBalances[id],workspaceCurrency(info.currency)),equity:'—',sync:'Account data not confirmed',state:'unknown'};
 }
 
 
@@ -2587,21 +2629,110 @@ function workspaceDirectoryRows(accounts, selected, filter, identityFor, figures
     return {id,identity,figures:figuresFor(id,info),active:id===selected,primary:!!info.isPrimary,api:info.connectorType==='matchtrader_api'};
   }).filter(row=>filter==='all'||(filter==='unknown'?!row.identity.stage:row.identity.stage.toLowerCase()===filter));
 }
+// The Home overview shares the directory's accepted-session account rows. It makes
+// no new provider requests and does not infer Guardian measurements from connection state.
+// Revision 2.1: only session-owned, identity-matched, explicitly fresh API snapshots
+// can contribute to a comparable total. No new requests, currency conversion or inferred values.
+function workspacePortfolioCents(value){
+  if(typeof value!=='number'&&typeof value!=='string')return null;
+  const s=String(value).trim();if(!/^-?\d+(?:\.\d{1,2})?$/.test(s))return null;
+  const n=Math.round(Number(s)*100);return Number.isSafeInteger(n)?n:null;
+}
+function workspacePortfolioSnapshot(row,bridge,now){
+  if(!row.api||row.figures.state!=='reported'||!bridge)return null;
+  const card=bridge.cardFor?.(row.id),snap=bridge.snapshotFor?.(row.id),fresh=snap?.freshness?.summary;
+  if(!card||card.status!=='active'||!snap?.connection||snap.connection.id!==card.id||snap.connection.account_key!==row.id||snap.connection.status!=='active')return null;
+  // A conservative display-only cache age cap, not a firm rule or a broker refresh schedule.
+  const t=Date.parse(fresh?.last_success_at),observed=Date.parse(snap.summary?.fetched_at);
+  if(fresh?.status!=='fresh'||fresh.is_stale!==false||fresh.last_error||snap.background_refresh?.enabled===false||![t,observed].every(x=>Number.isFinite(x)&&x<=now&&now-x<=60000))return null;
+  const currency=workspaceCurrency(snap.connection.currency);
+  if(!currency||currency!==workspaceCurrency(card.currency))return null;
+  try{if(new Intl.NumberFormat('en-US',{style:'currency',currency}).resolvedOptions().maximumFractionDigits!==2)return null;}catch(_){return null;}
+  const balance=workspacePortfolioCents(snap.summary.balance),equity=workspacePortfolioCents(snap.summary.equity);
+  if(balance===null||equity===null)return null;
+  return {currency,balance,equity,card,snap};
+}
+function workspacePortfolioGroups(rows,bridge,now=Date.now()){
+  const groups=new Map();let included=0;
+  for(const row of rows){
+    const v=workspacePortfolioSnapshot(row,bridge,now);if(!v)continue;
+    const g=groups.get(v.currency)||{balance:0,equity:0,count:0};
+    const balance=g.balance+v.balance,equity=g.equity+v.equity;
+    if(![balance,equity,equity-balance].every(Number.isSafeInteger))continue;
+    groups.set(v.currency,{balance,equity,count:g.count+1});included++;
+  }
+  return {groups:Array.from(groups.entries()),included,excluded:rows.length-included};
+}
+function workspaceCompactRisk(row,bridge,core,now=Date.now()){
+  if(row.figures.state==='attention')return {tone:'attention',short:'Data needs attention',detail:row.figures.sync};
+  const v=workspacePortfolioSnapshot(row,bridge,now);
+  const p=v&&bridge.currentProgressFor?.(row.id),stamp=Date.parse(p?.server_time),dayEnd=Date.parse(p?.daily_pnl?.day_end);
+  if(!p||p.connection_id!==v.card.id||!Number.isFinite(stamp)||stamp>now||now-stamp>60000||(Number.isFinite(dayEnd)&&dayEnd<=now)||bridge.progressErrorFor?.(row.id)||!core?.challengeView)return {tone:'neutral',short:'Risk details',detail:'Current rule status not confirmed here; open the account for details.'};
+  const view=core.challengeView(p,{setupEnabled:!!bridge.serviceStatus?.()?.account_setup,currency:v.currency});
+  const label=workspaceRiskText(view,null);
+  if(label.startsWith('Last measured: ')){
+    const meters=(view.meters||[]).filter(m=>(m.id==='daily'||m.id==='overall')&&m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||''));
+    const critical=meters.some(m=>m.tone==='bad');
+    return {tone:critical?'critical':'attention',short:critical?'Limit needs attention':'Near limit',detail:label+' · '+new Date(stamp).toLocaleTimeString()};
+  }
+  const limits=(view.meters||[]).filter(m=>m.id==='daily'||m.id==='overall');
+  // Only the two measured loss meters qualify for a green label. Never imply all firm rules,
+  // risk-per-trade coverage, alert delivery or future compliance.
+  if(view.state==='ready'&&!view.stale&&!view.error&&limits.length===2&&new Set(limits.map(m=>m.id)).size===2&&
+     limits.every(m=>m.state==='ok'&&m.tone==='ok'&&m.statusLabel==='Within limit')){
+    return {tone:'within',short:'Within measured limits',detail:'Daily loss and overall drawdown are within their measured limits. Other rules and notification coverage may differ.'};
+  }
+  return {tone:'neutral',short:'Not fully measured',detail:'No overall compliance claim; open the account for measured rules.'};
+}
+function renderWorkspacePortfolio(rows){
+  const panel=document.getElementById('wsHomePortfolio'),tiles=document.getElementById('wsHomeRiskTiles'),totals=document.getElementById('wsHomePortfolioTotals'),coverage=document.getElementById('wsHomePortfolioCoverage');
+  if(!panel||!tiles||!totals||!coverage)return;
+  if(!rows.length){panel.hidden=true;tiles.replaceChildren();totals.replaceChildren();coverage.textContent='';delete tiles.dataset.rendered;delete totals.dataset.rendered;return;}
+  panel.hidden=false;
+  const bridge=window.TaliMatchTrader,core=window.TaliMatchTraderCore,now=Date.now(),esc=escapeHtml;
+  const markup=rows.map(row=>{const status=workspaceCompactRisk(row,bridge,core,now);return '<button type="button" class="ws-compact-risk" data-tone="'+esc(status.tone)+'" data-ws-home-open="'+esc(row.id)+'" aria-label="'+esc('Select account '+row.identity.number+' · '+status.detail)+'" title="'+esc(status.detail)+'"><span class="ws-compact-identity"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>'+esc(row.identity.number)+'</span></span><span class="ws-compact-status">'+esc(status.short)+'</span></button>';}).join('');
+  if(tiles.dataset.rendered!==markup){const focused=tiles.contains(document.activeElement)?document.activeElement?.dataset.wsHomeOpen:null;tiles.innerHTML=markup;tiles.dataset.rendered=markup;if(focused){Array.from(tiles.querySelectorAll('[data-ws-home-open]')).find(e=>e.dataset.wsHomeOpen===focused)?.focus({preventScroll:true});}}
+  const result=workspacePortfolioGroups(rows,bridge,now);
+  const figures=result.groups.map(([c,g])=>'<div class="ws-portfolio-group"><p class="ws-context-note">'+esc(c)+' · '+g.count+' current cached '+(g.count===1?'account':'accounts')+'</p><span class="ws-context-note">Balance</span><strong class="ws-portfolio-balance">'+esc(workspaceMoney(g.balance/100,c))+'</strong><div class="ws-portfolio-metrics"><div><span>Equity</span><strong>'+esc(workspaceMoney(g.equity/100,c))+'</strong></div><div><span>Equity − balance</span><strong>'+esc(workspaceMoney((g.equity-g.balance)/100,c))+'</strong></div></div></div>').join('')||'<p class="ws-context-note">No comparable current balances available.</p>';
+  if(totals.dataset.rendered!==figures){totals.innerHTML=figures;totals.dataset.rendered=figures;}
+  const note=result.included+' of '+rows.length+' linked accounts included. '+result.excluded+' excluded (legacy or unconfirmed/stale/missing data). Current cached API figures only; currencies stay separate. Equity minus balance is not realized P&L. Select a shield for account details; API limit alerts remain unavailable.';
+  if(coverage.textContent!==note)coverage.textContent=note;
+}
+function renderWorkspaceHomeAccounts(rows){
+  renderWorkspacePortfolio(rows);
+  const panel=document.getElementById('wsHomeAccounts'), host=document.getElementById('wsHomeAccountRows'), count=document.getElementById('wsHomeAccountCount');
+  if(!panel||!host||!count)return;
+  if(!rows.length){panel.hidden=true;host.replaceChildren();delete host.dataset.rendered;count.textContent='';return;}
+  panel.hidden=false;
+  const summary=rows.length+' linked '+(rows.length===1?'account':'accounts');
+  if(count.textContent!==summary)count.textContent=summary;
+  const esc=escapeHtml;
+  const markup=rows.map(r=>'<article class="ws-home-account-row"><div class="ws-home-account-id"><strong>'+esc(r.identity.number)+'</strong>'+(r.active?' <span class="ws-active-marker">Active</span>':'')+'<small>'+esc(r.identity.stageLine)+' · '+esc(r.identity.label)+'</small></div><div class="ws-home-account-figures"><small>Last reported balance</small><strong class="ws-amount">'+esc(r.figures.balance)+'</strong></div><div class="ws-home-account-status"><span class="ws-sync" data-state="'+esc(r.figures.state)+'">'+esc(r.figures.sync)+'</span><small>'+(r.api?'Limit alerts unavailable for API accounts':'Risk details on account dashboard')+'</small></div><button type="button" class="btn btn-ghost ws-home-open" data-ws-home-open="'+esc(r.id)+'" aria-label="'+esc('View account '+r.identity.number)+'">View account</button></article>').join('');
+  if(host.dataset.rendered===markup)return;
+  const focused=host.contains(document.activeElement)?document.activeElement?.dataset.wsHomeOpen:null;
+  host.innerHTML=markup;host.dataset.rendered=markup;
+  if(focused!==null&&focused!==undefined){
+    const next=Array.from(host.querySelectorAll('[data-ws-home-open]')).find(e=>e.dataset.wsHomeOpen===focused);
+    if(next)next.focus({preventScroll:true});
+  }
+}
 function renderWorkspaceDirectory(){
   const page=document.getElementById('page-accounts'),results=document.getElementById('wsDirectoryResults'),status=document.getElementById('wsDirectoryStatus');
   if(!page||!results||!status)return;
   // Clear even hidden DOM on loss/replacement of session. Account data only comes from the accepted map.
   if(!taliSessionAccepted||!getSessionToken()||workspaceDirectorySession!==getSessionToken()){
+    workspaceLegacyReports={}; workspaceLegacyReadAt=-1; workspaceLegacyFlight=null;
     document.getElementById('wsAccountOverview').hidden=true;
     document.getElementById('wsAccountStages').textContent='';
     document.getElementById('wsAccountConnections').textContent='';
-    results.replaceChildren();delete results.dataset.rendered;status.textContent='Waiting for your account list.';return;
+    results.replaceChildren();delete results.dataset.rendered;status.textContent='Waiting for your account list.';renderWorkspaceHomeAccounts([]);return;
   }
+  const all=workspaceDirectoryRows(ACCOUNTS,activeAcct,'all',workspaceAccountIdentity,workspaceAccountFigures,id=>!!window.TaliMatchTrader?.cardFor(id));
+  renderWorkspaceHomeAccounts(all);
   if(!page.classList.contains('active'))return;
   const filter=page.querySelector('[data-ws-filter][aria-pressed="true"]')?.dataset.wsFilter||'all';
   const view=page.querySelector('[data-ws-view][aria-pressed="true"]')?.dataset.wsView||'cards';
   const rows=workspaceDirectoryRows(ACCOUNTS,activeAcct,filter,workspaceAccountIdentity,workspaceAccountFigures,id=>!!window.TaliMatchTrader?.cardFor(id));
-  const all=workspaceDirectoryRows(ACCOUNTS,activeAcct,'all',workspaceAccountIdentity,workspaceAccountFigures,id=>!!window.TaliMatchTrader?.cardFor(id));
   document.getElementById('wsAccountOverview').hidden=!all.length;
   const funded=all.filter(row=>row.identity.stage==='Funded').length;
   const evaluation=all.filter(row=>row.identity.stage==='Evaluation').length;
@@ -2627,6 +2758,29 @@ function renderWorkspaceDirectory(){
     if(next)next.focus({preventScroll:true});
   }
 }
+// Mixed workspaces need an independent status read for their linked extension accounts.
+ // API-only workspaces never use this path, and it cannot update selected-account metrics.
+async function refreshWorkspaceLegacyPortfolio(){
+  const session=getSessionToken(),selected=activeAcct;
+  if(!taliSessionAccepted||!session||workspaceDirectorySession!==session||
+     !window.TaliMatchTrader?.isApiAccount(selected)||workspaceLegacyFlight||
+     !Object.values(ACCOUNTS).some(a=>a?.connectorType==='fundingpips_extension'&&a.isActive!==false&&!a.deactivated))return;
+  const request={session,selected,started:performance.now()};
+  workspaceLegacyFlight=request;
+  const current=()=>workspaceLegacyFlight===request&&taliSessionAccepted&&getSessionToken()===session&&workspaceDirectorySession===session&&activeAcct===selected;
+  try{
+    const res=await fetch(API+'/extension/status',{headers:taliAuthHeaders()});
+    if(!current())return;
+    if(res.status===401){handleSessionRejected();return;}
+    if(!res.ok)throw Error('status unavailable');
+    const data=await res.json();
+    if(!current())return;
+    acceptWorkspaceLegacyStatus(data,session,request.started);
+    renderWorkspaceDirectory();
+  }catch(_){
+    if(current()){acceptWorkspaceLegacyStatus(null,session,request.started);renderWorkspaceDirectory();}
+  }finally{if(workspaceLegacyFlight===request)workspaceLegacyFlight=null;}
+}
 function bindWorkspaceDirectory(){
   const page=document.getElementById('page-accounts');if(!page)return;
   page.addEventListener('click',e=>{
@@ -2640,6 +2794,17 @@ function bindWorkspaceDirectory(){
     switchAccount(id);
     const home=document.querySelector('.bnav-item[data-page="dash"]');if(home)home.click();
   });
+  document.getElementById('page-dash')?.addEventListener('click',e=>{
+    const btn=e.target.closest('button[data-ws-home-open]');
+    if(!btn)return;
+    const id=btn.dataset.wsHomeOpen;
+    if(!taliSessionAccepted||!getSessionToken()||workspaceDirectorySession!==getSessionToken()||!Object.hasOwn(ACCOUNTS,id))return;
+    if(ACCOUNTS[id].connectorType==='matchtrader_api'&&!window.TaliMatchTrader?.cardFor(id))return;
+    switchAccount(id);
+    if(btn.classList.contains('ws-compact-risk'))openWorkspaceRiskDetails();
+    else document.getElementById('metricsTitle')?.scrollIntoView({block:'start',behavior:'auto'});
+  });
+  document.addEventListener('tali:session',renderWorkspaceDirectory);
   window.addEventListener('storage',e=>{if(e.key===TALI_SESSION_TOKEN_KEY||e.key===null)renderWorkspaceDirectory();});
 }
 bindWorkspaceDirectory();
@@ -2698,7 +2863,7 @@ function workspaceRiskText(view, attention){
   if(!view||view.state!=='ready'||view.stale||view.error)return 'Risk & limits';
   const meters=(view.meters||[]).filter(m=>m.id==='daily'||m.id==='overall');
   // Only surface explicitly measured warnings. Never invent a healthy overall state or treat estimates as breaches.
-  const alert=meters.find(m=>m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||'')&&m.tone==='red')||meters.find(m=>m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||'')&&m.tone==='orange');
+  const alert=meters.find(m=>m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||'')&&m.tone==='bad')||meters.find(m=>m.state==='ok'&&!/delayed|stale/i.test(m.statusLabel||'')&&m.tone==='warn');
   return alert&&alert.statusLabel?'Last measured: '+alert.statusLabel:'Risk & limits';
 }
 function renderWorkspaceRisk(){
@@ -3785,6 +3950,7 @@ if(window.TaliMatchTrader){
     reloadHistory:()=>{resetHistoryState(true);loadHistoryPage(true);fetchJournal();},
     rerenderAccountSheet:()=>renderAcctSheet(),
     onWorkspaceActivityRendered:()=>renderWorkspaceActivityState(),
+    onPortfolioSnapshot:()=>renderWorkspaceDirectory(),
     setManualSyncState:(id,next)=>setManualSyncState(id,next),
     showAccountActionStatus:(message,tone)=>showAccountActionStatus(message,tone),
     setTopStatus:(text,color)=>{const el=document.getElementById('tb-status');if(el){el.textContent=text;el.style.color=color;}},
@@ -3860,12 +4026,14 @@ if(window.TaliMatchTrader){
       if(aPill){aPill.textContent='Not set up';aPill.style.cssText='color:var(--t3);background:transparent;border:1px solid var(--border)';}
       if(aIco){aIco.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';aIco.style.background='transparent';aIco.style.border='1px solid var(--border)';aIco.style.color='var(--t3)';}
       if(aBar)aBar.style.borderColor='';
-      renderDashboardLayout();   // the account label lives in the header only
+      renderDashboardLayout();
       if(view.accountKey&&ACCOUNTS[view.accountKey]&&view.balanceText){
         ACCOUNTS[view.accountKey].balanceText=view.balanceText;
-        renderWorkspaceDirectory();
-        if(document.getElementById('acct-sheet').classList.contains('open'))renderAcctSheet();
       }
+      // Error and progress-only updates also invalidate the portfolio. A failed poll must
+      // not leave a formerly fresh total or measured warning on the Home overview.
+      renderWorkspaceDirectory();
+      if(document.getElementById('acct-sheet').classList.contains('open'))renderAcctSheet();
     }
   });
 }
@@ -4087,6 +4255,7 @@ async function fetchStatus(){
     const feedAge=taliFeedAgeLabel(acct&&acct.freshness);
     // Track all accounts received (live ones) for sheet display
     if(data.accounts) Object.assign(liveAccountsCache, data.accounts);
+    acceptWorkspaceLegacyStatus(data,requestedSession,started);
     const statusEl=document.getElementById('tb-status');
     if(!acct){
       // Check if we ever had data for this account
@@ -4251,6 +4420,7 @@ async function fetchStatus(){
     refreshAccountSettingsSurface();
   }catch(e){
     if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct||requestedSession!==getSessionToken()) return;
+    acceptWorkspaceLegacyStatus(null,requestedSession,started);
     expireLegacyFreshness();
     document.getElementById('tb-status').textContent='connection error';
     document.getElementById('tb-status').style.color='var(--red)';
@@ -4272,6 +4442,15 @@ async function fetchStatus(){
   }
 }
 fetchStatus();setInterval(fetchStatus,5000);
+// Only read saved non-selected account snapshots while Home is visible and the account
+// directory belongs to the current accepted session. Age out cache even if a poll is pending.
+setInterval(()=>{
+  if(!taliSessionAccepted||!getSessionToken()||workspaceDirectorySession!==getSessionToken()||
+     document.hidden||!document.getElementById('page-dash')?.classList.contains('active'))return;
+  renderWorkspaceDirectory();
+  window.TaliMatchTrader?.refreshPortfolioSnapshot?.();
+  refreshWorkspaceLegacyPortfolio();
+},10000);
 fetchAnalytics();
 fetchPayout();
 fetchChallenges();

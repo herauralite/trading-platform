@@ -88,6 +88,7 @@ function load({ session = 'session-1' } = {}) {
     },
     getBaseApiUrl: () => 'http://localhost:8000', getSessionToken: () => env.session, document, now: () => NOW,
     setInterval: (fn, ms) => { env.timers.push({ fn, ms }); return env.timers.length }, clearInterval: (id) => { if (env.timers[id - 1]) env.timers[id - 1].cleared = true },
+    setTimeout: (fn, ms) => { env.timers.push({ fn, ms, timeout:true }); return env.timers.length }, clearTimeout: (id) => { if (env.timers[id - 1]) env.timers[id - 1].cleared = true },
     delay: async (ms) => { env.delays.push(ms) },                            // sync-status polling waits; instant in tests
   }
   const bridge = window.TaliMatchTrader.createBridge(deps)
@@ -297,7 +298,7 @@ test('token submit: clears the field, binds the account, closes the sheet withou
   await settle()
   assert.equal(paths().filter((x) => x === 'POST /connections/7/sync').length, 0)   // the server already queued it: no second job
   assert.deepEqual(t.env.syncStates, ['syncing/queued', 'syncing/running', 'success/completed'])
-  assert.ok(paths().includes('GET /connections/7/snapshot'))               // saved data re-read once it completed
+  assert.ok(paths().some(p=>p.startsWith('GET /connections/7/snapshot?guardian=true&tz=')))               // saved data re-read once it completed
   assert.ok(paths().includes('GET /connections?view=cards'))               // the light list view
   // ...and nothing anywhere still holds the token
   const everything = JSON.stringify([t.env.flow, t.env.log, t.env.accounts, t.env.sync, t.calls.slice(1), timings])
@@ -399,7 +400,7 @@ test('status polling reads saved data at a bounded rate and never triggers a bro
   await t.bridge.loadConnections()
   t.env.active = 'mtapi:7'
   for (let i = 0; i < 6; i++) await t.bridge.refreshSnapshot('mtapi:7')    // the page calls this every 5 seconds
-  assert.equal(t.calls.filter((c) => c.url.endsWith('/snapshot')).length, 1)
+  assert.equal(t.calls.filter((c) => c.url.split('?')[0].endsWith('/snapshot')).length, 1)
   assert.equal(t.calls.filter((c) => c.method !== 'GET').length, 0)
   assert.equal(t.applied.length, 6)                                        // still re-rendered so "updated Xs ago" keeps ageing
 })
@@ -438,7 +439,7 @@ test('a refresh is queued, then followed: queued, running, partially updated, co
   assert.equal(view.liveReady, true)
   assert.equal(done.calls.filter((c) => c.method === 'POST' && c.url.endsWith('/sync')).length, 1)      // one request, then only status reads
   assert.ok(done.env.delays.every((ms) => ms === done.core.SYNC_POLL_MS) && done.env.delays.length === 3)
-  const order = done.calls.map((c) => `${c.method} ${c.url.split('/connections')[1]}`)
+  const order = done.calls.map((c) => `${c.method} ${c.url.split('/connections')[1].split('?')[0]}`)
   assert.ok(order.lastIndexOf('GET /7/snapshot') > order.lastIndexOf('GET /7/sync'))                     // saved data re-read only after the final state
   assert.ok(done.env.log.includes('reloadHistory'))
 
@@ -622,4 +623,101 @@ test('during an outage the status stays an error between polls and recovers on t
   assert.match(t.env.top, /^synced/)
   await t.bridge.refreshSnapshot('mtapi:7')                                  // and ageing re-renders resume
   assert.match(t.env.top, /^synced/)
+})
+
+test('compact Guardian accepts only the bundled transaction result and cannot cross sessions', async () => {
+  const t = load()
+  const base = snapshot(7)
+  const payload = {connection_id:7,currency:'USD',server_time:base.server_time,daily_pnl:{day_end:'2026-11-15T08:00:00Z'},rows:[]}
+  let snap = {...base,guardian_progress:payload}
+  t.on('GET','/connections',(c,r)=>r(200,{service:{...READY,account_setup:true},connections:[{id:7,card:card(7)}]}))
+  t.on('GET','/connections/7/snapshot',(c,r)=>r(200,snap))
+  t.on('GET','/connections/7/progress',(c,r)=>r(200,payload))
+  await t.bridge.loadConnections()
+  t.env.active='mtapi:7'
+  await t.bridge.refreshSnapshot('mtapi:7',{force:true})
+  await settle()
+  assert.ok(t.bridge.currentProgressFor('mtapi:7'))
+  assert.ok(t.calls.some(c=>c.url.includes('/snapshot?guardian=true&tz=')))
+  // An older backend or independently calculated progress must not authorize a shield.
+  snap={...base,summary:{...base.summary,balance:'97999.50'}}
+  await t.bridge.refreshSnapshot('mtapi:7',{force:true})
+  await settle()
+  assert.ok(t.bridge.progressFor('mtapi:7'))
+  assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
+  for(const invalid of [{...payload,connection_id:8},{...payload,currency:'EUR'},{...payload,server_time:'2026-11-14T22:00:29Z'},{...payload,daily_pnl:{day_end:base.server_time}}]){
+    snap={...base,guardian_progress:invalid}
+    await t.bridge.refreshSnapshot('mtapi:7',{force:true})
+    assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
+  }
+  snap={...base,guardian_progress:payload}
+  await t.bridge.refreshSnapshot('mtapi:7',{force:true})
+  assert.ok(t.bridge.currentProgressFor('mtapi:7'))
+  t.env.session='session-2'
+  assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
+  assert.equal(t.bridge.progressFor('mtapi:7'),null)
+  assert.equal(t.bridge.snapshotFor('mtapi:7'),null)
+  await t.bridge.loadConnections()
+  assert.equal(t.bridge.currentProgressFor('mtapi:7'),null)
+})
+test('Home portfolio reads only owned non-selected saved snapshots, never renders them into selected account', async () => {
+  const t=load()
+  t.on('GET','/connections',(c,r)=>r(200,{service:READY,connections:[{id:7,card:card(7)},{id:8,card:card(8)}]}))
+  t.on('GET','/connections/8/snapshot',(c,r)=>{const base=snapshot(8);return r(200,{...base,guardian_progress:{connection_id:8,currency:'USD',server_time:base.server_time,daily_pnl:{day_end:'2026-11-15T08:00:00Z'},rows:[]}})})
+  await t.bridge.loadConnections()
+  t.env.active='mtapi:7'
+  assert.equal(await t.bridge.refreshPortfolioSnapshot(),true)
+  assert.equal(t.bridge.snapshotFor('mtapi:8').connection.account_key,'mtapi:8')
+  assert.equal(t.bridge.currentProgressFor('mtapi:8').connection_id,8)
+  assert.equal(t.bridge.snapshotFor('mtapi:7'),null)
+  assert.equal(t.applied.length,0)
+  assert.equal(await t.bridge.refreshPortfolioSnapshot(),false,'workspace-wide throttle')
+  assert.equal(t.calls.filter(c=>c.url.includes('/snapshot')).length,1)
+  assert.ok(t.calls.every(c=>c.method==='GET'))
+  t.env.session='session-2'
+  assert.equal(t.bridge.snapshotFor('mtapi:8'),null)
+  assert.equal(await t.bridge.refreshPortfolioSnapshot(),false)
+})
+test('Home portfolio drops late responses after account selection or session changes', async () => {
+  for (const change of ['selection','session']) {
+    const t=load()
+    t.on('GET','/connections',(c,r)=>r(200,{service:READY,connections:[{id:7,card:card(7)},{id:8,card:card(8)}]}))
+    let release
+    t.on('GET','/connections/8/snapshot',(c,r)=>new Promise(resolve=>{release=()=>resolve(r(200,snapshot(8)))}))
+    await t.bridge.loadConnections()
+    t.env.active='mtapi:7'
+    const pending=t.bridge.refreshPortfolioSnapshot()
+    assert.equal(await t.bridge.refreshPortfolioSnapshot(),false,'one in-flight request')
+    if(change==='selection'){t.env.active='mtapi:8';t.bridge.onContextChange()}
+    else t.env.session='session-2'
+    release()
+    assert.equal(await pending,false)
+    assert.equal(t.bridge.snapshotFor('mtapi:8'),null)
+    assert.equal(t.applied.length,0)
+  }
+})
+
+test('selected dashboard reuses bundled calculation, but explicit refresh invalidates compact status', async () => {
+  const t=load(), base=snapshot(7);
+  const bundled={connection_id:7,currency:'USD',server_time:base.server_time,daily_pnl:{day_end:'2026-11-15T08:00:00Z'},rows:[]};
+  let snap={...base,guardian_progress:{...bundled}},release;
+  t.on('GET','/connections',(c,r)=>r(200,{service:{...READY,account_setup:true},connections:[{id:7,card:card(7)}]}));
+  t.on('GET','/connections/7/snapshot',(c,r)=>r(200,snap));
+  t.on('GET','/connections/7/progress',(c,r)=>new Promise(resolve=>{release=()=>resolve(r(200,bundled))}));
+  await t.bridge.loadConnections();
+  t.env.active='mtapi:7';
+  await t.bridge.refreshSnapshot('mtapi:7',{force:true});
+  assert.ok(t.bridge.currentProgressFor('mtapi:7'));
+  assert.ok(t.bridge.progressFor('mtapi:7'));
+  assert.equal(t.calls.filter(c=>c.url.includes('/progress?')).length,0);
+  const pending=t.bridge.refreshProgress('mtapi:7',true);
+  assert.equal(t.bridge.currentProgressFor('mtapi:7'),null);
+  release();
+  await pending;
+  assert.ok(t.bridge.progressFor('mtapi:7'));
+  assert.equal(t.bridge.currentProgressFor('mtapi:7'),null,'independent detail result cannot authorize a compact shield');
+  snap={...base,guardian_progress:{...bundled}};
+  await t.bridge.refreshSnapshot('mtapi:7',{force:true});
+  assert.ok(t.bridge.currentProgressFor('mtapi:7'));
+  assert.equal(t.calls.filter(c=>c.url.includes('/progress?')).length,1,'only explicit refresh needed a separate call');
 })

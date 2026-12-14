@@ -135,3 +135,36 @@ body #wsActivityMount:not([data-view="open"]) #mtApiPositions,
 body #wsActivityMount:not([data-view="pending"]) #mtApiPendingOrders,
 body #wsActivityMount:not([data-view="closed"]) #mtApiRecentTrades{display:none}
 @media(max-width:759px){body .ws-account-overview{grid-template-columns:minmax(0,1fr)}}
+
+/* Revision 2: compact all-account Home overview; separate from selected-account metrics. */
+body .ws-home-accounts{margin:0 0 16px}
+body .ws-home-accounts[hidden]{display:none}
+body .ws-home-account-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.3fr) auto;gap:12px;align-items:center;border-top:1px solid var(--tt-line);padding:12px 0;min-width:0;overflow-wrap:anywhere}
+body .ws-home-account-row small{display:block;font-size:12px;color:var(--tt-secondary);line-height:1.45;margin-top:3px}
+body .ws-home-account-row .ws-home-open{min-height:44px}
+body #metricsTitle{scroll-margin-top:150px}
+@media(max-width:759px){body .ws-home-account-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px}body .ws-home-account-status{min-width:0}body .ws-home-open{justify-self:end}}
+
+/* Revision 2.1 integration — Home overview beside existing selected account. */
+body #page-dash .dash-layout{grid-template-areas:"portfolio" "metrics" "context" "accounts" "challenge" "summary" "trades" "activity";align-items:start}
+body #page-dash .ws-home-portfolio{grid-area:portfolio;min-width:0}
+body #page-dash .ws-home-portfolio[hidden]{display:none}
+body #page-dash .ws-home-accounts{grid-area:accounts;margin:0}
+body #page-dash .dash-metrics{background:var(--tt-card);border:1px solid var(--tt-line);border-radius:var(--tt-radius);padding:16px}
+body #page-dash .dash-metrics .overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+body .ws-compact-guardian{display:grid;grid-template-columns:repeat(auto-fit,minmax(82px,1fr));gap:6px;margin:0 0 12px}
+body .ws-compact-risk{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-width:0;min-height:44px;padding:4px 6px;border:1px solid var(--tt-line);border-radius:8px;background:var(--tt-track);color:var(--tt-secondary);text-align:left;line-height:1.2}
+body .ws-compact-risk[data-tone="attention"]{color:#f5b477}
+body .ws-compact-risk[data-tone="critical"]{color:#f28b8b}
+body .ws-compact-risk[data-tone="within"]{color:var(--green)}
+body .ws-compact-identity{display:flex;align-items:center;gap:3px;max-width:100%;font-size:11px;font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+body .ws-compact-identity svg{width:13px;height:13px;flex:none}
+body .ws-compact-status{font-size:10px;line-height:1.25;overflow-wrap:anywhere;max-width:100%}
+body .ws-compact-risk:focus-visible{outline:2px solid var(--tt-focus);outline-offset:2px}
+body .ws-portfolio-group+.ws-portfolio-group{border-top:1px solid var(--tt-line);margin-top:12px;padding-top:10px}
+body .ws-portfolio-balance{display:block;font-size:clamp(22px,3vw,30px);font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+body .ws-portfolio-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+body .ws-portfolio-metrics span{display:block;font-size:11px;color:var(--tt-secondary)}
+body .ws-portfolio-metrics strong{display:block;font-size:15px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+@media(min-width:760px){body #page-dash .dash-layout{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"portfolio metrics" "context context" "accounts accounts" "challenge challenge" "summary summary" "trades trades" "activity activity"}}
+@media(min-width:1024px){body #page-dash .dash-layout{grid-template-columns:minmax(0,7fr) minmax(0,5fr);grid-template-areas:"portfolio metrics" "context context" "accounts accounts" "challenge summary" "trades summary" "activity summary"}}

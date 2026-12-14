@@ -20,7 +20,7 @@ function sheet(accounts, active) {
   w.eval(slice('function escapeHtml(v){', 'function renderDashboardFocusCard('))
   w.eval(slice('function renderAcctSheet(){', 'const ADD_ACCOUNT_PATHS='))
   Object.assign(w, {
-    ACCOUNTS: accounts, activeAcct: active, acctBalances: {}, liveAccountsCache: {},
+    ACCOUNTS: accounts, activeAcct: active, acctBalances: {}, liveAccountsCache: {}, workspaceLegacyReports: {},
     usd: (v) => '$' + v, switched: [], switchAccount: (id) => w.switched.push(id),
     setPrimaryAccount: () => {}, deactivateAccount: () => {}, openAddAccountFlow: () => {},
   })
@@ -218,7 +218,7 @@ test('API list refresh never re-adopts another session’s legacy accounts',()=>
 
 test('workspace risk caption only reports an existing measured warning, never an estimated or stale breach',()=>{
   const w=sheet({},'')
-  const warning={id:'daily',state:'ok',tone:'red',statusLabel:'Past the limit'}
+  const warning={id:'daily',state:'ok',tone:'bad',statusLabel:'Past the limit'}
   assert.equal(w.workspaceRiskText({state:'ready',meters:[warning]},null),'Last measured: Past the limit')
   assert.equal(w.workspaceRiskText({state:'ready',meters:[warning],stale:true},null),'Risk & limits')
   assert.equal(w.workspaceRiskText({state:'ready',meters:[{...warning,state:'unconfirmed'}]},null),'Risk & limits')
@@ -244,4 +244,112 @@ test('calendar after an account switch or backend rollback requires confirmed av
     assert.deepEqual(await check(payload), ['error', [], []])
   }
   assert.deepEqual(await check({events: [], available: true, fetched_at: new Date().toISOString()}), ['ready', [], []])
+})
+
+test('Home account overview uses the directory rows, labels last-reported data, and clears hidden data',()=>{
+  const w=sheet({},'');
+  w.document.body.insertAdjacentHTML('beforeend','<section id="wsHomeAccounts" hidden><p id="wsHomeAccountCount"></p><div id="wsHomeAccountRows"></div></section>');
+  const panel=w.document.getElementById('wsHomeAccounts'), host=w.document.getElementById('wsHomeAccountRows');
+  const row={id:'mtapi:1',active:true,api:true,identity:{number:'…1234',stageLine:'$10K · Funded',label:'<img src=x>'},figures:{balance:'$10,100.00',state:'attention',sync:'Connection error'}};
+  w.renderWorkspaceHomeAccounts([row]);
+  assert.equal(panel.hidden,false);
+  assert.equal(host.querySelector('img'),null);
+  assert.match(host.textContent,/…1234/);
+  assert.match(host.textContent,/Last reported balance/);
+  assert.match(host.textContent,/Connection error/);
+  assert.match(host.textContent,/Limit alerts unavailable for API accounts/);
+  assert.doesNotMatch(host.textContent,/Within limits|No violations/);
+  const btn=host.querySelector('button');btn.focus();
+  w.renderWorkspaceHomeAccounts([row]);
+  assert.equal(host.querySelector('button'),btn);
+  w.renderWorkspaceHomeAccounts([{...row,figures:{...row.figures,balance:'$10,200.00'}}]);
+  assert.equal(w.document.activeElement.dataset.wsHomeOpen,'mtapi:1');
+  w.renderWorkspaceHomeAccounts([]);
+  assert.equal(panel.hidden,true);
+  assert.equal(host.textContent,'');
+  assert.equal(host.dataset.rendered,undefined);
+  w.close();
+});
+
+test('Revision 2.1 totals only count fresh owned API snapshots, grouped by currency and retaining zero',()=>{
+  const w=sheet({},'');
+  const now=Date.parse('2026-12-13T20:00:00Z'),at=new Date(now-40000).toISOString();
+  const row=(id,api=true)=>({id,api,figures:{state:'reported'}});
+  const cards={a:{id:1,status:'active',currency:'USD'},b:{id:2,status:'active',currency:'EUR'},c:{id:3,status:'active',currency:'USD'},d:{id:4,status:'active',currency:'USD'},e:{id:5,status:'active',currency:'USD'}};
+  const snapshot=(id,balance,equity)=>({connection:{...cards[id],account_key:id},summary:{balance,equity,fetched_at:at},freshness:{summary:{status:'fresh',is_stale:false,last_success_at:at}},background_refresh:{enabled:true}});
+  const snaps={a:snapshot('a','0','1.25'),b:snapshot('b','20.01','19.99'),c:snapshot('c','10.10','11.20'),d:snapshot('d','500','500'),e:snapshot('e','100','100')};
+  snaps.d.freshness.summary.last_success_at=new Date(now-61000).toISOString();
+  snaps.e.connection.account_key='other';
+  const bridge={cardFor:id=>cards[id],snapshotFor:id=>snaps[id]};
+  const result=w.workspacePortfolioGroups([row('a'),row('b'),row('c'),row('d'),row('e'),row('legacy',false)],bridge,now);
+  assert.equal(result.included,3);assert.equal(result.excluded,3);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.groups)),[['USD',{balance:1010,equity:1245,count:2}],['EUR',{balance:2001,equity:1999,count:1}]]);
+  assert.equal(w.workspacePortfolioCents('1.001'),null);assert.equal(w.workspacePortfolioCents(''),null);
+  assert.equal(w.workspaceCompactRisk(row('a'),bridge,null,now).tone,'neutral');
+  assert.equal(w.workspaceCompactRisk({...row('a'),figures:{state:'attention',sync:'Connection error'}},bridge,null,now).tone,'attention');
+  w.close();
+});
+
+test('compact Guardian uses only snapshot-matched measurements and retains neutral fallback',()=>{
+  const w=sheet({},'');
+  const now=Date.parse('2026-12-13T20:00:00Z'),at=new Date(now-20000).toISOString();
+  const row={id:'mtapi:7',api:true,figures:{state:'reported'}};
+  const card={id:7,status:'active',currency:'USD'};
+  const snap={connection:{...card,account_key:row.id},summary:{balance:'100.00',equity:'99.00',fetched_at:at},freshness:{summary:{status:'fresh',is_stale:false,last_success_at:at}},background_refresh:{enabled:true}};
+  const progress={connection_id:7,server_time:at};
+  const b={cardFor:()=>card,snapshotFor:()=>snap,progressFor:()=>progress,currentProgressFor:()=>null,serviceStatus:()=>({account_setup:true})};
+  const core={challengeView:()=>({state:'ready',meters:[{id:'daily',state:'ok',tone:'warn',statusLabel:'Close to limit'}]})};
+  assert.equal(w.workspaceCompactRisk(row,b,core,now).tone,'neutral');
+  b.currentProgressFor=()=>progress;
+  assert.equal(w.workspaceCompactRisk(row,b,core,now).short,'Near limit');
+  b.currentProgressFor=()=>({...progress,connection_id:8});
+  assert.equal(w.workspaceCompactRisk(row,b,core,now).tone,'neutral');
+  b.currentProgressFor=()=>({...progress,server_time:new Date(now-61000).toISOString()});
+  assert.equal(w.workspaceCompactRisk(row,b,core,now).tone,'neutral');
+  w.close();
+});
+
+test('compact Guardian consumes real challenge meter contract, including caution, breach, confirmed and unknown',()=>{
+  const w=sheet({},'');
+  w.eval(fs.readFileSync(new URL('../public/tali-matchtrader-api.js',import.meta.url),'utf8'));
+  const now=Date.parse('2026-12-13T20:00:00Z'),at=new Date(now-20000).toISOString();
+  const row={id:'mtapi:7',api:true,figures:{state:'reported'}},card={id:7,status:'active',currency:'USD'};
+  const snap={connection:{...card,account_key:row.id},summary:{balance:'100.00',equity:'99.00',fetched_at:at},freshness:{summary:{status:'fresh',is_stale:false,last_success_at:at}},background_refresh:{enabled:true}};
+  const meter=(id,tone,status_label,extra={})=>({id,tone,status_label,status:'active',measurable:true,remaining:'50',limit:'100',used:'50',fraction:0.5,...extra});
+  const daily=meter('daily_loss','green','Within limit'),overall=meter('overall_drawdown','green','Within limit');
+  let progress={connection_id:7,server_time:at,rows:[daily,overall]};
+  const bridge={cardFor:()=>card,snapshotFor:()=>snap,currentProgressFor:()=>progress,serviceStatus:()=>({account_setup:true})};
+  const status=()=>w.workspaceCompactRisk(row,bridge,w.TaliMatchTraderCore,now);
+  assert.equal(status().tone,'within');
+  progress.rows=[meter('daily_loss','amber','Close to limit'),overall];
+  assert.equal(status().tone,'attention');assert.equal(status().short,'Near limit');
+  progress.rows=[meter('daily_loss','red','Past the limit'),overall];
+  assert.equal(status().tone,'critical');
+  progress.rows=[meter('daily_loss','red','Past the limit',{stale:true}),overall];
+  assert.equal(status().tone,'neutral');
+  progress.rows=[meter('daily_loss','red','Past the limit',{status:'estimated'}),overall];
+  assert.equal(status().tone,'neutral');
+  progress.rows=[daily];
+  assert.equal(status().tone,'neutral');
+  w.close();
+});
+
+test('legacy account status is owner-scoped, ages out, and never assumes currency',()=>{
+  const w=sheet({},'');
+  const accounts={a:{connectorType:'fundingpips_extension'},b:{connectorType:'fundingpips_extension'},c:{connectorType:'fundingpips_extension',isActive:false},api:{connectorType:'matchtrader_api'}};
+  const fresh={state:'live',age_seconds:20,ttl_seconds:120,last_updated:'2026-12-13T20:00:00Z'};
+  const row=id=>({accountId:id,balance:100,equity:99,freshness:fresh});
+  const reports=w.workspaceLegacyRows(accounts,{accounts:{a:row('a'),b:row('wrong'),c:row('c'),api:row('api'),foreign:row('foreign')}},1000);
+  assert.deepEqual(Object.keys(reports),['a']);
+  assert.equal(w.workspaceLegacyReadout(reports.a,accounts.a,2000).state,'reported');
+  assert.equal(w.workspaceLegacyReadout(reports.a,accounts.a,101000).state,'attention');
+  assert.equal(w.workspaceLegacyReadout(reports.a,accounts.a,2000).balance,'100.00');
+  assert.equal(w.workspacePortfolioGroups([{id:'a',api:false,figures:{state:'reported'}}],null).included,0);
+  const failed=w.workspaceLegacyRows(accounts,null,3000,reports);
+  assert.equal(w.workspaceLegacyReadout(failed.a,accounts.a,3000).state,'attention');
+  assert.match(w.workspaceLegacyReadout(failed.a,accounts.a,3000).sync,/Connection error/);
+  const stale=w.workspaceLegacyRows(accounts,{accounts:{},stale_accounts:{a:row('a')}},3000,reports);
+  assert.equal(w.workspaceLegacyReadout(stale.a,accounts.a,3000).state,'attention');
+  assert.equal(Object.keys(w.workspaceLegacyRows(accounts,{accounts:{}},4000,reports)).length,0);
+  w.close();
 })
