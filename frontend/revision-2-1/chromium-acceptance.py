@@ -1,0 +1,109 @@
+"""Actual replacement in Chromium, all requests intercepted; no production access."""
+import json
+import pathlib
+import time
+from datetime import datetime, timedelta, timezone
+from playwright.sync_api import sync_playwright
+
+ROOT = pathlib.Path(__file__).resolve().parent
+SITE = "https://www.talitrade.com"
+API = "https://api.talitrade.com"
+SESSION = "chromium-fixture-session"
+def stamp():
+    return datetime.now(timezone.utc).isoformat()
+def card(i):
+    return dict(id=i, account_key=f"mtapi:{i}", masked_login=f"TEST-{i}", broker_name="Fixture", currency="USD", status="active")
+def snapshot(i):
+    t=stamp()
+    fresh=dict(status="fresh",is_stale=False,last_success_at=t,last_error=None)
+    return dict(connection=card(i),summary=dict(balance=10000*i,equity=10000*i,fetched_at=t),
+      server_time=t,background_refresh=dict(enabled=True),
+      freshness={k:fresh for k in ("summary","positions","pending_orders","closed_positions")},
+      history=dict(coverage_status="complete_for_requested_range",closed_entry_count=0,period_stats=dict(net_profit=0)),
+      positions=[],pending_orders=[],
+      guardian_progress=dict(connection_id=i,currency="USD",server_time=t,
+       daily_pnl=dict(day_end=(datetime.now(timezone.utc)+timedelta(days=1)).isoformat(),status="verified",value=0),
+       rows=[dict(id=k,status="within",measurable=True,stale=False,remaining=400,limit=500) for k in ("daily_loss","overall_drawdown")]))
+def main():
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(headless=True,args=["--disable-background-networking","--disable-component-update","--disable-sync","--no-first-run"])
+        context=browser.new_context(viewport={"width":1280,"height":900},service_workers="block")
+        state={"offline":False,"expired":False,"snapshots":0}
+        errors=[]
+        def handle(route):
+            req=route.request
+            url=req.url.split("?")[0]
+            if url.startswith(SITE+"/"):
+                path=url[len(SITE):]
+                if path in ("/app","/app/accounts","/app/connections"):
+                    html=(ROOT/"index.html").read_text()
+                    for name in ("workspace-data.js","review-data.js","entry-data.js"):
+                        html=html.replace("./"+name,"/revision-2-1/"+name)
+                    return route.fulfill(status=200,content_type="text/html",body=html)
+                if path in tuple("/revision-2-1/"+n for n in ("workspace-data.js","review-data.js","entry-data.js")):
+                    return route.fulfill(status=200,content_type="application/javascript",body=(ROOT/path.rsplit("/",1)[-1]).read_text())
+                return route.fulfill(status=404,body="")
+            if not url.startswith(API+"/"):
+                return route.abort()
+            path=url[len(API):]
+            if state["offline"]:
+                return route.abort("internetdisconnected")
+            headers={"access-control-allow-origin":SITE,"access-control-allow-headers":"authorization,content-type","access-control-allow-methods":"GET,PUT,POST,OPTIONS","cache-control":"no-store"}
+            def reply(body,status=200):
+                return route.fulfill(status=status,headers=headers,content_type="application/json",body=json.dumps(body))
+            if req.method=="OPTIONS":
+                return reply({})
+            if req.headers.get("authorization")!="Bearer "+SESSION or state["expired"]:
+                return reply({},401)
+            if path=="/auth/me":
+                return reply({"user":{"telegram_user_id":"900000001","first_name":"Fixture"},"accounts":[]})
+            if path=="/connectors/matchtrader-api/connections":
+                return reply({"connections":[{"card":card(i)} for i in (7,8)],"service":{"accepting_connections":False}})
+            if path.endswith("/snapshot"):
+                state["snapshots"]+=1
+                return reply(snapshot(int(path.split("/")[-2])))
+            if path.endswith("/trades"):
+                return reply({"has_more":False,"trades":[]})
+            if path=="/account-setup/profiles":
+                return reply({"profiles":[]})
+            if path=="/extension/news":
+                return reply({"available":False})
+            return reply({},404)
+        context.route("**/*",handle)
+        context.add_init_script("if(location.origin==='https://www.talitrade.com'&&!sessionStorage.getItem('qa-initialized')){localStorage.setItem('tali_session_token_v1','chromium-fixture-session');sessionStorage.setItem('qa-initialized','1')}")
+        page=context.new_page()
+        page.on("pageerror",lambda e: errors.append(str(e)))
+        page.goto(SITE+"/app")
+        page.wait_for_function("workspaceAccepted && accounts.length===2 && accounts.every(a=>a.freshness==='fresh')")
+        for width,height in ((1280,900),(820,1180),(390,844)):
+            page.set_viewport_size({"width":width,"height":height})
+            page.wait_for_timeout(150)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+2"),f"Horizontal overflow at {width}"
+            assert page.locator("#main").is_visible()
+        print("PASS actual Chromium desktop/tablet/mobile layout")
+        page.set_viewport_size({"width":820,"height":1180})
+        page.evaluate("select('mtapi:8','accounts')")
+        page.wait_for_function("selected==='mtapi:8' && current().balance===80000")
+        page.evaluate("window.__qaNavigationMarker=1")
+        state["offline"]=True
+        page.wait_for_function("current()?.freshness==='delayed'",timeout=25000)
+        start=time.monotonic()
+        while time.monotonic()-start<30:
+            assert page.evaluate("selected==='mtapi:8' && current().freshness!=='fresh' && current().balance===80000")
+            page.wait_for_timeout(1000)
+        state["offline"]=False
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        page.wait_for_function("current()?.freshness==='fresh' && current().balance===80000",timeout=20000)
+        assert page.evaluate("window.__qaNavigationMarker===1 && selected==='mtapi:8'")
+        assert page.evaluate("new Set(accounts.map(a=>a.id)).size===accounts.length")
+        print("PASS 30-second intercepted outage, last-known values, recovery without reload, account isolation")
+        state["expired"]=True
+        page.evaluate("refreshWorkspace()")
+        page.wait_for_function("!workspaceAccepted && accounts.length===0 && !localStorage.getItem('tali_session_token_v1')")
+        assert page.locator("#dialogTitle").inner_text()=="Sign in required"
+        assert not errors,errors
+        print("PASS rejected session clears account data; no page errors")
+        context.close()
+        browser.close()
+if __name__=="__main__":
+    main()
