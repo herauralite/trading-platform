@@ -150,6 +150,13 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-14, Revision 2.1 entry UI and offline review (ChatGPT project)
+
+- #247 start `3ac210a36db3f6ae9025f9fda03d6882166addd5`: all five hosted workflows PASS. Canonical Telegram web sign-in (existing widget/OIDC contracts), callback invalidation, local sign-out, read-only Match-Trader onboarding and service gating wired in replacement UI. Live entry restricted to canonical /app; no live credentials collected or production routes changed.
+- Intermediate `02f2c5d4d84af6fe2234281ba6ebcab22a7f7789`: replacement contract and synthetic DOM tests PASS, exact original CSS check PASS, secret scan PASS. DOM coverage exercises noncanonical refusal, config/button, callback success/mismatch, onboarding availability and explicit submission, account refresh and local sign-out. This is jsdom with intercepted requests, not real Chromium or live Telegram/broker acceptance.
+- Ending candidate `b3563ec50a60937c8f6abe57c54b9625b518745b`: adds offline HTML review builder and CI artifact output, with candidate renderer/CSS preserved and synthetic memory-only data, blocked network and no live login/onboarding. Exact-head CI and artifact availability pending at checkpoint; do not present it as live or verified browser acceptance.
+- Next: check final exact-head CI/artifact, exercise isolated real-browser multi-account polling and recovery, private Review persistence and auth/onboarding against designated test services, and independent review. Other provider onboarding, real Telegram Mini App/extension parity, account setup lifecycle and release gates remain unverified. No production writes, merge, deployment, spending, or feature flags changed; #247 HOLD, production Discipline and public release NO-GO.
+
 ### 2026-12-14, Revision 2.1 replacement continuation (ChatGPT project)
 
 - Founder direction: original Revision 2.1 (#246) is the replacement, not a hybrid of the legacy app. Candidate remains isolated from public/dist in draft [#247](https://github.com/herauralite/trading-platform/pull/247); original stylesheet unchanged by this session. Main observed at `6d452476b6665560f38f581fe2f7a7ef9094773a`. No production routing, flag, deployment, or customer-data changes authorized.
