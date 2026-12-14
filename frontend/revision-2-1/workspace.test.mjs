@@ -84,6 +84,9 @@ test('same-session sync failure preserves last known amounts but removes unsuppo
  assert.equal(recovered.balance,50000);assert.equal(recovered.equity,49900);
  assert.equal(recovered.freshness,'delayed');assert.equal(recovered.closed,null);assert.equal(recovered.today,null);
  const missing=D.reconcileAccounts([old],[],false)[0];
+ assert.equal(missing.age,'at 2026-12-14 11:59:50 UTC');
+ assert.equal(recovered.age,missing.age);
+ assert.equal(D.reconcileAccounts([old],[{...delayed,balance:49000}],true)[0].equity,null);
  assert.equal(missing.balance,50000);assert.equal(missing.freshness,'delayed');assert.equal(missing.rules[0].status,'unknown');
  assert.equal(D.reconcileAccounts([old],[],true).length,0);
  assert.equal(D.reconcileAccounts([old],[{...delayed,currency:'EUR'}],true)[0].balance,null);
@@ -141,4 +144,13 @@ test('personal plan preserves optional fields and records zero trade limits',()=
  assert.equal(p.max_trades,0);assert.equal(p.account_ref,'mtapi:7');assert.equal(p.stop_conditions,'Stop');
  const rest=R.payload('plan',{dayType:'rest',maxTrades:'0',accountRef:'mtapi:7',session:'Morning',instruments:'EURUSD',setups:'Wait',stopConditions:'Stop',notes:'Rest'},routine,'rest-request');
  for(const k of ['max_trades','account_ref','session','instruments','setups','stop_conditions'])assert.ok(!Object.hasOwn(rest,k));
+})
+
+test('closed history follows its own polling interval while respecting stale and failed reads',()=>{
+ const history=seconds=>({...f,last_success_at:new Date(now-seconds*1000).toISOString()})
+ const read=resource=>D.fromApi(card,profile,{...snap,background_refresh:{enabled:true,history_interval_seconds:120},freshness:{...snap.freshness,closed_positions:resource}},closed,now)
+ assert.equal(read(history(100)).closed.length,1)
+ assert.equal(read(history(361)).closed,null)
+ assert.equal(read({...history(100),is_stale:true}).closed,null)
+ assert.equal(read({...history(100),last_error:'failed'}).closed,null)
 })

@@ -221,7 +221,15 @@ function denyFounder(token){
 async function verifyFounder(token){
   if(!founderPilot)return;
   try{const gate=await entryRequest(FOUNDER_GATE,{token});if(gate?.allowed!==true||storedToken()!==token)throw Error('Founder access denied');}
-  catch(e){if(e.status===401){if(storedToken()===token)rejectSession(token);}else denyFounder(token);throw e;}
+  catch(e){
+    // A failed transport never authorizes a request. An already accepted session
+    // may keep its own delayed figures. Any denial or invalid reply clears them.
+    if(e.status===401){if(storedToken()===token)rejectSession(token);}
+    else if(workspaceAccepted&&token===acceptedToken&&token===storedToken()&&
+            (e.name==='AbortError'||e.name==='TypeError'||e.status>=500))markWorkspaceDelayed();
+    else denyFounder(token);
+    throw e;
+  }
 }
 function entryRandom(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')}
 async function entryRequest(path,{token=null,method='GET',body,timeout=10000}={}){
@@ -331,7 +339,7 @@ async function refreshWorkspace(){
   if(token!==acceptedToken)invalidateWorkspace(token);
   if(workspaceBusy||loginBusy)return;
   if(!token){if($('#dialogTitle')?.textContent!=='Sign in required')showSignInRequired();return;}
-  if(navigator.onLine===false){if(founderPilot){denyFounder(token);return;}if(workspaceAccepted)markWorkspaceDelayed();return;}
+  if(navigator.onLine===false){if(workspaceAccepted)markWorkspaceDelayed();else if(founderPilot)denyFounder(token);return;}
   const mine=++workspaceGeneration,controller=new AbortController();workspaceController=controller;
   workspaceBusy=true;
   const request=async path=>{
@@ -369,13 +377,13 @@ async function refreshWorkspace(){
     if(mine!==workspaceGeneration)return;
     if(storedToken()!==token){invalidateWorkspace(storedToken());return;}
     if(e.status===401){rejectSession(token);return;}
-    workspaceFailures++;workspaceRetryAt=Date.now()+Math.min(30000,5000*workspaceFailures);
+    workspaceFailures++;workspaceRetryAt=Date.now()+Math.min(founderPilot?10000:30000,5000*workspaceFailures);
     if(workspaceAccepted)markWorkspaceDelayed();
     else openDialog('Workspace unavailable','<p>Session and account data could not be verified.</p>'+btn('Retry','data-reset'));
   }finally{if(mine===workspaceGeneration){workspaceBusy=false;workspaceController=null;}}
 }
 window.addEventListener('storage',e=>{if(e.key==='tali_session_token_v1'||e.key===null){invalidateWorkspace(storedToken());refreshWorkspace()}});
-window.addEventListener('offline',()=>{workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;if(founderPilot&&storedToken()){denyFounder(storedToken());return;}if(workspaceAccepted)markWorkspaceDelayed()});
+window.addEventListener('offline',()=>{workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;if(workspaceAccepted)markWorkspaceDelayed();else if(founderPilot&&storedToken())denyFounder(storedToken())});
 window.addEventListener('online',()=>{workspaceRetryAt=0;refreshWorkspace()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&storedToken()){workspaceRetryAt=0;refreshWorkspace()}});
 setInterval(()=>{

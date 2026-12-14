@@ -8,8 +8,15 @@
   const text=(v,fallback='—')=>String(v??'').replace(/[<>&"'\\\u0000-\u001f\u007f]/g,'').trim().slice(0,180)||fallback;
   const currency=v=>typeof v==='string'&&/^[A-Z]{3}$/.test(v)?v:null;
   const age=(stamp,now)=>{const t=Date.parse(stamp);if(!Number.isFinite(t)||t>now)return 'unknown';const s=Math.floor((now-t)/1000);return s<60?s+'s ago':Math.floor(s/60)+'m ago'};
+  const lastSync=stamp=>Number.isFinite(Date.parse(stamp))?'at '+new Date(stamp).toISOString().slice(0,19).replace('T',' ')+' UTC':'time unknown';
   const recent=(stamp,now,limit=60000)=>{const t=Date.parse(stamp);return Number.isFinite(t)&&t<=now&&now-t<=limit};
-  const resources=(s,key,now)=>{const f=s?.freshness?.[key];return f?.status==='fresh'&&f.is_stale===false&&!f.last_error&&recent(f.last_success_at,now)};
+  const resources=(s,key,now)=>{
+    const f=s?.freshness?.[key],interval=s?.background_refresh?.history_interval_seconds;
+    // History polls more slowly than live summaries. Match the server's
+    // stale threshold only for that resource, and always respect its verdict.
+    const ttl=key==='closed_positions'&&Number.isSafeInteger(interval)&&interval>0?Math.max(90,interval*3)*1000:60000;
+    return f?.status==='fresh'&&f.is_stale===false&&!f.last_error&&recent(f.last_success_at,now,ttl);
+  };
   function rules(s,now){
     const p=s?.guardian_progress, ready=p&&p.connection_id===s.connection.id&&p.currency===s.connection.currency&&p.server_time===s.server_time&&recent(p.server_time,now)&&Date.parse(p.daily_pnl?.day_end)>now;
     return [['daily_loss','Daily loss'],['overall_drawdown','Overall drawdown']].map(([id,name])=>{
@@ -36,7 +43,7 @@
     const available=fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&closed?.has_more===false&&Array.isArray(closed.trades)&&closed.trades.length===s.history.closed_entry_count&&closed.trades.every(t=>typeof t.entry_key==='string'&&t.entry_key.startsWith(card.account_key+':')&&number(t.net_profit)!==null)&&new Set(closed.trades.map(t=>t.entry_key)).size===closed.trades.length;
     return {id:card.account_key,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
       starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
-      limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',age:age(s?.summary?.fetched_at||card.last_synced_at,now),
+      limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
       validUntil:fresh?Math.min(Date.parse(s.summary.fetched_at),Date.parse(s.freshness.summary.last_success_at))+60000:0,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
       closed:available?trades(closed.trades,'closed'):null};
   }
@@ -48,12 +55,12 @@
     const live=f?.state==='live'&&Number.isFinite(f.age_seconds)&&f.age_seconds>=0&&Number.isFinite(f.ttl_seconds)&&f.age_seconds<f.ttl_seconds&&recent(stamp,now,Math.min(f.ttl_seconds*1000,120000));
     // Legacy provider has no verified currency contract. Do not combine or invent currency.
     return {id:'legacy:'+id,number:text(id),name:text(a.label||a.broker,'Legacy account'),firm:text(a.broker,'Legacy'),type:'Unclassified',classification:'Stage not confirmed',newsRule:'unknown',provider:'Legacy connection',currency:null,starting:null,
-      balance:number(report?.balance),equity:number(report?.equity),net:null,today:null,limitAlerts:null,freshness:live?'fresh':'delayed',age:age(stamp,now),validUntil:live?Math.min(now+1000*(f.ttl_seconds-f.age_seconds),Date.parse(stamp)+120000):0,rules:rules(null,now),positions:null,pending:null,closed:null};
+      balance:number(report?.balance),equity:number(report?.equity),net:null,today:null,limitAlerts:null,freshness:live?'fresh':'delayed',lastSync:lastSync(stamp),age:age(stamp,now),validUntil:live?Math.min(now+1000*(f.ttl_seconds-f.age_seconds),Date.parse(stamp)+120000):0,rules:rules(null,now),positions:null,pending:null,closed:null};
   }
   // Last-known amounts are permitted only within the same accepted session.
   // Never retain live rule, position, pending-order or history claims on a failed read.
   function staleAccount(a){
-    return {...a,freshness:a.freshness==='disconnected'?'disconnected':'delayed',age:'fresh read unavailable',validUntil:0,
+    return {...a,freshness:a.freshness==='disconnected'?'disconnected':'delayed',age:a.lastSync||'time unknown',validUntil:0,
       today:null,net:null,positions:null,pending:null,closed:null,rules:rules(null,0)};
   }
   function reconcileAccounts(previous,next,apiListingAvailable){
@@ -61,8 +68,8 @@
     const result=next.map(a=>{
       const old=byId.get(a.id);
       if(!old||a.freshness!=='delayed'||old.currency!==a.currency||old.number!==a.number||old.provider!==a.provider)return a;
-      return {...a,balance:a.balance??old.balance,equity:a.equity??old.equity,
-        age:a.balance==null&&a.equity==null?'fresh read unavailable':a.age};
+      if(a.balance!=null||a.equity!=null)return a;
+      return {...a,balance:old.balance,equity:old.equity,lastSync:old.lastSync,age:old.lastSync||'time unknown'};
     });
     // A failed list is not an authoritative empty list. A successful empty list is.
     if(!apiListingAvailable)for(const old of previous)if(old.id.startsWith('mtapi:')&&!result.some(a=>a.id===old.id))result.push(staleAccount(old));

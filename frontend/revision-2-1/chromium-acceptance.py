@@ -132,6 +132,25 @@ def main():
         state["founder"]=True
         evaluate("refreshWorkspace()")
         wait("workspaceAccepted && accounts.length===2 && !workspaceBusy")
+        evaluate("select('mtapi:8','accounts')")
+        wait("!workspaceBusy && current()?.balance===80000")
+        reads=state["account_reads"]
+        snapshots=state["snapshots"]
+        state["offline"]=True
+        evaluate("window.__qaNavigationMarker=2;refreshWorkspace()")
+        assert evaluate("current()?.freshness==='delayed' && current().balance===80000")
+        evaluate("window.dispatchEvent(new Event('offline'))")
+        start=time.monotonic()
+        while time.monotonic()-start<30:
+            assert evaluate("selected==='mtapi:8' && current()?.freshness==='delayed' && current().balance===80000 && current().closed===null && current().rules.every(r=>r.status==='unknown')")
+            page.wait_for_timeout(1000)
+        assert state["account_reads"]==reads
+        state["offline"]=False
+        # Recover by polling, even when the browser emits no online event.
+        wait("current()?.freshness==='fresh' && current().balance===80000 && !workspaceBusy",timeout=20000)
+        assert state["snapshots"]>snapshots
+        assert evaluate("window.__qaNavigationMarker===2 && selected==='mtapi:8' && new Set(accounts.map(a=>a.id)).size===2")
+        print("PASS packaged founder outage, isolation and automatic recovery")
         state["founder"]=False
         evaluate("refreshWorkspace()")
         wait("!workspaceAccepted && accounts.length===0 && document.getElementById('dialogTitle')?.textContent==='Founder access unavailable'")
