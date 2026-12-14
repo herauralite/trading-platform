@@ -80,3 +80,43 @@ test('account form gate, explicit submission, server-owned account refresh and s
   w.eval('profileDialog()');click(w,'[data-sign-out]');await until(()=>q(w,'[data-sign-in]'));assert.equal(w.localStorage.getItem('tali_session_token_v1'),null);assert.equal(w.eval('accounts.length'),0);
  }finally{w.close()}
 })
+
+test('Discipline complete loop, rest day, private late reflection and concurrent draft protection',async()=>{
+ const a=api(),base=a.fetch, date='2026-12-14', prior='2026-12-13';
+ const state={enabled:true,date,timezone:'UTC',activities:{prepare:null,plan:null,learn:null,reflect:null},consistency:{history:[]},previous_day:{date:prior,reflect_open_until:date,activities:{prepare:{at:prior+'T10:00:00Z'},plan:{at:prior+'T11:00:00Z'},learn:{at:prior+'T12:00:00Z'},reflect:null},reflect:null}};
+ let answer=null,denied=false;
+ const clone=x=>JSON.parse(JSON.stringify(x));
+ const quiz=()=>({revision:1,quizzes:{daily:{period:date,item:['daily-one','Choose a planned rest day',['One','Two','Three']],result:answer}}});
+ a.fetch=async(url,opts={})=>{
+  const path=new URL(url).pathname,method=opts.method||'GET',reply=(body,status=200)=>({ok:status<300,status,json:async()=>clone(body)});
+  if(!path.startsWith('/discipline/')&&path!=='/challenges/companion')return base(url,opts);
+  assert.equal(opts.headers.Authorization,'Bearer '+session);
+  if(denied)return reply({},404);
+  if(path==='/discipline/today')return reply(state);
+  if(path==='/challenges/companion'){if(method==='POST'){assert.equal(JSON.parse(opts.body).period,date);answer={correct:false,why:'Learning participation counts.'};state.activities.learn={at:date+'T12:00:00Z'};}return reply(quiz());}
+  const kind=path.split('/').pop(),body=JSON.parse(opts.body),target=body.date===date?state:state.previous_day;
+  assert.ok(target===state||kind==='reflect');assert.equal(body.expected_revision,target[kind]?.revision??0);
+  const {date:unused,request_id,expected_revision,...data}=body;
+  target[kind]={revision:expected_revision+1,data};target.activities[kind]={at:date+'T13:00:00Z',source:target===state?'user':'user_late'};
+  if(target!==state)target.reflected_late=true;
+  return reply(state)
+ };
+ const w=await boot(a,{token:session});
+ try{
+  await until(()=>w.eval('workspaceAccepted&&!!routineState&&!workspaceBusy'));
+  w.eval("page='discipline';render();loadReview({lesson:true})");await until(()=>w.eval('!!lessonState'));
+  const form=k=>q(w,'form[data-routine="'+k+'"]');
+  const put=(k,name,value)=>{const field=form(k).elements[name];field.value=value;field.dispatchEvent(new w.Event('input',{bubbles:true}));};
+  const submit=async(k,done)=>{form(k).dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await until(()=>done()&&!w.eval('reviewBusy'))};
+  put('prepare','intention','Wait for my setup');await submit('prepare',()=>!!state.activities.prepare);
+  put('plan','dayType','rest');put('plan','notes','Intentional rest');await submit('plan',()=>!!state.activities.plan);
+  form('learn').querySelector('input[value="0"]').checked=true;await submit('learn',()=>!!state.activities.learn);
+  put('reflect','followed','Not applicable');put('reflect','lesson','Rest was intentional');await submit('reflect',()=>!!state.activities.reflect);
+  assert.equal(w.eval('progress()'),4);assert.equal(state.plan.data.day_type,'rest');assert.equal(answer.correct,false);
+  put('late-reflect','lesson','Yesterday was different');await submit('late-reflect',()=>!!state.previous_day.activities.reflect);
+  assert.equal(state.previous_day.reflect.data.lesson,'Yesterday was different');assert.equal(state.reflect.data.lesson,'Rest was intentional');
+  put('reflect','lesson','Unsaved local edit');state.reflect={revision:2,data:{lesson:'Other tab edit'}};
+  await w.eval('loadReview({lesson:true})');assert.equal(w.eval('reviewConflict'),true);
+  denied=true;await w.eval('loadReview({lesson:true})');assert.equal(w.eval('routineState'),null);assert.ok(!q(w,'#main').textContent.includes('Other tab edit'));assert.ok(!q(w,'#main').textContent.includes('Unsaved local edit'));
+ }finally{w.close()}
+})
