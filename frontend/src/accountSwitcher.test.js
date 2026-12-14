@@ -270,3 +270,22 @@ test('Home account overview uses the directory rows, labels last-reported data, 
   assert.equal(host.dataset.rendered,undefined);
   w.close();
 });
+
+test('Revision 2.1 totals only count fresh owned API snapshots, grouped by currency and retaining zero',()=>{
+  const w=sheet({},'');
+  const now=Date.parse('2026-12-13T20:00:00Z'),at=new Date(now-40000).toISOString();
+  const row=(id,api=true)=>({id,api,figures:{state:'reported'}});
+  const cards={a:{id:1,status:'active',currency:'USD'},b:{id:2,status:'active',currency:'EUR'},c:{id:3,status:'active',currency:'USD'},d:{id:4,status:'active',currency:'USD'},e:{id:5,status:'active',currency:'USD'}};
+  const snapshot=(id,balance,equity)=>({connection:{...cards[id],account_key:id},summary:{balance,equity,fetched_at:at},freshness:{summary:{status:'fresh',is_stale:false,last_success_at:at}},background_refresh:{enabled:true}});
+  const snaps={a:snapshot('a','0','1.25'),b:snapshot('b','20.01','19.99'),c:snapshot('c','10.10','11.20'),d:snapshot('d','500','500'),e:snapshot('e','100','100')};
+  snaps.d.freshness.summary.last_success_at=new Date(now-61000).toISOString();
+  snaps.e.connection.account_key='other';
+  const bridge={cardFor:id=>cards[id],snapshotFor:id=>snaps[id]};
+  const result=w.workspacePortfolioGroups([row('a'),row('b'),row('c'),row('d'),row('e'),row('legacy',false)],bridge,now);
+  assert.equal(result.included,3);assert.equal(result.excluded,3);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.groups)),[['USD',{balance:1010,equity:1245,count:2}],['EUR',{balance:2001,equity:1999,count:1}]]);
+  assert.equal(w.workspacePortfolioCents('1.001'),null);assert.equal(w.workspacePortfolioCents(''),null);
+  assert.equal(w.workspaceCompactRisk(row('a'),bridge,null,now).tone,'neutral');
+  assert.equal(w.workspaceCompactRisk({...row('a'),figures:{state:'attention',sync:'Connection error'}},bridge,null,now).tone,'attention');
+  w.close();
+});
