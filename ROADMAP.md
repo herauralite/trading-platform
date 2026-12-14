@@ -150,6 +150,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-14, Founder beta priority and Chromium acceptance (ChatGPT project)
+
+- Founder clarified the objective is real owner-only product testing with their own trading accounts, not a public launch or another visual prototype. All five hosted workflows passed on starting #247 head `373a445f8f38041b4ad9637a44e0bf0259059692`.
+- Added actual Chromium acceptance of the replacement with all site/API requests intercepted: desktop/tablet/mobile, multi-account identity, 30-second outage, last-known values, recovery without reload, session rejection. First CI attempt `e27d6db` failed during browser dependency installation because Ubuntu 26.04 is unsupported by the pinned Playwright version; browser assertions did not execute. Corrected to Ubuntu 24.04 at `4a1be062d23ce0fd611391bf9079d45a383f9382`; latest CI pending at checkpoint. This is synthetic transport acceptance, not live authenticated or independent acceptance.
+- Railway development environment has a separate named PostgreSQL service and older application deployment; isolation, credential separation and actual suitability not established. No changes made. Production remains on main. Next executable dependency: verify exact-head browser results, independent review, authenticated founder/control-user checks and safe actual deployment integration with verified rollback. No public release or global Discipline activation; no production writes, merges, spending or deployments performed.
+
 ### 2026-12-14, Revision 2.1 Discipline completion and rollout review (ChatGPT project)
 
 - Founder requested completion of Discipline and live replacement. Start #247 `c0bfaa898fd1a863d9092dcd5bb111bbe10971ed` (five hosted workflows PASS); candidate `373a445f8f38041b4ad9637a44e0bf0259059692` retains approved Revision 2.1 CSS and backend gates. Extended plan details, reflection inputs, four-week consistency, previous-day reflection and date/revision-bound drafts. Added synthetic DOM coverage of complete rest-day routine, wrong-answer participation, late-reflection separation, concurrent edit protection and access withdrawal. Replacement workflow (including normal build, cutover rehearsal and offline artifact) and secret scan PASS on this exact head; remaining hosted checks pending at observation. No live provider or real-browser acceptance claimed.
