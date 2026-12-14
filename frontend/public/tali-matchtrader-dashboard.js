@@ -60,9 +60,21 @@
     }
     function fingerprint() { return JSON.stringify(state.cards.map(function (c) { return [c.account_key, c.status, c.balance, c.last_synced_at]; })); }
 
+    // Account data and rule measurements must be invalidated together on session replacement.
+    function invalidateAccountCaches(session) {
+      if (state.cardsSession === session) return;
+      state.generation += 1;
+      if (state.controller) { try { state.controller.abort(); } catch (_) {} }
+      state.controller = null;
+      if (state.rolloverTimer) (deps.clearTimeout || global.clearTimeout)(state.rolloverTimer);
+      state.rolloverTimer = null;
+      state.cards = []; state.snapshots = {}; state.fetchFailed = {}; state.lastFetch = {};
+      state.progress = {}; state.progressInFlight = {}; state.progressError = {};
+      state.listError = null; state.service = null; state.available = null; state.cardsSession = session;
+    }
     function loadConnections() {
       var session = deps.getSessionToken();
-      if (state.cardsSession!==session) { state.cards=[]; state.snapshots={}; state.fetchFailed={}; state.lastFetch={}; state.cardsSession=session; }
+      invalidateAccountCaches(session);
       if (!session) { state.cards = []; return Promise.resolve(false); }
       return api.listConnections({}).then(function (body) {
         if (session !== deps.getSessionToken()) return false;
@@ -91,7 +103,7 @@
     function adoptCard(newCard) {
       var session=deps.getSessionToken();
       if (!session) return false;
-      if(state.cardsSession!==session){state.cards=[];state.snapshots={};state.fetchFailed={};state.lastFetch={};state.cardsSession=session;}
+      invalidateAccountCaches(session);
       state.cards = state.cards.filter(function (c) { return c.account_key !== newCard.account_key; }).concat([newCard]);
       if (host) host.rehydrateAccounts();
       return true;
@@ -721,9 +733,17 @@
       isDisconnectPending: function (accountKey) { return state.pendingDisconnect === accountKey; },
       needsReconnect: function (accountKey) { var c = card(accountKey); return !!c && (c.status === 'needs_reauth' || c.status === 'error' || c.status === 'forbidden'); },
       cardFor: card,
-      snapshotFor: function (accountKey) { return state.snapshots[accountKey] || null; },
-      progressFor: function (accountKey) { var e = state.progress[accountKey]; return e ? e.data : null; },
-      progressErrorFor: function (accountKey) { return state.progressError[accountKey] || null; },
+      snapshotFor: function (accountKey) { return card(accountKey) ? state.snapshots[accountKey] || null : null; },
+      progressFor: function (accountKey) { var e = card(accountKey) && state.progress[accountKey]; return e ? e.data : null; },
+      progressErrorFor: function (accountKey) { return card(accountKey) ? state.progressError[accountKey] || null : null; },
+      // Compact Guardian only: require the measurement to match the latest cached input set.
+      currentProgressFor: function (accountKey) {
+        var c = card(accountKey), s = state.snapshots[accountKey], e = state.progress[accountKey];
+        if (!c || !s || !e || !e.data || state.fetchFailed[accountKey] || state.listError || state.progressError[accountKey]) return null;
+        if (!s.connection || s.connection.id !== c.id || s.connection.account_key !== accountKey || e.data.connection_id !== c.id) return null;
+        if (e.sig !== progressSig(s) || !e.at || now() - e.at > 60000 || (e.dayEnd && now() >= e.dayEnd)) return null;
+        return e.data;
+      },
       viewFor: function (accountKey) { var s = state.snapshots[accountKey]; return s ? core.deriveDisplayState(s, now()) : null; },
       refreshProgress: function (accountKey, force) { return refreshProgress(accountKey, force !== false); },
       saveFirmDay: function (accountKey, body) {
