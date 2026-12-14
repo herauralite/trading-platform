@@ -70,6 +70,19 @@ def test_progress_totals_today_from_every_stored_entry_with_the_saved_profile(ct
         assert r["phase_target"]["current"] == "4000.00" and r["phase_target"]["target"] == "8000.00" and r["phase_target"]["ratio_percent"] == "50.0"
         assert r["overall_drawdown"]["used"] == "0.00" and r["overall_drawdown"]["remaining"] == "13500.00"   # equity 103,500 vs floor 90,000
         assert body["overview"]["label"] == "Phase 1 profit target" and body["labels"] == [{"title": "Trading style", "value": "Day trading"}]
+        # The opt-in Home read bundles the exact same calculation with account figures.
+        combined = await ctx.http.get(f"{P}/{cid}/snapshot", params={"guardian": "true", "tz": TZ}, headers=auth(ALICE))
+        assert combined.status_code == 200 and combined.headers["cache-control"] == "no-store"
+        snap = combined.json()
+        guardian = snap["guardian_progress"]
+        assert guardian["connection_id"] == snap["connection"]["id"] == cid
+        assert guardian["server_time"] == snap["server_time"]
+        assert guardian["currency"] == snap["connection"]["currency"] == "USD"
+        assert float(snap["summary"]["equity"]) == 103500
+        assert {x["id"]: x for x in guardian["rows"]}["overall_drawdown"]["remaining"] == "13500.00"
+        assert "guardian_progress" not in (await ctx.http.get(f"{P}/{cid}/snapshot", headers=auth(ALICE))).json()
+        assert (await ctx.http.get(f"{P}/{cid}/snapshot", params={"guardian": "true", "tz": TZ}, headers=auth(BOB))).status_code == 404
+        assert (await ctx.http.get(f"{P}/{cid}/snapshot", params={"guardian": "true", "tz": "Mars/Base"}, headers=auth(ALICE))).status_code == 422
         tokyo = (await ctx.http.get(f"{P}/{cid}/progress", params={"tz": "Asia/Tokyo"}, headers=auth(ALICE))).json()["daily_pnl"]
         assert tokyo["time_zone"] == "Asia/Tokyo" and tokyo["day_start"] != d["day_start"]
         assert (await ctx.http.get(f"{P}/{cid}/progress", params={"tz": "Mars/Base"}, headers=auth(ALICE))).status_code == 422
@@ -103,6 +116,8 @@ def test_daily_pnl_still_works_with_account_setup_off(ctx, monkeypatch):
         body = (await ctx.http.get(f"{P}/{cid}/progress", params={"tz": "UTC"}, headers=auth(ALICE))).json()
         assert body["setup"] == "disabled" and body["rows"] == [] and body["overview"] is None
         assert body["daily_pnl"]["basis"] == "realized_net"
+        snap = await ctx.http.get(f"{P}/{cid}/snapshot", params={"guardian": "true"}, headers=auth(ALICE))
+        assert snap.status_code == 200 and "guardian_progress" not in snap.json()
     run_db(ctx, scenario)
 
 
