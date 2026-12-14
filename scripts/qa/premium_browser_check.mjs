@@ -2,7 +2,7 @@
 // Usage: node scripts/qa/premium_browser_check.mjs /path/to/chrome
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -21,6 +21,9 @@ async function until(fn, label, ms=18000) {
   }
   throw Error(label+' timed out: '+String(last).slice(0,160))
 }
+const visualDir = process.env.TALI_QA_VISUAL_DIR
+const referenceFile = process.env.TALI_QA_REFERENCE_FILE
+if(visualDir) await mkdir(visualDir,{recursive:true})
 const profile = await mkdtemp(join(tmpdir(),'tali-premium-'))
 let server, browser, ws, lines, origin, sessionId
 let count=0
@@ -51,6 +54,15 @@ async function navigate(path) {
   const url=origin+path
   await send('Page.navigate',{url})
   await until(()=>evaluate('location.href==='+JSON.stringify(url)+'&&document.readyState==="complete"'),path)
+}
+// Screenshots are optional and captured only in this isolated synthetic browser.
+async function capture(name) {
+  if(!visualDir)return
+  await evaluate('window.scrollTo(0,0)')
+  await pause(200)
+  const shot=await send('Page.captureScreenshot',{format:'png',fromSurface:true,captureBeyondViewport:false})
+  assert.ok(shot.data,'Chromium screenshot returned')
+  await writeFile(join(visualDir,name+'.png'),Buffer.from(shot.data,'base64'))
 }
 async function layout(label,selector) {
   const state=await evaluate('(function(){const e=document.querySelector('+JSON.stringify(selector)+');if(!e)return null;const r=e.getBoundingClientRect();return {viewport:innerWidth,document:document.documentElement.scrollWidth,visible:r.width>0&&r.height>0,left:r.left,right:r.right}})()')
@@ -194,6 +206,7 @@ try {
     assert.ok(await evaluate('document.querySelector("#ovBalance").textContent.includes("51,325.40")'),'fixture balance preserved')
     assert.equal(await evaluate('getComputedStyle(document.querySelector(".bnav")).flexDirection'),w>=1120?'column':'row')
     pass(w+' typography, fixture balance and navigation layout')
+    await capture('candidate-home-'+w)
     await checkContrast(w+' active navigation label','.bnav-item.active .bnav-label','rgb(112, 202, 255)')
     await click('#btnAccounts')
     await until(()=>evaluate('document.querySelector("#acct-sheet").classList.contains("open")'),'switcher open')
@@ -223,6 +236,7 @@ try {
     await click('[data-ws-view="cards"]')
     await click('[data-ws-filter="all"]')
     pass(w+' directory filters, cards/table and account identity')
+    if(w===390||w===1180)await capture('candidate-accounts-'+w)
     await click('.bnav-item[data-page="analytics"]')
     await until(()=>evaluate('document.querySelector("#page-analytics").classList.contains("active")'),'analytics')
     await layout(w+' analytics','#page-analytics')
@@ -234,6 +248,7 @@ try {
       assert.equal(await evaluate('Array.from(document.querySelectorAll("#mtApiPanel .dash-sec")).filter(e=>e.getClientRects().length).length'),1)
     }
     pass(w+' Activity filters use the existing account renderer')
+    if(w===390||w===1180)await capture('candidate-activity-'+w)
     await click('.bnav-item[data-page="challenges"]')
     await until(()=>evaluate('document.querySelector("#page-challenges").classList.contains("active")'),'challenges')
     await until(()=>evaluate('Boolean(document.querySelector("#page-discipline:not([hidden]) .dsc-progress"))'),'private routine from fixture API')
@@ -243,6 +258,7 @@ try {
     assert.equal(await evaluate('Array.from(document.querySelectorAll(".bnav-label")).map(e=>e.textContent.trim()).join(",")'),'Home,Accounts,Activity,Review')
     assert.ok(await evaluate('document.querySelector("#dashLayout > #mtApiPanel")'),'single activity panel returns Home when leaving Activity')
     pass(w+' four-task navigation and Review parity')
+    if(w===390||w===1180)await capture('candidate-review-'+w)
     await click('#btnProfile')
     await until(()=>evaluate('document.querySelector("#page-account").classList.contains("active")'),'profile')
     await layout(w+' profile','#page-account')
@@ -264,6 +280,18 @@ try {
     if(scenario==='unconfirmed') {
       await until(()=>evaluate('Boolean(document.querySelector('+JSON.stringify(guardianAction)+'))'),'Guardian actions ready')
       await checkContrast('390 Guardian action',guardianAction,'rgb(112, 202, 255)')
+    }
+  }
+  if(visualDir&&referenceFile) {
+    // Read the immutable approved standalone prototype, never a live URL.
+    const html=await readFile(referenceFile,'utf8')
+    assert.ok(html.includes('TaliTrade — Workspace Review 2.1')&&html.includes("connect-src 'none'"),'approved offline reference')
+    const dataUrl='data:text/html;base64,'+Buffer.from(html).toString('base64')
+    await send('Page.navigate',{url:dataUrl})
+    await until(()=>evaluate('document.readyState==="complete"&&document.title.includes("Workspace Review 2.1")&&document.querySelector("#main").textContent.includes("Account overview")'),'approved reference ready')
+    for(const [w,h] of [[360,800],[390,844],[834,1112],[1180,820],[1440,900]]) {
+      await send('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:1,mobile:false})
+      await capture('approved-home-'+w)
     }
   }
   assert.deepEqual(errors,[],'uncaught browser errors')
