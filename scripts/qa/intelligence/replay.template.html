@@ -1,0 +1,72 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>TaliTrade · Intelligence replay</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#091016;color:#eff4f5;font:15px/1.5 system-ui;--mint:#80ebcd;--dim:#a8b8c5;--line:#293741}main{max-width:1020px;margin:auto;padding:24px}header,.row,.bar{display:flex;justify-content:space-between;align-items:center;gap:12px}header{padding-bottom:18px;border-bottom:1px solid var(--line)}b{font-size:19px;letter-spacing:-.6px}i{color:var(--mint);font-style:normal}small,label{color:var(--dim);font-size:13px}h1{font-size:clamp(28px,4vw,42px);letter-spacing:-1.4px;margin:28px 0 4px}p{margin:5px 0 16px;color:var(--dim)}h2{font-size:21px;letter-spacing:-.6px;line-height:1.25;margin:10px 0}section{padding:22px;background:#101b24;border:1px solid var(--line);border-radius:20px}button,select{font:inherit;background:#1a2935;color:inherit;border:1px solid #344956;padding:10px 14px;border-radius:12px;cursor:pointer;min-height:44px}select{width:100%}button:hover{border-color:var(--mint)}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #77b5ff}button[aria-pressed=true],.primary{color:#08231e;background:var(--mint);font-weight:650}button:disabled{opacity:.5;cursor:default}.grid{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;margin:20px 0}.stack{display:grid;align-content:start;gap:16px}.caps{font-size:11px;text-transform:uppercase;letter-spacing:1.8px;font-weight:700;color:var(--mint)}.warn{color:#ffca81}.line{display:grid;grid-template-columns:55px 1fr auto;align-items:center;gap:10px;border-top:1px solid var(--line);padding:14px 0;font-variant-numeric:tabular-nums}.line strong{font-size:14px}.line small{display:block}.stats{display:flex;justify-content:space-between;margin:18px 0;gap:8px}.stats b{display:block;font-size:23px;font-variant-numeric:tabular-nums}.bar{flex-wrap:wrap;justify-content:flex-start;gap:8px}.bar button{font-size:14px}.track{height:7px;background:#293741;border-radius:10px;overflow:hidden;margin:12px 0 20px}.track div{height:100%;background:var(--mint)}input{accent-color:var(--mint);width:100%}output{float:right;color:white}#coach{background:linear-gradient(135deg,#16302f,#101b24 70%)}#coach.hot{background:linear-gradient(135deg,#352920,#141e26 70%)}#why div{border-left:2px solid #eeb673;padding:3px 10px;margin:10px 0}#why{font-size:14px}summary{cursor:pointer;padding:10px 0}footer{color:var(--dim);font-size:13px}@media(max-width:720px){main{padding:16px}.grid{grid-template-columns:1fr}section{padding:17px}.stats b{font-size:20px}h1{margin-top:18px}.line{grid-template-columns:48px 1fr auto}header small{font-size:11px}}
+</style>
+<main><header><b><i>◩</i> TaliTrade</b><small>INTELLIGENCE &nbsp; / &nbsp; SIMULATION</small></header>
+<h1>Read the pattern.</h1><p>Replay a synthetic session. Change the plan to see what Guardian would flag.</p>
+<select id="scenario" aria-label="Replay scenario"><option>Quick return with higher risk</option><option>Same losses, measured return</option><option>Four entries in ten minutes</option><option>Risk above plan on the first trade</option><option>Missing stop-risk estimate</option><option>Stale account feed</option></select>
+<div class="grid"><div class="stack"><section>
+<div class="row"><span class="caps">Session replay</span><small id="step"></small></div>
+<div class="stats" id="metrics"></div><div class="track"><div id="progress"></div></div>
+<div class="bar"><button id="reset">Restart</button><button id="back">Back</button><button class="primary" id="next">Next event →</button></div>
+<div id="tape" style="margin-top:16px"></div></section></div>
+<div class="stack"><section id="coach" aria-live="polite"><div id="badge" class="caps"></div><h2 id="headline"></h2><div id="why"></div><p id="hint"></p><div id="actions" class="bar"></div><small id="response"></small></section>
+<section><div class="caps">Your simulated plan</div>
+<p>Applied from the start of this replay.</p>
+<label>Trade cap <output id="count"></output><input id="cap" type="range" min="0" max="8" value="3"></label>
+<label>Risk per entry <output id="limit"></output><input id="risk" type="range" min="10" max="150" step="5" value="50"></label>
+<label>Daily realized loss stop <output id="money"></output><input id="stop" type="range" min="50" max="500" step="25" value="200"></label>
+</section></div></div>
+<footer><details><summary>How this replay works</summary>Fast pace means four independent entries inside ten minutes. A post-loss check requires two consecutive net losses in thirty minutes, a return within five minutes and either a 50% increase in initial risk, fast pace or a broken trade cap. These are illustrative settings. Risk is estimated loss at the initial stop relative to entry equity. The loss stop uses realized net results only. A pause is optional and does not block orders.</details>Offline demo · No broker connection · Responses disappear when you change the replay or close this page.</footer></main>
+<script>
+// ENGINE
+const $=id=>document.getElementById(id),m=60000,scope={owner:'demo',account:'sim',session:'A'}
+const samples=[[[0,4,-65,40],[7,11,-90,50],[13,null,null,90]],[[0,4,-65,40],[7,11,-90,50],[24,null,null,40]],[[0,1,12,35],[2,3,-10,35],[5,6,18,40],[8,null,null,35]],[[0,null,null,85]],[[0,null,null,null]],[[0,4,-65,40],[7,11,-90,50],[13,null,null,90]]]
+let index,events,timer
+function load(){
+ events=samples[$('scenario').selectedIndex].flatMap(([open,close,net,risk],i)=>[{at:open,i,risk},...(close===null?[]:[{at:close,i,net}])])
+ index=events.length;render()
+}
+const pct=x=>x===null?'Unknown':(x/100).toFixed(2)+'%',cash=n=>(n<0?'−':'')+'$'+Math.abs(n/100).toFixed(2)
+function render(){
+ clearInterval(timer);$('response').textContent=''
+ const seq=events.slice(0,index),rows=[],at=(seq.at(-1).at+1)*m
+ for(const e of seq){
+ if('risk' in e)rows.push({...scope,id:String(e.i),open:(e.at+1)*m,riskBp:e.risk,close:null,netCents:null})
+ else Object.assign(rows[e.i],{close:(e.at+1)*m,netCents:e.net*100})
+ }
+ const plan={...scope,saved:0,maxTrades:+$('cap').value,riskBp:+$('risk').value,stopCents:$('stop').value*100}
+ const s={...scope,start:0,end:60*m,asOf:at,now:at+($('scenario').selectedIndex===5?3*m:0),complete:true,plan,rows}
+ const r=assess(s),bad=r.status==='unavailable',live=r.signals.filter(x=>x.at===at),kinds=live.map(x=>x.kind)
+ $('step').textContent=index+' / '+events.length+' events'
+ $('count').value=plan.maxTrades;$('limit').value=pct(plan.riskBp);$('money').value='$'+$('stop').value
+ $('progress').style.width=100*index/events.length+'%';$('back').disabled=index===1;$('next').disabled=index===events.length
+ $('metrics').innerHTML=[['Entries',bad?'—':r.entries+' / '+plan.maxTrades],['Realized',bad?'—':cash(r.netCents)],['Last risk',bad?'—':pct(rows.at(-1).riskBp)]].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')
+ $('tape').innerHTML=seq.map(e=>'<div class="line"><small>09:'+String(30+e.at).padStart(2,'0')+'</small><strong>Trade '+(e.i+1)+('net'in e?' closed':' opened')+'</strong><span>'+('net'in e?cash(e.net*100):pct(e.risk)+' risk')+'</span></div>').join('')
+ const details=live.map(({kind,evidence:e})=>{
+ if(kind==='post-loss')return 'Two losses in a row. Re-entered '+e.delayMs/m+' min later.'+(e.raised?' Risk rose from '+pct(e.previousBp)+' to '+pct(e.riskBp)+'.':'')
+ if(kind==='trade-cap')return 'Entry '+e.count+' exceeds your cap of '+e.limit+'.'
+ if(kind==='over-risk')return pct(e.riskBp)+' at entry vs '+pct(e.limitBp)+' planned.'
+ if(kind==='fast-pace')return 'Four entries in under ten minutes.'
+ return 'Realized result '+cash(e.netCents)+' reached your loss stop.'
+ })
+ if(r.signals.some(x=>x.kind==='daily-stop'&&x.at<at))details.push('Session loss stop was reached earlier.')
+ if(r.entries>plan.maxTrades&&!kinds.includes('trade-cap'))details.push('Session entry count remains above plan.')
+ const hot=details.length>0
+ $('coach').className=hot?'hot':''
+ $('badge').className='caps'+(hot?' warn':'')
+ $('badge').textContent=bad?'Data paused':hot?'Guardian · Check-in':'Intelligence · Observation'
+ $('headline').textContent=bad?'Feed is three minutes old':kinds.includes('post-loss')?'What changed after the losses?':hot?'Check your session plan':r.riskUnknown?'Risk estimate unavailable':'No new signal at this step'
+ $('why').innerHTML=details.map(d=>'<div>'+d+'</div>').join('')
+ $('hint').textContent=bad?'Showing the last recorded events only. Monitoring resumes with a complete, current feed.':kinds.includes('post-loss')?'Was this part of your setup, or did you feel pressure to recover a loss?':hot?'Compare this event with your plan. How did the decision feel?':r.riskUnknown?'Entry count is visible. A verified stop-risk estimate is missing.':'Losses alone don’t tell us why you entered. This check covers recorded events only.'
+ $('actions').replaceChildren()
+ if(hot)for(const [label,msg] of [['Planned','Recorded as planned in this replay.'],['Felt rushed','Reflection: What would you want to see before your next entry?'],['Pause 5 min','']]){
+ const b=document.createElement('button');b.textContent=label;b.onclick=()=>{clearInterval(timer);$('response').textContent=msg
+ if(!msg){const end=Date.now()+300000;const tick=()=>{let left=Math.max(0,Math.ceil((end-Date.now())/1000));$('response').textContent=left?'Optional pause · '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0'):'Pause complete. Review your plan.';if(!left)clearInterval(timer)};tick();timer=setInterval(tick,1000)}};$('actions').append(b)}
+}
+$('scenario').onchange=load;$('reset').onclick=()=>{index=1;render()};$('next').onclick=()=>{index++;render()};$('back').onclick=()=>{index--;render()}
+for(const id of ['risk','cap','stop'])$(id).oninput=render
+load()
+</script></html>
