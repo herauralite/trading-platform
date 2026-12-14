@@ -129,7 +129,7 @@
         return state === captured && context.session === deps.getSessionToken() && context.generation === state.generation &&
           !!host && host.getActiveAccount() !== key && !!c && c.id === id && c.status === 'active';
       }
-      var request = api.getSnapshot(id, { signal: context.signal }).then(function (snapshot) {
+      var request = api.getSnapshot(id, { signal: context.signal, guardian: true, tz: timeZone() }).then(function (snapshot) {
         if (!stillOwned()) return false;
         if (!snapshot || !snapshot.connection || snapshot.connection.id !== id || snapshot.connection.account_key !== key) {
           state.fetchFailed[key] = true; return false;
@@ -164,7 +164,7 @@
       }
       state.lastFetch[accountKey] = now();
       var context = captureContext(accountKey);
-      return api.getSnapshot(id, { signal: context.signal }).then(function (snapshot) {
+      return api.getSnapshot(id, { signal: context.signal, guardian: true, tz: timeZone() }).then(function (snapshot) {
         if (!isCurrent(context)) return;
         if (!snapshot.connection || snapshot.connection.id !== id || snapshot.connection.account_key !== accountKey) return;   // identity check
         state.snapshots[accountKey] = snapshot;
@@ -777,13 +777,18 @@
       snapshotFor: function (accountKey) { return card(accountKey) ? state.snapshots[accountKey] || null : null; },
       progressFor: function (accountKey) { var e = card(accountKey) && state.progress[accountKey]; return e ? e.data : null; },
       progressErrorFor: function (accountKey) { return card(accountKey) ? state.progressError[accountKey] || null : null; },
-      // Compact Guardian only: require the measurement to match the latest cached input set.
+      // Compact Guardian only: trust the bundled calculation, never a separate progress
+      // response merely because the local snapshot signature happened to stay the same.
       currentProgressFor: function (accountKey) {
-        var c = card(accountKey), s = state.snapshots[accountKey], e = state.progress[accountKey];
-        if (!c || !s || !e || !e.data || state.fetchFailed[accountKey] || state.listError || state.progressError[accountKey]) return null;
-        if (!s.connection || s.connection.id !== c.id || s.connection.account_key !== accountKey || e.data.connection_id !== c.id) return null;
-        if (e.sig !== progressSig(s) || !e.at || now() - e.at > 60000 || (e.dayEnd && now() >= e.dayEnd)) return null;
-        return e.data;
+        var c = card(accountKey), s = state.snapshots[accountKey], p = s && s.guardian_progress;
+        if (!c || c.status !== 'active' || !s || !p || state.fetchFailed[accountKey] || state.listError) return null;
+        if (!s.connection || s.connection.status !== 'active' || s.connection.id !== c.id ||
+            s.connection.account_key !== accountKey || p.connection_id !== c.id ||
+            !p.currency || p.currency !== s.connection.currency || p.server_time !== s.server_time) return null;
+        var at = Date.parse(p.server_time), end = Date.parse(p.daily_pnl && p.daily_pnl.day_end);
+        if (!Number.isFinite(at) || at > now() || now() - at > 60000 ||
+            !Number.isFinite(end) || now() >= end) return null;
+        return p;
       },
       viewFor: function (accountKey) { var s = state.snapshots[accountKey]; return s ? core.deriveDisplayState(s, now()) : null; },
       refreshProgress: function (accountKey, force) { return refreshProgress(accountKey, force !== false); },
