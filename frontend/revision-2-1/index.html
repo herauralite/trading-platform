@@ -146,6 +146,8 @@ let workspaceUser={name:'Trader'},workspaceNews={available:false,events:[],valid
 const API_BASE='https://api.talitrade.com';
 let entryEpoch=0,entryConfig=null,connectionBusy=false,loginBusy=false,widgetCallback=null;
 const canonicalEntry=()=>TaliRevisionEntry.canonical(location);
+const founderPilot=location.pathname==='/founder-beta'||location.pathname==='/founder-beta/';
+const FOUNDER_GATE='/discipline/founder-access';
 
 function clearReview(){reviewEpoch++;reviewLoadSeq++;reviewConflict=false;routineState=null;lessonState=null;routine=TaliRevisionReview.project(null);routineDrafts={};reviewPending={};reviewNotice='';reviewBusy=false;}
 function adoptReview(state){if(!TaliRevisionReview.valid(state)){clearReview();return;}if(routineState&&routineState.date!==state.date){const prior=TaliRevisionReview.previous(state),d=routineDrafts.reflect;routineDrafts=prior&&d?.date===prior.date?{'late-reflect':d}:{};reviewPending={};lessonState=null;}const prior=TaliRevisionReview.previous(state);if(routineDrafts['late-reflect']?.date!==prior?.date){delete routineDrafts['late-reflect'];delete reviewPending['late-reflect'];}routineState=state;routine=TaliRevisionReview.project(state);}
@@ -158,7 +160,8 @@ document.addEventListener('change',e=>{const form=e.target.closest('form[data-ro
 function reviewZone(){return Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';}
 async function reviewRequest(path,token,epoch,opts={}){
   if(epoch!==reviewEpoch||!token||token!==acceptedToken||token!==localStorage.getItem('tali_session_token_v1'))throw Object.assign(Error('Session changed'),{status:401});
-  const res=await fetch(API_BASE+path,{...opts,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},cache:'no-store',credentials:'omit'});
+  if(founderPilot){await verifyFounder(token);if(epoch!==reviewEpoch||token!==storedToken())throw Object.assign(Error('Session changed'),{status:401});}
+  const res=await fetch(API_BASE+path,{...opts,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},cache:'no-store',credentials:'omit',redirect:'error'});
   if(epoch!==reviewEpoch||token!==localStorage.getItem('tali_session_token_v1'))throw Object.assign(Error('Session changed'),{status:401});
   if(!res.ok)throw Object.assign(Error('Review request unavailable'),{status:res.status});
   const data=await res.json();if(epoch!==reviewEpoch||token!==storedToken())throw Object.assign(Error('Session changed'),{status:401});return data;
@@ -207,11 +210,23 @@ function rejectSession(token){
 }
 function showSignInRequired(message='Sign in with Telegram to open your private workspace.'){
   if(!canonicalEntry()){openDialog('Sign in required','<p>This unpublished candidate cannot contact live services from a preview. Use an isolated QA harness for testing.</p>');return;}
+  if(founderPilot){openDialog('Sign in required','<p class="small muted">Sign in normally at TaliTrade, then return to this founder beta. Access requires the server-approved owner session.</p><a class="btn primary" href="/app">Open TaliTrade sign-in</a>');return;}
   openDialog('Sign in required','<p class="small muted" role="status">'+esc(message)+'</p>'+btn('Continue with Telegram','data-sign-in','primary'));
+}
+function denyFounder(token){
+  if(!founderPilot||storedToken()!==token)return;
+  invalidateWorkspace(token);workspaceRetryAt=Date.now()+30000;
+  openDialog('Founder access unavailable','<p class="small muted">The server did not confirm founder access. No private workspace data is shown. Your normal TaliTrade session is unchanged.</p>'+btn('Retry access','data-reset')+' <a class="btn" href="/app">Return to TaliTrade</a>');
+}
+async function verifyFounder(token){
+  if(!founderPilot)return;
+  try{const gate=await entryRequest(FOUNDER_GATE,{token});if(gate?.allowed!==true||storedToken()!==token)throw Error('Founder access denied');}
+  catch(e){if(e.status===401){if(storedToken()===token)rejectSession(token);}else denyFounder(token);throw e;}
 }
 function entryRandom(){return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')}
 async function entryRequest(path,{token=null,method='GET',body,timeout=10000}={}){
   if(!canonicalEntry())throw Error('Live entry unavailable');
+  if(founderPilot&&path!==FOUNDER_GATE){if(!token)throw Error('Sign in through /app');await verifyFounder(token);}
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
   try{
     const headers={};if(token)headers.Authorization='Bearer '+token;if(body!==undefined)headers['Content-Type']='application/json';
@@ -221,7 +236,7 @@ async function entryRequest(path,{token=null,method='GET',body,timeout=10000}={}
   }finally{clearTimeout(timer)}
 }
 async function startSignIn(){
-  if(!canonicalEntry()||storedToken()||loginBusy)return;
+  if(founderPilot||!canonicalEntry()||storedToken()||loginBusy)return;
   const epoch=++entryEpoch;entryConfig=null;if(widgetCallback){delete window[widgetCallback];widgetCallback=null;}
   openDialog('Sign in required','<p class="small muted" role="status">Loading Telegram sign-in…</p>');
   try{
@@ -240,12 +255,12 @@ async function startSignIn(){
   }catch(_){if(epoch===entryEpoch&&!storedToken())showSignInRequired('Telegram sign-in is unavailable. Please retry.')}
 }
 function beginOidc(){
-  if(!canonicalEntry()||storedToken()||entryConfig?.mode!=='oidc'||$('#dialogTitle')?.textContent!=='Sign in required')return;
+  if(founderPilot||!canonicalEntry()||storedToken()||entryConfig?.mode!=='oidc'||$('#dialogTitle')?.textContent!=='Sign in required')return;
   try{const state=entryRandom(),nonce=entryRandom();sessionStorage.setItem('tali_revision_oidc_state',state);sessionStorage.setItem('tali_revision_oidc_nonce',nonce);location.assign(TaliRevisionEntry.oidcUrl(entryConfig,state,nonce))}
   catch(_){showSignInRequired('Telegram sign-in could not start. Please retry.')}
 }
 async function completeLogin(path,payload,epoch){
-  if(loginBusy||epoch!==entryEpoch||storedToken()||!canonicalEntry())return;
+  if(founderPilot||loginBusy||epoch!==entryEpoch||storedToken()||!canonicalEntry())return;
   loginBusy=true;
   try{
     openDialog('Sign in required','<p class="small muted" role="status">Verifying Telegram sign-in…</p>');
@@ -259,6 +274,7 @@ async function completeLogin(path,payload,epoch){
 }
 async function restoreEntry(){
   if(!canonicalEntry()){showSignInRequired();return;}
+  if(founderPilot){if(location.hash)history.replaceState(null,'',location.pathname+location.search);await refreshWorkspace();return;}
   const params=new URLSearchParams(location.hash.slice(1));
   if(params.has('id_token')||params.has('error')){
     const hash=location.hash;history.replaceState(null,'',location.pathname+location.search);
@@ -315,7 +331,7 @@ async function refreshWorkspace(){
   if(token!==acceptedToken)invalidateWorkspace(token);
   if(workspaceBusy||loginBusy)return;
   if(!token){if($('#dialogTitle')?.textContent!=='Sign in required')showSignInRequired();return;}
-  if(navigator.onLine===false){if(workspaceAccepted)markWorkspaceDelayed();return;}
+  if(navigator.onLine===false){if(founderPilot){denyFounder(token);return;}if(workspaceAccepted)markWorkspaceDelayed();return;}
   const mine=++workspaceGeneration,controller=new AbortController();workspaceController=controller;
   workspaceBusy=true;
   const request=async path=>{
@@ -334,6 +350,7 @@ async function refreshWorkspace(){
     }finally{clearTimeout(timeout);controller.signal.removeEventListener('abort',abort)}
   };
   try{
+    if(founderPilot){await verifyFounder(token);if(mine!==workspaceGeneration||storedToken()!==token)return;}
     const next=await TaliRevisionData.readWorkspace(request,{selected});
     if(mine!==workspaceGeneration)return;
     if(storedToken()!==token){invalidateWorkspace(storedToken());return;}
@@ -343,7 +360,7 @@ async function refreshWorkspace(){
     if(!accounts.some(a=>a.id===selected))selected=accounts[0]?.id??null;
     workspaceFailures=0;workspaceRetryAt=Date.now()+10000;
     // Close the initial retry gate only after the server accepts the session.
-    if(initial&&['Sign in required','Workspace unavailable'].includes($('#dialogTitle')?.textContent))closeDialog();
+    if(initial&&['Sign in required','Workspace unavailable','Founder access unavailable'].includes($('#dialogTitle')?.textContent))closeDialog();
     if(!$('#overlay').hidden&&['Switch account','Notifications'].includes($('#dialogTitle')?.textContent))closeDialog();
     renderSync();
     $('#announce').textContent=next.partial?'Some account data is unavailable.':'Account data refreshed.';
@@ -358,7 +375,7 @@ async function refreshWorkspace(){
   }finally{if(mine===workspaceGeneration){workspaceBusy=false;workspaceController=null;}}
 }
 window.addEventListener('storage',e=>{if(e.key==='tali_session_token_v1'||e.key===null){invalidateWorkspace(storedToken());refreshWorkspace()}});
-window.addEventListener('offline',()=>{workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;if(workspaceAccepted)markWorkspaceDelayed()});
+window.addEventListener('offline',()=>{workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;if(founderPilot&&storedToken()){denyFounder(storedToken());return;}if(workspaceAccepted)markWorkspaceDelayed()});
 window.addEventListener('online',()=>{workspaceRetryAt=0;refreshWorkspace()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&storedToken()){workspaceRetryAt=0;refreshWorkspace()}});
 setInterval(()=>{
