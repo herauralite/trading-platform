@@ -120,7 +120,7 @@ function tradePage(){const a=current(),g=guardianState(a);return heading('Activi
 function analytics(){const a=current(),source=a&&a.freshness!=='disconnected'?a.closed:null;if(!source)return '<section class="card span12 empty">Closed-trade history is unavailable for this account.</section>';const data=source.filter(t=>(symbolFilter==='All'||t.symbol===symbolFilter)&&(resultFilter==='All'||(resultFilter==='Wins'?t.pnl>0:t.pnl<0))),net=data.reduce((s,t)=>s+t.pnl,0),wins=data.filter(t=>t.pnl>0),losses=data.filter(t=>t.pnl<0),by={};for(const t of data)by[t.symbol]=(by[t.symbol]||0)+t.pnl;let running=0,values=[0,...[...data].sort((a,b)=>a.day.localeCompare(b.day)).map(t=>running+=t.pnl)],lo=Math.min(...values,0),hi=Math.max(...values,0),range=Math.max(1,hi-lo),points=values.map((v,i)=>`${8+i*304/Math.max(1,values.length-1)},${12+(hi-v)*116/range}`).join(' '),max=Math.max(1,...Object.values(by).map(Math.abs));return `<section class="card span12" id="performance">${section('Performance',freshness(a))}<p class="small muted">${esc(accountIdentity(a))} · Loaded closed-trade history</p>${section('Filters',`<span class="small muted">${data.length} loaded trades</span>`)}<div class="tabs">${['All','Wins','Losses'].map(x=>`<button class="tab ${resultFilter===x?'active':''}" data-result="${x}">${x}</button>`).join('')}${['All',...new Set(source.map(t=>t.symbol))].map(x=>`<button class="tab ${symbolFilter===x?'active':''}" data-symbol="${x}">${x==='All'?'All symbols':x}</button>`).join('')}</div><div class="metricgrid">${metric('Net P&L',money(net,a.currency,true),'Filtered loaded closed trades',color(net))}${metric('Win rate',data.length?(wins.length/data.length*100).toFixed(1)+'%':'—',`${wins.length} of ${data.length} loaded trades`)}${metric('Profit factor',losses.length?(wins.reduce((s,t)=>s+t.pnl,0)/Math.abs(losses.reduce((s,t)=>s+t.pnl,0))).toFixed(2):'—','Gross wins / gross losses')}${metric('Closed trades',String(data.length),'Filtered sample only')}</div>${inlineInsight(a,data,'Current Activity filters')}</section><section class="card span7">${section('Cumulative realized P&L')}<svg class="chart" viewBox="0 0 320 150" role="img" aria-label="Cumulative realized P and L from filtered sample"><path class="gridline" d="M8 12H312M8 70H312M8 128H312"/><polyline class="curve" points="${points}"/><text x="8" y="145">Start</text><text x="280" y="145">End</text></svg><p class="small muted">Loaded closed trades, not account equity or full account history.</p></section><section class="card span5">${section('By instrument')}${Object.entries(by).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).map(([s,v])=>`<div class="symbolrow"><b>${s}</b><div class="bar ${color(v)}"><i style="width:${Math.abs(v)/max*100}%"></i></div><span class="num ${color(v)}" style="text-align:right">${money(v,a.currency,true)}</span></div>`).join('')||'<p class="empty">No matching trades.</p>'}</section><section class="card span12">${section('Filtered closed trades')}<div class="tablewrap"><table><thead><tr><th>Instrument</th><th>Date</th><th>Lots</th><th>Net P&L</th></tr></thead><tbody>${data.map(t=>`<tr><td>${t.symbol} · ${t.side}</td><td>${t.day}</td><td>${t.lots}</td><td class="${color(t.pnl)}">${money(t.pnl,a.currency,true)}</td></tr>`).join('')}</tbody></table></div></section><section class="card span12">${section('Reflect on your session')}<p class="small muted">Review the evidence and record what you learned in your routine journal. Financial results alone do not establish plan adherence.</p>${btn('Open review journal','data-open-journal','link')}</section>`}
 function render(keep=false){let y=scrollY;shell();$('#main').innerHTML=({home,accounts:accountsPage,guardian:guardianPage,trade:tradePage,review:routinePage,discipline:routinePage}[page]||home)();if(page==='discipline')restoreReviewDrafts();scrollTo(0,keep?y:0)}
 function openDialog(title,body){if($('#overlay').hidden)opener=document.activeElement;$('#dialog').innerHTML=`<div class="sectionhead"><h2 id="dialogTitle">${esc(title)}</h2><button class="iconbtn" data-close aria-label="Close">${icon('close')}</button></div>${body}`;$('#overlay').hidden=false;$('#shell').inert=true;$('#dialog button').focus()}
-function closeDialog(){if($('#overlay').hidden)return;entryEpoch++;$('#overlay').hidden=true;$('#dialog').replaceChildren();$('#shell').inert=false;if(opener?.isConnected)opener.focus();opener=null}
+function closeDialog(){if($('#overlay').hidden)return;entryEpoch++;entryConfig=null;if(widgetCallback){delete window[widgetCallback];widgetCallback=null;}$('#overlay').hidden=true;$('#dialog').replaceChildren();$('#shell').inert=false;if(opener?.isConnected)opener.focus();opener=null}
 function select(id,destination){if(!accounts.some(a=>a.id===id))return;selected=id;symbolFilter='All';resultFilter='All';activity='Open';if(destination)page=destination;closeDialog();render();$('#announce').textContent='Selected '+accountIdentity(current());refreshWorkspace()}
 function open(name){const a=current();if(name==='performance-evidence'){performanceEvidence();return}if(name==='more'){moreMenu();return}if(name==='discipline'){closeDialog();page=name;render();return}if(name==='switch')openDialog('Switch account',`<p class="small muted">Choose by trading account number, allocation and stage.</p><div class="switch-list">${accountPicker()}</div>`+btn('Manage accounts','data-page="accounts"'));else if(name==='notifications')openDialog('Notifications',notificationContent());else if(name==='profile')profileDialog();else if(name==='add')discoveryDialog();else if(name==='settings')openDialog('Workspace settings','<p class="muted">Replacement candidate. Account data is read-only.</p>'+btn('Refresh account data','data-reset'));}
 function reset(){closeDialog();refreshWorkspace()}
@@ -129,7 +129,7 @@ document.addEventListener('keydown',e=>{if($('#overlay').hidden)return;if(e.key=
 
 let workspaceUser={name:'Trader'},workspaceNews={available:false,events:[],validUntil:0},workspaceGeneration=0,workspaceBusy=false,acceptedToken=null,workspaceController=null,workspaceRetryAt=0,workspaceFailures=0;
 const API_BASE='https://api.talitrade.com';
-let entryEpoch=0,entryConfig=null,connectionBusy=false,loginBusy=false;
+let entryEpoch=0,entryConfig=null,connectionBusy=false,loginBusy=false,widgetCallback=null;
 const canonicalEntry=()=>TaliRevisionEntry.canonical(location);
 
 function clearReview(){reviewEpoch++;reviewLoadSeq++;reviewConflict=false;routineState=null;lessonState=null;routine=TaliRevisionReview.project(null);routineDrafts={};reviewPending={};reviewNotice='';reviewBusy=false;}
@@ -180,6 +180,7 @@ document.addEventListener('submit',async e=>{
 function clearWorkspace(){workspaceAccepted=false;clearReview();accounts=[];selected=null;workspaceUser={name:'Trader'};workspaceNews={available:false,events:[],validUntil:0};seenRisk.clear();closeDialog();render();}
 function storedToken(){if(!canonicalEntry())return null;try{return localStorage.getItem('tali_session_token_v1')||null}catch(_){return null}}
 function invalidateWorkspace(token){
+  entryEpoch++;entryConfig=null;if(widgetCallback){delete window[widgetCallback];widgetCallback=null;}
   workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;
   acceptedToken=token;workspaceFailures=0;workspaceRetryAt=0;clearWorkspace();
 }
@@ -205,7 +206,7 @@ async function entryRequest(path,{token=null,method='GET',body,timeout=10000}={}
 }
 async function startSignIn(){
   if(!canonicalEntry()||storedToken()||loginBusy)return;
-  const epoch=++entryEpoch;
+  const epoch=++entryEpoch;entryConfig=null;if(widgetCallback){delete window[widgetCallback];widgetCallback=null;}
   openDialog('Sign in required','<p class="small muted" role="status">Loading Telegram sign-in…</p>');
   try{
     const c=TaliRevisionEntry.authConfig(await entryRequest('/auth/telegram/config'),location);
@@ -214,7 +215,7 @@ async function startSignIn(){
     if(c.mode==='oidc'){openDialog('Sign in required','<p class="small muted">Continue securely with Telegram.</p>'+btn('Continue with Telegram','data-oidc-start','primary'));return;}
     openDialog('Sign in required','<p class="small muted">Continue securely with Telegram.</p><div id="telegramWidget"></div><p id="entryNotice" class="small muted" role="status"></p>');
     const script=document.createElement('script'),cb='taliRevisionAuth'+entryRandom();
-    window[cb]=user=>{delete window[cb];if(epoch===entryEpoch&&!storedToken())void completeLogin('/auth/telegram',()=>TaliRevisionEntry.widgetPayload(user),epoch)};
+    widgetCallback=cb;window[cb]=user=>{delete window[cb];if(widgetCallback===cb)widgetCallback=null;if(epoch===entryEpoch&&!storedToken())void completeLogin('/auth/telegram',()=>TaliRevisionEntry.widgetPayload(user),epoch)};
     script.async=true;script.src='https://telegram.org/js/telegram-widget.js?22';
     script.setAttribute('data-telegram-login',c.bot);script.setAttribute('data-size','large');script.setAttribute('data-radius','10');
     script.setAttribute('data-onauth',cb+'(user)');script.setAttribute('data-request-access','write');
@@ -223,7 +224,7 @@ async function startSignIn(){
   }catch(_){if(epoch===entryEpoch&&!storedToken())showSignInRequired('Telegram sign-in is unavailable. Please retry.')}
 }
 function beginOidc(){
-  if(!canonicalEntry()||storedToken()||entryConfig?.mode!=='oidc')return;
+  if(!canonicalEntry()||storedToken()||entryConfig?.mode!=='oidc'||$('#dialogTitle')?.textContent!=='Sign in required')return;
   try{const state=entryRandom(),nonce=entryRandom();sessionStorage.setItem('tali_revision_oidc_state',state);sessionStorage.setItem('tali_revision_oidc_nonce',nonce);location.assign(TaliRevisionEntry.oidcUrl(entryConfig,state,nonce))}
   catch(_){showSignInRequired('Telegram sign-in could not start. Please retry.')}
 }
@@ -297,7 +298,7 @@ async function refreshWorkspace(){
   const token=storedToken();
   if(token!==acceptedToken)invalidateWorkspace(token);
   if(workspaceBusy||loginBusy)return;
-  if(!token){showSignInRequired();return;}
+  if(!token){if($('#dialogTitle')?.textContent!=='Sign in required')showSignInRequired();return;}
   if(navigator.onLine===false){if(workspaceAccepted)markWorkspaceDelayed();return;}
   const mine=++workspaceGeneration,controller=new AbortController();workspaceController=controller;
   workspaceBusy=true;
