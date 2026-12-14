@@ -3888,6 +3888,7 @@ if(window.TaliMatchTrader){
     reloadHistory:()=>{resetHistoryState(true);loadHistoryPage(true);fetchJournal();},
     rerenderAccountSheet:()=>renderAcctSheet(),
     onWorkspaceActivityRendered:()=>renderWorkspaceActivityState(),
+    onPortfolioSnapshot:()=>renderWorkspaceDirectory(),
     setManualSyncState:(id,next)=>setManualSyncState(id,next),
     showAccountActionStatus:(message,tone)=>showAccountActionStatus(message,tone),
     setTopStatus:(text,color)=>{const el=document.getElementById('tb-status');if(el){el.textContent=text;el.style.color=color;}},
@@ -4377,6 +4378,14 @@ async function fetchStatus(){
   }
 }
 fetchStatus();setInterval(fetchStatus,5000);
+// Only read saved non-selected account snapshots while Home is visible and the account
+// directory belongs to the current accepted session. Age out cache even if a poll is pending.
+setInterval(()=>{
+  if(!taliSessionAccepted||!getSessionToken()||workspaceDirectorySession!==getSessionToken()||
+     document.hidden||!document.getElementById('page-dash')?.classList.contains('active'))return;
+  renderWorkspaceDirectory();
+  window.TaliMatchTrader?.refreshPortfolioSnapshot?.();
+},10000);
 fetchAnalytics();
 fetchPayout();
 fetchChallenges();
