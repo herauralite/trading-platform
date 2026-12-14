@@ -37,4 +37,16 @@ jobs:
         run: |
           CHROME="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
           test -n "$CHROME"
-          node scripts/qa/premium_browser_check.mjs "$CHROME"
+          # Public synthetic prototype only, pinned to the founder-approved source.
+          mkdir -p "$RUNNER_TEMP/tali-visual"
+          git fetch --no-tags origin 00b0c28fa765557fffe236201ec1c33874e0b1ac
+          git show 00b0c28fa765557fffe236201ec1c33874e0b1ac:docs/design/adaptive-workspace/workspace-review-2-compact.html > "$RUNNER_TEMP/tali-approved.html"
+          test "$(git hash-object "$RUNNER_TEMP/tali-approved.html")" = 3fecf9a7f0cd842aded7d9dfc37a52931a379f27
+          TALI_QA_VISUAL_DIR="$RUNNER_TEMP/tali-visual" TALI_QA_REFERENCE_FILE="$RUNNER_TEMP/tali-approved.html" node scripts/qa/premium_browser_check.mjs "$CHROME"
+      - name: Retain synthetic visual evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: revision-2-1-visual-evidence
+          path: ${{ runner.temp }}/tali-visual/*.png
+          if-no-files-found: error
+          retention-days: 7
