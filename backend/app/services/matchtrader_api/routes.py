@@ -243,12 +243,20 @@ async def list_connections(response: Response, view: str = "full", principal: Pr
 
 
 @router.get("/connections/{connection_id}/snapshot")
-async def get_snapshot(connection_id: int, response: Response, principal: Principal = Depends(ingest_auth.require_session_principal)):
-    """Everything persisted for one connection. Reads the database only; never contacts the broker."""
+async def get_snapshot(connection_id: int, response: Response, guardian: bool = False, tz: str = "UTC",
+                       principal: Principal = Depends(ingest_auth.require_session_principal)):
+    """Saved data only; optional Guardian calculation from the same read transaction."""
+    from app.services.account_setup import config as setup_config
     try:
-        snapshot = await get_read_models().read_owned_snapshot(connection_id, principal.user_id)
+        if guardian:
+            snapshot = await get_read_models().read_owned_snapshot(
+                connection_id, principal.user_id, guardian_tz=tz, setup_enabled=setup_config.enabled())
+        else:
+            snapshot = await get_read_models().read_owned_snapshot(connection_id, principal.user_id)
     except read_models.NotFound:
         raise HTTPException(status_code=404, detail="Connection not found") from None
+    except read_models.BadRange as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     _private(response)
     return snapshot
 
