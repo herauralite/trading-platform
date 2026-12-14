@@ -28,3 +28,34 @@ for(const [label,mutate] of Object.entries({
   missingNet:s=>s.rows[1].netCents=null,conflict:s=>s.rows.push({...s.rows[0],netCents:8}),
   tied:s=>s.rows[1].open=m,invalid:s=>s.rows[2].riskBp=NaN
 }))test('withhold on '+label,()=>{const s=sample();mutate(s);assert.equal(assess(s).status,'unavailable');assert.equal(checkIn(s,new Set()),null)})
+
+test('later evidence does not repeat an entry check-in',()=>{
+  const s=sample(),seen=new Set()
+  s.rows[2].riskBp=65
+  s.rows[1].netCents=0
+  assert.deepEqual(checkIn(s,seen),['over-risk'])
+  s.rows[1].netCents=-5000
+  s.now=s.asOf=10*m+1000
+  assert.ok(kinds(s).includes('post-loss'))
+  assert.equal(checkIn(s,seen),null)
+})
+test('a later realized daily stop is not suppressed by an entry check-in',()=>{
+  const s=sample(),seen=new Set()
+  s.plan.stopCents=15000
+  assert.deepEqual(checkIn(s,seen),['over-risk','post-loss'])
+  s.rows[2].close=11*m
+  s.rows[2].netCents=-6000
+  s.now=s.asOf=11*m
+  assert.deepEqual(checkIn(s,seen),['daily-stop'])
+  assert.equal(checkIn(s,seen),null)
+})
+test('distinct independent entries retain distinct check-ins',()=>{
+  const s=sample(),seen=new Set()
+  assert.deepEqual(checkIn(s,seen),['over-risk','post-loss'])
+  s.rows.push({...scope,id:'next',open:11*m,close:null,netCents:null,riskBp:75})
+  s.now=s.asOf=11*m
+  const prompt=checkIn(s,seen)
+  assert.ok(prompt.includes('trade-cap'))
+  assert.ok(prompt.includes('over-risk'))
+  assert.equal(checkIn(s,seen),null)
+})
