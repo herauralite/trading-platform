@@ -85,7 +85,7 @@
       getLive: function (connectionId, o) {
         return request('GET', '/connections/' + id(connectionId) + '/market/live?instrument=' + encodeURIComponent(String((o && o.instrument) || 'US30')), o);
       },
-      getSnapshot: function (connectionId, o) { return request('GET', '/connections/' + id(connectionId) + '/snapshot', o); },
+      getSnapshot: function (connectionId, o) { var query = o && o.guardian === true ? '?guardian=true&tz=' + encodeURIComponent(String(o.tz || 'UTC')) : ''; return request('GET', '/connections/' + id(connectionId) + '/snapshot' + query, o); },
       listTrades: function (connectionId, o) {
         o = o || {};
         var query = '?limit=' + encodeURIComponent(String(o.limit || 20)) + (o.cursor ? '&cursor=' + encodeURIComponent(o.cursor) : '');
