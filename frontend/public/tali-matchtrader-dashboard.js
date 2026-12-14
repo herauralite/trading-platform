@@ -13,7 +13,7 @@
     var state = freshState();
 
     function freshState() {
-      return { available: null, service: null, cardsSession: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null, portfolioInFlight: null, portfolioAttemptAt: null, portfolioAttempts: {} };
+      return { available: null, service: null, cardsSession: null, syncWatch: {}, lastConnectTimings: null, cards: [], snapshots: {}, lastFetch: {}, fetchFailed: {}, generation: 0, controller: null, historyCursor: {}, pollTimer: null, pollCount: 0, listError: null, pendingDisconnect: null, historyRequest: null, progress: {}, progressInFlight: {}, progressError: {}, rolloverTimer: null, portfolioInFlight: null, portfolioAttemptAt: null, portfolioAttempts: {}, guardianEpoch: {} };
     }
     function now() { return deps.now ? deps.now() : Date.now(); }
     function controller() {
@@ -43,6 +43,7 @@
     function reset() {
       onContextChange();
       if (state.pollTimer) deps.clearInterval(state.pollTimer);
+      if (state.rolloverTimer) (deps.clearTimeout || global.clearTimeout)(state.rolloverTimer);
       state = freshState();
       firstSync = {};
       clearTokenInput();
@@ -70,7 +71,7 @@
       state.rolloverTimer = null;
       state.cards = []; state.snapshots = {}; state.fetchFailed = {}; state.lastFetch = {};
       state.progress = {}; state.progressInFlight = {}; state.progressError = {};
-      state.portfolioInFlight = null; state.portfolioAttemptAt = null; state.portfolioAttempts = {};
+      state.portfolioInFlight = null; state.portfolioAttemptAt = null; state.portfolioAttempts = {}; state.guardianEpoch = {};
       state.listError = null; state.service = null; state.available = null; state.cardsSession = session;
     }
     function loadConnections() {
@@ -163,14 +164,26 @@
         return Promise.resolve();
       }
       state.lastFetch[accountKey] = now();
-      var context = captureContext(accountKey);
+      var context = captureContext(accountKey), guardianEpoch = state.guardianEpoch[accountKey] || 0;
       return api.getSnapshot(id, { signal: context.signal, guardian: true, tz: timeZone() }).then(function (snapshot) {
         if (!isCurrent(context)) return;
         if (!snapshot.connection || snapshot.connection.id !== id || snapshot.connection.account_key !== accountKey) return;   // identity check
+        // A rule save/retry after the request started invalidates its bundled calculation.
+        if (guardianEpoch !== (state.guardianEpoch[accountKey] || 0)) delete snapshot.guardian_progress;
         state.snapshots[accountKey] = snapshot;
         delete state.fetchFailed[accountKey];
+        var bundled = currentProgressFor(accountKey);
+        // Use the same server calculation for selected-account detail, avoiding the
+        // duplicate GET /progress. Explicit retries and older servers retain their path.
+        var adopted = bundled && !state.progressInFlight[accountKey];
+        if (adopted) {
+          state.progress[accountKey] = { data: bundled, at: now(), sig: progressSig(snapshot), dayEnd: Date.parse(bundled.daily_pnl.day_end) };
+          delete state.progressError[accountKey];
+          scheduleRollover(accountKey);
+        }
         render(snapshot);
-        refreshProgress(accountKey, false);
+        if (adopted) { if (host.onProgress) host.onProgress(accountKey, bundled); }
+        else refreshProgress(accountKey, false);
       }, function (err) {
         if (!isCurrent(context) || (err && err.name === 'AbortError')) return;
         if (err && err.status === 404) { loadConnections(); return; }
@@ -452,6 +465,18 @@
       var view = overlayProgress(core.deriveDisplayState(snapshot, now()), accountKey);
       host.applyApiState({ overviewStatus: view.overviewStatus, analytics: view.analytics, payout: view.payout });
     }
+    // Compact Guardian only accepts an account-owned same-transaction bundle.
+    function currentProgressFor(accountKey) {
+      var c = card(accountKey), s = state.snapshots[accountKey], p = s && s.guardian_progress;
+      if (!c || c.status !== 'active' || !s || !p || state.fetchFailed[accountKey] || state.listError) return null;
+      if (!s.connection || s.connection.status !== 'active' || s.connection.id !== c.id ||
+          s.connection.account_key !== accountKey || p.connection_id !== c.id ||
+          !p.currency || p.currency !== s.connection.currency || p.server_time !== s.server_time) return null;
+      var at = Date.parse(p.server_time), end = Date.parse(p.daily_pnl && p.daily_pnl.day_end);
+      if (!Number.isFinite(at) || at > now() || now() - at > 60000 ||
+          !Number.isFinite(end) || now() >= end) return null;
+      return p;
+    }
     function scheduleRollover(accountKey) {
       var entry = state.progress[accountKey], setT = deps.setTimeout || global.setTimeout, clearT = deps.clearTimeout || global.clearTimeout;
       if (state.rolloverTimer) { clearT(state.rolloverTimer); state.rolloverTimer = null; }
@@ -465,6 +490,11 @@
     function refreshProgress(accountKey, force) {
       var id = connectionIdForAccount(accountKey);
       if (id === null || !host || host.getActiveAccount() !== accountKey) return Promise.resolve();
+      if (force) {
+        state.guardianEpoch[accountKey] = (state.guardianEpoch[accountKey] || 0) + 1;
+        if (state.snapshots[accountKey]) delete state.snapshots[accountKey].guardian_progress;
+        if (host.onPortfolioSnapshot) host.onPortfolioSnapshot();
+      }
       var entry = state.progress[accountKey], snapshot = state.snapshots[accountKey];
       var sig = snapshot ? progressSig(snapshot) : '';
       // A new calendar day is asked for once; if the server's day hasn't moved yet (clock skew), at most every 15 s.
@@ -473,14 +503,14 @@
       if (state.progressInFlight[accountKey] && !force) return state.progressInFlight[accountKey];
       var context = captureContext(accountKey);
       var request = api.getProgress(id, { tz: timeZone(), signal: context.signal }).then(function (body) {
-        if (!isCurrent(context) || !body || body.connection_id !== id) return;          // late answer for another account or session
+        if (!isCurrent(context) || state.progressInFlight[accountKey] !== request || !body || body.connection_id !== id) return; // superseded or other account/session
         state.progress[accountKey] = { data: body, at: now(), sig: sig, dayEnd: Date.parse(body.daily_pnl && body.daily_pnl.day_end) || null };
         delete state.progressError[accountKey];
         scheduleRollover(accountKey);
         applyTiles(accountKey);
         if (host.onProgress) host.onProgress(accountKey, body);
       }, function (err) {
-        if (!isCurrent(context) || (err && err.name === 'AbortError')) return;
+        if (!isCurrent(context) || state.progressInFlight[accountKey] !== request || (err && err.name === 'AbortError')) return;
         if (state.progress[accountKey]) state.progress[accountKey].at = 0;                // keep the last figures; the next snapshot retries
         // Every loading state ends: the page shows this with a Retry instead of "Checking…" forever.
         state.progressError[accountKey] = (err && err.message) || 'TaliTrade could not be reached.';
@@ -777,19 +807,7 @@
       snapshotFor: function (accountKey) { return card(accountKey) ? state.snapshots[accountKey] || null : null; },
       progressFor: function (accountKey) { var e = card(accountKey) && state.progress[accountKey]; return e ? e.data : null; },
       progressErrorFor: function (accountKey) { return card(accountKey) ? state.progressError[accountKey] || null : null; },
-      // Compact Guardian only: trust the bundled calculation, never a separate progress
-      // response merely because the local snapshot signature happened to stay the same.
-      currentProgressFor: function (accountKey) {
-        var c = card(accountKey), s = state.snapshots[accountKey], p = s && s.guardian_progress;
-        if (!c || c.status !== 'active' || !s || !p || state.fetchFailed[accountKey] || state.listError) return null;
-        if (!s.connection || s.connection.status !== 'active' || s.connection.id !== c.id ||
-            s.connection.account_key !== accountKey || p.connection_id !== c.id ||
-            !p.currency || p.currency !== s.connection.currency || p.server_time !== s.server_time) return null;
-        var at = Date.parse(p.server_time), end = Date.parse(p.daily_pnl && p.daily_pnl.day_end);
-        if (!Number.isFinite(at) || at > now() || now() - at > 60000 ||
-            !Number.isFinite(end) || now() >= end) return null;
-        return p;
-      },
+      currentProgressFor: currentProgressFor,
       viewFor: function (accountKey) { var s = state.snapshots[accountKey]; return s ? core.deriveDisplayState(s, now()) : null; },
       refreshProgress: function (accountKey, force) { return refreshProgress(accountKey, force !== false); },
       saveFirmDay: function (accountKey, body) {
