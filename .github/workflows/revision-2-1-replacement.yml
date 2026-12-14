@@ -23,3 +23,10 @@ jobs:
           git show 00b0c28fa765557fffe236201ec1c33874e0b1ac:docs/design/adaptive-workspace/workspace-review-2-compact.html > "$RUNNER_TEMP/approved.html"
           test "$(git hash-object "$RUNNER_TEMP/approved.html")" = 3fecf9a7f0cd842aded7d9dfc37a52931a379f27
           node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const css=p=>fs.readFileSync(p,"utf8").match(/<style>[\s\S]*?<\/style>/)[0];assert.equal(css(process.env.RUNNER_TEMP+"/approved.html"),css("frontend/revision-2-1/index.html"));console.log("Approved CSS unchanged")'
+      - name: Build private offline sample review
+        run: node frontend/revision-2-1/build-offline-review.mjs "$RUNNER_TEMP/revision-2-1-review.html"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: revision-2-1-offline-review
+          path: ${{ runner.temp }}/revision-2-1-review.html
+          retention-days: 3
