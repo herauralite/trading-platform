@@ -5,7 +5,9 @@
 (function(global){
   'use strict';
   const origin='https://www.talitrade.com';
-  function canonical(location){return location?.origin===origin&&location.pathname==='/app';}
+  const routes=Object.freeze({'/app':'home','/app/':'home','/app/accounts':'accounts','/app/accounts/':'accounts','/app/connections':'accounts','/app/connections/':'accounts'});
+  function initialPage(path){return Object.hasOwn(routes,path)?routes[path]:null;}
+  function canonical(location){return location?.origin===origin&&initialPage(location.pathname)!==null;}
   function authConfig(c,location){
     if(!canonical(location)||c?.canonicalLoginDomain!=='www.talitrade.com'||c.loginDomain!==c.canonicalLoginDomain)throw Error('Sign-in host is not approved');
     if(c.authMode==='oidc'&&c.oidcEnabled===true){
@@ -43,5 +45,5 @@
     if(v?.ok!==true||!Number.isSafeInteger(c?.id)||c.id<=0||c.account_key!=='mtapi:'+c.id)throw Error('Connection outcome unconfirmed');
     return {id:c.account_key,active:c.status==='active'};
   }
-  global.TaliRevisionEntry=Object.freeze({canonical,authConfig,oidcUrl,callback,widgetPayload,sessionToken,canConnect,connectionPayload,connectionResult});
+  global.TaliRevisionEntry=Object.freeze({canonical,initialPage,authConfig,oidcUrl,callback,widgetPayload,sessionToken,canConnect,connectionPayload,connectionResult});
 })(globalThis);
