@@ -47,7 +47,7 @@ test('replacement shell contains no fixture injection, legacy UI assets or masco
 
 vm.runInContext(fs.readFileSync(new URL('./review-data.js',import.meta.url),'utf8'),context)
 const R=context.TaliRevisionReview
-const routine={enabled:true,date:'2026-12-14',activities:{prepare:{at:stamp},plan:null,learn:null,reflect:null},prepare:{revision:2,data:{emotion:'focused',intention:'Stay patient'}},plan:{revision:1,data:{day_type:'trading',risk_per_trade_pct:0.5,instruments:'EURUSD',account_ref:'mtapi:7'}},consistency:{history:[]}}
+const routine={enabled:true,date:'2026-12-14',activities:{prepare:{at:stamp},plan:null,learn:null,reflect:null},prepare:{revision:2,data:{emotion:'focused',intention:'Stay patient'}},plan:{revision:1,account_ref:'mtapi:7',data:{day_type:'trading',risk_per_trade_pct:0.5,instruments:'EURUSD'}},consistency:{history:[]}}
 test('Review reflects only gated server-confirmed routine completion',()=>{
  assert.equal(R.valid({enabled:false}),false)
  assert.equal(R.completion(null),0)
