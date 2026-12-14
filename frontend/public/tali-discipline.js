@@ -580,12 +580,17 @@
   }
 
   var STALE_NOTICE = 'Could not refresh your routine. Showing what was last loaded; nothing has been lost.';
+  // Home uses only the existing gated routine read; no page-open event or new API.
+  function homeSummaryActive() {
+    var home = doc.getElementById('page-dash');
+    return !!doc.getElementById('wsRoutineSummary') && !!home && home.classList.contains('active');
+  }
   async function load(opts) {
     opts = opts || {};
     if ((token() || null) !== sessionKey) resetSession();
-    if (!token() || !page.classList.contains('active')) return;
+    if (!token() || busy || (!page.classList.contains('active') && !homeSummaryActive())) return;
     var seq = ++loadSeq, mine = epoch, key = sessionKey;
-    if (!state) { loadError = false; render(); }
+    if (!state) { loadError = false; if (page.classList.contains('active')) render(); else renderSummary(); }
     try {
       var z = zone();
       var q = [z ? 'tz=' + encodeURIComponent(z) : '', opts.view ? 'view=page' : ''].filter(Boolean).join('&');
@@ -595,18 +600,21 @@
       if (!res.ok) throw new Error('status ' + res.status);
       var data = await res.json();
       if (!requestIsCurrent(mine, key) || seq !== loadSeq) return;
-      page.hidden = false;
+      if (!data || data.enabled !== true) { resetSession(); return; }
       var dayChanged = state && state.date !== data.date;
       state = data; loadError = false;
       if (notice === STALE_NOTICE) notice = '';
       if (dayChanged) { editing = {}; pending = {}; notice = notice || 'A new discipline day has started.'; }
+      renderSummary();
+      if (!page.classList.contains('active')) return; // do not build the journal from Home
+      page.hidden = false;
       if (opts.quiet && dirty) return;      // never wipe what the trader is typing
       render();
     } catch {
       if (!requestIsCurrent(mine, key) || seq !== loadSeq) return;
-      if (!state) { loadError = true; render(); return; }
+      if (!state) { loadError = true; if (page.classList.contains('active')) render(); else renderSummary(); return; }
       // Keep what was last loaded, but say it could not be refreshed (cleared by the next successful load).
-      if (notice !== STALE_NOTICE && (!notice || notice === 'A new discipline day has started.')) { notice = STALE_NOTICE; if (!dirty) render(); }
+      if (notice !== STALE_NOTICE && (!notice || notice === 'A new discipline day has started.')) { notice = STALE_NOTICE; renderSummary(); if (!dirty && page.classList.contains('active')) render(); }
     }
   }
 
@@ -729,7 +737,16 @@
       if (active && !wasActive) load({ quiet: true, view: true });
       wasActive = active;
     }).observe(page, { attributes: true, attributeFilter: ['class'] });
-    global.addEventListener('focus', function () { if (page.classList.contains('active') && !busy) load({ quiet: true }); });
+    var home = doc.getElementById('page-dash');
+    if (home && doc.getElementById('wsRoutineSummary')) {
+      var wasHome = homeSummaryActive();
+      new global.MutationObserver(function () {
+        var active = homeSummaryActive();
+        if (active && !wasHome) load({ quiet: true });
+        wasHome = active;
+      }).observe(home, { attributes: true, attributeFilter: ['class'] });
+    }
+    global.addEventListener('focus', function () { if ((page.classList.contains('active') || homeSummaryActive()) && !busy) load({ quiet: true }); });
     doc.addEventListener('tali:daily-answered', function () { if (page.classList.contains('active')) load({ quiet: true }); });
     doc.addEventListener('tali:session', function () { load({ quiet: true }); });      // load() resets on a new identity
     global.addEventListener('storage', function (e) {
