@@ -292,7 +292,13 @@ export function createPreviewBackend(name, { now = () => Date.now(), discipline 
       const a = m && accounts.find((x) => x.id === Number(m[1]))
       if (!a) return ok({ detail: 'Connection not found' }, 404)
       const rest = m[2] || ''
-      if (rest === '/snapshot') return ok(snapshot(a))
+      if (rest === '/snapshot') {
+        const saved = snapshot(a)
+        if (u.searchParams.get('guardian') === 'true' && !a.progressFails) {
+          saved.guardian_progress = { ...a.progress(a.currency), server_time: saved.server_time }
+        }
+        return ok(saved)
+      }
       if (rest === '/trades') {
         const limit = Math.min(Number(u.searchParams.get('limit')) || 20, 100), from = Number(u.searchParams.get('cursor') || 0)
         const page = a.trades.slice(from, from + limit), next = from + limit < a.trades.length ? String(from + limit) : null
