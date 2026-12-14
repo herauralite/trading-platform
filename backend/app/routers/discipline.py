@@ -4,6 +4,9 @@ The user is always the authenticated session's subject: no route accepts an owne
 response is private (no-store) and carries only the caller's own routine. See
 app/services/discipline.py for day-boundary, completion and privacy rules.
 """
+import os
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.core import ingest_auth
@@ -22,6 +25,19 @@ async def _allowed(principal: Principal = Depends(ingest_auth.require_session_pr
     if not discipline.enabled_for(principal.user_id):
         raise HTTPException(404, "Not found")      # rollout off for this user: indistinguishable from absent
     return principal.user_id
+
+
+@router.get("/founder-access")
+async def founder_access(response: Response, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    """Read-only eligibility check for the separately packaged founder review.
+    A single numeric owner ID is required; off, global and multi-user settings all deny.
+    No identity or routine is returned, and no routine day is created.
+    """
+    raw = os.getenv(discipline.ENV_FLAG, "").strip()
+    if not re.fullmatch(r"[1-9][0-9]+", raw) or raw != str(principal.user_id):
+        raise HTTPException(404, "Not found", headers={"Cache-Control": "private, no-store"})
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"allowed": True}
 
 
 @router.get("/today")
