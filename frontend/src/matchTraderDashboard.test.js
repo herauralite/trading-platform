@@ -696,3 +696,28 @@ test('Home portfolio drops late responses after account selection or session cha
     assert.equal(t.applied.length,0)
   }
 })
+
+test('selected dashboard reuses bundled calculation, but explicit refresh invalidates compact status', async () => {
+  const t=load(), base=snapshot(7);
+  const bundled={connection_id:7,currency:'USD',server_time:base.server_time,daily_pnl:{day_end:'2026-11-15T08:00:00Z'},rows:[]};
+  let snap={...base,guardian_progress:{...bundled}},release;
+  t.on('GET','/connections',(c,r)=>r(200,{service:{...READY,account_setup:true},connections:[{id:7,card:card(7)}]}));
+  t.on('GET','/connections/7/snapshot',(c,r)=>r(200,snap));
+  t.on('GET','/connections/7/progress',(c,r)=>new Promise(resolve=>{release=()=>resolve(r(200,bundled))}));
+  await t.bridge.loadConnections();
+  t.env.active='mtapi:7';
+  await t.bridge.refreshSnapshot('mtapi:7',{force:true});
+  assert.ok(t.bridge.currentProgressFor('mtapi:7'));
+  assert.ok(t.bridge.progressFor('mtapi:7'));
+  assert.equal(t.calls.filter(c=>c.url.includes('/progress?')).length,0);
+  const pending=t.bridge.refreshProgress('mtapi:7',true);
+  assert.equal(t.bridge.currentProgressFor('mtapi:7'),null);
+  release();
+  await pending;
+  assert.ok(t.bridge.progressFor('mtapi:7'));
+  assert.equal(t.bridge.currentProgressFor('mtapi:7'),null,'independent detail result cannot authorize a compact shield');
+  snap={...base,guardian_progress:{...bundled}};
+  await t.bridge.refreshSnapshot('mtapi:7',{force:true});
+  assert.ok(t.bridge.currentProgressFor('mtapi:7'));
+  assert.equal(t.calls.filter(c=>c.url.includes('/progress?')).length,1,'only explicit refresh needed a separate call');
+})
