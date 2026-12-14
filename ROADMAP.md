@@ -16,7 +16,7 @@ The product is software, not a bank, brokerage, custodian or execution service. 
 | --- | --- | --- |
 | Guardian | Protect capital | Reliable account monitoring, truthful risk and sync indicators, supported alerts, clear limitations. Stabilize before expansion. |
 | Discipline | Master habits | Phase 1 Daily Discipline Loop: preparation, plan or rest/observation day, learning, reflection, private routine calendar. Owner-only beta only after release gates. |
-| Intelligence | Learn and improve | Future evidence-based feedback from analytics, journal and learning. Discovery only after Phase 1 acceptance; no implementation authorized yet. |
+| Intelligence | Learn and improve | Future evidence-based feedback from analytics, journal and learning. Offline synthetic replay authorized in #242. Live integration still requires Phase 1 acceptance and separate approval. |
 
 Success means users can understand account status and limitations, complete a useful daily routine without needing to trade, and trust that data and permissions are correct. Measure completion, reliability, retention, support issues and accessibility in beta; establish targets from evidence rather than inventing adoption numbers.
 
@@ -92,6 +92,7 @@ Vercel production READY on the main SHA above at baseline; Railway API and Postg
 - Public launch target January 1, 2027; move date if evidence is insufficient. Do not confuse deployment with public release.
 
 ### Milestone E — Intelligence and post-1.0 growth (future)
+- Founder authorized the isolated #242 behavioral replay only. Keep it outside production code and use synthetic sessions.
 - Only after Phase 1 acceptance and separate product approval, explore journal/analytics-based learning, personalized feedback, richer connector coverage and sustainable growth.
 - No autonomous trading, unapproved financial integrations, unsupported risk predictions, or promises of profitability. Proposals are not authorization to implement.
 
@@ -147,6 +148,13 @@ At the start of each session read this roadmap, AGENTS.md, current main and rele
 Keep this document concise and current; detailed test evidence lives in the corresponding PR/runbook, not private chat-only state. Do not publish credentials, user identifiers, sensitive account data or screenshots containing personal information.
 
 ## 6. Progress log
+
+### 2026-12-14 UTC — Intelligence behavioral replay, isolated only
+
+- Founder requested an Intelligence map and implementation for excessive trading, excess risk and possible loss chasing. ChatGPT Work created [draft #242](https://github.com/herauralite/trading-platform/pull/242) at `ecbae69877dcf650856819a59b9a5ad49d23417b` off main 6d45247. This is a narrow exception for synthetic work. Keep Phase 2 integration, broker monitoring, messages, production Discipline and public launch on hold. #186 stays unmerged. #239 and #241 are unchanged.
+- Offline monitor and replay in scripts/qa/intelligence. Prototype plan breaches, rolling entry pace, realized daily stop and a compound post-loss check-in. Never infer motivation from losses alone. Missing risk is unknown. Local Node 25/25 and Chromium 24 scenario-width checks passed. No real data or efficacy claims.
+- Next after Phase 1 acceptance and separate authorization: verify account-bound pre-entry plans, complete broker execution sequences and net results, capture equity and original stop risk, test consented silent evaluation and review false alerts before any pilot. See #242 README for details. Existing independent, security, live and device gates remain unchanged.
+
 
 ### 2026-12-13 UTC — Isolated recovery rehearsal and calendar correction
 
