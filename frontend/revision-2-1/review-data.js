@@ -34,6 +34,8 @@
     }else if(kind==='plan'){
       if(!Object.hasOwn(dayTypes,values.dayType))throw Error('Choose a day type');
       out.day_type=dayTypes[values.dayType];put('notes',values.notes);
+      // The backend stores account_ref beside data, not inside it.
+      if(Object.hasOwn(state.plan||{},'account_ref'))put('account_ref',state.plan.account_ref);
       if(['rest','no_trade'].includes(out.day_type)){
         for(const k of ['risk_per_trade_pct','max_trades','daily_stop_value','daily_stop_unit','account_ref','session','instruments','setups','stop_conditions'])delete out[k];
       }else{
