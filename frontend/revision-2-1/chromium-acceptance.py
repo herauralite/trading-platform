@@ -73,33 +73,46 @@ def main():
         context.add_init_script("if(location.origin==='https://www.talitrade.com'&&!sessionStorage.getItem('qa-initialized')){localStorage.setItem('tali_session_token_v1','chromium-fixture-session');sessionStorage.setItem('qa-initialized','1')}")
         page=context.new_page()
         page.on("pageerror",lambda e: errors.append(str(e)))
+        cdp=context.new_cdp_session(page)
+        def evaluate(expression):
+            result=cdp.send("Runtime.evaluate",{"expression":expression,"returnByValue":True,"awaitPromise":True})
+            if "exceptionDetails" in result:
+                raise AssertionError(result["exceptionDetails"].get("text","Evaluation failed"))
+            return result["result"].get("value")
+        def wait(expression,timeout=30000):
+            end=time.monotonic()+timeout/1000
+            while time.monotonic()<end:
+                if evaluate(expression): return
+                page.wait_for_timeout(100)
+            raise AssertionError("Timed out: "+expression)
         page.goto(SITE+"/app")
-        page.wait_for_function("workspaceAccepted && accounts.length===2 && accounts.every(a=>a.freshness==='fresh')")
+        assert not evaluate("(()=>{try{eval('1');return true}catch(e){return false}})()"), "Production CSP must still forbid eval"
+        wait("workspaceAccepted && accounts.length===2 && accounts.every(a=>a.freshness==='fresh')")
         for width,height in ((1280,900),(820,1180),(390,844)):
             page.set_viewport_size({"width":width,"height":height})
             page.wait_for_timeout(150)
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+2"),f"Horizontal overflow at {width}"
+            assert evaluate("document.documentElement.scrollWidth <= innerWidth+2"),f"Horizontal overflow at {width}"
             assert page.locator("#main").is_visible()
         print("PASS actual Chromium desktop/tablet/mobile layout")
         page.set_viewport_size({"width":820,"height":1180})
-        page.evaluate("select('mtapi:8','accounts')")
-        page.wait_for_function("selected==='mtapi:8' && current().balance===80000")
-        page.evaluate("window.__qaNavigationMarker=1")
+        evaluate("select('mtapi:8','accounts')")
+        wait("selected==='mtapi:8' && current().balance===80000")
+        evaluate("window.__qaNavigationMarker=1")
         state["offline"]=True
-        page.wait_for_function("current()?.freshness==='delayed'",timeout=25000)
+        wait("current()?.freshness==='delayed'",timeout=25000)
         start=time.monotonic()
         while time.monotonic()-start<30:
-            assert page.evaluate("selected==='mtapi:8' && current().freshness!=='fresh' && current().balance===80000")
+            assert evaluate("selected==='mtapi:8' && current().freshness!=='fresh' && current().balance===80000")
             page.wait_for_timeout(1000)
         state["offline"]=False
-        page.evaluate("window.dispatchEvent(new Event('online'))")
-        page.wait_for_function("current()?.freshness==='fresh' && current().balance===80000",timeout=20000)
-        assert page.evaluate("window.__qaNavigationMarker===1 && selected==='mtapi:8'")
-        assert page.evaluate("new Set(accounts.map(a=>a.id)).size===accounts.length")
+        evaluate("window.dispatchEvent(new Event('online'))")
+        wait("current()?.freshness==='fresh' && current().balance===80000",timeout=20000)
+        assert evaluate("window.__qaNavigationMarker===1 && selected==='mtapi:8'")
+        assert evaluate("new Set(accounts.map(a=>a.id)).size===accounts.length")
         print("PASS 30-second intercepted outage, last-known values, recovery without reload, account isolation")
         state["expired"]=True
-        page.evaluate("refreshWorkspace()")
-        page.wait_for_function("!workspaceAccepted && accounts.length===0 && !localStorage.getItem('tali_session_token_v1')")
+        evaluate("refreshWorkspace()")
+        wait("!workspaceAccepted && accounts.length===0 && !localStorage.getItem('tali_session_token_v1')")
         assert page.locator("#dialogTitle").inner_text()=="Sign in required"
         assert not errors,errors
         print("PASS rejected session clears account data; no page errors")
