@@ -1383,7 +1383,7 @@ function normalizeLinkedAccount(a) {
 
 function hydrateAccountsMap(linkedAccounts, keepActive=true) {
   const currentToken=getSessionToken();
-  if(workspaceDirectorySession!==currentToken){ liveAccountsCache={}; acctBalances={}; }
+  if(workspaceDirectorySession!==currentToken){ liveAccountsCache={}; acctBalances={}; workspaceLegacyReports={}; workspaceLegacyReadAt=-1; workspaceLegacyFlight=null; }
   workspaceDirectorySession=currentToken;
   const prevActive = activeAcct;
   linkedAccounts = (Array.isArray(linkedAccounts) ? linkedAccounts : []).map(normalizeLinkedAccount).filter(Boolean);
@@ -2119,6 +2119,7 @@ let acctBalances={};
 let tradesCache={};
 let liveAccountsCache={};  // stores last-seen data for all accounts, for the sheet
 let workspaceDirectorySession='';
+let workspaceLegacyReports={}, workspaceLegacyReadAt=-1, workspaceLegacyFlight=null;
 const HISTORY_PAGE_SIZE=20;
 const historyState={
   filter:'all',
@@ -2570,6 +2571,42 @@ function workspaceAccountIdentity(id,info){
   const source=api?'Match-Trader · '+(profile?'Saved setup':'Stage/size need confirmation')+' · provider identifier as supplied'+(providerMode?' · Broker mode, not prop stage':''):(info.connectorType==='fundingpips_extension'?'FundingPips · extension':'Linked account')+' · account record';
   return {number:number==='…'?'Account number unavailable':number,stageLine:allocation+' · '+(stage||'Stage not confirmed'),label,source:source+(!currency?' · Currency not reported':''),currency,stage};
 }
+// Only the accepted, linked extension account set may consume the status feed.
+function workspaceLegacyRows(accounts,data,started,previous={}){
+  const out=Object.create(null);
+  for(const [id,info] of Object.entries(accounts)){
+    if(info?.connectorType!=='fundingpips_extension'||info.isActive===false||info.deactivated===true)continue;
+    if(data===null){
+      if(Object.hasOwn(previous,id))out[id]={...previous[id],feed:'error',until:0};
+      continue;
+    }
+    const live=Object.hasOwn(data?.accounts||{},id)?data.accounts[id]:null;
+    const stale=Object.hasOwn(data?.stale_accounts||{},id)?data.stale_accounts[id]:null;
+    const row=live||stale;
+    if(!row||String(row.accountId??'')!==id)continue;
+    const fresh=row.freshness;
+    const valid=!!live&&!stale&&fresh?.state==='live'&&Number.isFinite(fresh.age_seconds)&&fresh.age_seconds>=0&&
+      Number.isFinite(fresh.ttl_seconds)&&fresh.ttl_seconds>fresh.age_seconds;
+    out[id]={data:row,feed:valid?'live':'delayed',until:valid?started+(fresh.ttl_seconds-fresh.age_seconds)*1000:0};
+  }
+  return out;
+}
+function workspaceLegacyReadout(report,info,now){
+  if(!report)return {balance:'—',equity:'—',sync:'Waiting for account report',state:'unknown'};
+  const live=report.data||{},currency=workspaceCurrency(live.currency||info.currency);
+  const current=report.feed==='live'&&Number.isFinite(report.until)&&now<report.until;
+  const state=current?'reported':'attention';
+  const stamp=live.freshness?.last_updated||live.last_updated||'';
+  const d=new Date(stamp);
+  const prefix=current?'Last report':report.feed==='error'?'Connection error · last report':'Delayed · last report';
+  return {balance:workspaceMoney(live.balance,currency),equity:workspaceMoney(live.equity,currency),
+    sync:prefix+' '+(Number.isFinite(d.getTime())?d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'time unavailable'),state};
+}
+function acceptWorkspaceLegacyStatus(data,session,started){
+  if(!taliSessionAccepted||!session||session!==getSessionToken()||workspaceDirectorySession!==session||started<workspaceLegacyReadAt)return;
+  workspaceLegacyReadAt=started;
+  workspaceLegacyReports=workspaceLegacyRows(ACCOUNTS,data,started,workspaceLegacyReports);
+}
 function workspaceAccountFigures(id,info){
   const api=info.connectorType==='matchtrader_api',bridge=window.TaliMatchTrader;
   if(api){
@@ -2577,18 +2614,12 @@ function workspaceAccountFigures(id,info){
     const currency=workspaceCurrency(row?.currency||info.currency);
     return {balance:workspaceMoney(row?.balance,currency),equity:workspaceMoney(row?.equity,currency),sync:row?.sync||'Waiting for account data',state:row?.state||'unknown'};
   }
-  const live=liveAccountsCache[id]||{};
-  const currency=workspaceCurrency(live.currency||info.currency);
-  const stamp=live.last_sync||live.last_updated||'';
-  const d=new Date(stamp);
-  const status=String(live.sync_state||live.connector_state||live.lifecycle_state||live.status||'').toLowerCase();
-  const problem=!!live.error||/error|fail|disconnect|stale|paused|forbidden/.test(status);
-  return {
-    balance:workspaceMoney(live.balance??acctBalances[id],currency),
-    equity:workspaceMoney(live.equity,currency),
-    sync:(problem?'Connection needs attention · ':'')+(Number.isFinite(d.getTime())?'Last report '+d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Update time unavailable'),
-    state:problem?'attention':'reported'
-  };
+  if(info.connectorType==='fundingpips_extension'){
+    const report=Object.hasOwn(workspaceLegacyReports,id)?workspaceLegacyReports[id]:null;
+    return workspaceLegacyReadout(report,info,performance.now());
+  }
+  // Unsupported legacy identity: retain last-reported balance only, never call it current.
+  return {balance:workspaceMoney(acctBalances[id],workspaceCurrency(info.currency)),equity:'—',sync:'Account data not confirmed',state:'unknown'};
 }
 
 
@@ -2690,6 +2721,7 @@ function renderWorkspaceDirectory(){
   if(!page||!results||!status)return;
   // Clear even hidden DOM on loss/replacement of session. Account data only comes from the accepted map.
   if(!taliSessionAccepted||!getSessionToken()||workspaceDirectorySession!==getSessionToken()){
+    workspaceLegacyReports={}; workspaceLegacyReadAt=-1; workspaceLegacyFlight=null;
     document.getElementById('wsAccountOverview').hidden=true;
     document.getElementById('wsAccountStages').textContent='';
     document.getElementById('wsAccountConnections').textContent='';
@@ -2725,6 +2757,29 @@ function renderWorkspaceDirectory(){
     const next=Array.from(results.querySelectorAll('[data-ws-open]')).find(e=>e.dataset.wsOpen===focused);
     if(next)next.focus({preventScroll:true});
   }
+}
+// Mixed workspaces need an independent status read for their linked extension accounts.
+ // API-only workspaces never use this path, and it cannot update selected-account metrics.
+async function refreshWorkspaceLegacyPortfolio(){
+  const session=getSessionToken(),selected=activeAcct;
+  if(!taliSessionAccepted||!session||workspaceDirectorySession!==session||
+     !window.TaliMatchTrader?.isApiAccount(selected)||workspaceLegacyFlight||
+     !Object.values(ACCOUNTS).some(a=>a?.connectorType==='fundingpips_extension'&&a.isActive!==false&&!a.deactivated))return;
+  const request={session,selected,started:performance.now()};
+  workspaceLegacyFlight=request;
+  const current=()=>workspaceLegacyFlight===request&&taliSessionAccepted&&getSessionToken()===session&&workspaceDirectorySession===session&&activeAcct===selected;
+  try{
+    const res=await fetch(API+'/extension/status',{headers:taliAuthHeaders()});
+    if(!current())return;
+    if(res.status===401){handleSessionRejected();return;}
+    if(!res.ok)throw Error('status unavailable');
+    const data=await res.json();
+    if(!current())return;
+    acceptWorkspaceLegacyStatus(data,session,request.started);
+    renderWorkspaceDirectory();
+  }catch(_){
+    if(current()){acceptWorkspaceLegacyStatus(null,session,request.started);renderWorkspaceDirectory();}
+  }finally{if(workspaceLegacyFlight===request)workspaceLegacyFlight=null;}
 }
 function bindWorkspaceDirectory(){
   const page=document.getElementById('page-accounts');if(!page)return;
@@ -4200,6 +4255,7 @@ async function fetchStatus(){
     const feedAge=taliFeedAgeLabel(acct&&acct.freshness);
     // Track all accounts received (live ones) for sheet display
     if(data.accounts) Object.assign(liveAccountsCache, data.accounts);
+    acceptWorkspaceLegacyStatus(data,requestedSession,started);
     const statusEl=document.getElementById('tb-status');
     if(!acct){
       // Check if we ever had data for this account
@@ -4364,6 +4420,7 @@ async function fetchStatus(){
     refreshAccountSettingsSurface();
   }catch(e){
     if(requestSeq!==statusFetchSeq||requestedAcct!==activeAcct||requestedSession!==getSessionToken()) return;
+    acceptWorkspaceLegacyStatus(null,requestedSession,started);
     expireLegacyFreshness();
     document.getElementById('tb-status').textContent='connection error';
     document.getElementById('tb-status').style.color='var(--red)';
@@ -4392,6 +4449,7 @@ setInterval(()=>{
      document.hidden||!document.getElementById('page-dash')?.classList.contains('active'))return;
   renderWorkspaceDirectory();
   window.TaliMatchTrader?.refreshPortfolioSnapshot?.();
+  refreshWorkspaceLegacyPortfolio();
 },10000);
 fetchAnalytics();
 fetchPayout();
