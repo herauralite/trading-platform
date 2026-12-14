@@ -32,7 +32,8 @@ export function assess(s) {
   if (!Number.isSafeInteger(net)) return unavailable('amount')
   const signals = []
   const add = (kind,r,at,evidence) => signals.push({kind,at,evidence,
-    key:JSON.stringify([s.owner,s.account,s.session,r.id,kind])})
+    key:JSON.stringify([s.owner,s.account,s.session,r.id,kind]),
+    checkInKey:JSON.stringify([s.owner,s.account,s.session,r.id,kind==='daily-stop'?'daily-stop':'entry-check-in'])})
   let balance=0, stopped=false
   for (const r of closed) {
     balance+=r.netCents
@@ -62,12 +63,14 @@ export function assess(s) {
     riskUnknown:rows.filter(r=>r.riskBp===null).length,signals:signals.sort((a,b)=>a.at-b.at)}
 }
 
-// One check-in per decision. Call with a per-session Set, retained across polling.
+// One behavioral check-in per entry, even if later evidence adds a signal.
+// A later realized daily-stop event is separate; do not suppress it because entry feedback was shown.
+// Call with a per-session Set, retained across polling. Offline only.
 export function checkIn(snapshot, seen) {
   const result=assess(snapshot)
   if(result.status!=='evaluated') return null
-  const fresh=result.signals.filter(x=>!seen.has(x.key) && snapshot.now-x.at<=60000)
+  const fresh=result.signals.filter(x=>!seen.has(x.checkInKey) && snapshot.now-x.at<=60000)
   if(!fresh.length) return null
-  for(const x of fresh) seen.add(x.key)
+  for(const x of fresh) seen.add(x.checkInKey)
   return [...new Set(fresh.map(x=>x.kind))]
 }
