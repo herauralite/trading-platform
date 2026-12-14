@@ -150,6 +150,13 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-14, Revision 2.1 production cutover preflight (ChatGPT project)
+
+- Founder requested production replacement. Approval of the objective is recorded; required acceptance gates have not been waived. Start #247 `b3563ec50a60937c8f6abe57c54b9625b518745b`: all five hosted workflows PASS. Current Vercel production alias www.talitrade.com resolves to READY deployment `dpl_4p4ks9pMmdbkMzxtETVpLwjDegR6`, main `6d452476b6665560f38f581fe2f7a7ef9094773a`; listed as rollback candidate. No rollback or production promotion attempted.
+- Deployment blocker: normal Vite output and Vercel /app rewrite still use the existing app.html. Draft #247 at `c0bfaa898fd1a863d9092dcd5bb111bbe10971ed` adds canonical account/connection deep-link initialization and a disposable build rehearsal using the actual replacement HTML, absolute assets, version marker and unchanged CSS, excluding offline fixture artifacts. Normal public/dist and production routing remain unchanged. Exact-head CI pending at checkpoint.
+- Before activation: validate cutover package and real Chromium/authenticated isolated acceptance (Telegram, provider onboarding, account lifecycle and isolation, S1–S5, Review persistence, disabled Discipline for ordinary users), resolve blocking review findings, verify coordinated Railway/Vercel recovery controls and production gate dependencies. Actual build activation requires a reviewed deployment integration change with exact-head checks; do not promote the current preview or offline artifact.
+- #247 remains HOLD; production Discipline and public release remain NO-GO, historical Neon revocation INCONCLUSIVE. No production writes, merges, deployment, feature activation or spending performed.
+
 ### 2026-12-14, Revision 2.1 entry UI and offline review (ChatGPT project)
 
 - #247 start `3ac210a36db3f6ae9025f9fda03d6882166addd5`: all five hosted workflows PASS. Canonical Telegram web sign-in (existing widget/OIDC contracts), callback invalidation, local sign-out, read-only Match-Trader onboarding and service gating wired in replacement UI. Live entry restricted to canonical /app; no live credentials collected or production routes changed.
