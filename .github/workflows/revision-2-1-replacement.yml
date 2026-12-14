@@ -1,0 +1,23 @@
+name: revision-2-1-replacement
+on:
+  pull_request:
+    paths:
+      - 'frontend/revision-2-1/**'
+      - '.github/workflows/revision-2-1-replacement.yml'
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test frontend/revision-2-1/workspace.test.mjs
+      - name: Verify original visual baseline
+        run: |
+          git fetch --no-tags origin 00b0c28fa765557fffe236201ec1c33874e0b1ac
+          git show 00b0c28fa765557fffe236201ec1c33874e0b1ac:docs/design/adaptive-workspace/workspace-review-2-compact.html > "$RUNNER_TEMP/approved.html"
+          test "$(git hash-object "$RUNNER_TEMP/approved.html")" = 3fecf9a7f0cd842aded7d9dfc37a52931a379f27
+          node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const css=p=>fs.readFileSync(p,"utf8").match(/<style>[\s\S]*?<\/style>/)[0];assert.equal(css(process.env.RUNNER_TEMP+"/approved.html"),css("frontend/revision-2-1/index.html"));console.log("Approved CSS unchanged")'
