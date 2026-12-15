@@ -2,7 +2,7 @@ const test=require('node:test'),crypto=require('node:crypto');
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../public/landing/orbit.js'),'utf8');
 const baseline=fs.readFileSync(path.join(__dirname,'fixtures/landing-orbit-original.txt'),'utf8');
-function runtime(src,{reduced=false,canvasContext=null}={}){
+function runtime(src,{reduced=false,canvasContext=null,random=()=>.4321}={}){
  const callbacks={},docEvents={},mqEvents={},frames=new Map();
  let id=0,clock=0,observer,paintCount=0,routePoints=[],stars=[];
  const grad={addColorStop(){}};
@@ -13,7 +13,7 @@ function runtime(src,{reduced=false,canvasContext=null}={}){
  const canvas={width:0,height:0,clientWidth:800,clientHeight:650,parentElement:{},getContext:()=>ctx,getBoundingClientRect:()=>({width:800,height:650}),addEventListener(k,f){callbacks['canvas:'+k]=f}};
  const document={hidden:false,querySelector:()=>canvas,addEventListener(k,f){docEvents[k]=f},documentElement:{classList:{add(){}}}};
  const mq={matches:reduced,addEventListener(k,f){mqEvents[k]=f}};
- const deterministicMath=Object.create(Math);deterministicMath.random=()=>.4321;
+ const deterministicMath=Object.create(Math);deterministicMath.random=random;
  const s={Math:deterministicMath,window:{addEventListener(k,f){callbacks[k]=f}},document,matchMedia:()=>mq,devicePixelRatio:1,scrollY:0,
  requestAnimationFrame(f){frames.set(++id,f);return id;},cancelAnimationFrame(i){frames.delete(i)},
  ResizeObserver:class{constructor(f){}observe(){}},
@@ -26,7 +26,7 @@ function runtime(src,{reduced=false,canvasContext=null}={}){
  const testSrc=src.replace('  resize();\n  // Reveal',expose+'\n  resize();\n  // Reveal').replace('light(...point(q),route.headSize,.68);','globalThis.__route(...point(q),q,i);light(...point(q),route.headSize,.68);');
  vm.createContext(s);vm.runInContext(testSrc,s);
  function step(hz,n=1){for(let j=0;j<n;j++){clock+=1000/hz;const f=[...frames.values()];frames.clear();f.forEach(fn=>fn(clock));}}
- return {s,step,read:()=>s.inspect(),points:()=>routePoints.slice(),paintCount:()=>paintCount,frames:()=>frames.size,visible(v){observer([{intersectionRatio:v?1:0}]);},scroll(v){s.scrollY=v;callbacks.scroll();},hidden(v){document.hidden=v;docEvents.visibilitychange();},reduce(v){mq.matches=v;mqEvents.change();}};
+ return {s,step,read:()=>s.inspect(),points:()=>routePoints.slice(),paintCount:()=>paintCount,frames:()=>frames.size,visible(v){observer([{intersectionRatio:v?1:0}]);},scroll(v){s.scrollY=v;callbacks.scroll();},hidden(v){document.hidden=v;docEvents.visibilitychange();},setPreference(v){mq.matches=v},deliverChange(){mqEvents.change()},reduce(v){mq.matches=v;mqEvents.change();}};
 }
 // The original signed scroll integrator and scroll meteor state must remain
 // bit-for-bit identical under active scroll impulses at multiple frame rates.
@@ -73,4 +73,69 @@ for(const hz of [30,60,120]){
 const reduced=runtime(source,{reduced:true});reduced.visible(true);reduced.step(60,120);assert.equal(reduced.frames(),0);assert.equal(reduced.points().length,0);assert.equal(reduced.read().t,0);
 console.log('PASS: initial reduced-motion view remains static with no packet or meteor animation.');
 
+});
+
+// Count the actual route and marker strokes, including the static frame where
+// no packet is drawn. Keep preference detection separate from event delivery.
+function observeGlobe(seed, reduced = false) {
+  const gradient = {addColorStop() {}};
+  let lines = 0, markers = 0, paints = 0;
+  const canvasContext = new Proxy({
+    clearRect() {
+      lines = markers = 0;
+      paints++;
+    },
+    createRadialGradient: () => gradient,
+    createLinearGradient: () => gradient,
+    stroke() {
+      if (this.strokeStyle === '#8fdeff99') lines++;
+      if (this.strokeStyle === '#a4e3ffa0') markers++;
+    }
+  }, {get: (target, key) => target[key] ?? (() => {})});
+  const globe = runtime(source, {reduced, canvasContext, random: () => seed / 2147483647});
+  globe.visible(true);
+  return { ...globe, snapshot: () => ({lines, markers, paints, queued: globe.frames()}) };
+}
+
+test('reduced motion paints the static globe in either media event and frame order', () => {
+  function assertStatic(globe, label) {
+    const {paints, ...frame} = globe.snapshot();
+    assert.deepEqual(frame, {lines: 1, markers: 2, queued: 0}, label);
+    return paints;
+  }
+
+  for (const hz of [30, 60, 120]) {
+    for (const seed of [7123, 82341, 93214, 44122]) {
+      const label = hz + ' Hz, seed ' + seed;
+      assertStatic(observeGlobe(seed, true), label + ' initial reduced motion');
+      for (const order of ['change-first', 'raf-first']) {
+        const globe = observeGlobe(seed);
+        for (let k = 0; k < hz * 25 && globe.snapshot().lines < 2; k++) globe.step(hz);
+        const before = globe.snapshot();
+        const detail = label + ', ' + order;
+        assert.ok(before.lines >= 2, detail + ' needs multiple active routes');
+
+        globe.setPreference(true);
+        if (order === 'raf-first') {
+          globe.step(hz);
+          assert.ok(assertStatic(globe, detail) > before.paints, detail + ' must repaint before change');
+        }
+        globe.deliverChange();
+        const still = assertStatic(globe, detail);
+        assert.ok(still > before.paints, detail);
+        globe.step(hz, hz / 2);
+        assert.equal(assertStatic(globe, detail), still, detail + ' should stay idle');
+
+        globe.hidden(true);
+        globe.hidden(false);
+        globe.visible(false);
+        globe.visible(true);
+        const restored = assertStatic(globe, detail);
+        globe.reduce(false);
+        globe.step(hz, hz);
+        assert.ok(globe.snapshot().paints > restored, detail + ' should resume painting');
+        assert.equal(globe.frames(), 1, detail + ' should resume one loop');
+      }
+    }
+  }
 });

@@ -633,7 +633,10 @@
   }
   function tick(now) {
     frame = 0;
-    if (!visible || reduce.matches || document.hidden) { last = 0; return; }
+    // The preference can change before its asynchronous change event arrives.
+    // Never leave a previously animated frame frozen in reduced-motion mode.
+    if (reduce.matches) { reset(); return; }
+    if (!visible || document.hidden) { last = 0; return; }
     if (!last || now-last>=31) {
       advance(last ? min(.065,(now-last)/1000) : 1/60);
       last = now;
