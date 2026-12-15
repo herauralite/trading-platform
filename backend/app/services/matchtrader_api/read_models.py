@@ -494,7 +494,7 @@ def analytics_summary(row: dict, positions: dict) -> dict:
     * an *entry* is one closing fill (uid). A position closed in parts counts once per part;
     * a *position* is grouped by position id, with its entries' net results added up;
     * net results are the broker's ``netProfit`` (commission and swap already included); they are
-      never added again. Cash ledger rows (deposits, withdrawals, CLOSE_POSITION) are not counted;
+      never added again. Cash ledger rows (deposits, withdrawals, CLOSE_POSITION, COMMISSION, SWAP) are not counted;
     * breakeven = exactly zero net. Win rate = winning / all entries with a net result, so
       breakevens count as not winning. Entries without a net result are reported, not counted;
     * profit factor = gross wins / |gross losses|; with no losses it is undefined, not infinite."""
@@ -528,7 +528,7 @@ COUNTING_RULES = {
     "win_rate": "Winning entries divided by entries with a net result. Breakeven (exactly zero) counts as not winning.",
     "profit_factor": "Gross wins divided by the absolute gross losses. Undefined when there are no losses.",
     "averages": "Rounded to 2 decimal places. Profit factor to 2, percentages to 1.",
-    "excluded": "Cash ledger entries (deposits, withdrawals, CLOSE_POSITION adjustments) are not counted as trade results.",
+    "excluded": "Ledger entries (deposits, withdrawals, CLOSE_POSITION settlements, COMMISSION and SWAP rows) are not counted as trade results; fees are already inside each trade's net result.",
     "daily": "Grouped by the calendar day of the close time in the stated time zone.",
     "cumulative": "Running total of realized net results by day. It is not an account-equity or balance curve.",
 }
