@@ -1,0 +1,1320 @@
+{
+  "verdict": "PENDING",
+  "baseline": "http://127.0.0.1:5198",
+  "candidate": "http://127.0.0.1:5250",
+  "browser": "Chrome/158.0.8127.107",
+  "dpr": 1,
+  "timezone": "America/Los_Angeles",
+  "locale": "en-US",
+  "fontAssets": {
+    "packages": {
+      "@fontsource/inter": "5.3.2",
+      "@fontsource/jetbrains-mono": "5.3.1"
+    },
+    "files": {
+      "inter-latin-300-normal.woff2": "be0276550393a72b94d673505567dceba801511d5e1ca5a87793190dc5d5a6ca",
+      "inter-latin-400-normal.woff2": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
+      "inter-latin-500-normal.woff2": "f3779f1efccc4bdcdf9c0a02ab95bf6bd092ed09c48c08cedc725889edd1d19f",
+      "inter-latin-600-normal.woff2": "f9a06e79cd3a2a20951c0f0e28f66dd0e6d3fda73911d640a2125c8fcb78f21a",
+      "inter-latin-700-normal.woff2": "6f56409fd3d64bb85f7d070bce20749db2d66b6d63cec586cc22d1c761be2491",
+      "jetbrains-mono-latin-400-normal.woff2": "14425ba9c695763c1547f48a206b7aa60350a33ae23de09f0407877f3fcd89eb",
+      "jetbrains-mono-latin-500-normal.woff2": "cb182feeed4d798ff6961d3c79f7026279448fca0676438aaecb21f3fc39553a",
+      "jetbrains-mono-latin-600-normal.woff2": "400c6bfda18d5d14acad1c15d6dcb9f8e13c015e7286317e0b9a482539bef147"
+    },
+    "claim": "Same files on both sides. Not verified to be byte-identical to the files Google Fonts serves to production."
+  },
+  "captures": [
+    {
+      "name": "fresh-390",
+      "state": "current data, daily loss near its limit",
+      "pixels": {
+        "aH": 2249,
+        "cH": 2400,
+        "pct": 17.735
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "fresh-834",
+      "state": "current data, daily loss near its limit",
+      "pixels": {
+        "aH": 1856,
+        "cH": 1916,
+        "pct": 10.049
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "fresh-1440",
+      "state": "current data, daily loss near its limit",
+      "pixels": {
+        "aH": 1206,
+        "cH": 1266,
+        "pct": 12.33
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "healthy-390",
+      "state": "current data, within limits",
+      "pixels": {
+        "aH": 2023,
+        "cH": 2185,
+        "pct": 18.043
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "healthy-834",
+      "state": "current data, within limits",
+      "pixels": {
+        "aH": 1604,
+        "cH": 1664,
+        "pct": 10.599
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "healthy-1440",
+      "state": "current data, within limits",
+      "pixels": {
+        "aH": 1059,
+        "cH": 1119,
+        "pct": 12.259
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "unknown-390",
+      "state": "rules not confirmed",
+      "pixels": {
+        "aH": 1933,
+        "cH": 2095,
+        "pct": 18.379
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "unknown-834",
+      "state": "rules not confirmed",
+      "pixels": {
+        "aH": 1610,
+        "cH": 1670,
+        "pct": 10.347
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "unknown-1440",
+      "state": "rules not confirmed",
+      "pixels": {
+        "aH": 1110,
+        "cH": 1170,
+        "pct": 11.182
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "empty-390",
+      "state": "no account connected",
+      "pixels": {
+        "aH": 844,
+        "cH": 844,
+        "pct": 0
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "disclosure": ""
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "",
+        "disclosure": ""
+      }
+    },
+    {
+      "name": "empty-834",
+      "state": "no account connected",
+      "pixels": {
+        "aH": 1112,
+        "cH": 1112,
+        "pct": 0
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "disclosure": ""
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "",
+        "disclosure": ""
+      }
+    },
+    {
+      "name": "empty-1440",
+      "state": "no account connected",
+      "pixels": {
+        "aH": 900,
+        "cH": 900,
+        "pct": 0
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "disclosure": ""
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "",
+        "disclosure": ""
+      }
+    },
+    {
+      "name": "analytics-390",
+      "state": "Analytics page",
+      "pixels": {
+        "aH": 4041,
+        "cH": 4041,
+        "pct": 0.041
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "",
+        "meter figure": "",
+        "table figure": "",
+        "disclosure": ""
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "",
+        "meter figure": "",
+        "table figure": "",
+        "disclosure": ""
+      }
+    },
+    {
+      "name": "analytics-834",
+      "state": "Analytics page",
+      "pixels": {
+        "aH": 2888,
+        "cH": 2888,
+        "pct": 0
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "",
+        "meter figure": "",
+        "table figure": "",
+        "disclosure": ""
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "",
+        "meter figure": "",
+        "table figure": "",
+        "disclosure": ""
+      }
+    },
+    {
+      "name": "analytics-1440",
+      "state": "Analytics page",
+      "pixels": {
+        "aH": 2888,
+        "cH": 2888,
+        "pct": 0
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "",
+        "meter figure": "",
+        "table figure": "",
+        "disclosure": ""
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "",
+        "meter figure": "",
+        "table figure": "",
+        "disclosure": ""
+      }
+    },
+    {
+      "name": "delayed-390",
+      "state": "summary 14 minutes old",
+      "pixels": {
+        "aH": 2380,
+        "cH": 2568,
+        "pct": 18.24
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "delayed-834",
+      "state": "summary 14 minutes old",
+      "pixels": {
+        "aH": 1976,
+        "cH": 2055,
+        "pct": 10.581
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "delayed-1440",
+      "state": "summary 14 minutes old",
+      "pixels": {
+        "aH": 1326,
+        "cH": 1406,
+        "pct": 12.829
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "critical-390",
+      "state": "daily loss past the limit (server status)",
+      "pixels": {
+        "aH": 2249,
+        "cH": 2375,
+        "pct": 16.771
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "critical-834",
+      "state": "daily loss past the limit (server status)",
+      "pixels": {
+        "aH": 1856,
+        "cH": 1916,
+        "pct": 10.051
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "critical-1440",
+      "state": "daily loss past the limit (server status)",
+      "pixels": {
+        "aH": 1206,
+        "cH": 1266,
+        "pct": 12.333
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "disconnected-390",
+      "state": "broker needs re-authorisation",
+      "pixels": {
+        "aH": 2350,
+        "cH": 2555,
+        "pct": 19.046
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "disconnected-834",
+      "state": "broker needs re-authorisation",
+      "pixels": {
+        "aH": 1928,
+        "cH": 2025,
+        "pct": 11.557
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "disconnected-1440",
+      "state": "broker needs re-authorisation",
+      "pixels": {
+        "aH": 1278,
+        "cH": 1358,
+        "pct": 13.225
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "outage-390",
+      "state": "snapshot requests failing",
+      "pixels": {
+        "aH": 2249,
+        "cH": 2437,
+        "pct": 18.984
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "outage-834",
+      "state": "snapshot requests failing",
+      "pixels": {
+        "aH": 1856,
+        "cH": 1935,
+        "pct": 11.202
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "outage-1440",
+      "state": "snapshot requests failing",
+      "pixels": {
+        "aH": 1206,
+        "cH": 1286,
+        "pct": 13.975
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "recovered-390",
+      "state": "outage, then a successful refresh without reload",
+      "pixels": {
+        "aH": 2249,
+        "cH": 2400,
+        "pct": 17.735
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "recovered-834",
+      "state": "outage, then a successful refresh without reload",
+      "pixels": {
+        "aH": 1856,
+        "cH": 1916,
+        "pct": 10.049
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    },
+    {
+      "name": "recovered-1440",
+      "state": "outage, then a successful refresh without reload",
+      "pixels": {
+        "aH": 1206,
+        "cH": 1266,
+        "pct": 12.321
+      },
+      "fontsBaseline": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      },
+      "fontsCandidate": {
+        "body text": "Inter SemiBold (web font)",
+        "meter label": "Inter SemiBold (web font)",
+        "meter figure": "JetBrains Mono SemiBold (web font)",
+        "table figure": "JetBrains Mono (web font)",
+        "disclosure": "Inter SemiBold (web font), Inter (web font)"
+      }
+    }
+  ],
+  "deviations": [
+    {
+      "type": "new-component",
+      "key": "div.guardian-summary.meter-explain",
+      "where": [
+        "#guardianSummary \"Daily loss is close to the limit.\""
+      ],
+      "props": [
+        {
+          "prop": "look",
+          "from": null,
+          "to": "background-color: rgba(0, 0, 0, 0); background-image: none; border-top-width: 0px; border-top-style: none; border-top-color: rgb(232, 244, 253); border-radius: 0px; box-shadow: none; opacity: 1; filter: none; stroke: none; stroke-width: 1px; fill: rgb(0, 0, 0)"
+        }
+      ],
+      "exception": "C2-summary",
+      "category": "functional",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "fresh-834",
+        "fresh-1440",
+        "healthy-390",
+        "healthy-834",
+        "healthy-1440",
+        "unknown-390",
+        "unknown-834",
+        "unknown-1440",
+        "delayed-390",
+        "delayed-834",
+        "delayed-1440",
+        "critical-390",
+        "critical-834",
+        "critical-1440",
+        "disconnected-390",
+        "disconnected-834",
+        "disconnected-1440",
+        "outage-390",
+        "outage-834",
+        "outage-1440",
+        "recovered-390",
+        "recovered-834",
+        "recovered-1440"
+      ]
+    },
+    {
+      "type": "new-component",
+      "key": "h3.challenge-sub.meter-q",
+      "where": [
+        "#challengeSubTitle \"Challenge progress\""
+      ],
+      "props": [
+        {
+          "prop": "look",
+          "from": null,
+          "to": "font-family: Inter, sans-serif; font-size: 13px; font-weight: 600; font-style: normal; color: rgb(163, 192, 212); letter-spacing: 0.2px; text-transform: none; text-decoration-line: none; background-color: rgba(0, 0, 0, 0); background-image: none; border-top-width: 0px; border-top-style: none; border-top-color: rgb(163, 192, 212); border-radius: 0px; box-shadow: none; opacity: 1; filter: none; stroke: none; stroke-width: 1px; fill: rgb(0, 0, 0)"
+        }
+      ],
+      "exception": "C2-subsection",
+      "category": "functional",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "fresh-834",
+        "fresh-1440",
+        "healthy-390",
+        "healthy-834",
+        "healthy-1440",
+        "unknown-390",
+        "unknown-834",
+        "unknown-1440",
+        "delayed-390",
+        "delayed-834",
+        "delayed-1440",
+        "critical-390",
+        "critical-834",
+        "critical-1440",
+        "disconnected-390",
+        "disconnected-834",
+        "disconnected-1440",
+        "outage-390",
+        "outage-834",
+        "outage-1440",
+        "recovered-390",
+        "recovered-834",
+        "recovered-1440"
+      ]
+    },
+    {
+      "type": "layout",
+      "key": "thead < table.dash-table",
+      "where": [
+        "\"SymbolSideLotsOpen priceOpenedOpen P&L\"",
+        "\"SymbolOrderLotsPrice\""
+      ],
+      "props": [
+        {
+          "prop": "display",
+          "from": "table-header-group",
+          "to": "block"
+        },
+        {
+          "prop": "position",
+          "from": "static",
+          "to": "absolute"
+        }
+      ],
+      "exception": "C1-phone-rows",
+      "category": "layout",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "healthy-390",
+        "unknown-390",
+        "delayed-390",
+        "critical-390",
+        "disconnected-390",
+        "outage-390",
+        "recovered-390"
+      ]
+    },
+    {
+      "type": "layout",
+      "key": "tr < table.dash-table",
+      "where": [
+        "\"XAUUSDBuy0.202651.40Dec 12, 2026, 7:25 P\"",
+        "\"US30Sell0.5039012.0Dec 12, 2026, 7:25 PM\""
+      ],
+      "props": [
+        {
+          "prop": "display",
+          "from": "table-row",
+          "to": "flex"
+        },
+        {
+          "prop": "padding-top",
+          "from": "0px",
+          "to": "9px"
+        },
+        {
+          "prop": "padding-bottom",
+          "from": "0px",
+          "to": "9px"
+        },
+        {
+          "prop": "gap",
+          "from": "normal",
+          "to": "3px 10px"
+        },
+        {
+          "prop": "flex-wrap",
+          "from": "nowrap",
+          "to": "wrap"
+        }
+      ],
+      "exception": "C1-phone-rows",
+      "category": "layout",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "healthy-390",
+        "unknown-390",
+        "delayed-390",
+        "critical-390",
+        "disconnected-390",
+        "outage-390",
+        "recovered-390"
+      ]
+    },
+    {
+      "type": "new-component",
+      "key": "tr < table.dash-table::after",
+      "where": [
+        "\"XAUUSDBuy0.202651.40Dec 12, 2026, 7:25 P\"",
+        "\"US30Sell0.5039012.0Dec 12, 2026, 7:25 PM\""
+      ],
+      "props": [
+        {
+          "prop": "look",
+          "from": null,
+          "to": "background-color: rgba(0, 0, 0, 0); background-image: none; border-top-width: 0px; border-top-style: none; border-top-color: rgb(232, 244, 253); border-radius: 0px; box-shadow: none; opacity: 1; filter: none; stroke: none; stroke-width: 1px; fill: rgb(0, 0, 0)"
+        }
+      ],
+      "exception": "C1-row-break",
+      "category": "layout",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "healthy-390",
+        "unknown-390",
+        "delayed-390",
+        "critical-390",
+        "disconnected-390",
+        "outage-390",
+        "recovered-390"
+      ]
+    },
+    {
+      "type": "layout",
+      "key": "td < table.dash-table",
+      "where": [
+        "\"XAUUSD\"",
+        "\"US30\""
+      ],
+      "props": [
+        {
+          "prop": "display",
+          "from": "table-cell",
+          "to": "block"
+        },
+        {
+          "prop": "padding-top",
+          "from": "9px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-right",
+          "from": "8px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-bottom",
+          "from": "9px",
+          "to": "0px"
+        },
+        {
+          "prop": "order",
+          "from": "0",
+          "to": "1"
+        }
+      ],
+      "exception": "C1-phone-rows",
+      "category": "layout",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "healthy-390",
+        "unknown-390",
+        "delayed-390",
+        "critical-390",
+        "disconnected-390",
+        "outage-390",
+        "recovered-390"
+      ]
+    },
+    {
+      "type": "layout",
+      "key": "td < table.dash-table",
+      "where": [
+        "\"Buy\"",
+        "\"Sell\""
+      ],
+      "props": [
+        {
+          "prop": "display",
+          "from": "table-cell",
+          "to": "block"
+        },
+        {
+          "prop": "padding-top",
+          "from": "9px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-right",
+          "from": "8px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-bottom",
+          "from": "9px",
+          "to": "0px"
+        },
+        {
+          "prop": "order",
+          "from": "0",
+          "to": "4"
+        }
+      ],
+      "exception": "C1-phone-rows",
+      "category": "layout",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "healthy-390",
+        "unknown-390",
+        "delayed-390",
+        "critical-390",
+        "disconnected-390",
+        "outage-390",
+        "recovered-390"
+      ]
+    },
+    {
+      "type": "look",
+      "key": "td.dt-num.opt",
+      "where": [
+        "\"0.20\"",
+        "\"2651.40\""
+      ],
+      "props": [
+        {
+          "prop": "font-size",
+          "from": "13px",
+          "to": "12.5px"
+        }
+      ],
+      "exception": "C1-revealed-cells",
+      "category": "layout",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "healthy-390",
+        "unknown-390",
+        "delayed-390",
+        "critical-390",
+        "disconnected-390",
+        "outage-390",
+        "recovered-390"
+      ]
+    },
+    {
+      "type": "layout",
+      "key": "td.dt-num.opt",
+      "where": [
+        "\"0.20\"",
+        "\"2651.40\""
+      ],
+      "props": [
+        {
+          "prop": "display",
+          "from": "table-cell",
+          "to": "block"
+        },
+        {
+          "prop": "padding-top",
+          "from": "9px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-right",
+          "from": "8px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-bottom",
+          "from": "9px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-left",
+          "from": "8px",
+          "to": "0px"
+        },
+        {
+          "prop": "order",
+          "from": "0",
+          "to": "4"
+        }
+      ],
+      "exception": "C1-phone-rows",
+      "category": "layout",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "healthy-390",
+        "unknown-390",
+        "delayed-390",
+        "critical-390",
+        "disconnected-390",
+        "outage-390",
+        "recovered-390"
+      ]
+    },
+    {
+      "type": "new-component",
+      "key": "td.dt-num.opt::before",
+      "where": [
+        "\"0.20\"",
+        "\"2651.40\""
+      ],
+      "props": [
+        {
+          "prop": "look",
+          "from": null,
+          "to": "font-family: Inter, sans-serif; font-size: 12px; font-weight: 600; font-style: normal; color: rgb(163, 192, 212); letter-spacing: normal; text-transform: none; text-decoration-line: none; background-color: rgba(0, 0, 0, 0); background-image: none; border-top-width: 0px; border-top-style: none; border-top-color: rgb(163, 192, 212); border-radius: 0px; box-shadow: none; opacity: 1; filter: none; stroke: none; stroke-width: 1px; fill: rgb(0, 0, 0)"
+        }
+      ],
+      "exception": "C1-labels",
+      "category": "accessibility",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "healthy-390",
+        "unknown-390",
+        "delayed-390",
+        "critical-390",
+        "disconnected-390",
+        "outage-390",
+        "recovered-390"
+      ]
+    },
+    {
+      "type": "layout",
+      "key": "td.dt-neg.dt-num",
+      "where": [
+        "\"−$248.25\"",
+        "\"−$232.00\""
+      ],
+      "props": [
+        {
+          "prop": "display",
+          "from": "table-cell",
+          "to": "block"
+        },
+        {
+          "prop": "padding-top",
+          "from": "9px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-bottom",
+          "from": "9px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-left",
+          "from": "8px",
+          "to": "0px"
+        },
+        {
+          "prop": "order",
+          "from": "0",
+          "to": "2"
+        }
+      ],
+      "exception": "C1-phone-rows",
+      "category": "layout",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "healthy-390",
+        "unknown-390",
+        "delayed-390",
+        "critical-390",
+        "disconnected-390",
+        "outage-390",
+        "recovered-390"
+      ]
+    },
+    {
+      "type": "layout",
+      "key": "td.dt-num",
+      "where": [
+        "\"1.08120\""
+      ],
+      "props": [
+        {
+          "prop": "display",
+          "from": "table-cell",
+          "to": "block"
+        },
+        {
+          "prop": "padding-top",
+          "from": "9px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-bottom",
+          "from": "9px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-left",
+          "from": "8px",
+          "to": "0px"
+        },
+        {
+          "prop": "order",
+          "from": "0",
+          "to": "2"
+        }
+      ],
+      "exception": "C1-phone-rows",
+      "category": "layout",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "delayed-390",
+        "critical-390",
+        "disconnected-390",
+        "outage-390",
+        "recovered-390"
+      ]
+    },
+    {
+      "type": "layout",
+      "key": "td.dt-num.dt-pos",
+      "where": [
+        "\"+$87.07\"",
+        "\"+$383.20\""
+      ],
+      "props": [
+        {
+          "prop": "display",
+          "from": "table-cell",
+          "to": "block"
+        },
+        {
+          "prop": "padding-top",
+          "from": "9px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-bottom",
+          "from": "9px",
+          "to": "0px"
+        },
+        {
+          "prop": "padding-left",
+          "from": "8px",
+          "to": "0px"
+        },
+        {
+          "prop": "order",
+          "from": "0",
+          "to": "2"
+        }
+      ],
+      "exception": "C1-phone-rows",
+      "category": "layout",
+      "status": "pending",
+      "states": [
+        "fresh-390",
+        "healthy-390",
+        "unknown-390",
+        "delayed-390",
+        "critical-390",
+        "disconnected-390",
+        "outage-390",
+        "recovered-390"
+      ]
+    },
+    {
+      "type": "new-component",
+      "key": "section.card.challenge.is-last-known",
+      "where": [
+        "#challengeBlock \"GuardianCaution · last knownChecked Dec \""
+      ],
+      "props": [
+        {
+          "prop": "look",
+          "from": null,
+          "to": "background-color: rgb(30, 44, 58); background-image: none; border-top-width: 1px; border-top-style: solid; border-top-color: rgba(255, 255, 255, 0.05); border-radius: 12px; box-shadow: none; opacity: 1; filter: none; stroke: none; stroke-width: 1px; fill: rgb(0, 0, 0)"
+        }
+      ],
+      "exception": "C2-last-known-class",
+      "category": "functional",
+      "status": "pending",
+      "states": [
+        "delayed-390",
+        "delayed-834",
+        "delayed-1440",
+        "disconnected-390",
+        "disconnected-834",
+        "disconnected-1440",
+        "outage-390",
+        "outage-834",
+        "outage-1440"
+      ]
+    },
+    {
+      "type": "look",
+      "key": "span.tb-status",
+      "where": [
+        "#tb-status \"connection error\""
+      ],
+      "props": [
+        {
+          "prop": "color",
+          "from": "rgb(77, 205, 138)",
+          "to": "rgb(239, 118, 118)"
+        },
+        {
+          "prop": "border-top-color",
+          "from": "rgb(77, 205, 138)",
+          "to": "rgb(239, 118, 118)"
+        }
+      ],
+      "exception": "C2-outage-red",
+      "category": "accessibility",
+      "status": "pending",
+      "states": [
+        "outage-390",
+        "outage-834",
+        "outage-1440"
+      ]
+    },
+    {
+      "type": "look",
+      "key": "span.tb-status::before",
+      "where": [
+        "#tb-status \"connection error\""
+      ],
+      "props": [
+        {
+          "prop": "background-color",
+          "from": "rgb(77, 205, 138)",
+          "to": "rgb(239, 118, 118)"
+        },
+        {
+          "prop": "border-top-color",
+          "from": "rgb(77, 205, 138)",
+          "to": "rgb(239, 118, 118)"
+        }
+      ],
+      "exception": "C2-outage-red",
+      "category": "accessibility",
+      "status": "pending",
+      "states": [
+        "outage-390",
+        "outage-834",
+        "outage-1440"
+      ]
+    }
+  ],
+  "exceptionsUsed": [
+    "C2-summary",
+    "C2-subsection",
+    "C1-phone-rows",
+    "C1-row-break",
+    "C1-revealed-cells",
+    "C1-labels",
+    "C2-last-known-class",
+    "C2-outage-red"
+  ]
+}

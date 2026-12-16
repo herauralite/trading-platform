@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TaliTrade hybrid UI — before and after</title>
+<meta name="claude:search" content="Design review and interactive prototype for evolving the TaliTrade trading dashboard. Each screen shows the current interface beside a proposed version you can resize to desktop, tablet or mobile and switch between account states. Dark Telegram-blue trading terminal look with a findings and engineering notes panel per screen.">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#17212b;--s1:#1e2c3a;--s2:#242f3d;--s3:#2b3a4d;--blue:#2aabee;--blue-dark:#1a8bc4;--blue-dim:rgba(42,171,238,.12);--green:#4dcd8a;--green-dim:rgba(77,205,138,.12);--red:#f28b8b;--red-dim:rgba(224,92,92,.14);--orange:#e8924a;--orange-dim:rgba(232,146,74,.13);--gold:#f5c842;--gold-dim:rgba(245,200,66,.12);--border:rgba(255,255,255,.06);--border2:rgba(42,171,238,.22);--text:#e8f4fd;--t2:#a3c0d4;--t3:#93aec2;--r:12px;--rs:8px;--ink-on-blue:#0b1620;--mono:'JetBrains Mono',ui-monospace,monospace}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#101820;color:var(--text);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+h1,h2,h3,p{margin:0}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.mono{font-family:var(--mono)}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--bg);border-bottom:1px solid var(--border)}
+.top-in{max-width:1400px;margin:0 auto;padding:28px 20px 22px;display:grid;gap:14px}
+.top h1{font-size:clamp(26px,4vw,40px);line-height:1.08;font-weight:700;letter-spacing:-.01em}
+.top p{color:var(--t2);max-width:72ch}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--border2);background:var(--blue-dim);color:var(--blue);border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600}
+.chip.g{border-color:rgba(77,205,138,.3);background:var(--green-dim);color:var(--green)}
+.chip.o{border-color:rgba(232,146,74,.35);background:var(--orange-dim);color:var(--orange)}
+</style>
+<header class="top"><div class="top-in">
+  <div class="chips"><span class="chip">Phase B · design validation</span><span class="chip g">Isolated prototype · not deployed</span><span class="chip o">Synthetic data only</span></div>
+  <h1>TaliTrade, evolved: same look, clearer priorities</h1>
+  <p><strong>Historical Phase A/B prototype.</strong> This uses #209 contrast proposals and is excluded from the visual baseline. C1/C2 supersede these examples. D1 remains blocked. Each screen puts today's interface (captured from the repository's local preview at main <span class="mono">6d45247</span>, synthetic accounts) next to a working proposal built only from TaliTrade's existing tokens, fonts and components. Resize the proposal and switch account states to see how it adapts without moving controls.</p>
+</div></header>
+
+<style>
+.bar{position:sticky;top:0;z-index:20;background:rgba(16,24,32,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--border)}
+.bar-in{max-width:1400px;margin:0 auto;padding:10px 20px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+.tabs button{flex:none;background:none;border:0;border-radius:999px;padding:10px 14px;min-height:44px;color:var(--t2);font-weight:600;font-size:14px}
+.tabs button[aria-selected=true]{background:var(--blue);color:var(--ink-on-blue)}
+.seg{display:inline-flex;background:var(--s1);border:1px solid var(--border);border-radius:999px;padding:3px}
+.seg button{background:none;border:0;border-radius:999px;padding:8px 14px;min-height:38px;color:var(--t2);font-size:13px;font-weight:600}
+.seg button[aria-pressed=true]{background:var(--s3);color:var(--text)}
+</style>
+<nav class="bar" aria-label="Screens"><div class="bar-in">
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="seg" role="group" aria-label="Viewport" id="vp"></div>
+</div></nav>
+
+<style>
+main{max-width:1400px;margin:0 auto;padding:24px 20px 60px;display:grid;gap:22px}
+.lead h2{font-size:clamp(22px,3vw,30px);line-height:1.15}
+.lead p{color:var(--t2);margin-top:6px;max-width:80ch}
+.states{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.states span{color:var(--t3);font-size:13px;margin-right:4px}
+.states button{background:var(--s1);border:1px solid var(--border);border-radius:999px;padding:7px 13px;min-height:38px;color:var(--t2);font-size:13px;font-weight:600}
+.states button[aria-pressed=true]{border-color:var(--blue);color:var(--blue);background:var(--blue-dim)}
+.cmp{display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:1100px){.cmp.side{grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr)}}
+.pane{display:grid;gap:8px;align-content:start}
+.pane-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.pane-h b{font-size:13px;text-transform:none;color:var(--t2);font-weight:600}
+.pane-h small{color:var(--t3);font-size:12px}
+.shot{background:#0c131a;border:1px solid var(--border);border-radius:14px;overflow:auto;max-height:860px;display:flex;justify-content:center;padding:10px}
+.shot img{display:block;max-width:100%;height:auto;border-radius:8px}
+.stage{background:#0c131a;border:1px solid var(--border2);border-radius:14px;overflow:auto;max-height:860px;padding:10px;display:flex;justify-content:center}
+.frame{container-type:inline-size;width:100%;background:var(--bg);border-radius:10px;overflow:hidden;position:relative;flex:none}
+</style>
+<main id="main">
+  <section class="lead"><h2 id="sTitle"></h2><p id="sLead"></p><div class="states" id="states"></div></section>
+  <div class="cmp side" id="cmp">
+    <div class="pane"><div class="pane-h"><b>Today</b><small id="beforeCap"></small></div><div class="shot" id="before"></div></div>
+    <div class="pane"><div class="pane-h"><b>Proposed</b><small id="afterCap"></small></div><div class="stage"><div class="frame" id="frame"></div></div></div>
+  </div>
+  <section id="notes"></section>
+  <section id="global"></section>
+</main>
+
+<style>
+/* ===== Prototype component library: TaliTrade tokens, container-query responsive ===== */
+.app{display:grid;grid-template-columns:minmax(0,1fr);min-height:640px}
+.rail{display:none}
+@container (min-width:1000px){.app{grid-template-columns:200px minmax(0,1fr)}.rail{display:flex;flex-direction:column;gap:4px;padding:16px 10px;border-right:1px solid var(--border);background:#1a2733}.bnav{display:none!important}}
+.rail .logo{display:flex;gap:10px;align-items:center;padding:4px 8px 16px;font-weight:700}
+.logo i{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,var(--blue),var(--blue-dark));display:grid;place-items:center;color:var(--ink-on-blue);font-style:normal;font-size:14px}
+.rail a{display:flex;gap:10px;align-items:center;padding:10px 12px;min-height:44px;border-radius:10px;color:var(--t2);font-size:14px;font-weight:500;text-decoration:none}
+.rail a.on{background:var(--blue-dim);color:var(--blue)}
+.rail a svg,.bnav svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.6}
+.rail .sep{margin:12px 12px 6px;color:var(--t3);font-size:11px;font-weight:600}
+.rail a .soon{margin-left:auto;font-size:10px;border:1px dashed var(--t3);color:var(--t3);border-radius:999px;padding:1px 6px}
+.col{display:flex;flex-direction:column;min-height:100%}
+.tb{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--border);background:#1a2733}
+.tb .av{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,var(--blue),var(--blue-dark));display:grid;place-items:center;color:var(--ink-on-blue);font-weight:700;flex:none;position:relative}
+.tb .who{flex:1;display:grid;gap:1px}
+.tb .who b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb .meta{display:flex;flex-wrap:wrap;gap:4px 8px;font:12px var(--mono);color:var(--t3);align-items:center}
+.fresh{display:inline-flex;gap:5px;align-items:center;font:600 11.5px Inter,sans-serif;border-radius:999px;padding:2px 8px;white-space:nowrap}
+.fresh::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.f-ok{color:var(--green);background:var(--green-dim)}.f-warn{color:var(--gold);background:var(--gold-dim)}.f-bad{color:var(--red);background:var(--red-dim)}.f-unk{color:var(--t2);background:rgba(255,255,255,.06)}
+.ib{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:none;border:0;color:var(--t2);flex:none}
+.ib svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.6}
+.body{padding:14px;display:grid;gap:12px;grid-template-columns:minmax(0,1fr);align-content:start;flex:1}
+@container (min-width:700px){.body{padding:18px;gap:14px;grid-template-columns:repeat(12,minmax(0,1fr))}.span12{grid-column:span 12}.span8{grid-column:span 8}.span4{grid-column:span 4}.span6{grid-column:span 6}}
+@container (min-width:700px) and (max-width:999px){.t-span12{grid-column:span 12}.span8.t-span12,.span4.t-span12{grid-column:span 12}}
+@container (min-width:1000px){.body{padding:22px 26px}}
+.card{background:var(--s1);border:1px solid var(--border);border-radius:var(--r);padding:14px 16px;display:grid;gap:10px;align-content:start}
+.card.tint-b{background:linear-gradient(135deg,rgba(42,171,238,.08),transparent 60%),var(--s1);border-color:var(--border2)}
+.ch{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.ch h3{font-size:15px;font-weight:600}
+.ch small{color:var(--t3);font-size:12px}
+.lbl{font-size:12px;color:var(--t2);font-weight:500}
+.big{font:600 24px/1.1 var(--mono)}
+.mid{font:600 18px/1.15 var(--mono)}
+.sub{font-size:12.5px;color:var(--t2)}
+.pos{color:var(--green)}.neg{color:var(--red)}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;border:1px solid;white-space:nowrap}
+.p-ok{color:var(--green);border-color:rgba(77,205,138,.45)}.p-warn{color:var(--orange);border-color:rgba(232,146,74,.55)}.p-crit{color:var(--red);border-color:rgba(242,139,139,.55);background:var(--red-dim)}.p-blue{color:var(--blue);border-color:var(--border2)}.p-mute{color:var(--t2);border-color:rgba(255,255,255,.16)}.p-gold{color:var(--gold);border-color:rgba(245,200,66,.45)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 16px;border-radius:10px;font-weight:600;font-size:14px;border:1px solid var(--border2);background:var(--s2);color:var(--text)}
+.btn.pri{background:var(--blue);border-color:var(--blue);color:var(--ink-on-blue)}
+.btn.ghost{background:none;color:var(--blue)}
+a.btn{text-decoration:none}
+@container (min-width:1000px){.rules.two{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:420px){.kpi .mid{font-size:16px}}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.kpis{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+@container (min-width:700px){.kpis.k4{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.kpi{background:var(--s2);border-radius:10px;padding:10px 12px;display:grid;gap:2px}
+/* Priority slot: fixed position, content adapts */
+.prio{border-radius:var(--r);padding:12px 14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;border:1px solid}
+.prio .ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex:none;font-weight:700}
+.prio .tx{flex:1 1 220px;display:grid;gap:2px}
+.prio .tx b{font-size:14.5px}.prio .tx span{font-size:13px;color:var(--t2)}
+.pr-ok{background:var(--green-dim);border-color:rgba(77,205,138,.3)}.pr-ok .ic{background:rgba(77,205,138,.2);color:var(--green)}
+.pr-warn{background:var(--orange-dim);border-color:rgba(232,146,74,.4)}.pr-warn .ic{background:rgba(232,146,74,.22);color:var(--orange)}
+.pr-crit{background:var(--red-dim);border-color:rgba(242,139,139,.45)}.pr-crit .ic{background:rgba(242,139,139,.22);color:var(--red)}
+.pr-info{background:var(--blue-dim);border-color:var(--border2)}.pr-info .ic{background:rgba(42,171,238,.2);color:var(--blue)}
+.pr-mute{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.12)}.pr-mute .ic{background:rgba(255,255,255,.08);color:var(--t2)}
+/* Guardian rule rows */
+.rules{display:grid;gap:10px}
+@container (min-width:1000px){.rules.wide{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.rule{background:var(--s2);border-radius:10px;padding:12px;display:grid;gap:6px;border:1px solid transparent}
+.rule.crit{border-color:rgba(242,139,139,.45)}
+.rule .ch h3{font-size:13.5px}
+.rule .fig{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.meter{height:8px;border-radius:999px;background:rgba(255,255,255,.07);overflow:hidden;position:relative}
+.meter i{position:absolute;inset:0 auto 0 0;border-radius:inherit}
+.meter.hatch{background:repeating-linear-gradient(135deg,rgba(255,255,255,.07) 0 6px,transparent 6px 12px)}
+.stale .fig,.stale .meter{opacity:.45;filter:grayscale(.6)}
+.disc{font-size:12.5px;color:var(--t2);display:flex;gap:8px;align-items:flex-start;background:rgba(255,255,255,.03);border-radius:8px;padding:8px 10px}
+.disc b{color:var(--text);font-weight:600}
+details.more summary{cursor:pointer;color:var(--blue);font-size:12.5px;font-weight:600;min-height:32px;display:flex;align-items:center}
+/* tables */
+table.t{width:100%;border-collapse:collapse;font-size:13px}
+.t th{text-align:left;font-weight:500;color:var(--t3);font-size:12px;padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+.t td{padding:9px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+.t td.n,.t th.n{text-align:right;font-family:var(--mono)}
+.t tr:last-child td{border-bottom:0}
+.only-wide{display:none}
+@container (min-width:700px){.only-wide{display:table-cell}.only-narrow{display:none}}
+.tcards{display:grid;gap:8px}
+.tcard{background:var(--s2);border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px}
+.tcard .s{font-weight:600}.tcard .d{font-size:12px;color:var(--t2)}
+@container (min-width:700px){.tcards.auto{display:none}}
+.tablewrap.auto{display:none}
+@container (min-width:700px){.tablewrap.auto{display:block}}
+.segc{display:inline-flex;background:var(--s2);border-radius:999px;padding:3px;gap:2px;flex-wrap:wrap}
+.segc button{background:none;border:0;border-radius:999px;padding:6px 12px;min-height:36px;color:var(--t2);font-size:13px;font-weight:600}
+.segc button.on{background:var(--s3);color:var(--text)}
+.bnav{display:flex;justify-content:space-around;border-top:1px solid var(--border);background:#1a2733;padding:6px 0 8px;position:sticky;bottom:0}
+.bnav a{display:grid;justify-items:center;gap:2px;color:var(--t2);font-size:11.5px;text-decoration:none;min-width:64px;min-height:44px;padding-top:4px}
+.bnav a.on{color:var(--blue)}
+.concept{font-size:11.5px;font-weight:700;color:var(--gold);border:1px dashed rgba(245,200,66,.5);border-radius:999px;padding:2px 10px}
+.acards{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+@container (min-width:700px){.acards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (min-width:1000px){.acards{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.acard{background:var(--s2);border:1px solid var(--border);border-radius:var(--r);padding:12px 14px;display:grid;gap:8px}
+.acard.sel{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue) inset}
+.acard .hd{display:flex;gap:10px;align-items:center}
+.acard .lg{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font-weight:700;color:var(--ink-on-blue);flex:none}
+.bars{display:grid;gap:7px}
+.brow{display:grid;grid-template-columns:72px minmax(0,1fr) 84px;gap:8px;align-items:center;font-size:12.5px}
+.btrack{height:14px;position:relative}
+.btrack i{position:absolute;top:0;bottom:0;border-radius:3px}
+.btrack::after{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:rgba(255,255,255,.18)}
+.wk{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.wk div{display:grid;justify-items:center;gap:4px;font-size:11.5px;color:var(--t3)}
+.wk span{width:100%;max-width:40px;aspect-ratio:1;border-radius:10px;display:grid;place-items:center;font-size:13px;font-weight:700;background:var(--s2);color:var(--t3)}
+.wk .done span{background:var(--green-dim);color:var(--green);border:1px solid rgba(77,205,138,.35)}
+.wk .rest span{background:var(--blue-dim);color:var(--blue);border:1px solid var(--border2)}
+.wk .today span{outline:2px solid var(--blue);outline-offset:2px}
+.chk{display:grid;gap:6px}
+.chk label{display:flex;gap:10px;align-items:center;background:var(--s2);border-radius:10px;padding:10px 12px;min-height:44px;font-size:13.5px}
+.chk input{width:18px;height:18px;accent-color:var(--green)}
+.ask{display:flex;gap:8px;background:var(--s2);border:1px solid var(--border2);border-radius:12px;padding:6px 6px 6px 14px;align-items:center}
+.ask input{flex:1;background:none;border:0;color:var(--text);font:16px Inter,sans-serif;min-height:40px;outline:none}
+.sugg{display:flex;gap:6px;flex-wrap:wrap}
+.sugg button{background:var(--s2);border:1px solid var(--border);border-radius:999px;padding:6px 12px;min-height:36px;font-size:12.5px;color:var(--t2)}
+.sugg button.on{border-color:var(--blue);color:var(--blue)}
+.prov{display:flex;flex-wrap:wrap;gap:6px}
+.prov span{font-size:11.5px;border-radius:6px;padding:2px 8px;background:rgba(255,255,255,.05);color:var(--t2)}
+.prov span b{color:var(--green);font-weight:600}
+.prov span.ai b{color:var(--gold)}
+pre.spec{margin:0;background:#0f1820;border:1px solid var(--border);border-radius:10px;padding:10px 12px;font:12px/1.5 var(--mono);color:var(--t2);overflow-x:auto}
+.empty-hero{display:grid;gap:12px;justify-items:start}
+.steps{display:grid;gap:8px;width:100%}
+.steps div{display:flex;gap:10px;align-items:flex-start;background:var(--s2);border-radius:10px;padding:10px 12px}
+.steps em{font-style:normal;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--blue-dim);color:var(--blue);font-weight:700;font-size:12px;flex:none}
+.steps div.done em{background:var(--green-dim);color:var(--green)}
+.sk{border-radius:6px;background:linear-gradient(90deg,var(--s2),var(--s3),var(--s2));background-size:200% 100%;animation:sh 1.4s linear infinite;height:14px}
+@keyframes sh{to{background-position:-200% 0}}
+.spark{width:100%;height:120px;display:block}
+</style>
+
+<style>
+#notes .grid{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:760px){#notes .grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:1180px){#notes .grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+#notes h2,#global h2{font-size:20px;margin-bottom:12px}
+.note{background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:14px 16px;display:grid;gap:6px;align-content:start}
+.note h3{font-size:13px;color:var(--blue);font-weight:600}
+.note p,.note li{font-size:14px;color:var(--t2)}
+.note ul{margin:0;padding-left:18px;display:grid;gap:4px}
+.note.wide{grid-column:1/-1}
+.metrics{display:grid;gap:8px}
+.mrow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:10px;font-size:13.5px;align-items:center;border-bottom:1px solid var(--border);padding:6px 0}
+.mrow.h{color:var(--t3);font-size:12px}
+.mrow b{font-family:var(--mono);font-weight:600}
+.risk-hi{color:var(--red)}.risk-md{color:var(--orange)}.risk-lo{color:var(--green)}
+#global .g{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:900px){#global .g{grid-template-columns:repeat(3,minmax(0,1fr))}}
+</style>
+
+<footer style="max-width:1400px;margin:0 auto;padding:0 20px 40px;color:var(--t3);font-size:13px">All account names, balances and trades are synthetic, taken from the repository's preview fixtures. Nothing here reads production, a broker or Telegram. Prototype only; not a release candidate.</footer>
+
+<script>
+{
+const IMG='before/';
+const icons={
+ dash:'<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+ acct:'<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/></svg>',
+ guard:'<svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/></svg>',
+ act:'<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h10M4 17h13"/></svg>',
+ ana:'<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>',
+ chal:'<svg viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0zM12 13v4M8 20h8M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4"/></svg>',
+ disc:'<svg viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>',
+ intel:'<svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-3 11v3h6v-3a6 6 0 0 0-3-11zM9 21h6"/></svg>',
+ bell:'<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>',
+ down:'<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>'
+};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- Synthetic accounts (from frontend/preview/fixtures.mjs scenarios) ---------- */
+const ACCTS=[
+ {id:'4417',name:'Northbridge Funded',firm:'N',type:'Funded',cur:'USD',bal:51325.40,eq:50845.15,today:-1160,net:1325.40,fresh:'40s',fc:'f-ok',state:'Close to limit',sp:'p-warn',col:'#2aabee'},
+ {id:'3301',name:'Sample Prop Firm',firm:'S',type:'Evaluation · Phase 1',cur:'USD',bal:24910.00,eq:24910.00,today:0,net:-90,fresh:'40s',fc:'f-ok',state:'Rules incomplete',sp:'p-mute',col:'#93aec2'},
+ {id:'8820',name:'Harbor Demo',firm:'H',type:'Demo',cur:'EUR',bal:9870.20,eq:9902.75,today:32.55,net:-129.80,fresh:'14 min',fc:'f-warn',state:'Delayed',sp:'p-gold',col:'#d98c45'},
+ {id:'1290',name:'Personal (Alpaca paper)',firm:'P',type:'Personal',cur:'USD',bal:null,eq:null,today:null,net:null,fresh:'Disconnected',fc:'f-bad',state:'Reconnect needed',sp:'p-crit',col:'#4dcd8a'}
+];
+const money=(v,c='USD')=>v==null?'—':(v<0?'-':'')+(c==='EUR'?'€':'$')+Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const sign=(v,c)=>v==null?'—':(v>0?'+':'')+money(v,c);
+
+/* ---------- Guardian state model (deterministic, from verified inputs only) ---------- */
+const G={
+ healthy:{label:'Healthy',pill:'p-ok',prio:'pr-ok',ic:'✓',head:'All configured rules within limits',sub:'Daily loss 31% used · drawdown 22% used · figures from a sync 40s ago',used:[31,22],fresh:'f-ok',freshT:'synced 40s ago',stale:false,show:true},
+ caution:{label:'Caution',pill:'p-warn',prio:'pr-warn',ic:'!',head:'Daily loss room is getting tight: $359.75 left',sub:'82% of today\'s $2,000 limit used · resets 17:00 New York (in 3h 12m)',used:[82,38.7],fresh:'f-ok',freshT:'synced 40s ago',stale:false,show:true},
+ critical:{label:'Critical',pill:'p-crit',prio:'pr-crit',ic:'!!',head:'Daily loss room almost gone: $62.10 left',sub:'96.9% of today\'s limit used. TaliTrade cannot close trades for you; check your broker platform.',used:[96.9,44],fresh:'f-ok',freshT:'synced 40s ago',stale:false,show:true},
+ delayed:{label:'Delayed',pill:'p-gold',prio:'pr-warn',ic:'⏱',head:'Figures are 14 minutes old',sub:'Last good sync 08:03. Rule room below may have changed; it is shown greyed as last known, not current.',used:[82,38.7],fresh:'f-warn',freshT:'14 min old',stale:true,show:true},
+ disconnected:{label:'Disconnected',pill:'p-crit',prio:'pr-crit',ic:'×',head:'Connection lost: TaliTrade is not receiving this account',sub:'The broker rejected the read-only token at 07:51. No current figures; nothing is being monitored until you reconnect.',used:[0,0],fresh:'f-bad',freshT:'disconnected',stale:true,show:false,cta:'Reconnect'},
+ unknown:{label:'Unknown',pill:'p-mute',prio:'pr-mute',ic:'?',head:'Not enough information to judge risk',sub:'Daily loss reset time and drawdown rule are not set, so room cannot be measured.',used:[0,0],fresh:'f-ok',freshT:'synced 40s ago',stale:false,show:false,cta:'Finish rules'}
+};
+const CTX={
+ returning:{title:'Returning trader'},
+ newuser:{title:'New user, nothing connected'},
+ syncfail:{title:'Sync failing'}
+};
+
+let S={tab:'home',vp:'desktop',g:'caution',ctx:'returning',acView:'cards',actSeg:'open',q:0,disc:{},ana:'30d'};
+try{const v=localStorage.getItem('tt_proto_vp');if(v)S.vp=v}catch(e){}
+
+/* ---------- Shell ---------- */
+const NAV=[['dash','Dashboard','home'],['acct','Accounts','accounts'],['guard','Guardian','guardian'],['act','Activity','activity'],['ana','Analytics','analytics'],['chal','Challenges',null]];
+function shell(active,inner,opts={}){
+  const a=ACCTS[0],g=G[S.g];
+  const fr=opts.fresh||[g.fresh,g.freshT];
+  const rail=NAV.map(([i,l,t])=>`<a href="#${t||'home'}" class="${t===active?'on':''}">${icons[i]}${l}</a>`).join('')+
+   `<div class="sep">Coming later</div><a class="" href="#discipline">${icons.disc}Discipline<span class="soon">off</span></a><a href="#intelligence">${icons.intel}Ask Tali<span class="soon">concept</span></a>`;
+  const bn=[['dash','Dashboard','home'],['ana','Analytics','analytics'],['chal','Challenges',null]].map(([i,l,t])=>`<a href="#${t||'home'}" class="${t===active||(active!=='analytics'&&t==='home'&&active!=='challenges')?'on':''}">${icons[i]}${l}</a>`).join('');
+  const who=opts.empty?`<b>TaliTrade</b><span class="meta"><span class="fresh f-unk">No account connected</span></span>`:
+   `<b>${esc(a.name)}</b><span class="meta"><span>…${a.id} · ${a.type.toLowerCase()}</span><span class="fresh ${fr[0]}">${fr[1]}</span></span>`;
+  return `<div class="app"><aside class="rail"><div class="logo"><i>T</i>TaliTrade</div>${rail}</aside>
+  <div class="col"><div class="tb"><div class="av">T</div><div class="who">${who}</div>
+   <button class="ib" aria-label="Switch account">${icons.down}</button><button class="ib" aria-label="Notifications">${icons.bell}</button></div>
+   <div class="body">${inner}</div>${opts.nobnav?'':`<nav class="bnav" aria-label="Main">${bn}</nav>`}</div></div>`;
+}
+
+/* ---------- Shared blocks ---------- */
+function prioSlot(){
+  if(S.ctx==='newuser')return `<div class="prio pr-info span12"><div class="ic">1</div><div class="tx"><b>Connect your first account</b><span>Read-only Match-Trader API token. TaliTrade never places trades.</span></div><button class="btn pri">Connect account</button></div>`;
+  if(S.ctx==='syncfail')return `<div class="prio pr-crit span12"><div class="ic">×</div><div class="tx"><b>Northbridge Funded stopped syncing 9 minutes ago</b><span>Figures below are the last known values, greyed. Retrying every 30s; nothing is being monitored meanwhile.</span></div><button class="btn">Retry now</button><button class="btn ghost">Details</button></div>`;
+  const g=G[S.g];
+  return `<div class="prio ${g.prio} span12" role="status"><div class="ic" aria-hidden="true">${g.ic}</div><div class="tx"><b>${g.head}</b><span>${g.sub}</span></div>${g.cta?`<button class="btn pri">${g.cta}</button>`:`<a class="btn ghost" href="#guardian">Open Guardian</a>`}</div>`;
+}
+function ruleCard(kind,g,compact){
+  const crit=S.g==='critical';
+  if(!g.show){
+    const why=S.g==='disconnected'?'No current data':(kind==='profit'?'Waiting for imported history':'Rule not set');
+    return `<div class="rule"><div class="ch"><h3>${{profit:'Profit toward target',daily:'Daily loss room',dd:'Overall drawdown room'}[kind]}</h3><span class="pill p-mute">${S.g==='disconnected'?'No data':'Not measured'}</span></div><div class="meter hatch"></div><div class="sub">${why}. No figure is shown rather than a guess.</div></div>`;
+  }
+  const d={
+   profit:{t:'Profit toward target',fig:'+$1,325.40',figc:'pos',tail:'66.3% of $2,000 · $674.60 to go',pct:66.3,c:'var(--blue)',pill:['In progress','p-blue']},
+   daily:{t:'Daily loss room',fig:crit?'$62.10 left':(S.g==='healthy'?'$1,380.00 left':'$359.75 left'),figc:'',tail:`${g.used[0]}% of $2,000 used · resets 17:00 New York`,pct:g.used[0],c:g.used[0]>=95?'var(--red)':g.used[0]>=75?'var(--orange)':'var(--green)',pill:g.used[0]>=95?['Critical','p-crit']:g.used[0]>=75?['Close to limit','p-warn']:['Within limit','p-ok']},
+   dd:{t:'Overall drawdown room',fig:S.g==='healthy'?'$2,340.00 left':'$1,840.00 left',figc:'',tail:`${g.used[1]}% of $3,000 used · floor trails highest balance`,pct:g.used[1],c:'var(--green)',pill:['Within limit','p-ok']}
+  }[kind];
+  return `<div class="rule ${crit&&kind==='daily'?'crit':''} ${g.stale?'stale':''}"><div class="ch"><h3>${d.t}</h3><span class="pill ${g.stale?'p-gold':d.pill[1]}">${g.stale?'Last known':d.pill[0]}</span></div>
+   <div class="fig"><span class="${compact?'mid':'big'} ${d.figc}">${d.fig}</span></div>
+   <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${d.pct}" aria-label="${d.t}"><i style="width:${d.pct}%;background:${d.c}"></i></div><div class="sub">${d.tail}</div></div>`;
+}
+function disclosure(){return `<div class="disc"><span aria-hidden="true">ⓘ</span><div><b>Figures only, no limit alerts for this account.</b> <details class="more" style="display:inline"><summary style="display:inline">Why?</summary>TaliTrade shows these figures but does not send a warning when you approach a limit on API-linked accounts. Keep an eye on them yourself.</details></div></div>`}
+function kpis(k4){const a=ACCTS[0],st=G[S.g].stale||S.ctx==='syncfail';return `<div class="kpis ${k4?'k4':''} ${st?'stale':''}">
+ <div class="kpi"><span class="lbl">Balance</span><span class="mid">${money(a.bal)}</span><span class="sub">Equity <span class="mono">${money(a.eq)}</span></span></div>
+ <div class="kpi"><span class="lbl">Today's P&amp;L</span><span class="mid neg">${money(a.today)}</span><span class="sub">Realized · since 17:00 NY</span></div>
+ <div class="kpi"><span class="lbl">Net P&amp;L</span><span class="mid pos">${sign(a.net)}</span><span class="sub">After fees · since Nov 9</span></div>
+ <div class="kpi"><span class="lbl">Win rate</span><span class="mid">47.4%</span><span class="sub">18 of 38 closed</span></div></div>`}
+const POS=[['XAUUSD','Buy','0.20','2651.40','03:05',-248.25],['US30','Sell','0.50','39012.0','06:53',-232.00]];
+const PEND=[['EURUSD','Buy limit','1.00','1.08120']];
+const CLOSED=[['XAUUSD','Buy','0.10','Dec 12 07:45',87.07],['US30','Buy','0.20','Dec 11 10:00',-153.90],['EURUSD','Sell','0.50','Dec 10 12:52',-85.32],['NAS100','Buy','0.30','Dec 9 15:24',-164.17],['EURUSD','Buy','0.50','Dec 8 17:39',383.20]];
+function activity(seg,full){
+  const segs=`<div class="segc" role="group" aria-label="Trade activity">${[['open','Open · 2'],['pending','Pending · 1'],['closed','Closed']].map(([k,l])=>`<button data-act="${k}" class="${seg===k?'on':''}" aria-pressed="${seg===k}">${l}</button>`).join('')}</div>`;
+  let tbl,cards;
+  if(seg==='open'){tbl=`<table class="t"><thead><tr><th>Symbol</th><th>Side</th><th class="n">Lots</th><th class="n only-wide">Open price</th><th class="only-wide">Opened</th><th class="n">Open P&amp;L</th></tr></thead><tbody>${POS.map(p=>`<tr><td><b>${p[0]}</b></td><td>${p[1]}</td><td class="n">${p[2]}</td><td class="n only-wide">${p[3]}</td><td class="only-wide">Today ${p[4]}</td><td class="n neg">${money(p[5])}</td></tr>`).join('')}</tbody></table>`;
+   cards=POS.map(p=>`<div class="tcard"><span class="s">${p[0]} <span class="pill ${p[1]==='Buy'?'p-blue':'p-mute'}" style="padding:1px 8px">${p[1]}</span></span><span class="mono neg">${money(p[5])}</span><span class="d mono">${p[2]} lots @ ${p[3]}</span><span class="d">Today ${p[4]}</span></div>`).join('');}
+  else if(seg==='pending'){tbl=`<table class="t"><thead><tr><th>Symbol</th><th>Order</th><th class="n">Lots</th><th class="n">Price</th></tr></thead><tbody>${PEND.map(p=>`<tr><td><b>${p[0]}</b></td><td>${p[1]}</td><td class="n">${p[2]}</td><td class="n">${p[3]}</td></tr>`).join('')}</tbody></table>`;
+   cards=PEND.map(p=>`<div class="tcard"><span class="s">${p[0]}</span><span class="mono">${p[3]}</span><span class="d">${p[1]} · <span class="mono">${p[2]} lots</span></span><span class="d">Broker-reported</span></div>`).join('');}
+  else{tbl=`<table class="t"><thead><tr><th>Symbol</th><th>Side</th><th class="n">Lots</th><th>Closed</th><th class="n">Net P&amp;L</th></tr></thead><tbody>${CLOSED.map(p=>`<tr><td><b>${p[0]}</b></td><td>${p[1]}</td><td class="n">${p[2]}</td><td>${p[3]}</td><td class="n ${p[4]<0?'neg':'pos'}">${sign(p[4])}</td></tr>`).join('')}</tbody></table>`;
+   cards=CLOSED.map(p=>`<div class="tcard"><span class="s">${p[0]} · ${p[1]}</span><span class="mono ${p[4]<0?'neg':'pos'}">${sign(p[4])}</span><span class="d mono">${p[2]} lots</span><span class="d">${p[3]}</span></div>`).join('');}
+  return `<div class="card ${full?'span12':'span8 t-span12'} ${G[S.g].stale||S.ctx==='syncfail'?'stale':''}"><div class="ch"><h3>Trading activity</h3>${segs}</div><div class="tablewrap auto">${tbl}</div><div class="tcards auto">${cards}</div>${seg==='closed'?'<a class="btn ghost" href="#analytics">All trades in Analytics</a>':''}</div>`;
+}
+function setupCard(){return `<div class="card span4 t-span12"><div class="ch"><h3>Account setup</h3><span class="pill p-ok">Complete</span></div>
+ <div class="sub">Master / funded · $50,000 starting size · 80% split</div>
+ <div class="sub">Firm daily loss 4% · overall drawdown 6% trailing · personal risk 1% per trade</div>
+ <details class="more"><summary>Show all 8 answers</summary><div class="sub">Payout target 4% ($2,000). Reaching it does not confirm payout eligibility.</div></details>
+ <div class="row"><button class="btn">Edit rules</button></div></div>`}
+
+/* ---------- Screens ---------- */
+function home(){
+  if(S.ctx==='newuser'){
+    return shell('home',`${prioSlot()}
+    <div class="card span8 t-span12 empty-hero"><h3 style="font-size:17px">Get set up in about 3 minutes</h3><div class="steps">
+     <div><em>1</em><div><b>Connect an account</b><div class="sub">Match-Trader API, read-only token</div></div></div>
+     <div><em>2</em><div><b>Tell TaliTrade the firm's rules</b><div class="sub">Daily loss, drawdown, reset time. Guardian needs these to measure room.</div></div></div>
+     <div><em>3</em><div><b>Link Telegram for /status</b><div class="sub">Already done: you signed in with Telegram</div></div></div></div></div>
+    <div class="card span4 t-span12"><h3>What you'll see here</h3><div class="sub">Guardian rule room, balance and equity, open positions and a sync-health badge, for whichever account is selected.</div><div class="sk" style="width:80%"></div><div class="sk" style="width:60%"></div></div>`,{empty:true});
+  }
+  const g=G[S.g];
+  return shell('home',`${prioSlot()}
+   <div class="card tint-b span8 t-span12"><div class="ch"><h3>Guardian</h3><span class="pill ${g.pill}">${g.label}</span></div>
+    <div class="rules two">${ruleCard('daily',g,true)}${ruleCard('dd',g,true)}</div>${disclosure()}</div>
+   <div class="card span4 t-span12"><div class="ch"><h3>Payout target</h3><small>Your goal</small></div>${ruleCard('profit',S.ctx==='syncfail'?{...g,stale:true}:g,true)}</div>
+   <div class="span12">${kpis(true)}</div>
+   ${activity(S.actSeg)}${setupCard()}`,{fresh:S.ctx==='syncfail'?['f-bad','sync failing · 9 min']:null});
+}
+function accounts(){
+  const sel=0;
+  const cards=ACCTS.map((a,i)=>`<div class="acard ${i===sel?'sel':''}"><div class="hd"><span class="lg" style="background:${a.col}">${a.firm}</span><div style="flex:1;display:grid"><b style="font-size:14px">${esc(a.name)}</b><span class="sub mono">…${a.id} · ${a.type}</span></div><span class="fresh ${a.fc}">${a.fresh}</span></div>
+   <div class="row" style="justify-content:space-between"><div style="display:grid"><span class="lbl">Balance</span><span class="mid ${a.fc==='f-warn'?'':''}" style="${a.fc==='f-warn'?'opacity:.55':''}">${money(a.bal,a.cur)}</span></div><div style="display:grid;text-align:right"><span class="lbl">Today</span><span class="mono ${a.today<0?'neg':a.today>0?'pos':''}">${sign(a.today,a.cur)}</span></div></div>
+   <div class="row" style="justify-content:space-between"><span class="pill ${a.sp}">${a.state}</span>${a.fc==='f-bad'?'<button class="btn" style="min-height:36px">Reconnect</button>':`<span class="sub">${a.cur}</span>`}</div></div>`).join('');
+  const table=`<div class="scroll"><table class="t"><thead><tr><th>Account</th><th>Type</th><th>Cur.</th><th class="n">Balance</th><th class="n">Equity</th><th class="n">Today</th><th>Data</th><th>Guardian</th></tr></thead><tbody>${ACCTS.map(a=>`<tr><td><b>${esc(a.name)}</b> <span class="sub mono">…${a.id}</span></td><td>${a.type}</td><td>${a.cur}</td><td class="n">${money(a.bal,a.cur)}</td><td class="n">${money(a.eq,a.cur)}</td><td class="n ${a.today<0?'neg':a.today>0?'pos':''}">${sign(a.today,a.cur)}</td><td><span class="fresh ${a.fc}">${a.fresh}</span></td><td><span class="pill ${a.sp}">${a.state}</span></td></tr>`).join('')}</tbody></table></div>`;
+  return shell('accounts',`<div class="card span12"><div class="ch"><h3>Your accounts · 4</h3><div class="row"><div class="segc" role="group" aria-label="View">${[['cards','Cards'],['table','Table']].map(([k,l])=>`<button data-acv="${k}" class="${S.acView===k?'on':''}" aria-pressed="${S.acView===k}">${l}</button>`).join('')}</div><button class="btn pri">Add account</button></div></div>
+   <div class="kpis k4"><div class="kpi"><span class="lbl">USD · 2 accounts, current</span><span class="mid">$76,235.40</span><span class="sub">Balance total; excludes 1 disconnected</span></div><div class="kpi"><span class="lbl">EUR · 1 account</span><span class="mid" style="opacity:.55">€9,870.20</span><span class="sub">14 min old, not added to USD</span></div><div class="kpi"><span class="lbl">Needs attention</span><span class="mid neg">2</span><span class="sub">1 disconnected · 1 rules incomplete</span></div><div class="kpi"><span class="lbl">Guardian alerts</span><span class="mid">0 of 4</span><span class="sub">API accounts: figures only</span></div></div>
+   ${S.acView==='cards'?`<div class="acards">${cards}</div>`:table}
+   <details class="more"><summary>What balance, equity and "Today" mean</summary><div class="sub">Balance: closed-trade cash as the broker reports it. Equity: balance plus open P&amp;L. Today: realized P&amp;L since the firm's daily reset. Totals are per currency and only include accounts with current data.</div></details></div>`);
+}
+function guardian(){
+  const g=G[S.g];
+  return shell('guardian',`${prioSlot()}
+   <div class="card span12"><div class="ch"><h3>Guardian · Northbridge Funded</h3><div class="row"><span class="pill ${g.pill}">${g.label}</span><span class="fresh ${g.fresh}">${g.freshT}</span></div></div>
+    <div class="rules wide">${ruleCard('daily',g)}${ruleCard('dd',g)}${ruleCard('profit',g)}</div>${disclosure()}</div>
+   <div class="card span6 t-span12"><h3>Monitoring status</h3>
+    <div class="sub"><b style="color:var(--text)">Data:</b> ${g.fresh==='f-ok'?'Current (polled every 30s)':g.fresh==='f-warn'?'Delayed: last good sync 14 min ago':'Not receiving data'}</div>
+    <div class="sub"><b style="color:var(--text)">Rules measured:</b> ${g.show?'3 of 3':S.g==='unknown'?'0 of 3 (reset time and drawdown missing)':'0 of 3 (no data)'}</div>
+    <div class="sub"><b style="color:var(--text)">Limit alerts:</b> not available for API-linked accounts</div>
+    <div class="sub"><b style="color:var(--text)">Telegram /status:</b> shows the same figures and freshness</div></div>
+   <div class="card span6 t-span12"><h3>What changed</h3>
+    <div class="sub">${S.g==='critical'?'Daily loss rose from 82% to 96.9% after US30 sell closed at 09:41.':S.g==='caution'?'Daily loss passed 75% at 08:12 after two losing closes.':S.g==='healthy'?'No rule moved more than 5 points today.':S.g==='delayed'?'Nothing new since 08:03; waiting for a fresh sync.':S.g==='disconnected'?'Token rejected at 07:51. Earlier figures are hidden so they are not mistaken for current ones.':'Rules incomplete since account was linked Dec 10.'}</div>
+    <div class="sub" style="color:var(--t3)">Explanations are generated from fixed templates over TaliTrade's own calculations, not free-form AI text.</div></div>`,{fresh:[g.fresh,g.freshT]});
+}
+function activityScreen(){return shell('activity',`${activity(S.actSeg,true)}`)}
+function analytics(){
+  const syms=[['EURUSD',634.99],['XAUUSD',-152.10],['US30',-262.66],['NAS100',-255.87],['GBPUSD',120.30]];
+  const mx=700;
+  return shell('analytics',`<div class="card span12"><div class="ch"><h3>Performance</h3><div class="row"><div class="segc" role="group" aria-label="Period">${[['7d','7 days'],['30d','30 days'],['all','All']].map(([k,l])=>`<button data-ana="${k}" class="${S.ana===k?'on':''}" aria-pressed="${S.ana===k}">${l}</button>`).join('')}</div></div></div>
+    <div class="kpis k4"><div class="kpi"><span class="lbl">Net P&amp;L</span><span class="mid pos">+$1,325.40</span><span class="sub">38 closed trades, after fees</span></div><div class="kpi"><span class="lbl">Win rate</span><span class="mid">47.4%</span><span class="sub">18 won · 19 lost · 1 even</span></div><div class="kpi"><span class="lbl">Profit factor</span><span class="mid">1.38</span><span class="sub">$1.38 won per $1 lost</span></div><div class="kpi"><span class="lbl">Avg win / loss</span><span class="mid"><span class="pos">+267</span> / <span class="neg">-183</span></span><span class="sub">USD per trade</span></div></div>
+    <div class="sub">History imported since Nov 9 · complete for this range · days in America/Los_Angeles</div></div>
+   <div class="card span8 t-span12"><div class="ch"><h3>Cumulative realized P&amp;L</h3><small>Closed trades only, not equity</small></div><svg class="spark" id="spark" role="img" aria-label="Cumulative realized profit rising from zero to about plus 1,300 dollars with a dip in the last week"></svg></div>
+   <div class="card span4 t-span12"><div class="ch"><h3>By instrument</h3><small>Net USD</small></div><div class="bars">${syms.map(([s,v])=>`<div class="brow"><span class="mono">${s}</span><div class="btrack"><i style="${v>=0?`left:50%;width:${v/mx*50}%;background:var(--green)`:`right:50%;width:${-v/mx*50}%;background:var(--red)`}"></i></div><span class="mono ${v<0?'neg':'pos'}" style="text-align:right">${sign(v).replace('.00','')}</span></div>`).join('')}</div></div>
+   <div class="prio pr-info span12"><div class="ic">✎</div><div class="tx"><b>Weekly review ready: 6 trades this week</b><span>Two losing US30 trades share the same 09:30–10:00 window. Add a note while it's fresh.</span></div><button class="btn">Review week</button></div>
+   ${activity('closed',true)}`);
+}
+function discipline(){
+  const items=[['Checked economic calendar'],['Wrote plan or chose a rest day'],['Set max trades for today: 3'],['Read today\'s lesson (2 min)']];
+  const done=items.filter((_,i)=>S.disc[i]).length;
+  return shell('discipline',`<div class="row span12" style="justify-content:space-between"><span class="concept">Concept · behind TALITRADE_DISCIPLINE, off in production</span></div>
+   <div class="card tint-b span8 t-span12"><div class="ch"><h3>Morning preparation</h3><span class="pill ${done===4?'p-ok':'p-blue'}">${done} of 4</span></div>
+    <div class="chk">${items.map((t,i)=>`<label><input type="checkbox" data-disc="${i}" ${S.disc[i]?'checked':''}> ${t[0]}</label>`).join('')}</div>
+    <div class="sub">A rest or observation day counts as a complete day. No trade is ever required.</div></div>
+   <div class="card span4 t-span12"><div class="ch"><h3>This week's routine</h3><small>Pace: steady</small></div>
+    <div class="wk">${[['M','done','✓'],['T','done','✓'],['W','rest','R'],['T','done','✓'],['F','today',done===4?'✓':'·'],['S','',''],['S','','']].map(([d,c,v])=>`<div class="${c}${c==='today'&&done===4?' done':''}"><span>${v}</span>${d}</div>`).join('')}</div>
+    <div class="sub">🐢 Slow and steady: 4 routine days in a row. Counts preparation and reflection, never trades, size or P&amp;L.</div></div>
+   <div class="card span6 t-span12"><h3>Evening reflection</h3><div class="sub">"Did I follow my plan?" · "One thing to repeat tomorrow"</div><button class="btn">Write reflection</button></div>
+   <div class="card span6 t-span12"><h3>Milestones</h3><div class="row"><span class="pill p-ok">10 reflections</span><span class="pill p-ok">First rest day taken</span><span class="pill p-mute">4 weekly reviews</span></div><div class="sub">Rewards learning and adherence. Never trading frequency, size, leverage or profit.</div></div>`,{nobnav:false});
+}
+const QS=[
+ {q:'Why did my performance decline this week?',k:[['Net P&L this week','-$171.23','neg'],['vs prior 4-week avg','+$402.10','pos'],['Trades','6 (avg 9)','']],bars:[['US30',-307.80],['NAS100',-164.17],['XAUUSD',87.07],['EURUSD',213.67]],ex:'Most of the drop came from two US30 trades closed between 09:30 and 10:00 New York, together -$307.80. Outside that window the week was +$136.57.',spec:'{"layout":"answer",\n "blocks":[\n  {"c":"MetricRow","metrics":["net_pnl","trade_count"],"period":"this_week","compare":"avg_4w"},\n  {"c":"BarByDimension","metric":"net_pnl","by":"symbol","period":"this_week"},\n  {"c":"Explanation","template":"top_contributor","inputs":"$blocks[1]"}],\n "scope":{"account":"acct_4417"}}'},
+ {q:'Compare my funded accounts',k:[['Funded accounts','1 of 4',''],['Comparable','Need 2+',''],['Currency','USD','']],bars:[],ex:'Only one account is marked Funded, so there is nothing to compare. Mark another account Funded in its setup, or compare all USD accounts instead.',spec:'{"layout":"answer",\n "blocks":[{"c":"Notice","code":"insufficient_scope","need":2,"have":1}],\n "scope":{"filter":{"type":"funded"}}}'},
+ {q:'Explain my drawdown',k:[['Drawdown used','38.7%',''],['Room left','$1,840.00',''],['Floor','$49,485.40','']],bars:[],ex:'Your floor trails your highest balance ($52,485.40 on Dec 3) by $3,000. Since then the balance fell $1,160 net, so 38.7% of the allowance is used.',spec:'{"layout":"answer",\n "blocks":[\n  {"c":"MetricRow","metrics":["dd_used_pct","dd_room","dd_floor"]},\n  {"c":"Explanation","template":"trailing_drawdown"}],\n "scope":{"account":"acct_4417"}}'}
+];
+function intelligence(){
+  const a=QS[S.q];
+  return shell('intelligence',`<div class="row span12"><span class="concept">Concept · Intelligence is future work, no implementation authorized</span></div>
+   <div class="card span12"><div class="ask"><input aria-label="Ask about your trading" value="${esc(a.q)}" readonly><button class="btn pri">Ask</button></div>
+    <div class="sugg">${QS.map((x,i)=>`<button data-q="${i}" class="${i===S.q?'on':''}">${esc(x.q)}</button>`).join('')}</div></div>
+   <div class="span12"><div class="kpis k4">${a.k.map(x=>`<div class="kpi"><span class="lbl">${x[0]}</span><span class="mid ${x[2]}">${x[1]}</span></div>`).join('')}<div class="kpi"><span class="lbl">Scope</span><span class="mid" style="font-size:14px">…4417 only</span><span class="sub">Your account, checked server-side</span></div></div></div>
+   ${a.bars.length?`<div class="card span6 t-span12"><div class="ch"><h3>Net P&amp;L by instrument · this week</h3></div><div class="bars">${a.bars.map(([s,v])=>`<div class="brow"><span class="mono">${s}</span><div class="btrack"><i style="${v>=0?`left:50%;width:${v/320*50}%;background:var(--green)`:`right:50%;width:${-v/320*50}%;background:var(--red)`}"></i></div><span class="mono ${v<0?'neg':'pos'}" style="text-align:right">${sign(v)}</span></div>`).join('')}</div></div>`:''}
+   <div class="card ${a.bars.length?'span6':'span12'} t-span12"><h3>Explanation</h3><div class="sub" style="font-size:14px;color:var(--text)">${a.ex}</div>
+    <div class="prov"><span><b>Numbers:</b> TaliTrade calculations</span><span class="ai"><b>Wording:</b> AI, from those numbers</span><span>38 closed trades · synced 40s ago</span></div></div>
+   <div class="card span12"><div class="ch"><h3>What the model actually returns</h3><small>A spec, never HTML or code</small></div><pre class="spec">${esc(a.spec)}</pre><div class="sub">The renderer only accepts components from an approved list. Metrics are computed by the existing backend for the signed-in user's accounts; the model chooses which approved blocks to show and writes the wording.</div></div>`);
+}
+
+/* ---------- Screen registry with documentation ---------- */
+const SCREENS=[
+ {id:'home',tab:'Home',title:'Home dashboard',lead:'One fixed "priority slot" at the top tells the trader the single most important thing right now. The cards below never reorder.',
+  states:'guard+ctx',render:home,
+  before:{mobile:'mobile-positions-dash-fold',tablet:'tablet-positions-dash-fold',desktop:'desktop-positions-dash-fold'},
+  alt:{newuser:{mobile:'mobile-empty-dash-fold',tablet:'tablet-empty-dash-fold',desktop:'desktop-empty-dash-fold'}},
+  doc:{ex:'Challenge progress block (profit, daily loss, drawdown) leads, then setup answers and KPIs, positions, pending orders, recent trades. Bottom navigation at every width.',
+   lim:['No single answer to "am I OK right now?"; the state is spread over three badges.','Profit sits first even when the daily-loss rule is close to its limit.','On desktop, setup answers fill the left half of the first screen; positions start below the fold.','Mobile header truncates freshness ("synced 40…"), the one signal that says figures are current.','A 1440px desktop uses a phone-style bottom bar with three items spread 480px apart.'],
+   imp:['Priority slot: same place, content chosen by a deterministic rule (connect → sync failure → Guardian critical/caution → setup gaps → verified current readings only).','Guardian rules first in a fixed order; payout goal moves to its own card.','Freshness becomes a pill that never truncates.','Desktop gets a left rail (same destinations); bottom bar remains on mobile and tablet.','Setup answers collapse to a 2-line summary with "Show all".'],
+   ben:'Status readable in one glance; first screen on desktop shows rules, balances and open positions together. Freshness always visible.',
+   eng:['New pure function priorityFor(state) in a small module with unit tests; reads only existing verified fields (sync status, rule utilisation, setup completeness).','Layout: CSS grid with 12 columns ≥700px, rail ≥1000px in app.html; no data changes.','Reuse existing .challenge-card meters; move, do not recalculate.'],
+   risk:[['Priority logic showing a healthier state than reality','hi'],['Layout regressions in legacy-only dashboard','md'],['Tests that select by DOM order (dashboardRedesign.test.js)','md']],
+   dep:'After #209 (tokens) and #217 motion foundation land or are closed, to avoid three branches editing the same app.html blocks. Owner approval for Phase C.'}},
+ {id:'accounts',tab:'Accounts',title:'Accounts',lead:'Every account with its own freshness and Guardian state. Totals are per currency and exclude stale or disconnected accounts, and say so.',
+  states:'none',render:accounts,
+  before:{mobile:'mobile-positions-account',tablet:'tablet-positions-account-fold',desktop:'desktop-positions-account-fold'},
+  doc:{ex:'Accounts are reached from the header chevron (bottom sheet). The profile page shows name, "Manage accounts", three preferences and Sign out.',
+   lim:['No overview of all accounts; each must be switched to one at a time.','Profile lists "Trading Rules: Not set up" while the dashboard shows configured rules for the same account (seen in synthetic preview; verify in production).','No per-account sync or Guardian state outside the active account.'],
+   imp:['Accounts overview with compact cards or a dense table (user choice, remembered).','Per-account freshness pill and Guardian state.','Currency-separated totals that exclude stale/disconnected accounts and state the exclusion.','Inline definitions for balance, equity and Today.'],
+   ben:'Multi-account traders see which account needs attention without switching; no misleading mixed-currency or stale totals.',
+   eng:['Reuse existing /accounts listing and per-account status already used by the switcher sheet; no new endpoint for v1.','Totals computed client-side only from fields marked fresh; unit tests for mixed currency, stale and disconnected.','Selection uses existing activeAcct and request-isolation from #196.'],
+   risk:[['Showing another account\'s cached figures after a switch','hi'],['Mixed-currency or stale totals','hi'],['Extra polling load if each card polls','md']],
+   dep:'Account isolation evidence from #196/#199 (merged). Per-account status endpoint load budget check with Work.'}},
+ {id:'guardian',tab:'Guardian',title:'Guardian',lead:'Six explicit states. Switch them to see that stale or missing data is never painted as healthy, and nothing ever says "protected".',
+  states:'guard',render:guardian,
+  before:{mobile:'mobile-positions-dash',tablet:'tablet-positions-dash-fold',desktop:'desktop-positions-dash'},
+  alt:{unknown:{mobile:'mobile-unconfirmed-dash-fold',tablet:'tablet-unconfirmed-dash-fold',desktop:'desktop-unconfirmed-dash-fold'}},
+  doc:{ex:'Guardian lives inside "Challenge progress" on the dashboard: three meters with per-rule pills, a limit-alert disclosure paragraph and status text such as Unconfirmed, Not measured, Not set up.',
+   lim:['The product pillar has no name or home in the UI.','No overall state: healthy, caution, critical, delayed, disconnected and unknown are implied, not stated.','Delayed data relies on a small header label; meters keep full colour.','Disclosure paragraph is 4 lines on mobile, repeated on every view.'],
+   imp:['Named Guardian card and screen with one overall state pill.','Current requirement — identify disconnection and label retained readings as last known.','Monitoring status panel: data freshness, rules measured, alerts availability, Telegram parity.','"What changed" sentence from fixed templates over existing calculations.','C2 keeps the API alert disclosure visible and unchanged.'],
+   ben:'Traders know within a second whether to look at their broker; honest about what is and is not monitored.',
+   eng:['guardianState(rules, freshness, connection) pure reducer mapping existing outputs to 6 states; no calculation changes.','Copy constants reviewed against #223 (API alert disclosure).','Telegram /status uses the same reducer for parity (separate PR).'],
+   risk:[['False healthy state when data is stale','hi'],['Disclosure becoming less visible','md'],['Divergence between web and Telegram wording','md']],
+   dep:'#223 (alert disclosure) and #199 integrity rules are the source of truth. Guardian production acceptance (P1) stays open; this does not close it.'}},
+ {id:'activity',tab:'Activity',title:'Trading activity',lead:'Open, pending and closed trades in one card with a segmented control; mobile keeps every field as cards instead of dropping columns.',
+  states:'none',render:activityScreen,
+  before:{mobile:'mobile-positions-dash',tablet:'tablet-positions-dash-fold',desktop:'desktop-positions-dash'},
+  doc:{ex:'Three stacked tables (open positions, pending orders, recent trades) on the dashboard.',
+   lim:['Mobile drops Lots and Open price from positions and Lots from pending orders.','Three tables stack to ~600px of height on mobile.','No way to focus on just open risk.'],
+   imp:['Single Trading activity card with Open / Pending / Closed segments (counts shown).','Below 700px rows become two-line cards that keep size and price.'],
+   ben:'Position size visible on phones; about 40% less scrolling to reach recent trades.',
+   eng:['Pure presentation over the existing positions/pending/trades arrays.','Segment state kept per session, reset on account switch.'],
+   risk:[['Segment state leaking across accounts','md'],['Hidden pending orders if users miss the segment (count badge mitigates)','lo']],
+   dep:'None beyond Phase C approval.'}},
+ {id:'analytics',tab:'Analytics',title:'Analytics and review',lead:'Uses the width it has: KPIs in one row, the curve beside a by-instrument breakdown, and a review prompt when there is something to review.',
+  states:'none',render:analytics,
+  before:{mobile:'mobile-positions-analytics-fold',tablet:'tablet-positions-analytics-fold',desktop:'desktop-positions-analytics'},
+  doc:{ex:'Single 580px column at every width: eight KPI tiles in pairs, a small cumulative P&L line, then filter chips on three rows and a long card list of trades.',
+   lim:['On a 1440px screen 60% of the width is empty.','No breakdown by instrument (the "best symbol" tile shows only one).','Filters take three rows; date inputs are small targets.','No connection to review or journal.'],
+   imp:['Responsive 12-column layout; KPI row of four.','Net P&L by instrument as signed bars.','Period as one segmented control.','Weekly review prompt (deterministic: trades exist this week and no review saved).','Desktop history as a dense table, mobile as cards.'],
+   ben:'Answers "where did I make and lose money?" without scrolling; review becomes a one-tap habit.',
+   eng:['By-instrument sums from the already-loaded trade list, labelled with the loaded range (same caveat analytics uses today).','Review prompt reads existing journal entries; no new write path.'],
+   risk:[['By-instrument totals computed over a partial history','hi'],['Filter persistence regressions (history filters preference)','md']],
+   dep:'P2 UX completeness gate (filters, pagination). Coordinate with Claude Code owner of that pass.'}},
+ {id:'discipline',tab:'Discipline',title:'Discipline (future concept)',lead:'Habit loop modelled on preparation and reflection. Concept only: the feature stays off in production and #186 stays unmerged.',
+  states:'none',render:discipline,
+  before:{mobile:'mobile-positions-challenges-fold',tablet:null,desktop:null},
+  doc:{ex:'Not visible in production. Phase 1 lives in draft #186 behind TALITRADE_DISCIPLINE. Challenges (quiz/XP) is the only habit surface today; in the synthetic preview its error state renders an unstyled Retry button with a contradictory "Connect an account" message.',
+   lim:['No daily preparation or reflection surface in production (by design until gates pass).','Challenges error state is unstyled and contradicts the connected account (verify in production).'],
+   imp:['Checklist, routine week strip (rest days count), reflection and milestones. Pace/turtle cue as in Phase 1 scope.','Rewards only preparation, learning and reflection.'],
+   ben:'Shows the owner how Phase 1 fits the evolved shell before the gated beta.',
+   eng:['No engineering now. When authorised, reuse #186 endpoints; no new XP currency.','Style fix for Challenges error state can be a separate small PR.'],
+   risk:[['Accidental exposure if shell links are not flag-gated','hi'],['Gamification nudging trading activity','hi']],
+   dep:'Milestone C gates, owner approval, #186. Not part of Phase C.'}},
+ {id:'intelligence',tab:'Intelligence',title:'Intelligence (future concept)',lead:'The model picks approved components and writes the wording; TaliTrade computes every number for the signed-in user\'s own account.',
+  states:'none',render:intelligence,
+  before:{mobile:null,tablet:null,desktop:null},
+  doc:{ex:'No Intelligence surface exists. Roadmap Milestone E: discovery only after Phase 1 acceptance.',
+   lim:['Answering "why did my week go badly?" takes several screens and mental arithmetic.'],
+   imp:['Ask box with suggested questions.','Answer rendered from a JSON spec of approved blocks (MetricRow, BarByDimension, ComparisonTable, AccountSummary, TradeBreakdown, Explanation, Notice).','Provenance chips separate computed numbers from AI wording; explicit scope.','Honest "insufficient scope" answer instead of a forced comparison.'],
+   ben:'Reuses the same components as the dashboard, so generated answers look and behave like TaliTrade.',
+   eng:['Future: component registry + spec validator (JSON Schema), server-side metric resolver scoped to session user, no eval/HTML. Conversational and voice input reuse the same spec later.'],
+   risk:[['Model inventing numbers','hi'],['Cross-account data in prompts','hi'],['Paid API spend','md']],
+   dep:'Milestone E, separate product approval, budget approval. Design only.'}}
+];
+
+/* ---------- Render ---------- */
+const VPW={mobile:390,tablet:834,desktop:1280};
+function stateBar(sc){
+  let h='';
+  if(sc.states.includes('guard'))h+=`<span>Guardian state</span>`+Object.entries(G).map(([k,v])=>`<button data-g="${k}" aria-pressed="${S.g===k}">${v.label}</button>`).join('');
+  if(sc.states.includes('ctx'))h+=`<span style="margin-left:10px">Trader</span>`+Object.entries(CTX).map(([k,v])=>`<button data-ctx="${k}" aria-pressed="${S.ctx===k}">${v.title}</button>`).join('');
+  return h;
+}
+function render(){
+  const sc=SCREENS.find(s=>s.id===S.tab)||SCREENS[0];
+  document.getElementById('tabs').innerHTML=SCREENS.map(s=>`<button role="tab" aria-selected="${s.id===sc.id}" data-tab="${s.id}">${s.tab}</button>`).join('');
+  document.getElementById('vp').innerHTML=['desktop','tablet','mobile'].map(v=>`<button aria-pressed="${S.vp===v}" data-vp="${v}">${v[0].toUpperCase()+v.slice(1)}</button>`).join('');
+  document.getElementById('sTitle').textContent=sc.title;
+  document.getElementById('sLead').textContent=sc.lead;
+  document.getElementById('states').innerHTML=stateBar(sc);
+  let key=sc.before[S.vp];
+  const altKey=sc.alt&&(sc.alt[S.ctx]||sc.alt[S.g]);
+  if(altKey&&((sc.id==='home'&&S.ctx==='newuser')||(sc.id==='guardian'&&S.g==='unknown')))key=altKey[S.vp];
+  const b=document.getElementById('before');
+  b.innerHTML=key?`<img src="${IMG}${key}.webp" alt="Current TaliTrade ${sc.tab} screen at ${S.vp} width, synthetic data" loading="lazy">`:`<p style="color:var(--t3);padding:40px 20px;text-align:center">${sc.id==='intelligence'?'No current equivalent.':'No production surface at this width; Phase 1 is held behind its flag.'}</p>`;
+  document.getElementById('beforeCap').textContent=key?`local preview · ${S.vp}`:'';
+  const f=document.getElementById('frame');
+  f.style.maxWidth=VPW[S.vp]+'px';
+  f.innerHTML=sc.render();
+  document.getElementById('afterCap').textContent=`${VPW[S.vp]}px frame · drag-free, tap states above`;
+  document.getElementById('cmp').classList.toggle('side',S.vp!=='desktop');
+  const d=sc.doc;
+  const li=a=>`<ul>${a.map(x=>`<li>${x}</li>`).join('')}</ul>`;
+  document.getElementById('notes').innerHTML=`<h2>${sc.tab}: findings and engineering notes</h2><div class="grid">
+   <div class="note"><h3>1 · Existing interface</h3><p>${d.ex}</p></div>
+   <div class="note"><h3>2 · Usability limitations</h3>${li(d.lim)}</div>
+   <div class="note"><h3>3 · Proposed improvement</h3>${li(d.imp)}</div>
+   <div class="note"><h3>4 · Functional benefit</h3><p>${d.ben}</p></div>
+   <div class="note"><h3>5 · Engineering changes</h3>${li(d.eng)}</div>
+   <div class="note"><h3>6 · Regression risks</h3><ul>${d.risk.map(([t,l])=>`<li><span class="risk-${l}">${{hi:'High',md:'Medium',lo:'Low'}[l]}</span> · ${t}</li>`).join('')}</ul></div>
+   <div class="note wide"><h3>7 · Release dependencies</h3><p>${d.dep}</p></div></div>`;
+  drawSpark();
+}
+function drawSpark(){
+  const svg=document.getElementById('spark');if(!svg)return;
+  const w=svg.clientWidth||600,h=120,pts=[0,80,140,260,250,330,300,260,330,420,360,470,520,610,700,760,820,900,990,1060,1150,1240,1320,1410,1380,1500,1560,1520,1490,1450,1500,1420,1380,1330,1280,1310,1340,1325];
+  const mx=1600,x=i=>i/(pts.length-1)*(w-8)+4,y=v=>h-8-v/mx*(h-16);
+  const d=pts.map((v,i)=>(i?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1)).join(' ');
+  svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
+  svg.innerHTML=`<path d="${d} L ${x(pts.length-1)} ${h} L 4 ${h} Z" fill="rgba(77,205,138,.1)"/><path d="${d}" fill="none" stroke="var(--green)" stroke-width="2"/><text x="${w-6}" y="${y(1325)-8}" text-anchor="end" fill="var(--t2)" font-size="11" font-family="JetBrains Mono">+$1,325</text>`;
+}
+function globalPlan(){
+  document.getElementById('global').innerHTML=`<h2>Measured differences (prototype vs today, synthetic data)</h2>
+  <div class="note"><div class="metrics">
+   <div class="mrow h"><span>Task</span><span>Today</span><span>Proposed</span></div>
+   <div class="mrow"><span>See overall Guardian state</span><b>Read 3 badges</b><b>1 pill + slot</b></div>
+   <div class="mrow"><span>Open positions visible on first desktop screen</span><b>Partly</b><b>Yes, with lots</b></div>
+   <div class="mrow"><span>Lots shown for open positions on mobile</span><b class="risk-hi">No</b><b class="risk-lo">Yes</b></div>
+   <div class="mrow"><span>Freshness readable on mobile header</span><b class="risk-hi">Truncated</b><b class="risk-lo">Full pill</b></div>
+   <div class="mrow"><span>Check status of all accounts</span><b>Switch × N</b><b>1 screen</b></div>
+   <div class="mrow"><span>Analytics width used at 1440px</span><b>~40%</b><b>~100%</b></div>
+   <div class="mrow"><span>Mobile height of rules + payout blocks</span><b>~720px</b><b>~620px</b></div>
+  </div><p style="color:var(--t3);font-size:13px;margin-top:8px">Measured from the screenshots and the prototype frame. Task time and comprehension need a moderated test with 5 traders before claims; proposed in the plan.</p></div>`;
+}
+
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button,a');if(!t)return;
+  const ds=t.dataset;
+  if(ds.tab){S.tab=ds.tab;history.replaceState(null,'','#'+ds.tab);render();return}
+  if(ds.vp){S.vp=ds.vp;try{localStorage.setItem('tt_proto_vp',S.vp)}catch(_){};render();return}
+  if(ds.g){S.g=ds.g;render();return}
+  if(ds.ctx){S.ctx=ds.ctx;render();return}
+  if(ds.acv){S.acView=ds.acv;render();return}
+  if(ds.act){S.actSeg=ds.act;render();return}
+  if(ds.ana){S.ana=ds.ana;render();return}
+  if(ds.q){S.q=+ds.q;render();return}
+  const href=t.getAttribute&&t.getAttribute('href');
+  if(href&&href[0]==='#'&&t.closest('#frame')){e.preventDefault();const id=href.slice(1);if(SCREENS.some(s=>s.id===id)){S.tab=id;history.replaceState(null,'','#'+id);render();window.scrollTo({top:0})}}
+  else if(t.closest('#frame')&&t.tagName==='BUTTON')e.preventDefault();
+});
+document.addEventListener('change',e=>{const i=e.target.dataset&&e.target.dataset.disc;if(i!=null){S.disc[i]=e.target.checked;render()}});
+function fromHash(){const h=location.hash.slice(1);if(SCREENS.some(s=>s.id===h))S.tab=h;render()}
+window.addEventListener('hashchange',fromHash);
+const ro=new ResizeObserver(drawSpark);ro.observe(document.getElementById('frame'));
+globalPlan();fromHash();
+}
+</script>
+</body>
+</html>

@@ -150,6 +150,54 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-13, Hybrid UI final development corrections · HOLD
+
+- #232 `e765627` restores phone label typography. #233 `3c90941` keeps truthful red outages, full financial styling and explicit last-known context. Meter explanations follow server statuses. #234 consolidates [one mandatory visual check](docs/design/VISUAL_IDENTITY_PRESERVATION.md) and the [structural reference](docs/design/TaliTrade_Original_Hybrid_UI_Proposal.md). This supersedes the pending archive note below.
+- Synthetic C1, C2 and combined units passed 214, 231 and 238 tests. Browser checks covered focus, rollover, capability withdrawal, outage and account switching. No new database evidence. Main remains provisional. Resolve #209 separately first, reconcile motion #217–221 and #223, then repeat on each resulting head.
+- Development only. Claude checks visuals independently. ChatGPT reviews technical evidence. D1 stays BLOCKED pending independent, founder visual and five-trader usability acceptance. Critical stale-data or alert misunderstandings require correction and retest. Merges and deployments on HOLD. Separate founder merge authorization required. Keep #186 unmerged and production TALITRADE_DISCIPLINE unset. Production Discipline and public release NO-GO. Historical Neon revocation INCONCLUSIVE.
+
+### 2026-12-12, visual reconciliation · HOLD
+
+- Use the [state and component gate](docs/design/VISUAL_IDENTITY_PRESERVATION.md#state-and-component-checks) for every UI revision. Codex owns GitHub integration, Claude independently checks design, ChatGPT independently checks technical acceptance and the founder decides visual acceptance before any separate merge approval.
+- #232 `9e80ba6` and #233 `db690ae` remain unchanged pending founder confirmation and Claude’s missing archive. The provisional pair retains red outage text and indicator, muted last-known amounts and reduced bar opacity. No visual exceptions approved. Critical-state QA also exposed the existing contradiction between “past the limit” and “can still be lost today” on main and the pair. Resolve before acceptance.
+- Keep #209 separate. Keep all previous gates, including D1 blocked, #186 unmerged, production Discipline unset, production Discipline and public release NO-GO and historical Neon revocation INCONCLUSIVE. No merge or deployment.
+
+### 2026-12-12, Visual Identity Preservation · HOLD
+
+- Pause UI expansion. The founder-approved authenticated production interface governs appearance. [Visual Identity Preservation gate and exceptions](docs/design/VISUAL_IDENTITY_PRESERVATION.md) apply to every future surface. Founder visual acceptance must precede separate merge approval.
+- #232 `9e80ba6` restores mobile trading typography. #233 `db690ae` uses the existing meter components and original legacy heading. #234 documents the provisional main comparison and visual evidence. Account isolation, keyboard access, mobile figures, disclosure and verified freshness rules stay in scope.
+- Resolve #209 independently before overlapping work lands. Its contrast and touch changes remain separate. Recheck #217–#220 and #223 with every registration intact. #221 is landing only. Require green exact-head CI, combined regression verification and independent re-review. D1 remains blocked, including the five-trader study gate. No feature activation, deployment or release. Retain #186 unmerged, production Discipline unset, Discipline and public launch NO-GO, historical Neon revocation INCONCLUSIVE and prior HOLD/BLOCKED decisions.
+
+### 2026-12-12, hybrid UI independent review · HOLD
+
+- ChatGPT verified the three original heads and 12 hosted workflow results. C1 received conditional source and evidence acceptance. C2 remains on HOLD. See [review corrections and test scope](docs/qa-evidence/hybrid-ui-integration/REVIEW_CORRECTIONS.md).
+- #232 at `013f10f` restores focus by account and action or falls back to Close. #233 at `502571e` expires cached rule measurements at rollover and on loss of access. #234 records the distinction between the historical proposal and current draft behavior.
+- Resolve #209 before overlap. Preserve all tests and #218 motion behavior. Require green exact-head checks, combined verification, independent re-review and explicit founder merge authorization. Development approval alone grants no merge authority. D1 remains blocked pending review and the five-trader study. #186 stays unmerged, production Discipline stays unset, Discipline and public release remain NO-GO and historical Neon revocation remains INCONCLUSIVE.
+
+### 2026-12-12, initial Codex hybrid UI integration · HOLD
+
+- [C1 #232](https://github.com/herauralite/trading-platform/pull/232) at `528a944` and [C2 #233](https://github.com/herauralite/trading-platform/pull/233) at `a354a39` are separate drafts on `6d45247`. [Integration record and screenshots](docs/qa-evidence/hybrid-ui-integration/README.md) cover the corrected switch timestamp leak, keyboard and mobile fixes, isolated polling and remaining evidence gaps.
+- Resolve #209 before overlap. Preserve #217–#220 and #223 dependencies and every test registration. C1 then C2 require exact-head CI, independent ChatGPT review and explicit founder approval. D1 blocked pending review and the [five-trader study](docs/design/HYBRID_UI_USABILITY_TEST_PLAN.md). No release or flag changes. Existing HOLD, BLOCKED, NO-GO and historical Neon INCONCLUSIVE decisions remain.
+
+### 2026-12-12, Claude patch handoff before integration
+
+- Founder approved development of C1 (mobile information integrity) and C2 (Guardian named surface and overall status), the desktop rail for C3, Guardian naming with Challenge progress kept as a subsection, and usability-test ownership (Claude designs and coordinates, Codex verifies, the founder recruits, ChatGPT reviews).
+- C1 `feat/c1-mobile-information-integrity` (code `008b31f`, evidence `07deb3d`): the header sync status is never clipped; phones keep lots and prices as stacked rows with table roles. npm 211/211, flows 118/98/106, Chromium check 52/52.
+- C2 `feat/c2-guardian-surface` (code `516c7c2`, evidence `0c88c68`): a pure reducer keeps connection, freshness, availability and server severity separate. A critical rule is never hidden when the data goes stale; the disclosure is unchanged. Also fixes the duplicate `#challengeMeta` id, which made the dashboard header show Challenges text. npm 218/218, flows 118/98/106, Chromium check 61/61 including a real snapshot outage and recovery without reload.
+- Both are based on main `6d45247` and delivered as patches (this session cannot push). Test merges with #209, #217, #220, #221 and #223 conflict only on the `package.json` test list. Hosted CI, independent review, a two-account switching check on the #192 stack, and owner merge approval remain open. The usability plan is in `docs/design/HYBRID_UI_USABILITY_TEST_PLAN.md`; D1 waits for C1/C2 review.
+- Release decisions unchanged: production Discipline and public release NO-GO, #186 unmerged, flag unset, Neon revocation INCONCLUSIVE.
+
+### 2026-12-12, visual identity gate v2 and founder review package (Claude)
+
+- Roles: Codex integrates; Claude handles design assurance; ChatGPT reviews; the founder accepts. The gate `scripts/qa/visual_identity_check.mjs` is now required for every UI change. It checks root tokens, per-component looks (a look borrowed from another component fails), layout, painted fonts with asset hashes, and pixels, across 10 states including critical, delayed, disconnected, outage and recovered. Exceptions are scoped in `docs/design/visual-identity-exceptions.json`. The self-test catches all 6 negative controls with 0 noise.
+- Projected final candidate (#232 + `dcc428c`, #233 with the dimming removed): **PENDING**, with 16 deviations, all listed and none unexplained. Eight founder decisions are open. Codex integrates corrections 2 and 3 and the gate files; the corrected heads then need hosted CI. HOLD remains on merges and deployments, and D1 stays blocked.
+
+### 2026-12-12, hybrid UI/UX evolution — Phase A/B (design only)
+
+- Founder-directed initiative to evolve the existing UI (not a redesign). Baseline main `6d45247`. Audit, before/after comparisons and an isolated prototype are in [docs/design/HYBRID_UI_EVOLUTION.md](docs/design/HYBRID_UI_EVOLUTION.md) and `docs/design/hybrid-ui/prototype.html`, using synthetic preview fixtures only. Production `/app` was not inspected (no authorised session; laptop offline).
+- No app code, flags, infrastructure or data changed. Proposed Phase C PRs (freshness pill, Guardian state reducer, priority slot, desktop rail, accounts overview, analytics breakdown) await founder approval and sequencing against open UI PRs #209 and #217–#221. Discipline and Intelligence remain concepts.
+- Release decisions unchanged: production Discipline and public release NO-GO; Neon revocation INCONCLUSIVE.
+
 ### 2026-12-05, cloud-based roadmap continuation
 
 - The founder's laptop is temporarily disconnected. Use cloud GitHub, Railway, Vercel and authorized browser sessions for coordination and verification. The existing TaliTrade UI/UX remains the official baseline. Project Calm and both experimental redesigns are deferred. Guardian protects capital, Discipline builds habits, and Intelligence improves decisions.

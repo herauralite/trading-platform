@@ -1,0 +1,59 @@
+baseline,candidate,component,property,before,after
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-pair,symbol,padding,9px 8px 9px 0px,0px
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-pair,lot,padding,9px 8px,0px
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-prior,symbol,fontWeight,400,600
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-prior,symbol,padding,9px 8px 9px 0px,0px
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-prior,lot,fontSize,12.5px,12px
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-prior,lot,color,"rgb(232, 244, 253)","rgb(163, 192, 212)"
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-prior,lot,borderTop,"0px none rgb(232, 244, 253)","0px none rgb(163, 192, 212)"
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-prior,lot,padding,9px 8px,0px
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-stack,avatar,color,"rgb(255, 255, 255)","rgb(11, 22, 32)"
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-stack,avatar,borderTop,"0px none rgb(255, 255, 255)","0px none rgb(11, 22, 32)"
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-stack,symbol,padding,9px 8px 9px 0px,0px
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-stack,lot,padding,9px 8px,0px
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-stack,tokens,--red,#ef7676,#f28b8b
+chromium-fallback-positions-390-main,chromium-fallback-positions-390-stack,tokens,--t3,#86a3b8,#93aec2
+chromium-loaded-positions-1440-main,chromium-loaded-positions-1440-a209,avatar,color,"rgb(255, 255, 255)","rgb(11, 22, 32)"
+chromium-loaded-positions-1440-main,chromium-loaded-positions-1440-a209,avatar,borderTop,"0px none rgb(255, 255, 255)","0px none rgb(11, 22, 32)"
+chromium-loaded-positions-1440-main,chromium-loaded-positions-1440-a209,tokens,--red,#ef7676,#f28b8b
+chromium-loaded-positions-1440-main,chromium-loaded-positions-1440-a209,tokens,--t3,#86a3b8,#93aec2
+chromium-loaded-positions-1440-main,chromium-loaded-positions-1440-stack,avatar,color,"rgb(255, 255, 255)","rgb(11, 22, 32)"
+chromium-loaded-positions-1440-main,chromium-loaded-positions-1440-stack,avatar,borderTop,"0px none rgb(255, 255, 255)","0px none rgb(11, 22, 32)"
+chromium-loaded-positions-1440-main,chromium-loaded-positions-1440-stack,tokens,--red,#ef7676,#f28b8b
+chromium-loaded-positions-1440-main,chromium-loaded-positions-1440-stack,tokens,--t3,#86a3b8,#93aec2
+chromium-loaded-positions-360-main,chromium-loaded-positions-360-pair,symbol,padding,9px 8px 9px 0px,0px
+chromium-loaded-positions-360-main,chromium-loaded-positions-360-pair,lot,padding,9px 8px,0px
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-a209,avatar,color,"rgb(255, 255, 255)","rgb(11, 22, 32)"
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-a209,avatar,borderTop,"0px none rgb(255, 255, 255)","0px none rgb(11, 22, 32)"
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-a209,tokens,--red,#ef7676,#f28b8b
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-a209,tokens,--t3,#86a3b8,#93aec2
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-c1,symbol,padding,9px 8px 9px 0px,0px
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-c1,lot,padding,9px 8px,0px
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-pair,symbol,padding,9px 8px 9px 0px,0px
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-pair,lot,padding,9px 8px,0px
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-prior,symbol,fontWeight,400,600
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-prior,symbol,padding,9px 8px 9px 0px,0px
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-prior,lot,fontSize,12.5px,12px
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-prior,lot,color,"rgb(232, 244, 253)","rgb(163, 192, 212)"
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-prior,lot,borderTop,"0px none rgb(232, 244, 253)","0px none rgb(163, 192, 212)"
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-prior,lot,padding,9px 8px,0px
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-stack,avatar,color,"rgb(255, 255, 255)","rgb(11, 22, 32)"
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-stack,avatar,borderTop,"0px none rgb(255, 255, 255)","0px none rgb(11, 22, 32)"
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-stack,symbol,padding,9px 8px 9px 0px,0px
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-stack,lot,padding,9px 8px,0px
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-stack,tokens,--red,#ef7676,#f28b8b
+chromium-loaded-positions-390-main,chromium-loaded-positions-390-stack,tokens,--t3,#86a3b8,#93aec2
+chromium-loaded-positions-834-main,chromium-loaded-positions-834-a209,avatar,color,"rgb(255, 255, 255)","rgb(11, 22, 32)"
+chromium-loaded-positions-834-main,chromium-loaded-positions-834-a209,avatar,borderTop,"0px none rgb(255, 255, 255)","0px none rgb(11, 22, 32)"
+chromium-loaded-positions-834-main,chromium-loaded-positions-834-a209,tokens,--red,#ef7676,#f28b8b
+chromium-loaded-positions-834-main,chromium-loaded-positions-834-a209,tokens,--t3,#86a3b8,#93aec2
+chromium-loaded-positions-834-main,chromium-loaded-positions-834-stack,avatar,color,"rgb(255, 255, 255)","rgb(11, 22, 32)"
+chromium-loaded-positions-834-main,chromium-loaded-positions-834-stack,avatar,borderTop,"0px none rgb(255, 255, 255)","0px none rgb(11, 22, 32)"
+chromium-loaded-positions-834-main,chromium-loaded-positions-834-stack,tokens,--red,#ef7676,#f28b8b
+chromium-loaded-positions-834-main,chromium-loaded-positions-834-stack,tokens,--t3,#86a3b8,#93aec2
+webkit-fallback-positions-390-main,webkit-fallback-positions-390-pair,symbol,padding,9px 8px 9px 0px,0px
+webkit-fallback-positions-390-main,webkit-fallback-positions-390-pair,lot,padding,9px 8px,0px
+webkit-loaded-positions-360-main,webkit-loaded-positions-360-pair,symbol,padding,9px 8px 9px 0px,0px
+webkit-loaded-positions-360-main,webkit-loaded-positions-360-pair,lot,padding,9px 8px,0px
+webkit-loaded-positions-390-main,webkit-loaded-positions-390-pair,symbol,padding,9px 8px 9px 0px,0px
+webkit-loaded-positions-390-main,webkit-loaded-positions-390-pair,lot,padding,9px 8px,0px
