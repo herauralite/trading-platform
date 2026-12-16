@@ -150,6 +150,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-15 Pacific, independent F7 logical recovery v3.2 acceptance
+
+- [Independent review](https://github.com/herauralite/trading-platform/pull/248#issuecomment-7760143084) accepts exact private package `7265b3fa288b4524d3e28d9fa23f611f888f6b08c335b5bdaf88f029552dc1bd` for a scoped founder authorization request. Archive integrity, targeted v3 delta (internal FK trigger mode and production-matched PostgreSQL 18.7 libc en_US.utf8 / collation 2.41), verifier identity, offline Linux containment and cleanup contract independently source-reviewed. Author synthetic rehearsal and production preflight reviewed as supplied evidence, not independently repeated live. Native Phase A and PITR preserved; physical fingerprint mismatch remains unresolved.
+- **F7 live HOLD.** Next: founder explicitly authorizes one v3.2 restricted encrypted logical export without retry, independent revocation/teardown, seven-day ciphertext retention and one disconnected local restore with exact integrity/ACL/sequence comparison. Reconfirm current controls, budget and independent standby at T0. Ordinary stop $4, cleanup reserve $2, contingency $1 within $7; no guaranteed cost cap. No production restore, app change, release or spending by reviewer.
+- Current GitHub main `b34b2e276e415048a9d65ef8c05b4cedee129ec6`; frozen #247 `5303fefabe769715ca6b31ca27b2150192633f66` open/unmerged. No engineering QA rerun or candidate changes. Revision 2.1 frozen; global Discipline and public launch NO-GO. Codex owns the one authorized operation; independent reviewer reconciles sanitized live evidence before any separate promotion decision.
+
 ### 2026-12-14, scoped re-review of Codex founder-beta corrections
 
 - Exact #247 head `5303fefabe769715ca6b31ca27b2150192633f66`: reviewed Codex delta (one commit, four frontend files); PASS for prior outage, history-cadence and coherent stale-pair findings. Posted SHA-anchored review comment. This is not full independent approval of earlier author code or production acceptance. All five hosted workflows PASS, 23/23 replacement tests, original CSS, packaged founder 30-second intercepted outage/recovery and denial/revocation; PostgreSQL 795 passed, 2 skipped (private bot DB and Python TLS default).
