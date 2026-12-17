@@ -150,6 +150,11 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-16 Pacific, F7 admission timing correction (review pending)
+
+- A configuration-only correction moves hosted immutable build checks before the timed run and repeats them automatically on actual job starts. Six approved worker files and private commit `56d949b2604c1d676c34cccf2dcc38e4a099c953` remain unchanged. Review package `F7-v32-admission-timing-review.zip` SHA-256 `d4d1da28b2e09aa9089360b93b6bc56151310bd64ba935dd48bd6653c7fc2fdd`; 22/22 local synthetic checks passed, not live Railway attestation. [Independent review request and procedure delta](https://github.com/herauralite/trading-platform/pull/248#issuecomment-7791658515).
+- **Next:** independently accept the timing-control delta, reconcile billing and temporary integration permissions, then separately authorize credential-free preflight of only the intended temporary services. Verify exact pin, provider parsing/readback, authenticated deployment markers and measured configuration/deploy latency, cleanup standby and sufficient remaining budget before any new init. No assumptions about image reuse or readiness. Keep 300s cutoff, 290s wait, 150s maximum validity and original acceptance/cleanup requirements; no retry of spent run or uncertain export. No provisioning, deployment, credential issuance, production change or export performed for this proposal. F7 remains BLOCKED (0/1), #247 frozen/HOLD, #186 unmerged, #202/#203 HOLD, global Discipline disabled and public launch NO-GO.
+
 ### 2026-12-16 Pacific, F7 v3.2 aborted run and scoped teardown
 
 - **Live F7 BLOCKED; export attempts 0/1.** The pinned worker reached its credential timeout before database admission because hosted payload/package verification remained outstanding inside the five-minute window. The issued run is spent; no restart or retry. Cleaner, admin and fallback never deployed. No credentials issued, export, restore, encrypted archive/manifest or retention task. [Abort evidence](https://github.com/herauralite/trading-platform/pull/248#issuecomment-7774579439).
