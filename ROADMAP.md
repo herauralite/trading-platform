@@ -150,6 +150,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-16 Pacific, F7 credential-free hosted attestation HOLD and teardown
+
+- [Executed preflight evidence](https://github.com/herauralite/trading-platform/pull/248#issuecomment-7792358759): founder confirmed standby and administrative freeze; exact pinned worker, 1 vCPU / 1 GB, restart NEVER, no custom/inherited variables, isolated staged patch manually reviewed and applied. Only one credential-free worker deployment attempted; sole authenticated `F7_HOSTED_ATTEST HOLD` followed by terminal exit, no PASS. Remaining three attestations aborted. No timed admission, credentials, bucket, database connection, export or restore; export attempts 0/1.
+- Scoped worker removal completed; independent post-teardown inventory exactly matches original preflight baseline, original deployments SUCCESS and unchanged, volume and native PITR intact, no temporary resources or pending patches. Usage rechecked privately; provider billing lag possible. No change to prior physical PITR discrepancy or historical bucket enumeration limitation.
+- **Next:** independently review a minimal diagnostic-only delta that emits fixed predicate labels without values or credentials. Missing provider-generated Git provenance on a manual pinned deployment is an unconfirmed hypothesis, not a proved root cause. Do not inject provenance or weaken any check, switch to branch deployment, blindly retry or start timed admission; any hosted diagnostic requires fresh scoped authorization. F7 BLOCKED, #247 frozen/HOLD, #186 unmerged, #202/#203 HOLD, Discipline disabled globally and public launch NO-GO.
+
 ### 2026-12-16 Pacific, independent F7 timing delta review
 
 - [Separate delegated review](https://github.com/herauralite/trading-platform/pull/248#issuecomment-7792143410): conditional PASS for credential-free hosted attestation only. Exact archive digests/CRC, six generated start overrides and profile/tests reproduced byte-for-byte; 22/22 synthetic checks pass. Verified original ENTRYPOINT and fixed hashes. Require zero custom/inherited variables and exact authenticated deployment UUID and unique complete single-line marker because blacklist/line-oriented checks alone are insufficient. Provider parser, hosted provenance and lag remain unverified.
