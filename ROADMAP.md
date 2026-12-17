@@ -150,6 +150,11 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-16 Pacific, independent F7 timing delta review
+
+- [Separate delegated review](https://github.com/herauralite/trading-platform/pull/248#issuecomment-7792143410): conditional PASS for credential-free hosted attestation only. Exact archive digests/CRC, six generated start overrides and profile/tests reproduced byte-for-byte; 22/22 synthetic checks pass. Verified original ENTRYPOINT and fixed hashes. Require zero custom/inherited variables and exact authenticated deployment UUID and unique complete single-line marker because blacklist/line-oriented checks alone are insufficient. Provider parser, hosted provenance and lag remain unverified.
+- Independent authenticated GitHub readback confirms the separate recovery organization installation is limited to its one private repository at the approved immutable SHA. Original personal installation unchanged; no permission changes made. Founder supplied updated private usage evidence and authorized bounded credential-free preflight conditional on all checks passing. Confirm standby and administrative freeze, exact isolated staged patches, manual dashboard review and controls before launching; no timed run, bucket, credential attachment or database/export authorization. F7 and all release holds unchanged.
+
 ### 2026-12-16 Pacific, F7 admission timing correction (review pending)
 
 - A configuration-only correction moves hosted immutable build checks before the timed run and repeats them automatically on actual job starts. Six approved worker files and private commit `56d949b2604c1d676c34cccf2dcc38e4a099c953` remain unchanged. Review package `F7-v32-admission-timing-review.zip` SHA-256 `d4d1da28b2e09aa9089360b93b6bc56151310bd64ba935dd48bd6653c7fc2fdd`; 22/22 local synthetic checks passed, not live Railway attestation. [Independent review request and procedure delta](https://github.com/herauralite/trading-platform/pull/248#issuecomment-7791658515).
