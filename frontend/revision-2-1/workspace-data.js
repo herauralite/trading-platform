@@ -1,0 +1,103 @@
+/* Revision 2.1 replacement — authenticated read contracts only.
+ * No imports from the previous visual shell. No fixture identities in this adapter.
+ */
+(function (global) {
+  'use strict';
+  const BASE='/connectors/matchtrader-api/connections';
+  const number=v=>typeof v==='number'&&Number.isFinite(v)?v:typeof v==='string'&&v.trim()!==''&&/^-?\d+(?:\.\d+)?$/.test(v)&&Number.isFinite(Number(v))?Number(v):null;
+  const text=(v,fallback='—')=>String(v??'').replace(/[<>&"'\\\u0000-\u001f\u007f]/g,'').trim().slice(0,180)||fallback;
+  const currency=v=>typeof v==='string'&&/^[A-Z]{3}$/.test(v)?v:null;
+  const age=(stamp,now)=>{const t=Date.parse(stamp);if(!Number.isFinite(t)||t>now)return 'unknown';const s=Math.floor((now-t)/1000);return s<60?s+'s ago':Math.floor(s/60)+'m ago'};
+  const lastSync=stamp=>Number.isFinite(Date.parse(stamp))?'at '+new Date(stamp).toISOString().slice(0,19).replace('T',' ')+' UTC':'time unknown';
+  const recent=(stamp,now,limit=60000)=>{const t=Date.parse(stamp);return Number.isFinite(t)&&t<=now&&now-t<=limit};
+  const resources=(s,key,now)=>{
+    const f=s?.freshness?.[key],interval=s?.background_refresh?.history_interval_seconds;
+    // History polls more slowly than live summaries. Match the server's
+    // stale threshold only for that resource, and always respect its verdict.
+    const ttl=key==='closed_positions'&&Number.isSafeInteger(interval)&&interval>0?Math.max(90,interval*3)*1000:60000;
+    return f?.status==='fresh'&&f.is_stale===false&&!f.last_error&&recent(f.last_success_at,now,ttl);
+  };
+  function rules(s,now){
+    const p=s?.guardian_progress, ready=p&&p.connection_id===s.connection.id&&p.currency===s.connection.currency&&p.server_time===s.server_time&&recent(p.server_time,now)&&Date.parse(p.daily_pnl?.day_end)>now;
+    return [['daily_loss','Daily loss'],['overall_drawdown','Overall drawdown']].map(([id,name])=>{
+      const r=ready&&Array.isArray(p.rows)?p.rows.find(x=>x.id===id):null;
+      const status=({within:'within',near:'caution',breached:'breached',limit_reached:'reached'})[r?.status];
+      const remaining=number(r?.remaining),limit=number(r?.limit);
+      return r?.measurable===true&&r.stale===false&&status&&remaining!==null&&limit>0?{name,status,remaining,limit}:{name,status:'unknown',remaining:null,limit:null};
+    });
+  }
+  function trades(items,kind){
+    if(!Array.isArray(items))return null;
+    return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
+      pnl:kind==='pending'?null:number(kind==='closed'?t.net_profit:t.net_profit??t.profit),day:kind==='closed'?text(t.close_time).slice(0,10):''}));
+  }
+  function fromApi(card,profile,s,closed,now=Date.now()){
+    if(!Number.isSafeInteger(card?.id)||card.id<=0||card.account_key!=='mtapi:'+card.id) return null;
+    const matched=s?.connection?.id===card.id&&s.connection.account_key===card.account_key&&s.connection.currency===card.currency;
+    if(!matched)s=null;
+    const cur=currency(card.currency),fresh=card.status==='active'&&s?.connection.status==='active'&&s.background_refresh?.enabled!==false&&resources(s,'summary',now)&&recent(s.summary?.fetched_at,now);
+    const stage=profile?.status==='saved'?(profile.type==='master'?'Funded':profile.type==='evaluation'?'Evaluation':null):null;
+    const size=profile?.status==='saved'&&profile.size?.currency===cur?number(profile.size.amount):null;
+    const p=s?.guardian_progress,day=p?.daily_pnl;
+    const validDay=fresh&&p?.connection_id===card.id&&p.currency===cur&&p.server_time===s.server_time&&recent(p.server_time,now)&&Date.parse(day?.day_end)>now&&day.status==='verified';
+    const available=fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&closed?.has_more===false&&Array.isArray(closed.trades)&&closed.trades.length===s.history.closed_entry_count&&closed.trades.every(t=>typeof t.entry_key==='string'&&t.entry_key.startsWith(card.account_key+':')&&number(t.net_profit)!==null)&&new Set(closed.trades.map(t=>t.entry_key)).size===closed.trades.length;
+    return {id:card.account_key,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
+      starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
+      limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
+      validUntil:fresh?Math.min(Date.parse(s.summary.fetched_at),Date.parse(s.freshness.summary.last_success_at))+60000:0,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      closed:available?trades(closed.trades,'closed'):null};
+  }
+  function fromLegacy(a,report,now){
+    const id=String(a.account_id??a.accountId??'');
+    if(!/^[A-Za-z0-9_-]{1,64}$/.test(id)||a.is_active===false||a.deactivated===true)return null;
+    if(String(report?.accountId??'')!==id)report=null;
+    const f=report?.freshness,stamp=f?.last_updated||report?.last_updated;
+    const live=f?.state==='live'&&Number.isFinite(f.age_seconds)&&f.age_seconds>=0&&Number.isFinite(f.ttl_seconds)&&f.age_seconds<f.ttl_seconds&&recent(stamp,now,Math.min(f.ttl_seconds*1000,120000));
+    // Legacy provider has no verified currency contract. Do not combine or invent currency.
+    return {id:'legacy:'+id,number:text(id),name:text(a.label||a.broker,'Legacy account'),firm:text(a.broker,'Legacy'),type:'Unclassified',classification:'Stage not confirmed',newsRule:'unknown',provider:'Legacy connection',currency:null,starting:null,
+      balance:number(report?.balance),equity:number(report?.equity),net:null,today:null,limitAlerts:null,freshness:live?'fresh':'delayed',lastSync:lastSync(stamp),age:age(stamp,now),validUntil:live?Math.min(now+1000*(f.ttl_seconds-f.age_seconds),Date.parse(stamp)+120000):0,rules:rules(null,now),positions:null,pending:null,closed:null};
+  }
+  // Last-known amounts are permitted only within the same accepted session.
+  // Never retain live rule, position, pending-order or history claims on a failed read.
+  function staleAccount(a){
+    return {...a,freshness:a.freshness==='disconnected'?'disconnected':'delayed',age:a.lastSync||'time unknown',validUntil:0,
+      today:null,net:null,positions:null,pending:null,closed:null,rules:rules(null,0)};
+  }
+  function reconcileAccounts(previous,next,apiListingAvailable){
+    const byId=new Map(previous.map(a=>[a.id,a]));
+    const result=next.map(a=>{
+      const old=byId.get(a.id);
+      if(!old||a.freshness!=='delayed'||old.currency!==a.currency||old.number!==a.number||old.provider!==a.provider)return a;
+      if(a.balance!=null||a.equity!=null)return a;
+      return {...a,balance:old.balance,equity:old.equity,lastSync:old.lastSync,age:old.lastSync||'time unknown'};
+    });
+    // A failed list is not an authoritative empty list. A successful empty list is.
+    if(!apiListingAvailable)for(const old of previous)if(old.id.startsWith('mtapi:')&&!result.some(a=>a.id===old.id))result.push(staleAccount(old));
+    return result;
+  }
+  async function readWorkspace(request,{now=Date.now,limit=6,selected=null}={}){
+    // Auth is required before any account endpoint. The caller verifies session continuity at commit.
+    let me;try{me=await request('/auth/me')}catch(e){if([401,403,404].includes(e.status))throw Object.assign(Error('Session rejected'),{status:401});throw e}
+    if(!me?.user||!String(me.user.telegram_user_id??me.user.telegramUserId??me.user.id??''))throw Object.assign(Error('Session not accepted'),{status:401});
+    const optional=async path=>{try{return await request(path)}catch(e){if(e.status===401)throw e;return null}};
+    const listing=await optional(BASE+'?view=cards'),profiles=await optional('/account-setup/profiles');
+    const cards=(Array.isArray(listing?.connections)?listing.connections:[]).map(x=>x.card).filter(c=>Number.isSafeInteger(c?.id)&&c.id>0&&c.account_key==='mtapi:'+c.id);
+    const profileMap=new Map((Array.isArray(profiles?.profiles)?profiles.profiles:[]).map(p=>[p.connection_id,p.profile]));
+    const legacy=(Array.isArray(me.accounts)?me.accounts:[]).filter(a=>(a.connector_type??a.connectorType)==='fundingpips_extension');
+    const news=await optional('/extension/news');
+    const status=legacy.length?await optional('/extension/status'):null;
+    const prioritized=[...cards].sort((a,b)=>Number(b.account_key===selected)-Number(a.account_key===selected));
+    const loaded=new Map();
+    for(const card of prioritized.filter(c=>c.status==='active').slice(0,Math.max(1,Math.min(6,limit)))){
+      const s=await optional(BASE+'/'+card.id+'/snapshot?guardian=true&tz='+encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'));
+      const closed=s?.connection?.id===card.id&&s.history?.coverage_status==='complete_for_requested_range'&&Number.isInteger(s.history.closed_entry_count)&&s.history.closed_entry_count<=100?await optional(BASE+'/'+card.id+'/trades?limit=100'):null;
+      loaded.set(card.id,{s,closed});
+    }
+    const accounts=cards.map(c=>fromApi(c,profileMap.get(c.id),loaded.get(c.id)?.s,loaded.get(c.id)?.closed,now())).filter(Boolean);
+    for(const a of legacy){const id=String(a.account_id??a.accountId);const report=Object.hasOwn(status?.accounts||{},id)?status.accounts[id]:Object.hasOwn(status?.stale_accounts||{},id)?status.stale_accounts[id]:null;const mapped=fromLegacy(a,report,now());if(mapped)accounts.push(mapped)}
+    const newsReady=news?.available===true&&recent(news.fetched_at,now(),3600000)&&Array.isArray(news.events);
+    const events=newsReady?news.events.slice(0,10).map(e=>({name:text(e.title),time:text(e.time_et),currency:text(e.currency),impact:text(e.impact),state:'Reported calendar event'})):[];
+    return {accounts,apiListingAvailable:Array.isArray(listing?.connections),user:{name:text(me.user.first_name??me.user.firstName,'Trader')},news:{available:newsReady,events,source:text(news?.source,'Calendar'),validUntil:newsReady?Date.parse(news.fetched_at)+3600000:0},partial:!Array.isArray(listing?.connections)||cards.filter(c=>c.status==='active').length>loaded.size||[...loaded.values()].some(x=>!x.s)||!!legacy.length&&!status};
+  }
+  global.TaliRevisionData=Object.freeze({readWorkspace,fromApi,fromLegacy,rules,number,staleAccount,reconcileAccounts});
+})(globalThis);

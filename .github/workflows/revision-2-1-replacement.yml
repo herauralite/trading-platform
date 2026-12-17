@@ -1,0 +1,45 @@
+name: revision-2-1-replacement
+on:
+  pull_request:
+    paths:
+      - 'frontend/revision-2-1/**'
+      - '.github/workflows/revision-2-1-replacement.yml'
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+        working-directory: frontend
+      - run: node --test frontend/revision-2-1/workspace.test.mjs frontend/revision-2-1/entry-flow.test.mjs
+      - name: Verify original visual baseline
+        run: |
+          git fetch --no-tags origin 00b0c28fa765557fffe236201ec1c33874e0b1ac
+          git show 00b0c28fa765557fffe236201ec1c33874e0b1ac:docs/design/adaptive-workspace/workspace-review-2-compact.html > "$RUNNER_TEMP/approved.html"
+          test "$(git hash-object "$RUNNER_TEMP/approved.html")" = 3fecf9a7f0cd842aded7d9dfc37a52931a379f27
+          node --input-type=module -e 'import fs from "node:fs";import assert from "node:assert/strict";const css=p=>fs.readFileSync(p,"utf8").match(/<style>[\s\S]*?<\/style>/)[0];assert.equal(css(process.env.RUNNER_TEMP+"/approved.html"),css("frontend/revision-2-1/index.html"));console.log("Approved CSS unchanged")'
+      - run: npm run build
+        working-directory: frontend
+      - name: Rehearse cutover in temporary build directory
+        run: node frontend/revision-2-1/rehearse-cutover.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated browser test dependencies
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Real Chromium replacement acceptance (intercepted synthetic network)
+        run: python frontend/revision-2-1/chromium-acceptance.py
+      - name: Build private offline sample review
+        run: node frontend/revision-2-1/build-offline-review.mjs "$RUNNER_TEMP/revision-2-1-review.html"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: revision-2-1-offline-review
+          path: ${{ runner.temp }}/revision-2-1-review.html
+          retention-days: 3

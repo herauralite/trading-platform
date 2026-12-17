@@ -63,5 +63,12 @@ test('vercel rewrites preserve direct loads for /app, /app/accounts, and /app/co
     { source: '/privacy', destination: '/privacy.html' },
     { source: '/app', destination: '/app.html' },
     { source: '/app/:path*', destination: '/app.html' },
+    { source: '/founder-beta', destination: '/founder-beta.html' },
+    { source: '/founder-beta/', destination: '/founder-beta.html' },
   ])
+  for (const source of ['/founder-beta', '/founder-beta.html']) {
+    const headers = config.headers.find(x => x.source === source)?.headers || []
+    assert.ok(headers.some(x => x.key === 'Cache-Control' && x.value === 'private, no-store'))
+    assert.ok(headers.some(x => x.key === 'X-Robots-Tag' && x.value === 'noindex, nofollow'))
+  }
 })
