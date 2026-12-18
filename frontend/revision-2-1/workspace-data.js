@@ -32,7 +32,7 @@
   }
   function trades(items,kind){
     if(!Array.isArray(items))return null;
-    return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
+    return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),openTime:t.open_time,positionId:String((kind==='closed'?t.position_id:t.id)??'').trim(),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
       pnl:kind==='pending'?null:number(kind==='closed'?t.net_profit:t.net_profit??t.profit),closeTime:kind==='closed'?t.close_time:null,day:kind==='closed'?text(t.close_time).slice(0,10):''}));
   }
   // The aggregate and the fills come from separate reads. Compare their
@@ -65,6 +65,7 @@
       starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
       limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
       validUntil:fresh?Math.min(Date.parse(s.summary.fetched_at),Date.parse(s.freshness.summary.last_success_at))+60000:0,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
       closed:available?trades(closed.trades,'closed'):null};
   }
@@ -135,5 +136,48 @@
     if(rows.some((r,i)=>i&&r.at===rows[i-1].at))return null;
     return {all:rows,after:rows.filter((r,i)=>i>0&&rows[i-1].pnl<0)};
   }
-  global.TaliRevisionData=Object.freeze({reviewCloses,readWorkspace,fromApi,fromLegacy,rules,number,staleAccount,reconcileAccounts});
+  // Historical only. Count distinct, flat-to-flat intervals per instrument.
+  // A split exit or any overlapping position extends an interval, never a streak.
+  function guardianReplay(account,days,now=Date.now()){
+    const ledger=reviewCloses(account,days,now);
+    if(!ledger||!Array.isArray(account.positions)||!(account.positionsUntil>now))return null;
+    const bySymbol=new Map(),identities=new Map(),alerts=[];
+    for(const t of [...account.closed,...account.positions]){
+      const id=t.positionId,start=Date.parse(t.openTime),end=t.closeTime===null?Infinity:Date.parse(t.closeTime);
+      if(!id||!t.symbol||t.symbol==='—'||!['BUY','SELL'].includes(t.side.toUpperCase())||
+        !(number(t.lots)>0)||typeof t.openTime!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(t.openTime)||
+        !Number.isFinite(start)||start>now||start>=end||new Date(start).toISOString().slice(0,19)!==t.openTime.slice(0,19))return null;
+      const previous=identities.get(id);
+      if(previous&&(previous.symbol!==t.symbol||previous.start!==start||previous.side!==t.side))return null;
+      identities.set(id,{symbol:t.symbol,start,side:t.side});
+      if(!bySymbol.has(t.symbol))bySymbol.set(t.symbol,[]);
+      bySymbol.get(t.symbol).push({start,end,side:t.side,lots:t.lots,pnl:t.pnl});
+    }
+    for(const [symbol,fills] of bySymbol){
+      const intervals=[];
+      for(const fill of fills.sort((a,b)=>a.start-b.start)){
+        const last=intervals.at(-1);
+        if(!last||fill.start>last.end)intervals.push({...fill,fills:[fill]});
+        else{
+          last.end=Math.max(last.end,fill.end);
+          last.pnl+=fill.pnl;
+          last.fills.push(fill);
+        }
+      }
+      let streak=[],warned=false;
+      for(const interval of intervals){
+        if(interval.end===Infinity)break;
+        if(interval.pnl>=0||interval.start<now-days*86400000){streak=[];warned=false;continue}
+        if(streak.length&&interval.start-streak.at(-1).end>90000){streak=[];warned=false}
+        streak.push(interval);
+        if(streak.length>3)streak.shift();
+        if(!warned&&streak.length===3&&interval.end-streak[0].end<=600000){
+          alerts.push({symbol,at:interval.end,intervals:streak.slice()});
+          warned=true;
+        }
+      }
+    }
+    return alerts.sort((a,b)=>b.at-a.at);
+  }
+  global.TaliRevisionData=Object.freeze({guardianReplay,reviewCloses,readWorkspace,fromApi,fromLegacy,rules,number,staleAccount,reconcileAccounts});
 })(globalThis);

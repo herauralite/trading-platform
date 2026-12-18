@@ -179,3 +179,26 @@ test('same-count inconsistent fills never reach Review or export',()=>{
  assert.equal(D.reviewCloses(project('0.3',['0.1','0.2']),30,now).all.length,2)
  assert.equal(D.reviewCloses(project('-0.1',['-0.2','0.1']),30,now).after.length,1)
 })
+
+test('Guardian separates rapid re-entry from partial exits, overlaps and delayed history',()=>{
+ const iso=s=>new Date(now-900000+s*1000).toISOString()
+ const fill=(id,start,end,pnl=-5)=>({entry_key:'mtapi:7:'+end,position_id:String(id),symbol:'TEST',side:'BUY',volume:'1',open_time:iso(start),close_time:iso(end),net_profit:pnl})
+ const run=(trades,positions=[],changes={})=>{
+   const s={...snap,positions,history:{...snap.history,closed_entry_count:trades.length,period_stats:{net_profit:trades.reduce((sum,t)=>sum+t.net_profit,0)}}}
+   return D.guardianReplay({...D.fromApi(card,profile,s,{has_more:false,trades},now),...changes},30,now)
+ }
+ const sequence=[fill(1,10,50),fill(2,86,149),fill(3,215,310)]
+ const result=run([...sequence,fill(4,319,609),fill(4,319,736),fill(5,624,850)].reverse())
+ assert.equal(result.length,1)
+ assert.equal(result[0].at,Date.parse(iso(310)))
+ assert.equal(result[0].intervals.length,3)
+ assert.equal(run([fill(1,20,60),fill(1,20,65),fill(2,40,66)]).length,0)
+ assert.equal(run([fill(1,10,50),fill(2,141,149),fill(3,215,310)]).length,0)
+ assert.equal(run([fill(1,10,50),fill(2,86,149,1),fill(3,215,310)]).length,0)
+ assert.equal(run(sequence,[{id:'9',symbol:'TEST',side:'BUY',volume:'1',open_time:iso(30)}]).length,0)
+ assert.equal(run(sequence,[],{positionsUntil:now}),null)
+ assert.equal(run(sequence,[],{historyUntil:now}),null)
+ assert.equal(run(sequence,[],{positions:null}),null)
+ for(const field of ['open_time','position_id','volume'])assert.equal(run(sequence.map(t=>({...t,[field]:null}))),null)
+ assert.equal(run(sequence.map(t=>({...t,entry_key:'mtapi:8:'+t.position_id}))),null)
+})
