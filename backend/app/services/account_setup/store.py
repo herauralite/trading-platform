@@ -134,6 +134,7 @@ class SetupStore:
             "source": "Match-Trader Trader API (GET /v1/platform-details, /v1/account, /v1/account-summary)",
             "broker": c["broker_name"] or None,
             "masked_login": mask_login(c["external_login"]),
+            "platform_host": c["platform_host"] if c["platform_host"] != "unverified" else None,   # a hint only
             "currency": c["account_currency"],
             "reported_account_type": c["account_type"],          # REAL or DEMO: not evaluation vs funded
             "account_created_at": _iso(c["account_created_at"]),

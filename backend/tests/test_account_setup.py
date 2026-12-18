@@ -232,3 +232,37 @@ def test_unknown_reference_is_kept_as_entered():
     assert schemas.dump(p)["firmRules"]["dailyLoss"] == {"value": "4", "unit": "percent", "base": "sod_equity"}
     with pytest.raises(Exception):
         schemas.Profile.model_validate({"firmRules": {"dailyReset": "25:00"}})
+
+
+def test_preset_provenance_is_optional_and_strict():
+    from pydantic import ValidationError
+    base = {"schema_version": 1, "status": "saved", "firmRules": {"dailyLoss": {"unit": "percent", "value": "3", "base": "sod_higher"},
+                                                                  "overall": {"unit": "percent", "value": "6"}}}
+    ok = schemas.Profile.model_validate({**base, "preset": {"firm": "fundingpips", "program": "2step_pro", "version": "2026-12-18"}})
+    assert schemas.dump(ok)["preset"] == {"firm": "fundingpips", "program": "2step_pro", "version": "2026-12-18"}
+    assert "preset" not in schemas.dump(schemas.Profile.model_validate(base))          # percentage-only, no measurement details
+    for bad in ({"firm": "otherfirm", "program": "2step_pro", "version": "2026-12-18"},
+                {"firm": "fundingpips", "program": "2step_flex", "version": "2026-12-18"},
+                {"firm": "fundingpips", "program": "2step_pro", "version": "yesterday"},
+                {"firm": "fundingpips", "program": "2step_pro", "version": "2026-12-18", "variant": "DAILY 5"},
+                {"firm": "fundingpips", "program": "2step_pro", "version": "2026-12-18", "limits": {"daily": 3}}):
+        with pytest.raises(ValidationError):
+            schemas.Profile.model_validate({**base, "preset": bad})
+
+
+def test_founder_rules_do_not_expand_classic_setup(ctx):
+    async def scenario():
+        ctx.monkeypatch.setenv("TALITRADE_DISCIPLINE", ALICE)
+        lower = {"firmRules": {"overallMode": "static", "overallRef": "lower"}}
+        preset = {"preset": {"firm": "fundingpips", "program": "2step_pro", "version": "2026-12-18"}}
+        for user in (ALICE, BOB):
+            cid = await account(ctx, user=user, login=user)
+            result = await ctx.http.get(f"{S}/connections/{cid}", headers=auth(user))
+            assert ("platform_host" in result.json()["detected"]) == (user == ALICE)
+            if user == BOB:
+                for update in (lower, preset):
+                    assert (await save(ctx, cid, {**MASTER, **update}, 0, user=user)).status_code == 422
+                assert (await save(ctx, cid, MASTER, 0, user=user)).status_code == 200
+            else:
+                assert (await save(ctx, cid, {**MASTER, **lower}, 0, user=user)).status_code == 200
+    run_db(ctx, scenario)
