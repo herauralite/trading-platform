@@ -724,3 +724,21 @@ test('rule save invalidates a pending refresh before rendering any old green shi
   reads[1]();await until(()=>!w.eval('workspaceBusy'))
  }finally{w.close()}
 })
+
+test('a pending rule save blocks dismissal until it can invalidate the previous shield',async()=>{
+ const {w}=await openSetup()
+ try{
+  tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="1"]');tap(w,'[data-size="25000"]')
+  const form=q(w,'#linkRules');form.requestSubmit();form.requestSubmit()
+  form.elements.confirmRules.checked=true
+  const original=w.fetch
+  let finish
+  w.fetch=(url,opts)=>opts?.method==='PUT'?new Promise(resolve=>{finish=()=>resolve(original(url,opts))}):original(url,opts)
+  form.requestSubmit();await until(()=>finish)
+  assert.ok(q(w,'#dialog [data-close]').disabled)
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+  click(w,'#overlay')
+  assert.equal(title(w),'Review account')
+  finish();await until(()=>q(w,'#overlay').hidden)
+ }finally{w.close()}
+})

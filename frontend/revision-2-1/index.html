@@ -828,14 +828,14 @@ function switchContext(id){
 function select(id,destination){if(!accounts.some(a=>a.id===id))return;switchContext(id);symbolFilter='All';resultFilter='All';activity='Open';if(destination)page=destination;closeDialog();render();$('#announce').textContent='Selected '+accountIdentity(current());refreshWorkspace()}
 function open(name){const a=current();if(name==='performance-evidence'){performanceEvidence();return}if(name==='more'){moreMenu();return}if(name==='discipline'){closeDialog();page=name;render();return}if(name==='switch')openDialog('Switch account',`<p class="small muted">Choose by trading account number, allocation and stage.</p><div class="switch-list">${accountPicker()}</div>`+btn('Manage accounts','data-page="accounts"'));else if(name==='notifications')openDialog('Notifications',notificationContent());else if(name==='profile')profileDialog();else if(name==='add')discoveryDialog();else if(name==='settings')openDialog('Workspace settings','<p class="muted">Replacement candidate. Account data is read-only.</p>'+btn('Refresh account data','data-reset'));}
 function reset(){closeDialog();refreshWorkspace()}
-document.addEventListener('click',e=>{let b=e.target.closest('button');if(!b){if(e.target===$('#overlay'))closeDialog();return}let d=b.dataset;
+document.addEventListener('click',e=>{let b=e.target.closest('button');if($('#linkRules[aria-busy="true"]')&&(e.target===$('#overlay')||b?.hasAttribute('data-close')))return;if(!b){if(e.target===$('#overlay'))closeDialog();return}let d=b.dataset;
  if(d.dateRead){openDay(d.dateRead);return}
  if(d.week){weekBack=Math.max(0,weekBack+Number(d.week));render(true);return}
  if(d.days){historyDays=Number(d.days);render(true);return}
  if('moreRows'in d){activityLimit+=12;render(true);return}
  if(d.study||d.course||'dailyLesson'in d){school.handle(b);return}
  if(d.lensId||b.closest('#tv-studio')){lensClick(b);return}if('miniappRetry'in d){void miniAppEntry();return}if('signIn'in d){void startSignIn();return}if('oidcStart'in d){beginOidc();return}if('signOut'in d){signOut();return}if('performance'in d){closeDialog();page='trade';render();$('#performance')?.scrollIntoView({block:'start'});return}if(d.ack){const a=accounts.find(x=>x.id===d.ack);if(a)seenRisk.add(riskKey(a));render(true);return}if(d.notice){noticeTab=d.notice;openDialog('Notifications',notificationContent());$('#dialog').querySelector('[data-notice="'+noticeTab+'"]')?.focus();return}if('news'in d){noticeTab='Market news';open('notifications');return}if('openJournal'in d){closeDialog();page='discipline';render();$('#journal')?.scrollIntoView({block:'start'});return}if('journal'in d){$('#journal')?.scrollIntoView({block:'start'});return}if(d.step){if(founderPilot)chooseStep(d.step);$('#routine-'+d.step)?.scrollIntoView({block:'center'});$('#routine-'+d.step)?.querySelector('input,select,textarea,button')?.focus();return}if('close'in d){closeDialog();return}if('reviewRefresh'in d){routineDrafts={};reviewPending={};loadReview({lesson:true});return}if(d.page){closeDialog();page=d.page==='review'?'discipline':d.page;render();if(page==='discipline')loadReview({lesson:true});return}if(d.open){open(d.open);return}if(d.guardian){const a=accounts.find(x=>x.id===d.guardian);if(a)seenRisk.add(riskKey(a));select(d.guardian,'guardian');return}if(d.select){select(d.select);return}if(d.activity){activityLimit=12;activity=d.activity;render(true);return}if(d.filter){accountFilter=d.filter;render(true);return}if(d.view){view=d.view;render(true);return}if(d.result){resultFilter=d.result;render(true);return}if(d.symbol){symbolFilter=d.symbol;render(true);return}if('reset'in d){reset();return}if('detail'in d||'recent'in d){const a=current();if(!a)return;const t=({Open:a.positions,Pending:a.pending,Closed:a.closed}['recent'in d?'Closed':activity]||[])[Number(d.detail??d.recent)];if(t)openDialog(t.symbol+' · '+t.side,`<div class="metricgrid">${metric('Size',t.lots,'Lots')}${metric('Price',t.entry,activity==='Pending'?'Order price':'Entry price')}${t.exit?metric('Exit',t.exit,'Closed price'):''}${Number.isFinite(t.pnl)?metric('P&L',money(t.pnl,a.currency,true),'Reported value',color(t.pnl)):''}</div><p class="note">Read-only activity. No order execution.</p>`);return}});
-document.addEventListener('keydown',e=>{if($('#overlay').hidden)return;if(e.key==='Escape')closeDialog();if(e.key==='Tab'){const f=[...$('#dialog').querySelectorAll('button:not(:disabled),select:not(:disabled),input:not(:disabled),textarea:not(:disabled),[href]')];if(e.shiftKey&&document.activeElement===f[0]){e.preventDefault();f.at(-1).focus()}else if(!e.shiftKey&&document.activeElement===f.at(-1)){e.preventDefault();f[0].focus()}}});
+document.addEventListener('keydown',e=>{if($('#overlay').hidden)return;if(e.key==='Escape'&&!$('#linkRules[aria-busy="true"]'))closeDialog();if(e.key==='Tab'){const f=[...$('#dialog').querySelectorAll('button:not(:disabled),select:not(:disabled),input:not(:disabled),textarea:not(:disabled),[href]')];if(e.shiftKey&&document.activeElement===f[0]){e.preventDefault();f.at(-1).focus()}else if(!e.shiftKey&&document.activeElement===f.at(-1)){e.preventDefault();f[0].focus()}}});
 
 let confirmedEmpty=false;
 let workspaceUser={name:'Trader'},workspaceNews={available:false,events:[],validUntil:0},workspaceGeneration=0,workspaceBusy=false,acceptedToken=null,workspaceController=null,workspaceRetryAt=0,workspaceFailures=0;
@@ -1798,6 +1798,13 @@ function runSetupFlow(ctx,{edit=false}={}){
     flow.querySelector('[data-'+Object.keys(d)[0].replace(/[A-Z]/g,m=>'-'+m.toLowerCase())+'="'+(Object.values(d)[0]||'')+'"]')?.focus();
   });
   back.onclick=()=>{if(!saving)move(step-1)};
+  const dismiss=$('#dialog [data-close]');
+  function setSaving(active){
+    saving=active;
+    flow.setAttribute('aria-busy',String(active));
+    back.disabled=next.disabled=defer.disabled=dismiss.disabled=active;
+    for(const panel of panels)panel.inert=active;
+  }
   function invalidateRules(){
     // Reject even a completed response queued before this write.
     workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;
@@ -1810,7 +1817,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     const draft=S.draft(collect(),step);
     if(draft&&customRules)draft.draft.customRules=true;
     if(!draft){closeDialog();return;}
-    saving=true;back.disabled=next.disabled=defer.disabled=true;error.textContent='Saving your progress…';
+    setSaving(true);error.textContent='Saving your progress…';
     try{
       const saved=await entryRequest(path,{method:'PUT',token,body:saveRequest(draft),guard:currentFlow});
       if(!currentFlow())return;
@@ -1823,7 +1830,7 @@ function runSetupFlow(ctx,{edit=false}={}){
       if(e.status===401)return rejectSession(token);
       if(e.status===409){closeDialog();openDialog('Account setup','<p role="status">Your setup changed elsewhere. Reopen it from Accounts to continue.</p>'+btn('View accounts','data-page="accounts"','primary'));return;}
       error.textContent='Progress not saved. Your answers are still here; retry or keep going.';
-    }finally{saving=false;back.disabled=next.disabled=defer.disabled=false}
+    }finally{setSaving(false)}
   };
   flow.onsubmit=async e=>{
     e.preventDefault();
@@ -1846,7 +1853,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     const confirm=flow.elements.namedItem('confirmRules');
     if(!confirm?.checked){error.textContent=S.unverified(v).length?'Confirm that these percentages match your firm’s rules.':'Confirm that these limits and the reset basis match your firm’s rules.';confirm?.focus();return}
     let profile;try{profile=S.profile(v,card.currency,ctx.profile)}catch{error.textContent='Some details are missing. Use Edit to complete them.';return}
-    saving=true;back.disabled=next.disabled=defer.disabled=true;error.textContent='Saving…';
+    setSaving(true);error.textContent='Saving…';
     try{
       const saved=await entryRequest(path,{method:'PUT',token,body:saveRequest(profile),guard:currentFlow});
       if(!currentFlow())return;
@@ -1859,7 +1866,7 @@ function runSetupFlow(ctx,{edit=false}={}){
       if(e.status===401)return rejectSession(token);
       if(e.status===409){closeDialog();openDialog('Account setup','<p role="status">Your setup changed elsewhere. Reopen Accounts to check the saved version.</p>'+btn('View accounts','data-page="accounts"','primary'));return}
       error.textContent=e.status===422?'Check the values and time zone.':'Save not confirmed. Retry to check this same request.';
-    }finally{saving=false;back.disabled=next.disabled=defer.disabled=false}
+    }finally{setSaving(false)}
   };
   quick();
   // Returning traders start at the first step that still needs an answer; nothing already entered is asked again.
