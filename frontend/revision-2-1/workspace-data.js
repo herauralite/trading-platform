@@ -32,8 +32,9 @@
   }
   function trades(items,kind){
     if(!Array.isArray(items))return null;
+    // A gross profit is not interchangeable with net P&L, even for a single position.
     return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),netDecimal:kind==='closed'?String(t.net_profit):null,openTime:t.open_time,positionId:String((kind==='closed'?t.position_id:t.id)??'').trim(),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
-      pnl:kind==='pending'?null:number(kind==='closed'?t.net_profit:t.net_profit??t.profit),closeTime:kind==='closed'?t.close_time:null,day:kind==='closed'?text(t.close_time).slice(0,10):''}));
+      pnl:kind==='pending'?null:number(t.net_profit),closeTime:kind==='closed'?t.close_time:null,day:kind==='closed'?text(t.close_time).slice(0,10):''}));
   }
   // The aggregate and the fills come from separate reads. Compare their
   // exact decimal values before projecting any numbers for the browser.

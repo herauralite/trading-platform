@@ -900,3 +900,43 @@ test('Open P&L uses fresh distinct observations and resets across accounts, posi
   }
  }finally{w.close()}
 })
+
+test('Open net P&L never aggregates gross fallback values from Match-Trader',async()=>{
+ const {w}=await founderSetup('active')
+ try{
+  const card={id:7,account_key:'mtapi:7',status:'active',currency:'USD'}
+  const now=Date.now(),stamp=new Date(now).toISOString()
+  const f={status:'fresh',is_stale:false,last_error:null,last_success_at:stamp}
+  const read=net=>w.TaliRevisionData.fromApi(card,null,{
+   connection:card,summary:{fetched_at:stamp},freshness:{summary:f,positions:f},
+   positions:[{id:'a',profit:'10',net_profit:'7'},{id:'b',profit:'-8',net_profit:net}]
+  },null,now)
+  w.sample=read('-9')
+  w.eval('observePositions(sample)')
+  assert.deepEqual(Array.from(w.eval('openTrace.values')),[-2])
+  for(const v of [null,undefined,'','invalid']){
+   w.sample=read(v)
+   assert.equal(w.sample.positions[1].pnl,null)
+   w.eval('observePositions(sample)')
+   assert.equal(w.eval('openTrace'),null)
+   assert.equal(w.eval('positionChart(sample)'),'')
+  }
+ }finally{w.close()}
+})
+
+test('First visit Review restores the checked mood and moves keyboard focus into Journal',async()=>{
+ const {w}=await founderSetup('active')
+ try{
+  w.eval("page='discipline';render()")
+  q(w,'#routine-prepare fieldset').disabled=false
+  click(w,'.arrival input[value="Confident"]')
+  click(w,'.steps [data-step="plan"]')
+  click(w,'.steps [data-step="prepare"]')
+  assert.equal(w.document.activeElement.value,'Confident')
+  const button=w.document.createElement('button')
+  button.dataset.journal=''
+  w.document.body.append(button)
+  button.click()
+  assert.equal(w.document.activeElement.id,'journal')
+ }finally{w.close()}
+})
