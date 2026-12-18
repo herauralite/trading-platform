@@ -1508,6 +1508,9 @@ async def lifespan(app: FastAPI):
             sup(asyncio.create_task(connector_sync_worker_loop(stop_event, worker_id=SYNC_WORKER_ID)), "connector_sync_worker"),
         ]
         if mt_api_config.worker_enabled():
+            from app.services import guardian_alerts
+            if guardian_alerts.owner():
+                tasks.append(sup(asyncio.create_task(guardian_alerts.run()), "guardian_alerts"))
             tasks.append(sup(asyncio.create_task(mt_api_worker.worker_loop(stop_event)), "mt_api_worker"))
     health.startup_state.complete = True
     logger.info("Startup complete: %s background tasks running", len(tasks))
@@ -2814,6 +2817,11 @@ async def telegram_webhook(request: Request):
     command, _, payload = cmd.partition(" ")
     def reply(message):
         return {"method":"sendMessage", "chat_id":chat_id, "text":message[:4050]}
+    from app.services import guardian_alerts
+    if tg_uid == guardian_alerts.owner() and cmd in {"/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test", "/stop"}:
+        notice = await guardian_alerts.command(tg_uid, cmd, message.get("message_id"))
+        if cmd != "/stop":
+            return reply(notice) if notice else {"ok": True}
     name = next((key for key in COMMANDS if telegram_command_matches(command, "/" + key)), None)
     if name == "help":
         return reply("TaliTrade commands\n" + "\n".join(f"/{key} — {value}" for key,value in COMMANDS.items()) + "\n\nReports use linked API accounts first. For an older account, send /status legacy or append legacy to a report command.")
