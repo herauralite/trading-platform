@@ -35,6 +35,22 @@
     return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
       pnl:kind==='pending'?null:number(kind==='closed'?t.net_profit:t.net_profit??t.profit),closeTime:kind==='closed'?t.close_time:null,day:kind==='closed'?text(t.close_time).slice(0,10):''}));
   }
+  // The aggregate and the fills come from separate reads. Compare their
+  // exact decimal values before projecting any numbers for the browser.
+  function matchesLedger(trades,stats){
+    if(!stats||stats.is_complete_for_requested_range===false)return false;
+    const values=[stats.net_profit,...trades.map(t=>t.net_profit)];
+    if(values.some(v=>number(v)===null||!/^-?\d{1,16}(?:\.\d{1,24})?$/.test(String(v))))return false;
+    const units=v=>{
+      const [whole,fraction='']=String(v).split('.');
+      return BigInt(whole+fraction.padEnd(24,'0'));
+    };
+    const pnl=values.slice(1).map(units);
+    return pnl.reduce((sum,x)=>sum+x,0n)===units(stats.net_profit)&&
+      (stats.closed_entries===undefined||stats.closed_entries===pnl.length)&&
+      (stats.winning_entries===undefined||stats.winning_entries===pnl.filter(x=>x>0n).length)&&
+      (stats.losing_entries===undefined||stats.losing_entries===pnl.filter(x=>x<0n).length);
+  }
   function fromApi(card,profile,s,closed,now=Date.now()){
     if(!Number.isSafeInteger(card?.id)||card.id<=0||card.account_key!=='mtapi:'+card.id) return null;
     const matched=s?.connection?.id===card.id&&s.connection.account_key===card.account_key&&s.connection.currency===card.currency;
@@ -44,7 +60,7 @@
     const size=profile?.status==='saved'&&profile.size?.currency===cur?number(profile.size.amount):null;
     const p=s?.guardian_progress,day=p?.daily_pnl;
     const validDay=fresh&&p?.connection_id===card.id&&p.currency===cur&&p.server_time===s.server_time&&recent(p.server_time,now)&&Date.parse(day?.day_end)>now&&day.status==='verified';
-    const available=fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&closed?.has_more===false&&Array.isArray(closed.trades)&&closed.trades.length===s.history.closed_entry_count&&closed.trades.every(t=>typeof t.entry_key==='string'&&t.entry_key.startsWith(card.account_key+':')&&number(t.net_profit)!==null)&&new Set(closed.trades.map(t=>t.entry_key)).size===closed.trades.length;
+    const available=fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&closed?.has_more===false&&Array.isArray(closed.trades)&&closed.trades.length===s.history.closed_entry_count&&closed.trades.every(t=>typeof t?.entry_key==='string'&&t.entry_key.startsWith(card.account_key+':')&&number(t.net_profit)!==null)&&new Set(closed.trades.map(t=>t.entry_key)).size===closed.trades.length&&matchesLedger(closed.trades,s.history.period_stats);
     return {id:card.account_key,connectionStatus:card.status,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
       starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
       limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),

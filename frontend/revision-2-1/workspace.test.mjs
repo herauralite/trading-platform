@@ -167,3 +167,15 @@ test('next close uses timestamp order, filters by period and keeps the selected 
    assert.equal(D.reviewCloses(bad,30,now),null);
  assert.equal(D.reviewCloses(a,365,now),null);
 })
+
+test('same-count inconsistent fills never reach Review or export',()=>{
+ const project=(net,pnl,stats={})=>D.fromApi(card,profile,
+   {...snap,history:{...snap.history,requested_to:null,closed_entry_count:2,period_stats:{net_profit:net,...stats}}},
+   {has_more:false,trades:pnl.map((n,i)=>({...closed.trades[0],entry_key:'mtapi:7:'+i,net_profit:n,close_time:new Date(now-(2-i)*60000).toISOString()}))},now)
+ for(const a of [project('-200',['-50','100']),project(undefined,['-50','100']),project('50',['-50','100'],{winning_entries:2}),project('50',['-50','100.00000000000000001'])]){
+  assert.equal(a.closed,null)
+  assert.equal(D.reviewCloses(a,30,now),null)
+ }
+ assert.equal(D.reviewCloses(project('0.3',['0.1','0.2']),30,now).all.length,2)
+ assert.equal(D.reviewCloses(project('-0.1',['-0.2','0.1']),30,now).after.length,1)
+})

@@ -219,24 +219,24 @@ function lensCard(){
  const head='<div class="lensRow"><div class="eyebrow blue">'+esc(a.number)+' · Trade review</div><div class="lensRow"><div class="lensDays" role="group" aria-label="Review period">'+
  [7,14,30].map(d=>'<button data-period="'+d+'" aria-label="'+d+' days" aria-pressed="'+(lens.days===d)+'">'+d+'D</button>').join('')+'</div>'+btn('Done','data-lens-done','link')+'</div></div>';
  const wrap=body=>'<section class="card" id="tv-studio" aria-label="Trade review">'+head+body+'</section>';
- if(!result)return wrap('<p role="status">Waiting for complete, up-to-date trade history. Check the connection in Accounts.</p>');
+ if(!result)return wrap('<p role="status">Review unavailable. Check the connection and imported history in Accounts.</p>');
  const {all,after}=result;
  if(!all.length)return wrap('<p>No imported closes in this period.</p>');
  const rows=lens.mode==='after'?after:all;
  const summary=totals(rows);
- const title={after:'After a loss',rate:'Win rate',net:'Net P&L'}[lens.mode];
+ const title={after:'After a loss',rate:'Imported win rate',net:'Imported net P&L'}[lens.mode];
  const stat=lens.mode==='rate'?summary.rate.toFixed(1)+'%':lens.mode==='net'?money(summary.net,a.currency,true):summary.win+' of '+rows.length+' finished positive';
  const max=Math.max(1,...rows.map(r=>Math.abs(r.pnl)));
  const label=(r,i)=>[i+1,r.symbol,new Date(r.at).toISOString().slice(0,16).replace('T',' ')+' UTC',money(r.pnl,a.currency,true)].join(' · ');
  const point=rows.findIndex(r=>r.at===lens.at),chosen=point<0?rows.length-1:point;
  const plot=rows.length?`<article class="lensSplit"><div><h2>${title}</h2>
- <p class="muted small">${lens.mode==='after'?'P&L of the next close':'Imported closing fills'} · oldest to newest</p>
+ <p class="muted small">${lens.mode==='after'?'P&L of the next imported fill':'Imported closing fills'} · oldest to newest</p>
  <div class="lensPlot">${rows.map((r,i)=>`<button type="button" data-closepoint="${r.at}" aria-pressed="${i===chosen}" aria-label="${esc(label(r,i))}"><i style="height:${Math.max(1,46*Math.abs(r.pnl)/max)}%;${r.pnl<0?'top:50%;background:var(--red)':r.pnl>0?'bottom:50%;background:var(--green)':'bottom:50%;background:var(--muted)'}"></i></button>`).join('')}</div>
  <output id="lensTrade" class="small">${esc(label(rows[chosen],chosen))}</output></div>
- <aside><div class="eyebrow">${lens.mode==='after'?'Next close':rows.length+' closes'}</div><h2>${esc(stat)}</h2>
- <p class="muted small">Partial closes count separately. Trades can overlap. Close order alone can’t tell us if you rushed back in.</p>
+ <aside><div class="eyebrow">${lens.mode==='after'?'Next imported fill':rows.length+' imported fills'}</div><h2>${esc(stat)}</h2>
+ <p class="muted small">Imports may have gaps. Partial closes count separately. Close order can’t tell us when you decided to enter.</p>
  <p>Did you wait for your setup before entering again?</p>
- ${routineState?btn('Write a takeaway '+icon('arrow'),'data-lens-note','primary'):'<p class="small muted">Reflection unavailable.</p>'}</aside></article>`:'<p>No later close following a loss in this period.</p>';
+ ${routineState?btn('Write a takeaway '+icon('arrow'),'data-lens-note','primary'):'<p class="small muted">Reflection unavailable.</p>'}</aside></article>`:'<p>No later imported fill following a loss in this period.</p>';
  return wrap(plot+'<form class="lensRow lensAsk" id="lensAsk"><input aria-label="Ask about your trades" placeholder="What’s my win rate?" maxlength="180" autocomplete="off" value="'+esc(lens.query)+'"><button class="btn primary" type="submit">Ask</button>'+btn('Export CSV','type="button" data-lens-csv '+(rows.length?'':'disabled'),'link')+'</form><div class="small muted" role="status">'+esc(lens.message)+'</div>');
 }
 function lensPoint(e){
@@ -279,7 +279,7 @@ function lensClick(b){
  if('lensCsv'in d){
   const data=lensData();if(!data)return render(true);
   const rows=lens.mode==='after'?data.after:data.all;
-  const csv=['Close UTC,Symbol,Net P&L,Currency',...rows.map(r=>[new Date(r.at).toISOString(),'"'+(/^[=+@-]/.test(r.symbol)?"'":'')+r.symbol.replaceAll('"','""')+'"',r.pnl,current().currency].join(','))].join('\r\n');
+  const csv=['Imported close UTC (coverage may have gaps),Symbol,Net P&L,Currency',...rows.map(r=>[new Date(r.at).toISOString(),'"'+(/^[=+@-]/.test(r.symbol)?"'":'')+r.symbol.replaceAll('"','""')+'"',r.pnl,current().currency].join(','))].join('\r\n');
   const link=document.createElement('a');
   link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));link.download='TaliTrade-closes.csv';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
  }
