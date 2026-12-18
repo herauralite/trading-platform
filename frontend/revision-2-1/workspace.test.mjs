@@ -236,3 +236,36 @@ test('only fresh, settled evaluation targets from the selected Guardian snapshot
  assert.equal(read(target,{connection_id:99}).phaseTarget,null)
  for(const extra of [{status:'unconfirmed'},{stale:true},{remaining:null},{measurable:false}])assert.equal(read({...target,...extra}).phaseTarget,null)
 })
+
+test('First-visit summary only combines one eligible selected login and preserves unknown P&L',()=>{
+ const a={id:'mtapi:1',name:'Sample',number:'…01',currency:'USD',freshness:'fresh',balance:1000,equity:980,today:null}
+ const ctx=vm.createContext({accounts:[a],a,portfolio:()=>'<portfolio>',selectedOverview:()=>'<selected>',
+  section:x=>x,esc:String,metric:(label,value,detail)=>[label,value,detail].join(' '),
+  amount:(a,k)=>a[k],money:String,color:()=>'',accountLabel:()=>'',freshness:()=>'',phaseProgress:()=>'',
+  guardianLabel:x=>x,btn:()=>'',icon:()=>''})
+ for(const [start,end] of [['guardianState','priorityFor'],['portfolioNote','refinedHome']]){
+  vm.runInContext(html.slice(html.indexOf('function '+start+'('),html.indexOf('function '+end+'(')),ctx)
+ }
+ const render=()=>vm.runInContext('homeBalances(a)',ctx)
+ assert.match(render(),/Equity − balance -20/)
+ assert.match(render(),/Today’s P&L — Unavailable/)
+ assert.match(render(),/data-guardian="mtapi:1"/)
+ a.today=0
+ assert.match(render(),/Today’s P&L 0 /)
+ for(const change of [{freshness:'delayed'},{freshness:'disconnected'},{equity:null},{currency:null}]){
+  ctx.accounts=[ctx.a={...a,...change}]
+  assert.equal(render(),'<portfolio><selected>')
+ }
+ ctx.accounts=[a,{...a,id:'mtapi:2',currency:'EUR'}];ctx.a=a
+ assert.equal(render(),'<portfolio><selected>')
+})
+
+test('Home only explains actual exclusions or separate currency totals and hides stale daily results',()=>{
+ const ctx=vm.createContext({metric:(...args)=>args.join(' '),amount:()=>{throw Error('stale amount read')}})
+ vm.runInContext(html.slice(html.indexOf('function portfolioNote('),html.indexOf('function homeBalances(')),ctx)
+ assert.equal(ctx.portfolioNote({USD:{}},0),'')
+ assert.match(ctx.portfolioNote({},1),/1 account excluded/)
+ assert.match(ctx.portfolioNote({USD:{},EUR:{}},0),/Currencies are never combined/)
+ assert.doesNotMatch(ctx.portfolioNote({USD:{},EUR:{}},0),/0 accounts/)
+ for(const freshness of ['disconnected','delayed'])assert.match(ctx.todayMetric({freshness,today:500}),/— Unavailable/)
+})

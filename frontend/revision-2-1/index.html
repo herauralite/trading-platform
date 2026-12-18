@@ -609,6 +609,12 @@ body.reduce .station:hover .coin,body.reduce .profile-avatar:hover,body.reduce .
 .phaseProgress .row{flex-wrap:wrap}
 </style>
 <style>/* First visit · account shortcuts and daily workspace */
+.single-summary .summary-values{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.single-summary .value{font-size:clamp(18px,2vw,26px);overflow-wrap:anywhere}
+.single-summary .summary-links{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;margin-top:8px}
+.single-summary .guardian-label{display:inline-flex;align-items:center;gap:7px}
+@media(max-width:1080px){.single-summary .summary-values{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.single-summary .metric{padding:10px}.single-summary .value{font-size:16px}}
 .dialog:has(.menurow){overscroll-behavior:contain}
 .menurow{display:grid;grid-template-columns:30px minmax(0,1fr) 20px;align-items:center;gap:14px;width:100%;text-align:left;border-top:1px solid var(--line);padding:15px 8px}
 .menurow small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
@@ -762,8 +768,8 @@ function navButton(id,n){return `<button class="navitem ${page===id||(page==='gu
 function priority(){const candidates=accounts.filter(a=>!seenRisk.has(riskKey(a))&&(guardianState(a).tone==='red'||(scenario==='caution'&&a.freshness==='fresh'&&guardianState(a).tone==='amber'))),p=priorityFor(candidates,selected),a=p.account;if(!a)return '';return `<section class="card priority ${p.tone} span12" aria-label="Urgent account notice"><div class="statusIcon">${icon('guardian')}</div><div class="prioritybody"><div class="eyebrow">Account notice · ${esc(accountIdentity(a))}</div><h2>${esc(p.label)}</h2><p class="small">${esc(p.detail)}</p></div>${setupActions(a)||btn('Review risk '+icon('arrow'),`data-guardian="${a.id}"`)}${btn('Acknowledge notice',`data-ack="${a.id}"`,'link')}</section>`}
 function metric(label,value,detail,tone=''){return `<div class="metric"><div class="small muted">${label}</div><div class="value num ${tone}">${value}</div><p class="small muted">${detail}</p></div>`}
 function compactGuardianButton(a,g){const label=({'Approaching a limit':'Near limit','Within monitored limits':'Within limits','Not fully measured':'Not measured','Data delayed':'Delayed','Reconnect needed':'Reconnect','Limit breached':'Breached','Limit reached':'Limit reached','Last known: critical':'Last known critical'})[g.label]||g.label;return `<button class="risk-inline ${g.tone}" data-guardian="${a.id}" aria-label="#${esc(a.number)} · ${esc(g.label)} — risk details" title="${esc(g.label)}"><span class="guardian-identity">${icon('guardian')}<span class="num">#${esc(a.number)}</span></span><span class="guardian-status">${esc(label)}</span></button>`}
-function portfolio(){let {groups,excluded}=comparableTotals(accounts);return `<section class="card span7">${section('Account overview',btn('All accounts '+icon('arrow'),'data-page="accounts"','link'))}<div class="overview-risk ${page==='home'?'compact-guardian':''}">${accounts.length?accounts.map(a=>{const g=guardianState(a);return page==='home'?compactGuardianButton(a,g):`<button class="risk-inline ${g.tone}" data-guardian="${a.id}">${guardianMark(g.tone)}#${esc(a.number)} · ${esc(g.label)}</button>`}).join(''):'<span class="small muted">No accounts connected.</span>'}</div>${Object.keys(groups).length?Object.entries(groups).map(([c,g])=>`<div class="eyebrow">${c} · ${g.count} current ${g.count===1?'account':'accounts'}</div><div class="value num">${money(g.balance,c)}</div><div class="metricgrid">${metric('Equity',money(g.equity,c),'Current eligible accounts')}${metric('Equity − balance',money(g.equity-g.balance,c,true),'Difference, not realized P&L',color(g.equity-g.balance))}</div>`).join('<div class="divider"></div>'):'<div class="empty">No comparable current balances available.</div>'}<p class="note">${excluded} ${excluded===1?'account excluded':'accounts excluded'} from totals due to stale, disconnected or incomplete data. Currencies are never combined.</p></section>`}
-function selectedOverview(){const a=current();return `<section class="card span5">${section('Selected account',freshness(a))}${a?`<h3>${esc(a.name)} · ${accountLabel(a)} · ${a.currency}</h3><div class="value num">${amount(a,'balance')}</div><p class="small muted">${a.freshness==='fresh'?'Balance':'Last-known balance — not current'}</p><div class="divider"></div><div class="metricgrid">${metric('Equity',amount(a,'equity'),a.freshness==='fresh'?'Current report':'Not current')}${metric('Today’s P&L',amount(a,'today',true),'Account-specific snapshot',color(a.today))}</div>
+function portfolio(){let {groups,excluded}=comparableTotals(accounts);return `<section class="card span7">${section('Account overview',btn('All accounts '+icon('arrow'),'data-page="accounts"','link'))}<div class="overview-risk ${page==='home'?'compact-guardian':''}">${accounts.length?accounts.map(a=>{const g=guardianState(a);return page==='home'?compactGuardianButton(a,g):`<button class="risk-inline ${g.tone}" data-guardian="${a.id}">${guardianMark(g.tone)}#${esc(a.number)} · ${esc(g.label)}</button>`}).join(''):'<span class="small muted">No accounts connected.</span>'}</div>${Object.keys(groups).length?Object.entries(groups).map(([c,g])=>`<div class="eyebrow">${c} · ${g.count} current ${g.count===1?'account':'accounts'}</div><div class="value num">${money(g.balance,c)}</div><div class="metricgrid">${metric('Equity',money(g.equity,c),'Current eligible accounts')}${metric('Equity − balance',money(g.equity-g.balance,c,true),'Difference, not realized P&L',color(g.equity-g.balance))}</div>`).join('<div class="divider"></div>'):'<div class="empty">No comparable current balances available.</div>'}${portfolioNote(groups,excluded)}</section>`}
+function selectedOverview(){const a=current();return `<section class="card span5">${section('Selected account',freshness(a))}${a?`<h3>${esc(a.name)} · ${accountLabel(a)} · ${esc(a.currency||'Currency unconfirmed')}</h3><div class="value num">${amount(a,'balance')}</div><p class="small muted">${a.freshness==='disconnected'||!Number.isFinite(a.balance)?'Balance unavailable':a.freshness==='fresh'?'Balance':'Last-known balance — not current'}</p><div class="divider"></div><div class="metricgrid">${metric('Equity',amount(a,'equity'),a.freshness==='disconnected'||!Number.isFinite(a.equity)?'Unavailable':a.freshness==='fresh'?'Current report':'Last known')}${todayMetric(a)}</div>
  ${founderPilot?phaseProgress(a)+btn('Phase & limits '+icon('arrow'),'data-page="guardian"','link'):''}`:'<div class="empty">Select an account.</div>'}</section>`}
 function guardianMark(tone){
  const glyph={green:'m9 12 2 2 4-4',amber:'M12 8v4m0 3v.1',red:'m9.5 9.5 5 5m0-5-5 5',neutral:'M9 12h6'};
@@ -1181,13 +1187,46 @@ document.addEventListener('input',e=>{
  e.target.previousElementSibling.outerHTML=school.curve(curve,a.currency,i);
  e.target.nextElementSibling.textContent=(entry?entry.symbol+' · '+new Date(entry.at).toISOString().slice(0,10):'Start')+' · '+money(curve[i],a.currency,true)
 });
+function portfolioNote(groups,excluded){
+ const notes=[];
+ if(excluded)notes.push(excluded+' '+(excluded===1?'account excluded':'accounts excluded')+' from totals due to stale, disconnected or incomplete data.');
+ if(Object.keys(groups).length>1)notes.push('Currencies are never combined.');
+ return notes.length?'<p class="note">'+notes.join(' ')+'</p>':'';
+}
+function todayMetric(a){
+ const available=a.freshness==='fresh'&&Number.isFinite(a.today);
+ return metric('Today’s P&L',available?amount(a,'today',true):'—',available?'Account snapshot':'Unavailable',available?color(a.today):'');
+}
+function homeBalances(a){
+ // Keep last-known amounts and the reason for exclusion together on the standard cards.
+ if(!a||accounts.length!==1||accounts[0]!==a)return portfolio()+selectedOverview();
+ const {groups,excluded}=comparableTotals(accounts);
+ if(excluded)return portfolio()+selectedOverview();
+ const g=guardianState(a),total=groups[a.currency],delta=total.equity-total.balance;
+ return `<section class="card span12 single-summary">
+  ${section(esc(a.name)+' · #'+esc(a.number),freshness(a))}
+  <p class="small muted">${accountLabel(a)} · ${esc(a.currency)}</p>
+  <div class="divider"></div>
+  <div class="summary-values">
+   ${metric('Balance',amount(a,'balance'),'Current balance')}
+   ${metric('Equity',amount(a,'equity'),'Current equity')}
+   ${metric('Equity − balance',money(delta,a.currency,true),'Not realized P&L',color(delta))}
+   ${todayMetric(a)}
+  </div>
+  ${phaseProgress(a)}
+  <div class="summary-links">
+   <button class="risk-inline ${g.tone}" data-guardian="${esc(a.id)}" aria-label="Risk details · ${esc(g.label)}">${guardianLabel(g.label,g.tone)}</button>
+   ${btn('Phase & limits '+icon('arrow'),'data-page="guardian"','link')}
+  </div>
+ </section>`;
+}
 function refinedHome(){
  const a=current(),perf=recentPerformance(a);
  const notice=a?.connectionStatus==='needs_reauth'?
   '<section class="card reconnectNotice"><div><span class="eyebrow blue">Reconnect needed</span><h2>'+esc(a.firm)+' · '+esc(a.number)+'</h2><p class="muted">Replace the key for this login. For a different login or phase, add a separate account.</p></div>'+setupActions(a)+'</section>':'';
  const daily=routineSummary();
  return heading('Home','Your accounts and daily routine',btn(icon('plus')+' Add account','data-open="add"','link'))+notice+
- '<div class="grid">'+priority()+portfolio()+selectedOverview()+(perf?daily+perf:daily.replace('span6','span12'))+
+ '<div class="grid">'+priority()+homeBalances(a)+(perf?daily+perf:daily.replace('span6','span12'))+
  guardianCard(a)+activityBlock(a,true)+school.suggest()+newsPanel()+'<section class="card span12">'+section('Your accounts')+accountList(accounts)+'</section></div>'
 }
 
