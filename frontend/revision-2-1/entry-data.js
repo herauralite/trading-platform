@@ -160,13 +160,13 @@
   function verifiedFacts(card,detected){
     const d=detected&&typeof detected==='object'?detected:{},rows=[];
     const str=(x,n=80)=>typeof x==='string'&&x.trim()?x.trim().slice(0,n):null;
-    rows.push(['Provider',str(d.broker)||str(card?.broker_name)||'Match-Trader']);
+    rows.push(['Provider',str(d.broker)||str(card?.broker_name)||'Not reported']);
     rows.push(['Login',str(d.masked_login,32)||str(card?.masked_login,32)||'Not reported']);
-    rows.push(['Currency',/^[A-Z]{3}$/.test(d.currency||'')?d.currency:card?.currency]);
+    rows.push(['Currency',/^[A-Z]{3}$/.test(d.currency||'')?d.currency:/^[A-Z]{3}$/.test(card?.currency||'')?card.currency:'Not reported']);
     const kind=String(d.reported_account_type||card?.provider_account_type||'').toUpperCase();
     rows.push(['Account kind',kind==='DEMO'?'Demo':kind==='REAL'?'Real':'Not reported']);
     const bal=Number(d.balance),at=Date.parse(d.observed_at||'');
-    return {rows,balance:Number.isFinite(bal)&&typeof d.balance==='string'&&Number.isFinite(at)?{value:bal,at}:null};
+    return {rows,balance:Number.isFinite(bal)&&typeof d.balance==='string'&&d.balance.trim()!==''&&Number.isFinite(at)?{value:bal,at}:null};
   }
   // ── Published firm rules ─────────────────────────────────────────────────────────────────────
   // Only rules read on the firm's own help center, with the date they were checked. Standard and Pro
@@ -184,10 +184,19 @@
       resetNote:'The lower of balance and equity counts. FundingPips lists midnight platform time. Dashboard times differ, so we leave the reset unconfirmed.'})
   });
   // The broker's reported name and platform host are hints for a suggestion, never proof.
-  function firmHint(card,detected){
-    const said=[detected?.broker,card?.broker_name,detected?.platform_host,card?.platform_host].filter(x=>typeof x==='string').join(' ');
-    return /funding\s*-?pips/i.test(said)?'fundingpips':'';
+  function firmSuggestion(card,detected){
+    const first=(...values)=>values.find(v=>typeof v==='string'&&v.trim())?.trim()||'';
+    const broker=first(detected?.broker,card?.broker_name);
+    const host=first(detected?.platform_host,card?.platform_host);
+    // Match exact known names and legal suffixes only. A different named provider
+    // must not silently inherit rules from a shared or inconsistent platform host.
+    if(/^funding[ -]?pips(?:,? (?:ltd|limited|corp|llc)\.?)?$/i.test(broker))
+      return {firm:'fundingpips',source:'broker name'};
+    if(!broker&&/^(?:[a-z0-9-]+\.)*fundingpips\.com\.?$/i.test(host))
+      return {firm:'fundingpips',source:'platform domain'};
+    return {firm:'',source:''};
   }
+  function firmHint(card,detected){return firmSuggestion(card,detected).firm}
   function presetProgram(v){
     if(!Object.hasOwn(FIRM_PRESETS,v.firm))return null;
     const programs=FIRM_PRESETS[v.firm].programs;
@@ -217,6 +226,6 @@
     if(!['count','target','daily','basis','overall','mode'].every(k=>String(v[k])===String(want[k])))return null;
     return {firm:v.firm,program:v.program,version:FIRM_PRESETS[v.firm].checked,...(pr.daily.length>1?{variant:'daily_'+v.daily}:{})};
   }
-  const setup=Object.freeze({advanced:ADVANCED,unverified:setupUnverified,presets:FIRM_PRESETS,firmHint,applyPreset,presetQuestions,presetMatches,presetProgram,fields:SETUP_FIELDS,bases:SETUP_BASES,modes:SETUP_MODES,refs:SETUP_REFS,values:setupValues,missing:setupMissing,firstStep:setupFirstStep,draft:setupDraft,profile:setupProfile,rows:setupRows,verified:verifiedFacts});
+  const setup=Object.freeze({advanced:ADVANCED,unverified:setupUnverified,presets:FIRM_PRESETS,firmHint,firmSuggestion,applyPreset,presetQuestions,presetMatches,presetProgram,fields:SETUP_FIELDS,bases:SETUP_BASES,modes:SETUP_MODES,refs:SETUP_REFS,values:setupValues,missing:setupMissing,firstStep:setupFirstStep,draft:setupDraft,profile:setupProfile,rows:setupRows,verified:verifiedFacts});
   global.TaliRevisionEntry=Object.freeze({canonical,initialPage,authConfig,oidcUrl,callback,widgetPayload,sessionToken,telegramLaunch,withoutTelegramLaunch,webAppFailure,canConnect,connectionPayload,connectionResult,setup});
 })(globalThis);

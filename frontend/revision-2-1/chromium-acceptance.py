@@ -39,10 +39,10 @@ def main():
                     return route.fulfill(status=200,content_type="text/html",body=(ROOT.parent/"dist"/"founder-beta.html").read_text())
                 if path in ("/app","/app/accounts","/app/connections"):
                     html=(ROOT/"index.html").read_text()
-                    for name in ("workspace-data.js","review-data.js","entry-data.js"):
+                    for name in ("workspace-data.js","visual-data.js","review-data.js","entry-data.js"):
                         html=html.replace("./"+name,"/revision-2-1/"+name)
                     return route.fulfill(status=200,content_type="text/html",body=html)
-                if path in tuple("/revision-2-1/"+n for n in ("workspace-data.js","review-data.js","entry-data.js")):
+                if path in tuple("/revision-2-1/"+n for n in ("workspace-data.js","visual-data.js","review-data.js","entry-data.js")):
                     return route.fulfill(status=200,content_type="application/javascript",body=(ROOT.parent/"dist"/"revision-2-1"/path.rsplit("/",1)[-1]).read_text())
                 return route.fulfill(status=404,body="")
             if not url.startswith(API+"/"):

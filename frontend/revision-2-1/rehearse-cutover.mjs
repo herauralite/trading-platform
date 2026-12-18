@@ -15,7 +15,7 @@ try{
  fs.cpSync(dist,output,{recursive:true})
  const source=fs.readFileSync(path.join(dir,'index.html'),'utf8')
  const version=randomUUID()
- const names=['workspace-data.js','review-data.js','entry-data.js']
+ const names=['workspace-data.js','visual-data.js','review-data.js','entry-data.js']
  let html=source
  for(const name of names){
    const original='<script src="./'+name+'"></script>'

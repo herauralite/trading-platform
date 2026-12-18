@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import jsdom from 'jsdom'
 const {JSDOM,requestInterceptor}=jsdom
 const html=fs.readFileSync(new URL('./index.html',import.meta.url),'utf8')
-const scripts=new Set(['workspace-data.js','review-data.js','entry-data.js'])
+const scripts=new Set(['workspace-data.js','visual-data.js','review-data.js','entry-data.js'])
 const resources=requestInterceptor(req=>{
  const u=new URL(req.url),name=u.pathname.split('/').pop()
  if(u.origin==='https://www.talitrade.com'&&scripts.has(name))return new Response(fs.readFileSync(new URL('./'+name,import.meta.url)),{headers:{'Content-Type':'application/javascript'}})
@@ -378,6 +378,8 @@ test('first visit shows verified broker facts and asks only what the broker cann
  try{
   w.eval('page="accounts";render()');click(w,'[data-profile-id="mtapi:7"]');await until(()=>q(w,'#linkRules'));
   const v=q(w,'.verifiedCard');assert.match(v.textContent,/Verified by Match-Trader/);assert.match(v.textContent,/Fixture Broker/);assert.match(v.textContent,/…1234/);assert.match(v.textContent,/Demo/);assert.match(v.textContent,/50,123\.45/)
+  assert.match(v.querySelector('summary').textContent,/Provider Fixture Broker.*Login …1234.*Currency USD.*Account kind Demo/)
+  assert.equal(v.open,false)
   assert.match(v.textContent,/does not report your starting size, stage, target or loss limits/)
   const f=q(w,'#linkRules');for(const k of ['stage','count','size','target','daily','basis','reset','zone','overall','mode','ref'])assert.equal(f.elements.namedItem(k).value,'',k+' is never prefilled')
   f.requestSubmit();assert.equal(title(w),'Where are you now?');assert.equal(f.elements.stage.getAttribute('aria-invalid'),'true');assert.match(f.querySelector('[role=alert]').textContent,/Finish later/)
@@ -510,7 +512,7 @@ test('FundingPips Pro: suggested firm, three taps, only missing essentials, expl
  const {w,puts}=await openSetup()
  try{
   assert.equal(q(w,'#linkRules [data-firm="fundingpips"]').getAttribute('aria-pressed'),'true','firm suggested from the reported broker name')
-  assert.match(q(w,'#quickRules').textContent,/Suggested from the broker name/)
+  assert.match(q(w,'#quickRules p:not(.srLive)').textContent,/Suggested from the broker name/)
   assert.equal(q(w,'#linkRules [name=size]').value,'','balance is never used as the starting size')
   assert.equal(q(w,'#linkRules [data-program=""]').getAttribute('aria-pressed'),'false','no program is chosen for the trader')
   tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="1"]');tap(w,'[data-size="100000"]')
@@ -797,4 +799,30 @@ test('Finish later resumes assisted models and enforces a profitable-day plan af
    }
   }finally{resumed.w.close()}
  }
+})
+
+test('firm suggestions use an explicit broker or trusted host and fail closed on lookalikes',()=>{
+ const ctx={}
+ new Function('globalThis',fs.readFileSync(new URL('./entry-data.js',import.meta.url),'utf8'))(ctx)
+ const S=ctx.TaliRevisionEntry.setup
+ assert.deepEqual(S.firmSuggestion({}, {broker:' Fundingpips '}),{firm:'fundingpips',source:'broker name'})
+ assert.deepEqual(S.firmSuggestion({}, {platform_host:'mtr.fundingpips.com'}),{firm:'fundingpips',source:'platform domain'})
+ for(const broker of ['Other Firm','Not FundingPips','FundingPipsLookalike','FundingPips.com.evil','<b>FundingPips</b>'])
+   assert.equal(S.firmHint({broker_name:'FundingPips'},{broker,platform_host:'mtr.fundingpips.com'}),'')
+ for(const host of ['fundingpips.com.fake','notfundingpips.com','fundingpips','https://fundingpips.com',''])
+   assert.equal(S.firmHint({},{platform_host:host}),'')
+ const f=S.verified({},{observed_at:'2026-01-01',balance:' '})
+ assert.equal(f.balance,null)
+ assert.ok(f.rows.every(([,v])=>v==='Not reported'))
+})
+
+test('unknown broker keeps its reported name visible and defaults to manual rules',async()=>{
+ const {w}=await openSetup({detected:{...fpDetected,broker:'Example <b>Markets</b>'}})
+ try{
+  assert.match(q(w,'.brokerFacts').textContent,/Example <b>Markets<\/b>/)
+  assert.equal(q(w,'.brokerFacts b b'),null)
+  assert.equal(q(w,'[data-program]'),null)
+  assert.equal(q(w,'#linkRules [name=firm]').value,'')
+  assert.doesNotMatch(q(w,'#quickRules').textContent,/Suggested/)
+ }finally{w.close()}
 })

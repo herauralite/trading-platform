@@ -204,3 +204,35 @@ test('Guardian separates rapid re-entry from partial exits, overlaps and delayed
  for(const field of ['open_time','position_id','volume'])assert.equal(run(sequence.map(t=>({...t,[field]:null}))),null)
  assert.equal(run(sequence.map(t=>({...t,entry_key:'mtapi:8:'+t.position_id}))),null)
 })
+
+test('matched cursor pages enable aggregate visuals for simultaneous fills without claiming sequence',async()=>{
+ const list=Array.from({length:101},(_,i)=>({...closed.trades[0],entry_key:'mtapi:7:'+i}))
+ const read=async(tail,more=true,total='1010')=>{
+  const result=await D.readWorkspace(async path=>{
+   if(path==='/auth/me')return {user:{id:1}}
+   if(path.endsWith('?view=cards'))return {connections:[{card}]}
+   if(path.includes('/snapshot?'))return {...snap,history:{...snap.history,closed_entry_count:list.length,period_stats:{net_profit:total}}}
+   if(path.endsWith('/7/trades?limit=100'))return {trades:list.slice(0,100),has_more:more,next_cursor:'a+/='}
+   if(path.endsWith('/7/trades?limit=100&cursor=a%2B%2F%3D'))return tail
+   return {}
+  },{now:()=>now,selected:card.account_key})
+  return result.accounts[0]
+ }
+ const end={has_more:false,trades:list.slice(-1)},a=await read(end)
+ assert.equal(D.performanceCloses(a,0,now).all.length,101)
+ assert.equal(D.performanceCloses(a,30,now).ordered,false)
+ assert.equal(D.reviewCloses(a,30,now),null)
+ for(const bad of [await read(end,false),await read(end,true,'999'),await read({...end,has_more:true}),
+    await read({...end,trades:[list[0]]}),await read({...end,trades:[{...list[0],entry_key:'mtapi:9:x'}]})]){
+   assert.equal(bad.closed,null)
+ }
+})
+
+test('only fresh, settled evaluation targets from the selected Guardian snapshot are projected',()=>{
+ const target={id:'phase_target',status:'in_progress',measurable:true,stale:false,current:'100',target:'500',remaining:'400'}
+ const read=(row,progress={})=>D.fromApi(card,{...profile,type:'evaluation'},{...snap,guardian_progress:{...snap.guardian_progress,rows:[row],...progress}},closed,now)
+ assert.equal(read(target).phaseTarget.remaining,400)
+ assert.equal(D.staleAccount(read(target)).phaseTarget,null)
+ assert.equal(read(target,{connection_id:99}).phaseTarget,null)
+ for(const extra of [{status:'unconfirmed'},{stale:true},{remaining:null},{measurable:false}])assert.equal(read({...target,...extra}).phaseTarget,null)
+})

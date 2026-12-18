@@ -143,9 +143,15 @@ with sync_playwright() as pw:
    assert state['saved']['status']=='saved' and not errors,errors
    p.locator('[data-page=home]:visible').first.click()
    p.locator('.historySlider').wait_for()
-   p.evaluate('window.historyExpiry=current().historyUntil; current().historyUntil=0; workspaceRetryAt=Date.now()+5000')
+   # Let the post-save refresh finish before simulating expiry, then recover via a new read.
+   for _ in range(100):
+    if p.evaluate('!workspaceBusy'):break
+    p.wait_for_timeout(50)
+   assert p.evaluate('!workspaceBusy')
+   p.evaluate('current().historyUntil=0; workspaceRetryAt=Date.now()+15000')
    p.locator('.refinedPerformance').wait_for(state='detached')
-   p.evaluate('current().historyUntil=window.historyExpiry; renderSync()')
+   assert p.evaluate('current().closed===null')
+   p.evaluate('async()=>{workspaceRetryAt=0;await refreshWorkspace()}')
    p.locator('.historySlider').wait_for()
    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
    p.locator('[data-page=accounts]:visible').first.click()
@@ -158,6 +164,9 @@ with sync_playwright() as pw:
    p.locator('[data-closepoint]').first.click()
    assert '5.00' in p.inner_text('#lensTrade')
    p.click('[data-period="7"]')
+   p.fill('#lensAsk input','Compare my assets')
+   p.press('#lensAsk input','Enter')
+   p.locator('#tv-studio .tv-assets:visible').wait_for()
    p.fill('#lensAsk input','What is my win rate?')
    p.press('#lensAsk input','Enter')
    assert '50.0%' in p.inner_text('#tv-studio')
