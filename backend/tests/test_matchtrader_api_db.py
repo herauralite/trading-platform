@@ -1364,6 +1364,16 @@ def test_guardian_fast_positions(ctx, monkeypatch):
         async with ctx.db.begin() as conn:
             await conn.execute(text("UPDATE mtapi_sync_state SET last_attempt_at=now()-interval '31 seconds' WHERE resource='closed_positions'"))
         assert (await tick())["closed_positions"]=="ok"
+        # Fast sync yields the shared request budget to queued imports.
+        async with ctx.db.begin() as conn:
+            await conn.execute(text("""INSERT INTO mtapi_history_intervals
+               (connection_id,resource,range_from,range_to,kind,status)
+               VALUES (:id,'closed_positions',101,202,'backfill','queued')"""), {"id":cid})
+        assert "summary" in await tick()
+        async with ctx.db.begin() as conn:
+            await conn.execute(text("""UPDATE mtapi_history_intervals SET status='done'
+               WHERE connection_id=:id AND range_from=101"""), {"id":cid})
+        assert await tick()=={"positions":"ok"}
         await g.command(ALICE,"/guardian_slow",6)
         ctx.broker.accounts[TOKEN_A]["positions"] = [position(pid+"9")]
         assert "summary" in await tick()

@@ -254,6 +254,8 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
 
             from app.services.matchtrader_api.store import guardian_state
             fast = await guardian_state(store, opened) if schedule else None
+            if schedule:
+                budget.set_fast_monitor(bool(fast))
             urgent = False
 
             async def live_pass(into: dict, *, final: bool) -> None:

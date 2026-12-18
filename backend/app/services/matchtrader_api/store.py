@@ -1222,6 +1222,8 @@ async def guardian_state(store, opened):
         LEFT JOIN mtapi_positions x ON x.connection_id=c.id
         WHERE p.user_id=:u AND p.enabled_since IS NOT NULL AND p.fast_since IS NOT NULL
         AND c.status='active' AND c.id=:id AND c.generation=:generation
+        AND NOT EXISTS (SELECT 1 FROM mtapi_history_intervals h WHERE h.connection_id=c.id
+                        AND h.status='queued' AND h.kind IN ('backfill','reconcile'))
     """, {"u": uid, "id": opened["id"], "generation": opened["generation"]})
     if not rows:
         return None

@@ -481,3 +481,21 @@ def test_pilot_readiness_is_owner_specific(monkeypatch):
     assert not config.service_status()["accepting_connections"]
     monkeypatch.setenv("TALITRADE_MT_API_WORKER_ENABLED", "false")
     assert not config.service_status("123")["accepting_connections"]
+
+
+def test_fast_monitor_market_headroom_is_temporary_and_scoped(monkeypatch):
+    monkeypatch.setenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE","30")
+    seconds = 0
+    budget = ratelimit.AccountRateBudget(clock=lambda:seconds)
+    for _ in range(8):
+        budget.reserve("/v1/positions")
+        budget.reserve("/v1/closed-positions")
+    with pytest.raises(ratelimit.BudgetExhausted):
+        budget.reserve("/v1/symbols",low_priority=True)
+    budget.set_fast_monitor(True)
+    budget.reserve("/v1/symbols",low_priority=True)
+    with pytest.raises(ratelimit.BudgetExhausted):
+        budget.reserve("/v1/ledgers",low_priority=True)
+    seconds = 11
+    with pytest.raises(ratelimit.BudgetExhausted):
+        budget.reserve("/v1/symbols",low_priority=True)

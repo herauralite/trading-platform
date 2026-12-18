@@ -19,3 +19,5 @@ The first fresh, positive open net P&L observation can produce one reminder per 
 Use /guardian_probe once to request a clearly labeled test after the next fresh position snapshot on any eligible account. It expires after 90 seconds. /guardian_status reports the latest probe delay, most recent observed positive sample to Telegram acknowledgement, and up to 40 process-local gaps between observed fresh position samples across eligible accounts. A sample gap includes missed observations. These are not device receipt times. Real close latency remains separate.
 
 Startup adds nullable fast_since, probe_at, probe_ms and profit_ms columns to the existing pilot table. Rollback via /guardian_slow and verify status before restoring the #254 service. Leave the additive columns dormant. Never simulate trades on a live account to measure latency.
+
+Fast polling pauses during queued backfill or reconciliation and resumes after recovery. While the fast monitor is active, background market reads may use the live chart global share, retaining endpoint ceilings, the reserved sync share and retry gates. This temporary allowance expires without fresh worker activity.
