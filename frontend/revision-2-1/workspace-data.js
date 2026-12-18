@@ -32,7 +32,7 @@
   }
   function trades(items,kind){
     if(!Array.isArray(items))return null;
-    return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),openTime:t.open_time,positionId:String((kind==='closed'?t.position_id:t.id)??'').trim(),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
+    return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),netDecimal:kind==='closed'?String(t.net_profit):null,openTime:t.open_time,positionId:String((kind==='closed'?t.position_id:t.id)??'').trim(),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
       pnl:kind==='pending'?null:number(kind==='closed'?t.net_profit:t.net_profit??t.profit),closeTime:kind==='closed'?t.close_time:null,day:kind==='closed'?text(t.close_time).slice(0,10):''}));
   }
   // The aggregate and the fills come from separate reads. Compare their
@@ -147,11 +147,12 @@
       if(!id||!t.symbol||t.symbol==='—'||!['BUY','SELL'].includes(t.side.toUpperCase())||
         !(number(t.lots)>0)||typeof t.openTime!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(t.openTime)||
         !Number.isFinite(start)||start>now||start>=end||new Date(start).toISOString().slice(0,19)!==t.openTime.slice(0,19))return null;
+      if(end!==Infinity&&(!/^-?\d{1,64}(?:\.\d{1,64})?$/.test(t.netDecimal)||Number(t.netDecimal)!==t.pnl))return null;
       const previous=identities.get(id);
       if(previous&&(previous.symbol!==t.symbol||previous.start!==start||previous.side!==t.side))return null;
       identities.set(id,{symbol:t.symbol,start,side:t.side});
       if(!bySymbol.has(t.symbol))bySymbol.set(t.symbol,[]);
-      bySymbol.get(t.symbol).push({start,end,side:t.side,lots:t.lots,pnl:t.pnl});
+      bySymbol.get(t.symbol).push({start,end,side:t.side,lots:t.lots,decimal:t.netDecimal});
     }
     for(const [symbol,fills] of bySymbol){
       const intervals=[];
@@ -160,14 +161,19 @@
         if(!last||fill.start>last.end)intervals.push({...fill,fills:[fill]});
         else{
           last.end=Math.max(last.end,fill.end);
-          last.pnl+=fill.pnl;
           last.fills.push(fill);
         }
       }
       let streak=[],warned=false;
       for(const interval of intervals){
         if(interval.end===Infinity)break;
-        if(interval.pnl>=0||interval.start<now-days*86400000){streak=[];warned=false;continue}
+        // Align the original broker decimals before adding. A flat split exit
+        // must never become a losing interval through binary rounding.
+        const parts=interval.fills.map(f=>f.decimal.split('.'));
+        const scale=Math.max(...parts.map(([,fraction=''])=>fraction.length));
+        const units=parts.reduce((sum,[whole,fraction=''])=>sum+BigInt(whole+fraction.padEnd(scale,'0')),0n);
+        interval.pnl=Number(String(units)+'e-'+scale);
+        if(units>=0n||interval.start<now-days*86400000){streak=[];warned=false;continue}
         if(streak.length&&interval.start-streak.at(-1).end>90000){streak=[];warned=false}
         streak.push(interval);
         if(streak.length>3)streak.shift();

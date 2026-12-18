@@ -187,6 +187,8 @@ test('Guardian separates rapid re-entry from partial exits, overlaps and delayed
    const s={...snap,positions,history:{...snap.history,closed_entry_count:trades.length,period_stats:{net_profit:trades.reduce((sum,t)=>sum+t.net_profit,0)}}}
    return D.guardianReplay({...D.fromApi(card,profile,s,{has_more:false,trades},now),...changes},30,now)
  }
+ const flat=[fill(1,10,30,'-0.10'),fill(1,10,40,'-0.20'),fill(1,10,50,'0.30'),fill(2,86,149),fill(3,215,310)]
+ assert.equal(run(flat.map(t=>({...t,net_profit:Number(t.net_profit)}))).length,0)
  const sequence=[fill(1,10,50),fill(2,86,149),fill(3,215,310)]
  const result=run([...sequence,fill(4,319,609),fill(4,319,736),fill(5,624,850)].reverse())
  assert.equal(result.length,1)

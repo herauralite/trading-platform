@@ -500,7 +500,7 @@ function guardianReplayCard(a){
  const matches=TaliRevisionData.guardianReplay?.(a,lens.days);
  if(!matches)return '<p class="small muted">Guardian replay needs fresh positions and complete entry details.</p>';
  const time=ms=>new Date(ms).toISOString().slice(0,19).replace('T',' ');
- const rule='<p class="small muted">Replay only · Three losing intervals on one instrument within 10 minutes, both re-entries within 90 seconds. Overlaps and partial exits count together. Imports may have gaps. No alerts sent.</p>';
+ const rule='<p class="small muted">Replay only · Three losing intervals ending within 10 minutes on one instrument, both re-entries within 90 seconds. Overlaps and partial exits count together. Imports may have gaps. No alerts sent.</p>';
  const cards=matches.map(({symbol,at,intervals})=>{
    const sum=intervals.reduce((v,i)=>v+i.pnl,0);
    const lines=intervals.map((i,k)=>{
@@ -521,7 +521,7 @@ document.addEventListener('click',e=>{
  const a=accounts.find(x=>x.id===id),key=Number(id.slice(6)),token=acceptedToken;
  if(!a||!removalLink(a)||!Number.isSafeInteger(key)||!token||storedToken()!==token||!canonicalEntry())return;
  const epoch=++entryEpoch;
- openDialog('Remove account?', '<h3>'+esc(a.firm)+' · '+esc(a.number)+'</h3><p>Stop syncing this login and delete its saved API token from TaliTrade. Imported history stays stored. This won’t close broker positions or revoke the token in Match-Trader.</p><p>To resume sync you’ll need to link again.</p><p role="status" id="removeNotice"></p>'+btn('Cancel','data-close')+btn('Remove from TaliTrade','data-confirm-remove','primary'));
+ openDialog('Remove account?', '<h3>'+esc(a.firm)+' · '+esc(a.number)+'</h3><p>Stop syncing this login and delete its saved API token from TaliTrade. Imported history stays stored but disappears from your workspace. Linking again creates a new connection and may not restore history. For a replacement key, use Reconnect. This won’t close broker positions or revoke the token in Match-Trader.</p><p>To resume sync you’ll need to link again.</p><p role="status" id="removeNotice"></p>'+btn('Cancel','data-close')+btn('Remove from TaliTrade','data-confirm-remove','primary'));
  const confirm=$('[data-confirm-remove]'),notice=$('#removeNotice');
  const guard=()=>epoch===entryEpoch&&confirm.isConnected&&workspaceAccepted&&acceptedToken===token&&storedToken()===token&&accounts.some(x=>x.id===id&&x.number===a.number&&x.firm===a.firm);
  confirm.onclick=async()=>{
