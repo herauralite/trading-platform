@@ -1729,7 +1729,8 @@ function runSetupFlow(ctx,{edit=false}={}){
   // Suggest the firm from the broker's reported name or host. Shown as a suggestion the trader can change.
   const hinted=S.firmHint(card,ctx.detected);
   if(!initial.firm&&hinted&&!ctx.profile)initial.firm=hinted;
-  let otherProgram=false,customRules=!!(initial.program&&ctx.profile?.status==='saved'&&!S.presetMatches(initial));
+  const draftCustom=ctx.profile?.status==='in_progress'&&ctx.profile.draft?.customRules===true;
+  let otherProgram=false,customRules=draftCustom||!!(initial.program&&ctx.profile?.status==='saved'&&!S.presetMatches(initial));
   for(const k of S.fields)input(k).value=initial[k]||'';
   // Reuse an id only for an unchanged retry within this account and version.
   let pendingSave;
@@ -1797,10 +1798,17 @@ function runSetupFlow(ctx,{edit=false}={}){
     flow.querySelector('[data-'+Object.keys(d)[0].replace(/[A-Z]/g,m=>'-'+m.toLowerCase())+'="'+(Object.values(d)[0]||'')+'"]')?.focus();
   });
   back.onclick=()=>{if(!saving)move(step-1)};
+  function invalidateRules(){
+    // Reject even a completed response queued before this write.
+    workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;
+    accounts=accounts.map(a=>a.id===key?{...a,setupDetail:'unverified',rules:a.rules.map(r=>({name:r.name,status:'unknown',remaining:null,limit:null}))}:a);
+    workspaceRetryAt=0;
+  }
   defer.onclick=async()=>{
     if(saving||!currentFlow())return;
     if(edit){closeDialog();$('#announce').textContent='No changes saved. Your saved rules are unchanged.';return;}
     const draft=S.draft(collect(),step);
+    if(draft&&customRules)draft.draft.customRules=true;
     if(!draft){closeDialog();return;}
     saving=true;back.disabled=next.disabled=defer.disabled=true;error.textContent='Saving your progress…';
     try{
@@ -1808,7 +1816,7 @@ function runSetupFlow(ctx,{edit=false}={}){
       if(!currentFlow())return;
       if(saved?.version!==version+1||saved.profile?.status!=='in_progress')throw Error();
       version=saved.version;
-      closeDialog();switchContext(key);render();workspaceRetryAt=0;void refreshWorkspace();
+      invalidateRules();closeDialog();switchContext(key);render();workspaceRetryAt=0;void refreshWorkspace();
       $('#announce').textContent='Progress saved. Limit protection stays unavailable until you confirm your rules.';
     }catch(e){
       if(!currentFlow())return;
@@ -1844,7 +1852,7 @@ function runSetupFlow(ctx,{edit=false}={}){
       if(!currentFlow())return;
       if(saved?.version!==version+1||saved.profile?.status!=='saved')throw Error();
 
-      closeDialog();switchContext(key);page='home';render();workspaceRetryAt=0;void refreshWorkspace();
+      invalidateRules();closeDialog();switchContext(key);page='home';render();workspaceRetryAt=0;void refreshWorkspace();
       $('#announce').textContent='Account rules saved.';
     }catch(e){
       if(!currentFlow())return;

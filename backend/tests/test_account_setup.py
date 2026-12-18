@@ -248,3 +248,21 @@ def test_preset_provenance_is_optional_and_strict():
                 {"firm": "fundingpips", "program": "2step_pro", "version": "2026-12-18", "limits": {"daily": 3}}):
         with pytest.raises(ValidationError):
             schemas.Profile.model_validate({**base, "preset": bad})
+
+
+def test_founder_rules_do_not_expand_classic_setup(ctx):
+    async def scenario():
+        ctx.monkeypatch.setenv("TALITRADE_DISCIPLINE", ALICE)
+        lower = {"firmRules": {"overallMode": "static", "overallRef": "lower"}}
+        preset = {"preset": {"firm": "fundingpips", "program": "2step_pro", "version": "2026-12-18"}}
+        for user in (ALICE, BOB):
+            cid = await account(ctx, user=user, login=user)
+            result = await ctx.http.get(f"{S}/connections/{cid}", headers=auth(user))
+            assert ("platform_host" in result.json()["detected"]) == (user == ALICE)
+            if user == BOB:
+                for update in (lower, preset):
+                    assert (await save(ctx, cid, {**MASTER, **update}, 0, user=user)).status_code == 422
+                assert (await save(ctx, cid, MASTER, 0, user=user)).status_code == 200
+            else:
+                assert (await save(ctx, cid, {**MASTER, **lower}, 0, user=user)).status_code == 200
+    run_db(ctx, scenario)

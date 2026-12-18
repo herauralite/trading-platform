@@ -21,11 +21,12 @@ connection, the balance or the trading history. The broker name and platform hos
 | FundingPips 2 Step Standard | 8% Phase 1, 5% Phase 2 | 3% or 5% (checkout choice, asked) of the higher of the day's starting balance or equity | 10% of starting size, static | $5K–$100K | https://help.fundingpips.com/hc/en-us/articles/34501809112081 |
 | FundingPips 2 Step Pro | 6% each phase | 3% of the higher of the day's starting balance or equity | 6% of starting size, static | $5K–$200K | https://help.fundingpips.com/hc/en-us/articles/34502027344017 |
 
-Not preset, because the sources are not precise enough:
+For both evaluations a fixed floor is checked against the lower of balance and equity. Either touching the floor counts. A fresh measurement is still required.
+
+Left unconfirmed:
 
 - **Reset time and zone.** The help center says "00:00 Platform Time" without naming a zone. The repo's own
   evidence (`docs/FUNDINGPIPS_RESET_EVIDENCE.md`) recorded dashboards ending at 20:00 UTC.
-- **Drawdown reference (balance or equity).** The help center says "equity or balance".
 - **Master (funded) limits.**
 - Other programs.
 
@@ -58,9 +59,8 @@ Not stated there, so the guide says menus can differ by firm:
 
 - `Profile.preset` is an optional, strictly validated field. Old clients ignore it, and no migration is needed.
 - `detected.platform_host` is added to the setup read. It is a hint only, and it is `null` when unverified.
-- To roll back, revert the commit. Saved profiles without `preset` are unaffected. Saved profiles with `preset`
-  remain valid only while the schema keeps the field. Before any revert after release, strip it with a one-off
-  `data - 'preset'` update.
+- Roll back the frontend first. Keep compatible readers for both preset metadata and the lower-of-two static rule. Do not downgrade persisted profiles or silently substitute one observation. Backend rollback requires a reviewed compatibility patch if new profiles exist.
+- New host hints and writes using preset metadata or the lower reference require single-founder eligibility. Existing profile operations remain available.
 
 ## Local preview
 

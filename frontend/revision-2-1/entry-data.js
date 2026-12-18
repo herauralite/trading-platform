@@ -88,7 +88,7 @@
     v.fromRef=['sod_balance','sod_equity'].includes(r.dailyFrom)?r.dailyFrom:'';
     v.reset=typeof r.dailyReset==='string'?r.dailyReset:'';v.zone=typeof r.dailyResetZone==='string'?r.dailyResetZone:'';
     v.overall=pctOf(r.overall);v.mode=Object.hasOwn(SETUP_MODES,r.overallMode)?r.overallMode:'';v.ref=Object.hasOwn(SETUP_REFS,r.overallRef)?r.overallRef:'';
-    const pre=p.preset&&FIRM_PRESETS[p.preset.firm]?.programs[p.preset.program]?p.preset:null;
+    const pre=p.preset&&presetProgram(p.preset)?p.preset:null;
     v.firm=pre?pre.firm:'';v.program=pre?pre.program:'';v.variant=pre&&typeof pre.variant==='string'?pre.variant:'';
     const typed=draft&&typeof draft==='object'?draft:p.status==='in_progress'&&p.draft&&typeof p.draft==='object'?p.draft:null;
     if(typed)for(const k of SETUP_FIELDS)if(typeof typed[k]==='string'&&typed[k].length<=64)v[k]=typed[k];
@@ -188,7 +188,11 @@
     const said=[detected?.broker,card?.broker_name,detected?.platform_host,card?.platform_host].filter(x=>typeof x==='string').join(' ');
     return /funding\s*-?pips/i.test(said)?'fundingpips':'';
   }
-  function presetProgram(v){return FIRM_PRESETS[v.firm]?.programs[v.program]||null}
+  function presetProgram(v){
+    if(!Object.hasOwn(FIRM_PRESETS,v.firm))return null;
+    const programs=FIRM_PRESETS[v.firm].programs;
+    return Object.hasOwn(programs,v.program)?programs[v.program]:null;
+  }
   // Fill only what the chosen program publishes for this stage. Answers it does not cover are kept.
   function applyPreset(v){
     const pr=presetProgram(v);if(!pr)return {...v};

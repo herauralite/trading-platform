@@ -687,3 +687,40 @@ test('Accounts uses labeled Guardian shields for cards, health and table includi
   }
  }finally{w.close()}
 })
+
+test('custom limits survive deferral and editing the resumed draft',async()=>{
+ const {w,puts}=await openSetup()
+ try{
+  tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="1"]');tap(w,'[data-size="25000"]')
+  q(w,'#linkRules').requestSubmit();tap(w,'[data-custom-rules]')
+  q(w,'#linkRules').elements.daily.value='2'
+  tap(w,'[data-defer]');await until(()=>puts.length===1)
+  const resumed=await openSetup({profile:puts[0].profile,version:1})
+  try{
+   const r=resumed.w;tap(r,'[data-edit-step="1"]')
+   assert.ok(visibleFields(r).includes('daily'))
+   assert.equal(q(r,'#linkRules').elements.daily.value,'2')
+   assert.equal(q(r,'.presetRules'),null)
+  }finally{resumed.w.close()}
+ }finally{w.close()}
+})
+
+test('rule save invalidates a pending refresh before rendering any old green shield',async()=>{
+ const {w}=await openSetup()
+ try{
+  tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="1"]');tap(w,'[data-size="25000"]')
+  const form=q(w,'#linkRules');form.requestSubmit();form.requestSubmit()
+  form.elements.confirmRules.checked=true
+  await until(()=>!w.eval('workspaceBusy'))
+  const original=w.fetch,reads=[]
+  w.fetch=(url,opts)=>new URL(url).pathname==='/auth/me'?new Promise(resolve=>reads.push(()=>resolve(original(url,opts)))):original(url,opts)
+  w.eval("accounts[0].freshness='fresh';accounts[0].rules=[{status:'within',remaining:500}];void refreshWorkspace()")
+  await until(()=>reads.length===1)
+  form.requestSubmit();await until(()=>reads.length===2)
+  assert.equal(w.eval('accounts[0].rules[0].status'),'unknown')
+  reads[0]();await pause(30)
+  assert.equal(w.eval('accounts[0].rules[0].remaining'),null)
+  assert.equal(w.eval('workspaceBusy'),true)
+  reads[1]();await until(()=>!w.eval('workspaceBusy'))
+ }finally{w.close()}
+})
