@@ -133,3 +133,85 @@ test('founder beta revocation clears workspace without signing out ordinary app'
  const w=await boot(a,{token:session,url:'https://www.talitrade.com/founder-beta'});
  try{await until(()=>w.eval('workspaceAccepted&&accounts.length===1&&!workspaceBusy'));allowed=false;await w.eval('refreshWorkspace()');assert.equal(w.eval('accounts.length'),0);assert.equal(w.eval('routineState'),null);assert.equal(title(w),'Founder access unavailable');assert.equal(w.localStorage.getItem('tali_session_token_v1'),session)}finally{w.close()}
 })
+
+async function founderSetup(status,options={}){
+ const a=api(),base=a.fetch,puts=[],posts=[];
+ let state=status;
+ const card=()=>({id:7,account_key:'mtapi:7',masked_login:'…1234',currency:'USD',status:state,broker_name:'Fixture'});
+ a.fetch=async(url,opts={})=>{
+  const path=new URL(url).pathname;
+  const reply=(body,status=200)=>({ok:status<300,status,json:async()=>body});
+  if(path==='/discipline/founder-access')return options.revoked?reply({},404):reply({allowed:true});
+  if(path.endsWith('/connections')&&(opts.method||'GET')==='GET')return reply({service:{accepting_connections:true},connections:state?[{card:card()}]:[]});
+  if(path.endsWith('/connections')||path.endsWith('/rotate')){
+    posts.push(path);assert.deepEqual(JSON.parse(opts.body),{token:brokerInput});
+    if(options.reject)return reply({},409);
+    state='active';
+    return reply(path.endsWith('/rotate')?{ok:true,connection:{id:options.wrong?8:7,status:state}}:{ok:true,card:card()});
+  }
+  if(path==='/account-setup/connections/7'){
+   if(opts.method==='PUT'){
+    const body=JSON.parse(opts.body);puts.push(body);
+    if(options.conflict)return reply({},409);
+    return reply({version:1,profile:body.profile});
+   }
+   return reply({connection_id:7,version:options.saved?1:0,profile:options.saved?{status:'saved'}:null});
+  }
+  return base(url,opts);
+ };
+ const w=await boot(a,{token:session,url:'https://www.talitrade.com/founder-beta'});
+ await until(()=>w.eval('workspaceAccepted&&!workspaceBusy'));
+ return {w,posts,puts};
+}
+async function sendKey(w,s){
+ click(w,s);await until(()=>q(w,'#connectAccountForm'));
+ const f=q(w,'#connectAccountForm');f.elements.token.value=brokerInput;f.requestSubmit();
+ assert.equal(f.elements.token.value,'');
+}
+test('founder reconnect rotates the selected account, preserving an existing setup',async()=>{
+ const {w,posts,puts}=await founderSetup('needs_reauth',{saved:true});
+ try{
+  await sendKey(w,'[data-link-id="mtapi:7"]');
+  await until(()=>q(w,'#dialog').textContent.includes('Existing setup preserved'));
+  assert.deepEqual(posts,['/connectors/matchtrader-api/connections/7/rotate']);assert.equal(puts.length,0);
+  assert.ok(!w.document.documentElement.innerHTML.includes(brokerInput));
+  assert.ok(!Object.values(w.localStorage).includes(brokerInput));
+ }finally{w.close()}
+});
+for(const [name,opts,msg] of [['other login',{reject:true},'another login'],['wrong response',{wrong:true},'not confirmed']]){
+ test('founder reconnect refuses '+name,async()=>{
+  const {w,puts}=await founderSetup('needs_reauth',opts);
+  try{await sendKey(w,'[data-link-id]');await until(()=>q(w,'#connectNotice')?.textContent.includes(msg));assert.equal(puts.length,0);assert.equal(q(w,'#linkRules'),null)}finally{w.close()}
+ });
+}
+for(const funded of [false,true])test('first visit, reviewed '+(funded?'funded profile conflict':'evaluation rules'),async()=>{
+ const {w,posts,puts}=await founderSetup(null,{conflict:funded});
+ try{
+  await sendKey(w,'[data-open="add"]');await until(()=>q(w,'#linkRules'));
+  assert.deepEqual(posts,['/connectors/matchtrader-api/connections']);
+  const f=q(w,'#linkRules'),fill=data=>{for(const [k,v] of Object.entries(data)){f.elements.namedItem(k).value=v;f.elements.namedItem(k).dispatchEvent(new w.Event('change',{bubbles:true}))}};
+  fill({stage:funded?'funded':'2',size:'50000',count:'1'});
+  if(!funded){f.requestSubmit();assert.match(f.textContent,/within your evaluation/);fill({count:'2'})}
+  f.requestSubmit();assert.equal(title(w),'Set your limits');
+  fill({target:'8',daily:'5',basis:'sod_higher',reset:'00:00',zone:'America/New_York',overall:'10',mode:'static',ref:'equity'});
+  f.requestSubmit();assert.equal(title(w),'Review account');assert.equal(puts.length,0);
+  assert.match(q(w,'#ruleSummary').textContent,/5,000/);
+  click(w,'#linkRules [type=button]');assert.equal(f.elements.daily.value,'5');
+  f.requestSubmit();f.requestSubmit();await until(()=>puts.length===1);
+  const {profile,base_version}=puts[0];assert.equal(base_version,0);
+  assert.equal(profile.type,funded?'master':'evaluation');assert.equal(profile.evaluation?.currentPhase,funded?undefined:2);
+  assert.equal(profile.firmRules.dailyLoss.base,'sod_higher');assert.equal(profile.firmRules.overall.value,'10');
+  if(funded)await until(()=>q(w,'#dialog').textContent.includes('changed elsewhere'));
+ }finally{w.close()}
+});
+test('revoked founder access prevents token submission even with the reconnect sheet open',async()=>{
+ const options={}, {w,posts,puts}=await founderSetup('needs_reauth',options);
+ try{
+  click(w,'[data-link-id]');await until(()=>q(w,'#connectAccountForm'));
+  options.revoked=true;
+  const form=q(w,'#connectAccountForm');form.elements.token.value=brokerInput;form.requestSubmit();
+  await until(()=>title(w)==='Founder access unavailable');
+  assert.equal(form.elements.token.value,'');assert.equal(posts.length,0);assert.equal(puts.length,0);
+  assert.equal(w.eval('accounts.length'),0);
+ }finally{w.close()}
+});
