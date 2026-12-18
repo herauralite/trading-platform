@@ -10,11 +10,15 @@
   const age=(stamp,now)=>{const t=Date.parse(stamp);if(!Number.isFinite(t)||t>now)return 'unknown';const s=Math.floor((now-t)/1000);return s<60?s+'s ago':Math.floor(s/60)+'m ago'};
   const lastSync=stamp=>Number.isFinite(Date.parse(stamp))?'at '+new Date(stamp).toISOString().slice(0,19).replace('T',' ')+' UTC':'time unknown';
   const recent=(stamp,now,limit=60000)=>{const t=Date.parse(stamp);return Number.isFinite(t)&&t<=now&&now-t<=limit};
+  const historyTTL=s=>{
+    const seconds=s?.background_refresh?.history_interval_seconds;
+    return Number.isSafeInteger(seconds)&&seconds>0?Math.max(90,seconds*3)*1000:60000;
+  };
   const resources=(s,key,now)=>{
-    const f=s?.freshness?.[key],interval=s?.background_refresh?.history_interval_seconds;
+    const f=s?.freshness?.[key];
     // History polls more slowly than live summaries. Match the server's
     // stale threshold only for that resource, and always respect its verdict.
-    const ttl=key==='closed_positions'&&Number.isSafeInteger(interval)&&interval>0?Math.max(90,interval*3)*1000:60000;
+    const ttl=key==='closed_positions'?historyTTL(s):60000;
     return f?.status==='fresh'&&f.is_stale===false&&!f.last_error&&recent(f.last_success_at,now,ttl);
   };
   function rules(s,now){
@@ -29,7 +33,7 @@
   function trades(items,kind){
     if(!Array.isArray(items))return null;
     return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
-      pnl:kind==='pending'?null:number(kind==='closed'?t.net_profit:t.net_profit??t.profit),day:kind==='closed'?text(t.close_time).slice(0,10):''}));
+      pnl:kind==='pending'?null:number(kind==='closed'?t.net_profit:t.net_profit??t.profit),closeTime:kind==='closed'?t.close_time:null,day:kind==='closed'?text(t.close_time).slice(0,10):''}));
   }
   function fromApi(card,profile,s,closed,now=Date.now()){
     if(!Number.isSafeInteger(card?.id)||card.id<=0||card.account_key!=='mtapi:'+card.id) return null;
@@ -45,6 +49,7 @@
       starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
       limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
       validUntil:fresh?Math.min(Date.parse(s.summary.fetched_at),Date.parse(s.freshness.summary.last_success_at))+60000:0,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
       closed:available?trades(closed.trades,'closed'):null};
   }
   function fromLegacy(a,report,now){
@@ -99,5 +104,20 @@
     const events=newsReady?news.events.slice(0,10).map(e=>({name:text(e.title),time:text(e.time_et),currency:text(e.currency),impact:text(e.impact),state:'Reported calendar event'})):[];
     return {accounts,apiListingAvailable:Array.isArray(listing?.connections),user:{name:text(me.user.first_name??me.user.firstName,'Trader')},news:{available:newsReady,events,source:text(news?.source,'Calendar'),validUntil:newsReady?Date.parse(news.fetched_at)+3600000:0},partial:!Array.isArray(listing?.connections)||cards.filter(c=>c.status==='active').length>loaded.size||[...loaded.values()].some(x=>!x.s)||!!legacy.length&&!status};
   }
-  global.TaliRevisionData=Object.freeze({readWorkspace,fromApi,fromLegacy,rules,number,staleAccount,reconcileAccounts});
+  function reviewCloses(account,days,now=Date.now()){
+    if(![7,14,30].includes(days)||!account?.currency||account.connectionStatus!=='active'||
+       account.freshness!=='fresh'||!(account.validUntil>now&&account.historyUntil>now)||!Array.isArray(account.closed))return null;
+    const rows=[];
+    for(const t of account.closed){
+      if(typeof t.closeTime!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(t.closeTime))return null;
+      const at=Date.parse(t.closeTime);
+      if(!Number.isFinite(at)||at>now||new Date(at).toISOString().slice(0,19)!==t.closeTime.slice(0,19)||!Number.isFinite(t.pnl))return null;
+      if(at>=now-days*86400000)rows.push({at,pnl:t.pnl,symbol:t.symbol});
+    }
+    rows.sort((a,b)=>a.at-b.at);
+    // Ambiguous ordering cannot support a next-close comparison.
+    if(rows.some((r,i)=>i&&r.at===rows[i-1].at))return null;
+    return {all:rows,after:rows.filter((r,i)=>i>0&&rows[i-1].pnl<0)};
+  }
+  global.TaliRevisionData=Object.freeze({reviewCloses,readWorkspace,fromApi,fromLegacy,rules,number,staleAccount,reconcileAccounts});
 })(globalThis);

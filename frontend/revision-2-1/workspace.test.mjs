@@ -154,3 +154,16 @@ test('closed history follows its own polling interval while respecting stale and
  assert.equal(read({...history(100),is_stale:true}).closed,null)
  assert.equal(read({...history(100),last_error:'failed'}).closed,null)
 })
+
+test('next close uses timestamp order, filters by period and keeps the selected account isolated',()=>{
+ const list=[20,-5,-30,100].map((pnl,i)=>({...closed.trades[0],entry_key:'mtapi:7:'+i,net_profit:pnl,close_time:new Date(now-(i+1)*86400000).toISOString()}));
+ const snapshot={...snap,history:{...snap.history,closed_entry_count:4,period_stats:{net_profit:85}}};
+ const a=D.fromApi(card,profile,snapshot,{has_more:false,trades:list},now);
+ assert.deepEqual(Array.from(D.reviewCloses(a,7,now).after,t=>t.pnl),[-5,20]);
+ for(const bad of [D.staleAccount(a),{...a,historyUntil:now},{...a,connectionStatus:'needs_reauth'},{...a,closed:null},
+   {...a,closed:[a.closed[0],a.closed[0]]},{...a,closed:[{...a.closed[0],closeTime:'not a time'}]},
+   D.fromApi(card,profile,snapshot,{has_more:true,trades:list},now),
+   D.fromApi(card,profile,snapshot,{has_more:false,trades:[{...list[0],entry_key:'mtapi:8:0'},...list.slice(1)]},now)])
+   assert.equal(D.reviewCloses(bad,30,now),null);
+ assert.equal(D.reviewCloses(a,365,now),null);
+})

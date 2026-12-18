@@ -1,5 +1,6 @@
 """Exercise the packaged founder flow with intercepted requests and synthetic identities only."""
 import json, pathlib
+from datetime import datetime,timezone,timedelta
 from playwright.sync_api import sync_playwright
 ROOT=pathlib.Path(__file__).resolve().parent.parent/'dist'
 site='https://www.talitrade.com'
@@ -26,10 +27,24 @@ with sync_playwright() as pw:
      return r.fulfill(json=data,status=code,headers={'access-control-allow-origin':site,'access-control-allow-methods':'GET, POST, PUT, OPTIONS','access-control-allow-headers':'authorization,content-type'})
     if req.method=='OPTIONS':return res({})
     if path=='/discipline/founder-access':return res({'allowed':True})
+    now=datetime.now(timezone.utc)
+    if path.endswith('/7/snapshot'):
+     fresh=dict(status='fresh',is_stale=False,last_success_at=now.isoformat())
+     return res(dict(connection=dict(id=7,account_key='mtapi:7',currency='USD',status='active'),
+       summary=dict(balance=50000,equity=50000,fetched_at=now.isoformat()),
+       freshness=dict(summary=fresh,closed_positions=fresh),
+       history=dict(coverage_status='complete_for_requested_range',closed_entry_count=4,period_stats=dict(net_profit=85))))
+    if path.endswith('/7/trades'):
+     return res(dict(has_more=False,trades=[dict(entry_key=f'mtapi:7:{i}',symbol='EURUSD',net_profit=pnl,
+       close_time=(now-timedelta(days=i+1)).isoformat().replace('+00:00','Z')) for i,pnl in enumerate([20,-5,-30,100])]))
+    if path=='/discipline/today':return res(dict(enabled=True,date='2026-12-17',activities={}))
     if path=='/auth/me':return res({'user':{'telegram_user_id':'900000001','first_name':'Test'},'accounts':[]})
     if path=='/connectors/matchtrader-api/connections':
      return res({'connections':[{'card':{'id':7,'account_key':'mtapi:7','masked_login':'…1234','broker_name':'Sample','currency':'USD','status':state['status']}}],'service':{'accepting_connections':False}})
     if path.endswith('/7/rotate') and req.method=='POST':
+     if not state.get('attempted'):
+      state['attempted']=True
+      return res({'detail':'different login'},409)
      state['status']='active'
      return res({'ok':True,'connection':{'id':7,'status':'active'}})
     if path=='/account-setup/connections/7':
@@ -47,14 +62,33 @@ with sync_playwright() as pw:
     assert p.locator('#dialog').evaluate('d=>d.scrollWidth<=d.clientWidth+1'),(step,width)
    p.locator('[data-link-id]').first.click();check('Reconnect')
    p.fill('[name=token]','synthetic-test-input-only')
+   p.click('#connectAccountForm button')
+   p.get_by_text('This key belongs to another login. Nothing changed.',exact=True).first.wait_for()
+   assert state['status']=='needs_reauth' and not p.input_value('[name=token]')
+   p.fill('[name=token]','synthetic-correct-replacement')
    p.click('#connectAccountForm button');check('Where')
+   assert '…1234' in p.inner_text('#ticket')
    p.select_option('[name=stage]','1');p.select_option('[name=count]','2');p.fill('[name=size]','50000')
    p.click('#linkRules [type=submit]');check('Set your')
    for k,v in dict(target='8',daily='5',overall='10',reset='00:00',zone='America/New_York').items():p.fill('[name='+k+']',v)
    for k,v in dict(basis='starting',fromRef='sod_balance',mode='static',ref='equity').items():p.select_option('[name='+k+']',v)
+   assert '$4,000.00' in p.inner_text('#ruleTotals')
    p.click('#linkRules [type=submit]');check('Review account')
    p.click('#linkRules [type=submit]');p.locator('#linkRules').wait_for(state='detached')
    assert state['saved']['status']=='saved' and not errors,errors
+   p.locator('[data-page=accounts]:visible').first.click()
+   p.locator('[data-lens-id]').first.click()
+   p.get_by_text('1 of 2 finished positive').wait_for()
+   p.locator('[data-closepoint]').first.click()
+   assert '5.00' in p.inner_text('#lensTrade')
+   p.click('[data-period="7"]')
+   p.fill('#lensAsk input','What is my win rate?')
+   p.press('#lensAsk input','Enter')
+   assert '50.0%' in p.inner_text('#tv-studio')
+   assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+   p.click('[data-lens-note]')
+   assert p.evaluate('document.activeElement.name')=='lesson'
+   assert not errors,errors
    print(engine.name,width,'OK',flush=True)
    p.close()
   browser.close()
