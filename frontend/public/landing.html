@@ -2,6 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script id="telegram-entry">
+// The bot profile can launch the homepage. Keep Telegram's signed payload in
+// the fragment until /app consumes it. Never forward a query or return URL.
+(function () {
+  if (location.origin !== 'https://www.talitrade.com' || !location.hash) return;
+  const launch = new URLSearchParams();
+  for (const [key, value] of new URLSearchParams(location.hash.slice(1))) {
+    if (key.startsWith('tgWebApp')) launch.append(key, value);
+  }
+  const fragment = launch.toString();
+  if (fragment) location.replace('/app#' + fragment);
+})();
+</script>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#17212b">
