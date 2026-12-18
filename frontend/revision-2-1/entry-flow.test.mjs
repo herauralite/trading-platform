@@ -585,36 +585,25 @@ test('finish later keeps quick choices server-side and a returning trader resume
   assert.equal(title(r.w),'Where are you now?','size and checkout limit still needed')
  }finally{r.w.close()}
 })
-test('Show me how is a skippable, keyboard-navigable simulation that never captures a key',async()=>{
+test('Inline guidance keeps the real form available and never submits or modifies the key',async()=>{
  const {w,puts,posts}=await founderSetup('active',{profile:null,version:0})
  try{
-  w.eval('page="accounts";render()');w.eval("open('add')");await until(()=>q(w,'#connectAccountForm [data-show-how]'))
-  click(w,'[data-show-how]');assert.ok(q(w,'#keyGuide canvas'));await until(()=>q(w,'#keyGuide h3'));assert.equal(q(w,'#connectAccountForm').hidden,true)
-  const steps=[]
-  for(let i=0;i<5;i++){
-   assert.equal(q(w,'#keyGuide input,#keyGuide textarea,#keyGuide select,#keyGuide [contenteditable]'),null,'no field in the simulation')
-   assert.match(q(w,'#keyGuide figcaption').textContent,/Simulated screen/);assert.equal(w.document.activeElement,q(w,'#keyGuide h3'))
-   steps.push(q(w,'#keyGuide h3').textContent);assert.match(q(w,'#keyGuide [aria-live]').textContent,new RegExp('step '+(i+1)+' of 5'))
-   if(i===2){
-    assert.ok(q(w,'#keyGuide [role=switch]:disabled'))
-    click(w,'#keyGuide [data-scope]')
-    assert.equal(q(w,'#keyGuide [data-scope]').getAttribute('aria-checked'),'false')
-    assert.ok(q(w,'#keyGuide [data-guide=next]').disabled)
-    q(w,'#keyGuide h3').dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))
-    assert.ok(q(w,'#keyGuide [data-scope]'))
-    click(w,'#keyGuide [data-scope]')
-   }
-   if(i===4){click(w,'#keyGuide [data-practice]');assert.match(q(w,'#keyGuide [role=status]').textContent,/clipboard is unchanged/)}
-   if(i<4)click(w,'#keyGuide [data-guide=next]')
+  w.eval('page="accounts";render()');w.eval("open('add')");await until(()=>q(w,'#connectAccountForm #keyGuide'))
+  const field=q(w,'#linkToken')
+  assert.equal(field.value,'')
+  field.value='sample'
+  assert.equal(q(w,'#keyGuide input,[data-show-how],[data-play]'),null)
+  for(const label of ['Copy','Paste','Verify']){
+    assert.equal(q(w,'#keyGuide [aria-pressed=true]').textContent,label)
+    assert.equal(q(w,'#connectAccountForm').hidden,false)
+    click(w,'#keyGuide [data-next]')
   }
-  assert.deepEqual(steps,['Open API Access','Create a token for one account','Allow reading only','Choose how long it lasts','Paste it into TaliTrade'])
-  assert.match(q(w,'#keyGuide').textContent,/Leave Trading off|SAMPLE-0000-NOT-A-REAL-KEY/)
-  q(w,'#keyGuide h3').dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));assert.equal(q(w,'#keyGuide h3').textContent,'Choose how long it lasts')
-  click(w,'#keyGuide [data-guide=skip]');assert.equal(q(w,'#keyGuide'),null);assert.equal(q(w,'#connectAccountForm').hidden,false)
-  assert.equal(w.document.activeElement,q(w,'#connectAccountForm [name=token]'));assert.equal(q(w,'#connectAccountForm [name=token]').value,'')
+  assert.equal(w.document.activeElement,field)
+  assert.equal(field.value,'sample')
   assert.equal(posts.length,0);assert.equal(puts.length,0)
  }finally{w.close()}
 })
+
 test('a novice can save only phase, target, daily loss and maximum loss: saved as unverified, no room or alerts',async()=>{
  const {w,puts}=await openSetup({detected:{...fpDetected,broker:'Example Markets'}})
  try{
@@ -755,5 +744,29 @@ test('preset size uses a single choice or a custom amount and the guide remains 
   assert.equal(w.document.activeElement,q(w,'#linkRules [name=size]'))
   assert.equal(q(w,'#linkRules [name=size]').value,'')
   assert.equal(q(w,'.verifiedCard').open,false)
+ }finally{w.close()}
+})
+
+test('FundingPips account type collapses, can change, and never reuses Pro limits on a manual model',async()=>{
+ const {w}=await openSetup()
+ try{
+  tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="1"]')
+  assert.equal(q(w,'[data-program="2step_standard"]'),null)
+  assert.equal(q(w,'#linkRules [name=target]').value,'6')
+  for(const [model,count,stage,target,overall] of [['flex1','1','1','12','12'],['labs','1','1','',''],['flex2','2','','',''],['zero','','funded','','']]){
+    tap(w,'.models [aria-pressed=true]')
+    tap(w,'[data-model="'+model+'"]')
+    for(const [k,v] of Object.entries({count,stage,target,daily:'',overall,program:''}))assert.equal(q(w,'#linkRules [name='+k+']').value,v,k)
+    if(model==='flex2'){
+      const f=q(w,'#linkRules')
+      f.elements.stage.value='2';f.elements.stage.dispatchEvent(new w.Event('change',{bubbles:true}))
+      tap(w,'[data-split="80"]')
+      assert.deepEqual(['target','daily','overall'].map(k=>f.elements[k].value),['8','4','12'])
+      tap(w,'[data-split="95"]')
+      f.requestSubmit()
+      assert.equal(f.elements.target.value,'')
+      assert.match(q(w,'#linkRules [role=alert]').textContent,/Profitable-day/)
+    }
+  }
  }finally{w.close()}
 })

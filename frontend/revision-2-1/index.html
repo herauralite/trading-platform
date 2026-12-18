@@ -30,18 +30,7 @@
 .summaryDetail{margin:8px 0;padding:8px 12px;border:1px solid var(--line);border-radius:10px}.summaryDetail>summary{cursor:pointer;font-weight:600;min-height:28px}.summaryDetail[open]>summary{margin-bottom:4px}
 .unverifiedNote{margin:10px 0;padding:10px 12px;border-radius:10px;border:1px solid #e8924a66;background:#e8924a14;font-size:13px}
 
-.keyGuide{display:grid;gap:10px;margin:8px 0 14px;padding:14px;border:1px solid #2aabee40;border-radius:14px;background:var(--raised)}
-.keyGuide h3{margin:0;font-size:17px}.keyGuide h3:focus{outline:none}.keyGuideTop{justify-content:space-between;align-items:center;gap:8px}
-.mtScreen{margin:0;border:1px solid var(--line);border-radius:12px;background:#121a23;padding:12px;display:grid;gap:10px}
-.mtScreen figcaption{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-.mtNav{display:flex;gap:6px;flex-wrap:wrap}.mtNav span{padding:6px 10px;border-radius:8px;font-size:13px;color:var(--muted)}.mtNav .on{background:#2aabee24;color:var(--text);box-shadow:inset 0 0 0 1px var(--blue)}
-.mtBody{display:grid;gap:8px}.mtLabel{font-size:12px;color:var(--muted)}.mtField{padding:9px 11px;border:1px solid var(--line);border-radius:8px;font-size:14px;overflow-wrap:anywhere}.mtField.mono{font-family:ui-monospace,Menlo,monospace}
-.mtBtn{justify-self:start;padding:8px 12px;border-radius:8px;background:var(--blue);color:#06121c;font-weight:700;font-size:13px}
-.mtToggle{display:flex;align-items:center;gap:10px;font-size:14px}.mtToggle i{width:34px;height:20px;border-radius:999px;background:var(--track);position:relative}.mtToggle i:after{content:'';position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--muted)}
-.mtToggle.on i{background:var(--blue)}.mtToggle.on i:after{left:17px;background:#fff}
-.keyDots{display:flex;gap:6px;list-style:none;margin:0;padding:0;justify-content:center}.keyDots li{width:8px;height:8px;border-radius:50%;background:var(--track)}.keyDots .on{background:var(--blue);width:20px;border-radius:8px}.keyDots .done{background:#2aabee80}
-.showHow{justify-self:start;margin:0}
-@media(prefers-reduced-motion:no-preference){.mtScreen{animation:stepIn .24s ease-out}.keyDots li{transition:width .2s ease,background-color .2s ease}}
+
 
 #linkRules .quickRules,#linkRules .presetCard,#linkRules .zoneChips{grid-column:1/-1;display:grid;gap:12px;min-width:0}
 #linkRules fieldset{border:0;margin:0;padding:0;min-width:0}#linkRules legend{font-size:13px;font-weight:600;color:var(--muted);margin-bottom:6px;padding:0}
@@ -403,18 +392,7 @@ body.reduce .station:hover .coin,body.reduce .profile-avatar:hover,body.reduce .
 @media(max-width:970px){.focusedReview .card:has(form[data-routine]),.focusedReview #journal{grid-column:1/-1}}
 @media(max-width:500px){.chapters{display:grid;grid-template-columns:1fr 1fr}.chapters button{font-size:12px;padding:6px 4px}.cal .dates{gap:3px}.cal .legend{gap:9px}.courseTools{gap:4px}.school .launch{padding:16px}}
 </style><style>
-.dialog:has(>#keyGuide)>:not(.sectionhead):not(#keyGuide){display:none!important}
-.dialog:has(>#keyGuide){scroll-behavior:auto}
-#keyGuide{margin:0;border:none;background:transparent;padding:0;gap:10px}
-#keyGuide h3{font-size:21px;letter-spacing:-.03em}
-#keyGuide .mtToggle{width:100%;min-height:44px;text-align:left;padding:0 8px;border-radius:9px}
-#keyGuide button.mtToggle:hover{background:var(--raised)}
-#keyGuide .mtToggle i{flex:none}
-#keyGuide .mtToggle:disabled{color:var(--muted);cursor:default}
-#keyGuide .mtBtn{min-height:44px}
-#keyGuide .mtBody:has(.mtToggle){gap:0}
-#keyGuide .mtToggle.on i:after{left:17px}
-@media(prefers-reduced-motion:no-preference){#keyGuide .mtToggle i:after{transition:left .16s ease}}
+
 .unverifiedNote b{display:block;margin-bottom:4px}
 /* Keep the original account ticket as the single visual anchor. */
 .dialog:has(#ticket),.dialog:has(#keyGuide){width:min(556px,100%);padding:20px 24px 22px}
@@ -437,7 +415,47 @@ body.reduce .station:hover .coin,body.reduce .profile-avatar:hover,body.reduce .
 #connectAccountForm .btn{margin:0}
 #connectAccountForm .tokenHead{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
 #connectAccountForm .tokenHead label{font-size:13px;font-weight:600}
-#connectAccountForm .showHow{padding:0;min-height:32px;font-size:13px}
+#keyGuide{min-width:0}
+#keyGuide canvas:not([hidden]){display:block;width:100%;height:clamp(155px,33dvh,265px);object-fit:contain}
+.guideNav small{font-size:11px}.guideNav{gap:4px!important}.guideNav,.guideText{display:flex;align-items:center;gap:10px}
+.guideNav button,.guideText button{background:none;border:0;color:var(--muted);font:inherit;font-weight:600;font-size:13px;cursor:pointer;min-height:40px;padding:0 5px}
+.guideNav button[data-scene]{flex:1;border-bottom:2px solid var(--line)}
+.guideNav button[aria-pressed=true],.guideText button{color:var(--action);border-color:var(--action)}
+.guideNav button[data-motion]{min-width:36px}
+.guideText{justify-content:space-between;min-height:48px;font-size:14px;line-height:1.45}
+.guideText button{flex:none}
+#keyGuide details{font-size:13px;line-height:1.55;color:var(--muted)}
+#keyGuide summary{color:var(--action);cursor:pointer;padding:7px 0}
+#keyGuide ol{padding-left:20px}
+#linkRules .models{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px}
+#linkRules .models .chip:only-child,#linkRules .models [data-program=""]{grid-column:1/-1}
+#linkRules .models .chip small{font-size:11px;line-height:1.4}
+#linkRules .models .chip:only-child small{color:var(--action)}
+@media(max-width:500px){#dialog #linkRules .models .chip{font-size:13px;padding:10px 4px;gap:4px}}
+#linkRules .models .chip{display:grid;grid-template-columns:1fr auto;text-align:left;align-items:center;gap:4px 12px;border:0;border-bottom:1px solid var(--line);background:transparent;border-radius:0;padding:11px 8px;font-size:15px}
+#linkRules .models .chip:after{content:'›';grid-area:1/2/3/3;color:var(--muted);font-size:18px}
+#linkRules .models .chip[aria-pressed=true]:after{content:'✓';color:var(--action)}
+#linkRules .models .chip:hover,#linkRules .models .chip[aria-pressed=true]{background:linear-gradient(90deg,transparent,#2aabee15);border-color:var(--action)}
+#linkRules .models small{font-weight:400;font-size:12px;color:var(--muted);margin:0}
+#linkRules .presetRules h3{font-size:19px;letter-spacing:-.03em}
+.phaseLine{color:var(--muted);font-size:13px;margin-bottom:10px}
+.limitLine{display:flex;align-items:center;gap:10px;padding:14px 0;border-bottom:1px solid var(--line);font-size:14px}
+.limitLine b{margin-left:auto;font-size:24px;font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+.limitLine:before{content:'';width:3px;height:24px;border-radius:6px;background:var(--action)}
+.limitLine+.limitLine:before{background:#efb453}
+.limitLine+.limitLine+.limitLine:before{background:#ed818b}
+@media(prefers-reduced-motion:no-preference){
+.guideNav button,#linkRules .models .chip{transition:color .22s,border-color .22s}
+.limitLine{animation:stepIn .32s both}.limitLine+.limitLine{animation-delay:.06s}.limitLine+.limitLine+.limitLine{animation-delay:.12s}
+}
+@media(min-width:880px){
+.dialog:has(#keyGuide){width:min(888px,100%)}
+#connectAccountForm:has(#keyGuide){display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);column-gap:28px;align-content:start}
+#connectAccountForm:has(#keyGuide)>*{grid-column:2}
+#dialog #connectAccountForm #keyGuide{grid-area:1/1/9/2}
+#connectAccountForm:has(#keyGuide) .tokenHead{align-self:end;margin-top:45px}
+}
+@media(max-width:520px){#keyGuide canvas:not([hidden]){height:auto}}
 #connectAccountForm .tokenHelp{font-size:12px;line-height:1.5;color:var(--muted);margin:0}
 #connectNotice:empty,#linkRules [role=alert]:empty{display:none}
 #linkRules .verifiedCard{border:none;margin:0;padding:0;background:none}
@@ -471,16 +489,7 @@ body.reduce .station:hover .coin,body.reduce .profile-avatar:hover,body.reduce .
  #ticket .connectTitle{font-size:18px}
 }
 @media(prefers-reduced-motion:no-preference){.ticketProgress .fill:last-of-type,#quickRules fieldset{animation:stepIn .2s ease-out}}
-#keyGuide.linkFilm{gap:6px}
-.linkFilm .filmBar,.filmControls{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.linkFilm .filmBar .btn,.linkFilm .filmControls .btn{margin:0;min-height:38px;padding:0;font-size:13px}
-.filmControls .btn{min-width:52px}
-.filmControls input{flex:1;min-width:0;min-height:36px;accent-color:var(--action);cursor:pointer}
-.filmStage{background:#17212b;border:1px solid var(--line);border-radius:16px;overflow:hidden;display:grid;place-items:center}
-.filmStage canvas{display:block;width:100%;max-height:43dvh;object-fit:contain}
-.filmCaption{font-size:14px;line-height:1.4;min-height:2.8em;text-align:center;margin:0}
-.linkFilm .eyebrow{font-size:10px}
-@media(max-width:420px){.linkFilm .filmBar{gap:2px}.linkFilm .filmBar .btn{font-size:12px}}
+
 .dialog:has(#keyGuide) #dialogTitle,.dialog:has(#linkRules) #dialogTitle{outline:none}
 #linkRules .linkFoot>.row{margin-left:auto}
 #linkRules .summaryGroup button,#linkRules .linkFoot .btn{width:auto}
@@ -490,8 +499,7 @@ body.reduce .station:hover .coin,body.reduce .profile-avatar:hover,body.reduce .
 #linkRules .verifiedCard .vhead:before{content:'✓';font-weight:700}
 #linkRules .verifiedCard .vhead{font-size:13px}
 #linkRules .linkFoot{position:sticky;bottom:-20px;padding:10px 0;background:var(--card);z-index:1}
-.dialog:has(#keyGuide){width:min(684px,100%)}
-.dialog:has(#keyGuide) .filmControls input{appearance:auto}
+
 @media(min-width:880px){
  .dialog:has(#linkRules){width:min(888px,100%)}
  #dialog #linkRules{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:auto auto 1fr auto auto auto;gap:10px 24px;align-items:start}
@@ -605,7 +613,7 @@ const ticketRow=(label,value)=>'<div class="row" style="justify-content:space-be
 function stepHeader(n,label,replace=false){
  const link=n===1;
  const top='<div class="ticketTop">'+brandLogo+'<span>Step '+n+' / 4</span></div>';
- const art=link?connectorArt()+'<h2 class="connectTitle">'+(replace?'Verify this login':'Connect with Match-Trader')+'</h2><p class="connectSub">Read-only access · No trading permissions</p>':'';
+ const art=link?'<h2 class="connectTitle">'+(replace?'Verify this login':'Connect with Match-Trader')+'</h2><p class="connectSub">Read-only access · No trading permissions</p>':'';
  const identity=link&&!replace?'':'<div class="ticketId"><b>'+esc(label)+'</b><span class="num muted" id="cashSize"></span></div>';
  const progress='<div class="ticketProgress" aria-hidden="true">'+[1,2,3,4].map(step=>'<i class="'+(step<=n?'fill':'')+'"></i>').join('')+'</div>';
  return '<div id="ticket">'+top+art+identity+'<div id="ruleTotals"></div>'+progress+'</div>';
@@ -1792,7 +1800,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     fields('stage','Current stage',{1:'Phase 1',2:'Phase 2',3:'Phase 3',funded:'Funded'})+
     fields('count','Total evaluation phases',phases)+amount('size','Starting balance · '+card.currency,10000000000)+'</div>'+
     '<div class="linkGrid"><div class="presetCard" id="presetCard"></div>'+amount('target','Profit target (%)')+amount('daily','Daily loss (%)')+amount('overall','Maximum loss (%)')+
-    '<details class="advancedRules" id="advancedRules"><summary>Advanced details <span class="small muted">(optional) · how limits are measured and when the day resets</span></summary><p class="small muted">Skip this if you are not sure. Without it your limits are saved as percentages and marked unverified.</p><p class="small muted advPreset" id="advPreset" hidden></p><div class="advGrid">'+fields('basis','Daily limit basis',S.bases)+
+    '<details class="advancedRules" id="advancedRules"><summary>Advanced details <span class="small muted">(optional)</span></summary><p class="small muted">Skip this if you are not sure. Without it your limits are saved as percentages and marked unverified.</p><p class="small muted advPreset" id="advPreset" hidden></p><div class="advGrid">'+fields('basis','Daily limit basis',S.bases)+
     fields('fromRef','Measure daily loss from',{sod_balance:'Opening balance',sod_equity:'Opening equity'})+
     '<label>Daily reset<input name="reset" type="time" required></label><label>Reset time zone<input name="zone" placeholder="America/New_York" maxlength="64" autocomplete="off" required></label><div class="zoneChips" role="group" aria-label="Time zone shortcuts"><button type="button" class="chip" data-zone="UTC">UTC</button>'+(localZone&&localZone!=='UTC'?'<button type="button" class="chip" data-zone="'+esc(localZone)+'">My time zone · '+esc(localZone)+'</button>':'')+fields('mode','Drawdown method',S.modes)+fields('ref','Drawdown reference',S.refs)+'</div></details></div>'+
     '<div id="ruleSummary"></div><p class="small muted" id="setupHint">Use your firm’s exact rules. Saving does not enable alerts.</p>'+
@@ -1808,23 +1816,51 @@ function runSetupFlow(ctx,{edit=false}={}){
   const presetOn=()=>{const v=collect();return !!S.presetProgram(v)&&!customRules};
   const money0=n=>money(n,card.currency).replace(/\.00$/,'');
   const chip=(attr,label,on,extra='')=>'<button type="button" class="chip" '+attr+' aria-pressed="'+!!on+'">'+label+extra+'</button>';
+  // Additional models are editable suggestions only. They never claim a verified preset.
+  const assisted={
+    flex1:['1 Step Flex','1','34501697434385-1-Step-Flex'],
+    labs:['1 Step Labs 001','1','53187088949777-1-Step-Labs-001'],
+    flex2:['2 Step Flex','2','47835196271249-2-Step-Flex'],
+    zero:['Zero','','48368490585105-Choose-Your-Account-Type']
+  };
+  const clearLimits={target:'',daily:'',overall:'',basis:'',mode:'',ref:'',fromRef:'',reset:'',zone:''};
   function quick(){
     const v=collect(),fp=S.presets.fundingpips,pr=S.presetProgram(v),box=flow.querySelector('#quickRules');
     let h='<fieldset><legend>Firm</legend><div class="chips">'+chip('data-firm="fundingpips"',fp.name,v.firm==='fundingpips',hinted==='fundingpips'?' <small>Suggested</small>':'')+chip('data-firm=""','Another firm',!v.firm)+'</div>'+
       (hinted==='fundingpips'&&v.firm==='fundingpips'?'<p class="srLive">Suggested from the broker name.</p>':'')+'</fieldset>';
-    if(v.firm==='fundingpips')h+='<fieldset><legend>Program</legend><div class="chips">'+Object.entries(fp.programs).map(([id,p])=>chip('data-program="'+id+'"',p.name,v.program===id)).join('')+chip('data-program=""','Other program',!v.program&&otherProgram)+'</div></fieldset>';
+    if(v.firm==='fundingpips'){
+      const all=expanded||(!pr&&!otherProgram);
+      const models=Object.entries(fp.programs).filter(([id])=>all||v.program===id).map(([id,p])=>chip('data-program="'+id+'"',p.name,v.program===id)).join('');
+      const more=Object.entries(assisted).filter(([id])=>all||model===id).map(([id,[name]])=>chip('data-model="'+id+'"',name,model===id)).join('');
+      h+='<fieldset><legend>Account type</legend><div class="models">'+models+more+
+        (all||otherProgram&&!model?chip('data-program=""','Other account type',!v.program&&otherProgram&&!model):'')+'</div></fieldset>';
+      if(all)h+='<p class="small muted">Match-Trader doesn’t report your program. Choose the name on your FundingPips dashboard.</p>';
+      if(model&&!expanded){
+        if(model==='flex2'&&v.stage!=='funded')h+='<fieldset><legend>Reward split at checkout</legend><div class="chips">'+['80','95'].map(n=>chip('data-split="'+n+'"',n+'%',split===n)).join('')+'</div></fieldset>';
+        const note=model==='flex2'&&split==='95'&&v.stage!=='funded'?'This plan uses profitable days. Choose Finish later until TaliTrade supports that goal.':model==='flex1'&&v.stage==='1'?'Target and max loss suggested. Check your purchase for the daily limit.':model==='flex2'&&split==='80'&&['1','2'].includes(v.stage)?'Check the suggested percentages against your dashboard.':'Confirm your limits on your dashboard.';
+        h+='<p class="presetSource small muted">'+note+' <a href="https://help.fundingpips.com/hc/en-us/articles/'+assisted[model][2]+'" target="_blank" rel="noopener noreferrer">Rules ↗</a></p>';
+      }
+    }
     if(pr){
       h+='<fieldset><legend>Current stage</legend><div class="chips">'+[['1','Phase 1'],['2','Phase 2'],['funded','Master (funded)']].map(([id,t])=>chip('data-stage="'+id+'"',t,v.stage===id)).join('')+'</div></fieldset>';
       h+='<fieldset><legend>Starting size · '+esc(card.currency)+'</legend><div class="chips">'+pr.sizes.map(n=>chip('data-size="'+n+'"',money0(n),Number(v.size)===n)).join('')+chip('data-size=""','Other',customSize||!!v.size&&!pr.sizes.includes(Number(v.size)))+'</div></fieldset>';
       if(pr.daily.length>1&&v.stage&&v.stage!=='funded')h+='<fieldset><legend>Daily loss limit you chose at checkout</legend><div class="chips">'+pr.daily.map(d=>chip('data-variant="daily_'+d+'"',d+'%',v.variant==='daily_'+d)).join('')+'</div></fieldset>';
       h+='<p class="presetSource small muted"><a href="'+esc(pr.source)+'" target="_blank" rel="noopener noreferrer">FundingPips rules ↗</a> · checked '+esc(new Date(fp.checked+'T12:00:00Z').toLocaleDateString('en-US',{day:'numeric',month:'short',year:'numeric'}))+'.</p>';
     }
+    for(const opt of input('stage').options){
+      opt.disabled=!!model&&!!opt.value&&opt.value!=='funded'&&Number(opt.value)>Number(assisted[model][1]);
+    }
     box.innerHTML=h;box.hidden=false;
+    const active=box.querySelector('.models [aria-pressed=true]');
+    if(active){
+      active.setAttribute('aria-expanded',String(expanded));
+      active.insertAdjacentHTML('beforeend',expanded?'<small>Keep selection</small>':'<small>Change account type</small>');
+    }
     const adv=flow.querySelector('#advPreset');
     if(adv){adv.hidden=!(pr&&!customRules&&v.stage!=='funded');adv.textContent=adv.hidden?'':fp.name+' '+pr.name+' publishes: daily loss measured from the '+S.bases[pr.basis].toLowerCase()+' at the day’s start; maximum loss '+S.modes[pr.mode].toLowerCase()+'. '+fp.resetNote}
     const card2=flow.querySelector('#presetCard');
     if(pr&&v.stage==='funded'){card2.innerHTML='<p class="missingNote"><b>Master account limits are not taken from a preset.</b> FundingPips does not publish them precisely enough here. Enter them from your dashboard, or finish later. Limit protection stays unavailable until you do.</p>';card2.hidden=false}
-    else if(pr&&!customRules){const w=S.applyPreset(v),stage=v.stage==='funded'?'Master':v.stage?'Phase '+v.stage+' of '+pr.phases:'Choose a phase';card2.innerHTML='<section class="presetRules" aria-label="Published rules"><h3>'+esc(fp.name+' '+pr.name)+'</h3><div class="row linkLine"><span class="muted">Phase</span><b>'+esc(stage)+'</b></div><div class="row linkLine"><span class="muted">Profit target</span><b>'+(w.target?w.target+'%':'—')+'</b></div><div class="row linkLine"><span class="muted">Daily loss</span><b>'+(w.daily?w.daily+'%':esc(pr.dailyNote))+'</b></div><div class="row linkLine"><span class="muted">Maximum loss</span><b>'+pr.overall+'%</b></div><button class="btn link" type="button" data-custom-rules>My account has different rules</button></section>';card2.hidden=false}
+    else if(pr&&!customRules){const w=S.applyPreset(v),stage=v.stage==='funded'?'Master':v.stage?'Phase '+v.stage+' of '+pr.phases:'Choose a phase';card2.innerHTML='<section class="presetRules" aria-label="Published rules"><h3>'+esc(fp.name+' '+pr.name)+'</h3><div class="phaseLine">'+esc(stage)+'</div><div class="limitLine"><span class="muted">Profit target</span><b>'+(w.target?w.target+'%':'—')+'</b></div><div class="limitLine"><span class="muted">Daily loss</span><b>'+(w.daily?w.daily+'%':esc(pr.dailyNote))+'</b></div><div class="limitLine"><span class="muted">Maximum loss</span><b>'+pr.overall+'%</b></div><button class="btn link" type="button" data-custom-rules>My account has different rules</button></section>';card2.hidden=false}
     else card2.innerHTML='',card2.hidden=!card2.innerHTML;
   }
   function setValues(next){for(const k of S.fields)if(k in next)input(k).value=next[k]??'';}
@@ -1833,6 +1869,11 @@ function runSetupFlow(ctx,{edit=false}={}){
     if(((('firm'in changes)&&changes.firm!==value('firm'))||('program'in changes&&changes.program!==value('program'))||changes.stage==='funded')&&presetOn()&&value('stage')!=='funded'){
       for(const k of ['target','daily','basis','overall','mode','ref'])v[k]='';
     }
+    if('firm'in changes||'program'in changes){
+      expanded=false;model='';split='';
+      Object.assign(v,clearLimits,{stage:'',count:'',variant:''});
+    }
+    if('firm'in changes&&changes.firm!==value('firm'))otherProgram=false;
     if('firm'in changes&&changes.firm!=='fundingpips'){v.program='';v.variant=''}
     if('program'in changes){if(changes.program!==value('program'))v.variant='';customRules=false;otherProgram=!changes.program}
     setValues(S.presetProgram(v)&&!customRules?S.applyPreset(v):v);
@@ -1844,8 +1885,11 @@ function runSetupFlow(ctx,{edit=false}={}){
   if(!initial.firm&&hinted&&!ctx.profile)initial.firm=hinted;
   const draftCustom=ctx.profile?.status==='in_progress'&&ctx.profile.draft?.customRules===true;
   let customSize=false;
-  let otherProgram=false,customRules=draftCustom||!!(initial.program&&ctx.profile?.status==='saved'&&!S.presetMatches(initial));
+  const draftInfo=ctx.profile?.status==='in_progress'&&initial.firm==='fundingpips'&&!initial.program?ctx.profile.draft:null;
+  let expanded=false,model=Object.hasOwn(assisted,draftInfo?.model)?draftInfo.model:'',split=model==='flex2'&&['80','95'].includes(draftInfo?.split)?draftInfo.split:'';
+  let otherProgram=initial.firm==='fundingpips'&&!initial.program&&!!(model||initial.stage),customRules=draftCustom||!!(initial.program&&ctx.profile?.status==='saved'&&!S.presetMatches(initial));
   for(const k of S.fields)input(k).value=initial[k]||'';
+  const waitingForModel=()=>value('firm')==='fundingpips'&&!value('program')&&!otherProgram;
   // Reuse an id only for an unchanged retry within this account and version.
   let pendingSave;
   function saveRequest(profile){
@@ -1860,11 +1904,11 @@ function runSetupFlow(ctx,{edit=false}={}){
       for(const el of panel.querySelectorAll('label > input,label > select')){
         const covered=presetOn()&&(['stage','count'].includes(el.name)||(value('stage')!=='funded'&&['target','daily','basis','fromRef','overall','mode'].includes(el.name)));
         const sizeChoice=el.name==='size'&&!!S.presetProgram(collect())&&!customSize&&(!value('size')||S.presetProgram(collect()).sizes.includes(+value('size')));
-        const skip=sizeChoice||covered||(['count','target'].includes(el.name)&&value('stage')==='funded')||(el.name==='fromRef'&&value('basis')!=='starting');
+        const skip=(!!model&&el.name==='count'&&!!value('count'))||(model==='zero'&&el.name==='stage')||waitingForModel()||sizeChoice||covered||(['count','target'].includes(el.name)&&value('stage')==='funded')||(el.name==='fromRef'&&value('basis')!=='starting');
         el.closest('label').hidden=skip;el.disabled=skip||panel.hidden;
       }
     });
-    verified.hidden=step!==0;flow.querySelector('#setupHint').hidden=step===2||step===0&&presetOn();
+    verified.hidden=step!==0;flow.querySelector('#setupHint').hidden=step===2||step===0&&value('firm')==='fundingpips';
     back.hidden=step===0;next.textContent=['Continue','Review account','Save rules'][step];
     const title=['Where are you now?','Set your limits','Review account'][step];
     $('#dialogTitle').textContent=title;live.textContent='Step '+(step+2)+' of 4: '+title;
@@ -1893,7 +1937,17 @@ function runSetupFlow(ctx,{edit=false}={}){
   };
   flow.addEventListener('input',e=>{e.target.removeAttribute?.('aria-invalid');paintTicket(flow,card.currency)});
   flow.addEventListener('change',e=>{if(e.target.name==='confirmRules'&&e.target.checked)error.textContent='';paintTicket(flow,card.currency)});
+  function suggestedLimits(stage){
+    if(model==='flex1'&&stage==='1')return {target:'12',overall:'12'};
+    if(model==='flex2'&&split==='80'&&['1','2'].includes(stage))return {target:stage==='1'?'10':'8',daily:'4',overall:'12'};
+    return {};
+  }
   flow.onchange=e=>{
+    if(model&&e.target.name==='stage'&&!saving){
+      const stage=value('stage');
+      choose({...clearLimits,...suggestedLimits(stage)});
+      return;
+    }
     if(e.target.name==='mode'&&value('mode')!=='static'&&value('ref')==='lower')input('ref').value='';
     if(!saving&&['stage','basis','mode'].includes(e.target.name))update()
   };
@@ -1902,8 +1956,24 @@ function runSetupFlow(ctx,{edit=false}={}){
     const b=e.target.closest('[data-edit-step]');if(b){move(Number(b.dataset.editStep));return}
     const c=e.target.closest('.chip,[data-custom-rules]');if(!c)return;
     const d=c.dataset;
-    if('firm'in d)choose({firm:d.firm});
-    else if('program'in d)choose({program:d.program});
+    if('firm'in d){if(d.firm===value('firm'))return;choose({firm:d.firm})}
+    else if('split'in d){
+      if(split===d.split)return;
+      split=d.split;choose({...clearLimits,...suggestedLimits(value('stage'))});
+    }
+    else if('program'in d||'model'in d){
+      if(c.getAttribute('aria-pressed')==='true'){
+        expanded=!expanded;quick();
+        flow.querySelector('.models [aria-pressed=true]').focus();
+        live.textContent=expanded?'All account types shown':'Account types collapsed';return;
+      }
+      if('model'in d){
+        model=d.model;split='';expanded=false;otherProgram=true;customRules=false;
+        const count=assisted[model][1],stage=model==='zero'?'funded':count==='1'?'1':'';
+        setValues({...clearLimits,program:'',variant:'',count,stage,...suggestedLimits(stage)});
+        quick();update();paintTicket(flow,card.currency);
+      }else choose({program:d.program});
+    }
     else if('stage'in d)choose({stage:d.stage});
     else if('variant'in d)choose({variant:d.variant});
     else if('size'in d){customSize=!d.size;if(d.size)choose({size:d.size});else{input('size').value='';quick();update();input('size').focus();return}}
@@ -1930,6 +2000,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     if(saving||!currentFlow())return;
     if(edit){closeDialog();$('#announce').textContent='No changes saved. Your saved rules are unchanged.';return;}
     const draft=S.draft(collect(),step);
+    if(draft&&model)Object.assign(draft.draft,{model,split});
     if(draft&&customRules)draft.draft.customRules=true;
     if(!draft){closeDialog();return;}
     setSaving(true);error.textContent='Saving your progress…';
@@ -1953,6 +2024,11 @@ function runSetupFlow(ctx,{edit=false}={}){
     const v=collect(),missing=S.missing(v);
     for(const el of flow.querySelectorAll('[aria-invalid]'))el.removeAttribute('aria-invalid');
     for(const k of missing[step]||[])input(k)?.setAttribute('aria-invalid','true');
+    if(needsSplit(v)){
+      error.textContent=split==='95'?'Profitable-day goals are not supported yet. Choose Finish later.':'Choose the reward split you purchased.';
+      flow.querySelector('[data-split]')?.focus();return;
+    }
+    if(waitingForModel()){error.textContent='Choose your account type or select Other account type.';flow.querySelector('[data-program]').focus();return}
     if(step===0){
       if(v.stage&&v.stage!=='funded'&&v.count&&Number(v.stage)>Number(v.count)){error.textContent='Choose a phase within your evaluation.';input('stage').focus();return}
       const open=S.presetQuestions(v);
@@ -1985,7 +2061,8 @@ function runSetupFlow(ctx,{edit=false}={}){
   };
   quick();
   // Returning traders start at the first step that still needs an answer; nothing already entered is asked again.
-  move(S.presetQuestions(initial).length&&!customRules?0:S.firstStep(initial));
+  function needsSplit(v){return model==='flex2'&&v.stage!=='funded'&&split!=='80'}
+  move(needsSplit(initial)||waitingForModel()||S.presetQuestions(initial).length&&!customRules?0:S.firstStep(initial));
 }
 async function openConnectionForm(existing=null){
   if(connectionBusy)return;
@@ -2003,141 +2080,102 @@ async function openConnectionForm(existing=null){
       (existing?'<section class="verifiedCard" aria-label="Login to reconnect"><div class="vhead">'+icon('lock')+'<span>Same login only</span></div><dl><div><dt>Provider</dt><dd>'+esc(existing.firm)+'</dd></div><div><dt>Login</dt><dd>'+esc(existing.number)+'</dd></div><div><dt>Currency</dt><dd>'+esc(existing.currency)+'</dd></div></dl>'+
         '<p class="missingNote">Your trade history, journal and '+(existing.setupStatus==='saved'?'saved rules':existing.setupStatus==='in_progress'?'setup progress':'account')+' stay in place. A key for any other login is refused and nothing changes.</p></section>'+btn('Different login? Add account','data-open="add"','link'):'')+
       '<form class="pillarform" id="connectAccountForm"><div class="tokenHead"><label for="linkToken">Read-only API token</label>'+
-      (founderPilot?'<button class="btn link showHow" type="button" data-show-how aria-label="Watch the key demo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.7Q4 1.6 5 2.2L14 7.5Q14.8 8 14 8.5L5 13.8Q4 14.4 4 13.3Z"/></svg> Watch demo</button>':'')+'</div>'+
+      '</div>'+
       '<input id="linkToken" type="password" name="token" placeholder="Paste your Match-Trader key" autocomplete="off" required maxlength="4096">'+
       '<p class="tokenHelp">Your broker token is sent to the server for verification; no order execution is enabled.</p>'+
       '<button class="btn primary" type="submit">'+(existing?'Replace token':'Connect account')+'</button><p id="connectNotice" class="small muted" role="status"></p>'+
       (!existing&&founderPilot?'<p class="tokenHelp">Replacing a key? Choose Reconnect on your account card.</p>':'')+'</form>');
     $('#dialog').scrollTop=0;
     $('#connectAccountForm').onsubmit=e=>submitConnection(e,existing);
-    const how=$('#connectAccountForm [data-show-how]');if(how)how.onclick=()=>keyFilm($('#connectAccountForm'));
+    if(founderPilot)embedLinkSteps($('#connectAccountForm'),!!existing);
   }catch(e){if(epoch!==entryEpoch||token!==storedToken())return;if(e.status===401){rejectSession(token);return;}openDialog(existing?'Reconnect Match-Trader':'Add account','<p class="small muted">Provider availability could not be verified. No connection was requested.</p>'+(existing?btn('View accounts','data-page="accounts"'):btn('Retry','data-open="add"')));}
 }
-// A simulated guide to creating a Match-Trader API key. Every screen is a picture made of plain text:
-// no field accepts input and the sample token is not a key. Steps follow Match-Trader's published
-// trader guide (match-trader.com/mcp-for-traders, read 18 Dec 2026); menus can differ by firm.
-const KEY_STEPS=[
-  {title:'Open API Access',text:'Sign in to Match-Trader the way your firm gives you, then open the API Access view. Where it sits depends on your firm. If it is missing, your firm may have API access switched off.',
-   screen:'<div class="mtNav"><span>Trade</span><span>History</span><span class="on">API Access</span><span>Settings</span></div><div class="mtBody"><b>API Access</b><button type="button" class="mtBtn" data-guide="next">+ Create token</button></div>'},
-  {title:'Create a token for one account',text:'Each token works for one trading account. Pick the login you are linking and give the token a name you will recognize, such as TaliTrade.',
-   screen:'<div class="mtBody"><span class="mtLabel">Account</span><button type="button" class="mtField" data-guide="next">Use example login …0000 →</button><span class="mtLabel">Token name</span><span class="mtField">TaliTrade</span></div>'},
-  {title:'Allow reading only',text:'Try the switches below. Account and Portfolio let you follow balances, positions and history. Leave Trading off.',
-   screen:'<div class="mtBody">'+['Account','Portfolio','Trading'].map(n=>'<button type="button" class="mtToggle" role="switch" aria-checked="false" '+(n==='Trading'?'disabled':'data-scope')+'><i aria-hidden="true"></i>'+n+(n==='Trading'?' · off':'')+'</button>').join('')+'<span class="small muted" role="status"></span></div>'},
-  {title:'Choose how long it lasts',text:'A token lasts up to one year. When it expires, create a new one and use Reconnect on the account card.',
-   screen:'<div class="mtBody"><span class="mtLabel">Valid for</span><span class="mtField">1 year</span><button type="button" class="mtBtn" data-guide="next">Generate example</button></div>'},
-  {title:'Paste it into TaliTrade',text:'Copy the token Match-Trader shows and paste it in the field below. Treat it like a password. You can revoke it in Match-Trader at any time.',
-   screen:'<div class="mtBody"><span class="mtLabel">Your token</span><span class="mtField mono">SAMPLE-0000-NOT-A-REAL-KEY</span><button type="button" class="mtBtn" data-practice>Practice copy</button><span class="small muted" role="status"></span></div>'}
-];
-// Use the same first chapter as the public landing page. This scene only sees a
-// canvas and a time fraction. It cannot read a token or the system clipboard.
-function keyFilm(form){
-  if(!form?.isConnected||$('#keyGuide'))return;
-  const section=document.createElement('section'),dialog=form.parentElement,title=$('#dialogTitle'),original=title.textContent;
-  title.textContent='Link your account';
-  section.id='keyGuide';section.className='keyGuide linkFilm';
-  section.innerHTML=`<div class="filmBar"><span class="eyebrow blue">Match-Trader · Demo</span><button type="button" class="btn link" data-steps>Create a key · Guide →</button></div>
-    <div class="filmStage"><canvas aria-hidden="true"></canvas></div>
-    <div class="filmControls"><button class="btn link" type="button" data-play disabled>Play</button><input type="range" min="0" max="1000" value="0" aria-label="Demo progress" disabled></div>
-    <p class="filmCaption" aria-live="polite"></p>
-    <button type="button" class="btn primary" data-return>Back to connection</button>`;
-  form.before(section);form.hidden=true;
-  const canvas=section.querySelector('canvas'),progress=section.querySelector('input'),toggle=section.querySelector('[data-play]'),caption=section.querySelector('.filmCaption');
-  const steps=section.querySelector('[data-steps]'),back=section.querySelector('[data-return]');
-  const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches||document.body.classList.contains('reduce');
-  let t=0,start=0,frame=0,playing=false,ctx;
-  const duration=10500;
-  function draw(){
-    const compact=canvas.clientWidth<420,w=compact?420:760,h=compact?475:418;
-    const density=Math.min(2,window.devicePixelRatio||1);
-    const width=Math.round(w*density),height=Math.round(h*density);
-    if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
-    canvas.style.aspectRatio=w+'/'+h;
-    ctx.clearRect(0,0,width,height);
+// The landing illustration receives only a drawing context and time.
+// The real key stays in the connection form throughout the walkthrough.
+function embedLinkSteps(form,reconnect){
+  const guide=document.createElement('section');
+  guide.id='keyGuide';
+  guide.setAttribute('aria-label','Example connection');
+  guide.innerHTML=`<div class="guideNav"><small class="muted">Example</small>
+    <button type="button" data-scene="0">Copy</button>
+    <button type="button" data-scene="1">Paste</button>
+    <button type="button" data-scene="2">Verify</button>
+    <button type="button" data-motion hidden></button>
+    </div>
+    <canvas width="800" height="480" aria-hidden="true" hidden></canvas>
+    <div class="guideText"><span></span><button type="button" data-next></button></div>
+    <details><summary>Need a Match-Trader key?</summary>
+    <ol><li>Open API Access in Match-Trader. Your firm controls availability.</li>
+    <li>Create a token for the login you want to link. Name it TaliTrade.</li>
+    <li>Enable Account and Portfolio. Leave Trading off.</li>
+    <li>Choose an expiry, generate the key and copy it once. Keep it private.</li></ol></details>`;
+  form.prepend(guide);
+  const canvas=guide.querySelector('canvas'),toggle=guide.querySelector('[data-motion]');
+  const steps=[...guide.querySelectorAll('[data-scene]')],next=guide.querySelector('[data-next]');
+  const captions=['Copy your read-only key from Match-Trader.','Paste the key into the read-only API token field.',reconnect?'Choose Replace token to verify the same login.':'Choose Connect account to verify your login.'];
+  const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches||document.body.classList.contains('reduce');
+  let ctx,frame,previous=0,t=.09,current=-1,playing=!reduced;
+  function render(){
+    const index=t<.19?0:t<.46?1:2;
+    if(index!==current){
+      current=index;
+      steps.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
+      guide.querySelector('.guideText span').textContent=captions[index];
+      next.textContent=index===2?'Go to key ↓':'Next →';
+    }
+    if(!ctx)return;
+    const d=canvas.width/800;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
     ctx.save();
-    if(!compact)ctx.translate(-20*density,-90*density);
-    window.TaliStory.draw(ctx,compact?width:800*density,compact?height:610*density,0,t,1,compact);
+    ctx.globalAlpha=Math.min(1,t*24,(1-t)*24);
+    ctx.translate(0,-60*d);
+    window.TaliStory.draw(ctx,800*d,610*d,0,t,1,false);
+    // Fade only the outer glow into the dialog. Keep the clipboard and status text opaque.
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.globalAlpha=1;
+    ctx.globalCompositeOperation='destination-in';
+    for(const [x,y] of [[canvas.width,0],[0,canvas.height]]){
+      const mask=ctx.createLinearGradient(0,0,x,y);
+      const edge=x ? .065 : .09;
+      for(const [stop,alpha] of [[0,0],[edge,1],[1-edge,1],[1,0]])mask.addColorStop(stop,'rgba(0,0,0,'+alpha+')');
+      ctx.fillStyle=mask;ctx.fillRect(0,0,canvas.width,canvas.height);
+    }
     ctx.restore();
-    progress.value=String(Math.round(t*1000));
-    progress.setAttribute('aria-valuetext',Math.round(t*100)+'%');
-    const message=t<.19?'Copy the read-only key for your Match-Trader login.':t<.46?'Paste it into the API token field in TaliTrade.':t<.8?'Choose Connect account. TaliTrade checks the key.':'Demo complete. Return to link your own account.';
-    if(caption.textContent!==message)caption.textContent=message;
-    toggle.textContent=playing?'Pause':t>=1?'Replay':'Play';
   }
   function tick(now){
-    if(!section.isConnected||!playing)return;
-    if(document.hidden){pause();draw();return}
-    t=Math.max(0,Math.min(1,(now-start)/duration));
-    if(t>=1)playing=false;
-    draw();if(playing)frame=requestAnimationFrame(tick);
+    if(!guide.isConnected||!playing)return;
+    if(previous)t=(t+Math.min(now-previous,80)/11500)%1;
+    previous=now;
+    render();frame=requestAnimationFrame(tick);
   }
-  function play(){
-    if(t>=1)t=0;
-    playing=true;start=performance.now()-t*duration;tick(start+t*duration);
+  function play(on){
+    playing=on;
+    toggle.textContent=on?'Ⅱ':'▶';
+    toggle.setAttribute('aria-label',on?'Pause example':'Play example');
+    if(!ctx)return;
+    cancelAnimationFrame(frame);previous=0;
+    if(on)frame=requestAnimationFrame(tick);
   }
-  function pause(){playing=false;cancelAnimationFrame(frame)}
-  function exit(){
-    pause();section.remove();form.hidden=false;title.textContent=original;dialog.scrollTop=0;
+  function seek(i){
+    const resume=playing;play(false);t=[.06,.21,.49][i];render();
+    if(resume&&ctx)play(true);
   }
-  steps.onclick=()=>{exit();keyWalkthrough(form)};
-  back.onclick=()=>{exit();form.elements.token.focus({preventScroll:true})};
-  toggle.onclick=()=>{if(playing){pause();draw()}else play()};
-  progress.oninput=()=>{pause();t=Number(progress.value)/1000;draw()};
-  const fallback=()=>{if(section.isConnected)steps.click()};
+  steps.forEach((b,i)=>b.onclick=()=>seek(i));
+  next.onclick=()=>current===2?form.elements.token.focus():seek(current+1);
+  guide.querySelector('details').ontoggle=e=>{if(e.target.open)play(false)};
+  form.elements.token.addEventListener('focus',()=>{play(false);if(current===0)seek(1)});
+  toggle.onclick=()=>play(!playing);
+  render();
   function ready(){
-    if(!section.isConnected)return;
-    if(!window.TaliStory?.draw||!(ctx=canvas.getContext('2d')))return fallback();
-    toggle.disabled=progress.disabled=false;
-    if(reduced)draw();else play();
+    if(!guide.isConnected||!window.TaliStory?.draw||!(ctx=canvas.getContext('2d')))return;
+    const density=Math.min(2,window.devicePixelRatio||1);
+    canvas.width=800*density;canvas.height=480*density;
+    canvas.hidden=toggle.hidden=false;
+    render();play(playing);
   }
-  dialog.scrollTop=0;title.tabIndex=-1;title.focus({preventScroll:true});
   if(window.TaliStory)return ready();
   const script=document.createElement('script');
-  script.src='/landing/scenes.js';script.onload=ready;script.onerror=fallback;
-  section.append(script);
-}
-function keyWalkthrough(form){
-  if(!form?.isConnected||$('#keyGuide'))return;
-  let i=0;
-  const guide=document.createElement('section');
-  guide.id='keyGuide';guide.className='keyGuide';guide.setAttribute('aria-label','How to create a Match-Trader API key');
-  const scopes=[true,true],dialog=form.parentElement;
-  form.before(guide);form.hidden=true;
-  function showScopes(){
-    const switches=guide.querySelectorAll('[data-scope]');
-    if(!switches.length)return;
-    switches.forEach((button,j)=>{
-      button.classList.toggle('on',scopes[j]);button.setAttribute('aria-checked',String(scopes[j]));
-    });
-    const ready=scopes.every(Boolean);
-    guide.querySelector('[role=status]').textContent=ready?'Read-only example ready. Trading stays off.':'Turn on '+(scopes[0]?'Portfolio':scopes[1]?'Account':'Account and Portfolio')+' to continue.';
-    guide.querySelector('.linkFoot [data-guide=next]').disabled=!ready;
-  }
-  const close=()=>{guide.remove();form.hidden=false;form.elements.token?.focus();};
-  function paint(){
-    const st=KEY_STEPS[i];
-    guide.innerHTML='<div class="row keyGuideTop"><span class="eyebrow blue" aria-live="polite">Key guide · step '+(i+1)+' of '+KEY_STEPS.length+'</span><button class="btn link" type="button" data-guide="skip">Skip guide</button></div>'+
-      '<h3 tabindex="-1">'+esc(st.title)+'</h3><p class="small">'+esc(st.text)+'</p>'+
-      '<figure class="mtScreen" aria-label="Simulated Match-Trader screen"><figcaption>Simulated screen · not your account</figcaption>'+st.screen+'</figure>'+
-      '<ol class="keyDots" aria-hidden="true">'+KEY_STEPS.map((_,j)=>'<li class="'+(j===i?'on':j<i?'done':'')+'"></li>').join('')+'</ol>'+
-      '<div class="row linkFoot"><button class="btn" type="button" data-guide="back"'+(i?'':' disabled')+'>Back</button><button class="btn primary" type="button" data-guide="next">'+(i===KEY_STEPS.length-1?'I have my key':'Next')+'</button></div>'+
-      '<p class="small muted">From Match-Trader’s published guide. Names and menus can differ by firm.</p>';
-    showScopes();
-    guide.querySelector('h3').focus({preventScroll:true});
-    dialog.scrollTop=0;
-  }
-  guide.addEventListener('click',e=>{
-    const scope=e.target.closest('[data-scope]');
-    if(scope){const j=[...guide.querySelectorAll('[data-scope]')].indexOf(scope);scopes[j]=!scopes[j];showScopes();return}
-    if(e.target.closest('[data-practice]')){
-      guide.querySelector('[role=status]').textContent='Practice complete. Your clipboard is unchanged. Use your own key only in the connection form.';
-      return;
-    }
-    const a=e.target.closest('[data-guide]')?.dataset.guide;if(!a)return;
-    if(a==='skip'||(a==='next'&&i===KEY_STEPS.length-1)){close();return}
-    i=Math.max(0,Math.min(KEY_STEPS.length-1,i+(a==='next'?1:-1)));paint();
-  });
-  guide.addEventListener('keydown',e=>{if(e.target.closest('a,input'))return;if(e.key==='ArrowRight'&&i<KEY_STEPS.length-1&&(i!==2||scopes.every(Boolean))){i++;paint()}else if(e.key==='ArrowLeft'&&i>0){i--;paint()}});
-  paint();
+  script.src='/landing/scenes.js';script.onload=ready;guide.append(script);
 }
 async function submitConnection(e,existing){
   e.preventDefault();

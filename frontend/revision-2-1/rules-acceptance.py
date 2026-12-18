@@ -76,25 +76,18 @@ with sync_playwright() as pw:
             # 2. Keyboard-only walkthrough on an empty workspace; never captures a key.
             fresh(p, 'empty')
             p.evaluate("open('add')")
-            p.locator('[data-show-how]').focus()
-            p.keyboard.press('Enter')
-            p.locator('#keyGuide [data-play]:enabled').wait_for()
-            assert p.inner_text('[data-play]') == ('Play' if motion == 'reduce' else 'Pause')
-            p.locator('.filmControls input').press('End')
-            assert p.inner_text('[data-play]') == 'Replay'
-            p.click('[data-play]')
-            assert p.inner_text('[data-play]') == 'Pause'
-            p.click('[data-steps]')
-            p.locator('#keyGuide h3').wait_for()
-            for i in range(4):
-                assert p.evaluate("document.activeElement.tagName") == 'H3'
-                assert p.locator('#keyGuide input, #keyGuide textarea, #keyGuide select').count() == 0
-                if i == 2:
-                    shot('5-guide-scopes')
-                p.keyboard.press('ArrowRight')
-            assert 'Paste it into TaliTrade' in p.inner_text('#keyGuide h3')
-            p.click('#keyGuide [data-guide=next]')
+            p.locator('#keyGuide canvas').wait_for()
+            assert p.is_visible('#linkToken') and fits()
+            assert p.get_attribute('[data-motion]', 'aria-label') == ('Play example' if motion == 'reduce' else 'Pause example')
+            p.locator('[data-scene="0"]').press('Enter')
+            for label in ('Copy','Paste','Verify'):
+                assert p.inner_text('#keyGuide [aria-pressed=true]') == label
+                assert p.input_value('#linkToken') == ''
+                p.locator('#keyGuide [data-next]').press('Enter')
             assert p.evaluate("document.activeElement.name") == 'token'
+            p.click('#keyGuide summary')
+            assert 'Leave Trading off' in p.inner_text('#keyGuide')
+            shot('5-guide-scopes')
             p.fill('[name=token]', 'SAMPLE-0000-NOT-A-REAL-KEY')
             p.click('#connectAccountForm [type=submit]')
             p.locator('#quickRules button').first.wait_for(timeout=10000)
