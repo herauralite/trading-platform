@@ -1,0 +1,28 @@
+name: TRIS isolated preview
+on:
+  pull_request:
+    paths:
+      - 'docs/previews/tris-visual-engine/**'
+      - '.github/workflows/tris-preview.yml'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - run: bash docs/previews/tris-visual-engine/verify.sh

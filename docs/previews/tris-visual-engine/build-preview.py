@@ -21,5 +21,5 @@ replace("+action('Why this?','whyLearn')+'</div>'", "+action('Why this?','whyLea
 # Add only the existing Learn coach's action, not the Home compact coach card.
 replace("(rec.kind==='Learning path'?'':action('Skip','skipLesson'))+'</div></section>'", "(rec.kind==='Learning path'?'':action('Skip','skipLesson'))+(!compact?action('Ask IntelliTrade','visualStudio'):'')+'</div></section>'")
 replace("action('Try a sample replay','coachReplay'))", "action('Try a sample replay','coachReplay')+action('Ask IntelliTrade','visualStudio'))")
-replace("\nrender()\n\nfunction firstVisit()", "\n/* BEGIN TRIS visual engine */\n"+(base/'visual-engine.js').read_text()+"\n"+(base/'visual-studio.js').read_text()+"\n/* END TRIS visual engine */\nrender()\n\nfunction firstVisit()")
+replace("\nrender()\n\nfunction firstVisit()", "\n/* BEGIN TRIS visual engine */\n"+(base/'visual-engine.js').read_text()+"\n"+(base/'account-reader.js').read_text()+'\n'+(base/'visual-studio.js').read_text()+"\n/* END TRIS visual engine */\nrender()\n\nfunction firstVisit()")
 Path(sys.argv[2]).write_text(src)
