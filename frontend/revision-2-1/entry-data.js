@@ -37,6 +37,31 @@
     for(const k of ['first_name','last_name','username','photo_url'])if(typeof v[k]==='string')out[k]=v[k];
     return out;
   }
+  // Telegram Mini App launch data (tgWebAppData in the fragment, or Telegram.WebApp.initData). Only the
+  // server verifies it; the unsigned user id is used solely to tell whether a stored session is someone else's.
+  function telegramLaunch(hash,webApp){
+    const p=new URLSearchParams(String(hash||'').replace(/^#/,''));
+    const sdk=typeof webApp?.initData==='string'?webApp.initData:'';
+    const fromUrl=[...p.keys()].some(k=>/^tgWebApp/.test(k)),all=p.getAll('tgWebAppData');
+    let initData=sdk||(all.length===1?all[0]:'');
+    const hashes=(initData.match(/(^|&)hash=/g)||[]).length;
+    if(all.length>1||initData.length>4096||hashes!==1||!/(^|&)hash=[0-9a-f]{64}(&|$)/.test(initData))initData='';
+    return {recognized:fromUrl||!!sdk,initData};
+  }
+  function withoutTelegramLaunch(hash){
+    const p=new URLSearchParams(String(hash||'').replace(/^#/,''));
+    for(const k of [...p.keys()])if(/^tgWebApp/.test(k))p.delete(k);
+    const rest=p.toString();return rest?'#'+rest:'';
+  }
+  function webAppFailure(status,reason){
+    if(status===403)return {retry:false,text:'Automatic sign-in is unavailable for this account. Use the regular dashboard.'};
+    if(reason==='launch_unusable')return {retry:false,text:'Telegram did not provide sign-in details for this launch. Close TaliTrade and open it again from the TaliTrade bot.'};
+    if(!status)return {retry:true,text:'TaliTrade could not be reached. Check your connection and try again.'};
+    if(status===429)return {retry:true,text:'Too many sign-in attempts. Wait a minute, then try again.'};
+    if(reason==='webapp_stale'||reason==='webapp_replayed')return {retry:false,text:'This Telegram sign-in has expired. Close TaliTrade and open it again from Telegram.'};
+    if(status>=500)return {retry:true,text:'Telegram sign-in is temporarily unavailable. Try again in a moment.'};
+    return {retry:false,text:'Telegram could not confirm this sign-in. Close TaliTrade and open it again from Telegram.'};
+  }
   function sessionToken(v){if(v?.ok!==true||typeof v.access_token!=='string'||!v.access_token.trim())throw Error('Sign-in not confirmed');return v.access_token;}
   function canConnect(service){return service?.accepting_connections===true;}
   function connectionPayload(input){const token=String(input??'').trim();if(token.length<20||token.length>4096||/\s/.test(token))throw Error('Enter a valid read-only API token');return {token};}
@@ -45,5 +70,88 @@
     if(v?.ok!==true||!Number.isSafeInteger(c?.id)||c.id<=0||c.account_key!=='mtapi:'+c.id)throw Error('Connection outcome unconfirmed');
     return {id:c.account_key,active:c.status==='active'};
   }
-  global.TaliRevisionEntry=Object.freeze({canonical,initialPage,authConfig,oidcUrl,callback,widgetPayload,sessionToken,canConnect,connectionPayload,connectionResult});
+  // ── Account setup (founder onboarding). Everything here is the trader's own entry; nothing is
+  // inferred or defaulted from a firm. The broker supplies only identity, currency, account kind and
+  // balances (shown as verified); starting size, stage, targets and limits are always asked.
+  const SETUP_FIELDS=['stage','count','size','target','daily','basis','fromRef','reset','zone','overall','mode','ref'];
+  const SETUP_BASES={starting:'Starting balance',sod_balance:'Opening balance',sod_equity:'Opening equity',sod_higher:'Higher opening balance or equity'};
+  const SETUP_MODES={static:'Fixed · starting balance',trailing:'Trailing · high water mark'};
+  const SETUP_REFS={balance:'Balance',equity:'Equity'};
+  const pctOf=m=>m&&m.unit==='percent'&&Number(m.value)>0?String(m.value):'';
+  function setupValues(profile,currency,draft){
+    const p=profile&&typeof profile==='object'?profile:{},e=p.evaluation||{},r=p.firmRules||{},v={};
+    v.stage=p.type==='master'?'funded':p.type==='evaluation'?(e.currentPhase?String(e.currentPhase):e.phaseCount===1?'1':''):'';
+    v.count=e.phaseCount?String(e.phaseCount):'';
+    v.size=p.size?.currency===currency&&Number(p.size.amount)>0?String(p.size.amount):'';
+    v.target=pctOf(e.phaseTarget);v.daily=pctOf(r.dailyLoss);
+    v.basis=Object.hasOwn(SETUP_BASES,r.dailyLoss?.base)?r.dailyLoss.base:'';
+    v.fromRef=['sod_balance','sod_equity'].includes(r.dailyFrom)?r.dailyFrom:'';
+    v.reset=typeof r.dailyReset==='string'?r.dailyReset:'';v.zone=typeof r.dailyResetZone==='string'?r.dailyResetZone:'';
+    v.overall=pctOf(r.overall);v.mode=Object.hasOwn(SETUP_MODES,r.overallMode)?r.overallMode:'';v.ref=Object.hasOwn(SETUP_REFS,r.overallRef)?r.overallRef:'';
+    const typed=draft&&typeof draft==='object'?draft:p.status==='in_progress'&&p.draft&&typeof p.draft==='object'?p.draft:null;
+    if(typed)for(const k of SETUP_FIELDS)if(typeof typed[k]==='string'&&typed[k].length<=64)v[k]=typed[k];
+    return v;
+  }
+  const validZone=z=>{if(!z)return false;try{new Intl.DateTimeFormat('en',{timeZone:z});return true}catch{return false}};
+  const validPct=x=>Number(x)>0&&Number(x)<=100;
+  function setupMissing(v){
+    const funded=v.stage==='funded',out=[[],[]];
+    if(!v.stage)out[0].push('stage');
+    if(!funded&&!v.count)out[0].push('count');
+    if(!funded&&v.stage&&v.count&&Number(v.stage)>Number(v.count))out[0].push('stage');
+    if(!(Number(v.size)>0))out[0].push('size');
+    if(!funded&&!validPct(v.target))out[1].push('target');
+    if(!validPct(v.daily))out[1].push('daily');
+    if(!v.basis)out[1].push('basis');
+    if(v.basis==='starting'&&!v.fromRef)out[1].push('fromRef');
+    if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(v.reset||''))out[1].push('reset');
+    if(!validZone((v.zone||'').trim()))out[1].push('zone');
+    if(!validPct(v.overall))out[1].push('overall');
+    if(!v.mode)out[1].push('mode');
+    if(!v.ref)out[1].push('ref');
+    return out;
+  }
+  function setupFirstStep(v){const m=setupMissing(v);return m[0].length?0:m[1].length?1:2}
+  function setupDraft(v,step){
+    const draft={};for(const k of SETUP_FIELDS){const x=String(v[k]??'').trim();if(x&&x.length<=64)draft[k]=x}
+    if(!Object.keys(draft).length)return null;
+    return {schema_version:1,status:'in_progress',draft,done:{},resume:{flow:step===0?'basics':'firm',step:['account','limits','review'][step]||'account'}};
+  }
+  function setupProfile(v,currency,existing){
+    const m=setupMissing(v);if(m[0].length||m[1].length)throw Error('Setup incomplete');
+    const funded=v.stage==='funded',zone=v.zone.trim(),pct=(k,base)=>({unit:'percent',value:String(v[k]),base});
+    const overallBase=v.mode==='static'?'starting':v.ref==='balance'?'high_water':'high_water_equity';
+    const keep=existing?.status==='saved'?existing:{};
+    const profile={...keep,schema_version:1,status:'saved',type:funded?'master':'evaluation',size:{amount:String(v.size),currency},
+      firmRules:{...(keep.firmRules||{}),dailyLoss:pct('daily',v.basis),dailyReset:v.reset,dailyResetZone:zone,overall:pct('overall',overallBase),overallMode:v.mode,overallRef:v.ref},
+      done:{...(keep.done||{}),basics:true,firm:true},draft:keep.draft||{}};
+    if(!keep.resume)delete profile.resume;
+    if(v.basis==='starting')profile.firmRules.dailyFrom=v.fromRef;else delete profile.firmRules.dailyFrom;
+    if(!funded){profile.evaluation={...(keep.evaluation||{}),phaseCount:Number(v.count),currentPhase:Number(v.stage),phaseTarget:pct('target','starting')};profile.done.phase=true}
+    return profile;
+  }
+  function setupRows(v,currency,money){
+    const funded=v.stage==='funded',set=x=>x||'Not set',size=Number(v.size);
+    const pct=(k,base)=>validPct(v[k])?v[k]+'%'+(base==='starting'&&size>0?' · '+money(size*Number(v[k])/100,currency):''):'Not set';
+    const overallBase=v.mode==='static'?'starting':'';
+    const account=[['Stage',!v.stage?'Not set':funded?'Funded':'Phase '+v.stage+(v.count?' of '+v.count:'')],['Starting balance',size>0?money(size,currency):'Not set']];
+    if(!funded)account.push(['Profit target',pct('target','starting')]);
+    const limits=[['Daily loss',pct('daily',v.basis)],['Daily basis',set(SETUP_BASES[v.basis])]];
+    if(v.basis==='starting')limits.push(['Measure from',set(SETUP_BASES[v.fromRef])]);
+    limits.push(['Daily reset',v.reset&&v.zone?v.reset+' · '+v.zone.trim():'Not set'],['Maximum loss',pct('overall',overallBase)],['Drawdown',v.mode&&v.ref?SETUP_MODES[v.mode]+' · '+SETUP_REFS[v.ref]:'Not set']);
+    return {account,limits};
+  }
+  function verifiedFacts(card,detected){
+    const d=detected&&typeof detected==='object'?detected:{},rows=[];
+    const str=(x,n=80)=>typeof x==='string'&&x.trim()?x.trim().slice(0,n):null;
+    rows.push(['Provider',str(d.broker)||str(card?.broker_name)||'Match-Trader']);
+    rows.push(['Login',str(d.masked_login,32)||str(card?.masked_login,32)||'Not reported']);
+    rows.push(['Currency',/^[A-Z]{3}$/.test(d.currency||'')?d.currency:card?.currency]);
+    const kind=String(d.reported_account_type||card?.provider_account_type||'').toUpperCase();
+    rows.push(['Account kind',kind==='DEMO'?'Demo':kind==='REAL'?'Real':'Not reported']);
+    const bal=Number(d.balance),at=Date.parse(d.observed_at||'');
+    return {rows,balance:Number.isFinite(bal)&&typeof d.balance==='string'&&Number.isFinite(at)?{value:bal,at}:null};
+  }
+  const setup=Object.freeze({fields:SETUP_FIELDS,bases:SETUP_BASES,modes:SETUP_MODES,refs:SETUP_REFS,values:setupValues,missing:setupMissing,firstStep:setupFirstStep,draft:setupDraft,profile:setupProfile,rows:setupRows,verified:verifiedFacts});
+  global.TaliRevisionEntry=Object.freeze({canonical,initialPage,authConfig,oidcUrl,callback,widgetPayload,sessionToken,telegramLaunch,withoutTelegramLaunch,webAppFailure,canConnect,connectionPayload,connectionResult,setup});
 })(globalThis);

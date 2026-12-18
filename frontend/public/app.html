@@ -616,6 +616,7 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
       <div id="gate-tg-error" role="alert" style="font-size:12px;color:#f28b8b;margin-bottom:12px;display:none;text-align:center;">Authentication failed. Please try again.</div>
       <pre id="gate-tg-diag" style="display:none;margin:-2px 0 12px;padding:10px 12px;border-radius:10px;background:rgba(77,116,144,0.12);border:1px solid rgba(77,116,144,0.35);font-size:11px;line-height:1.45;color:#8bafc7;white-space:pre-wrap;text-align:left;"></pre>
       <button id="gate-tg-retry" onclick="retryTelegramGateSetup()" style="display:none;width:100%;max-width:280px;margin:0 auto 12px;padding:11px 14px;border-radius:10px;border:1px solid rgba(42,171,238,0.45);background:rgba(42,171,238,0.12);color:#b9e6fb;font-size:12px;font-weight:700;cursor:pointer;">Retry Telegram setup</button>
+      <button id="gate-miniapp-retry" type="button" onclick="signInFromTelegramLaunch()" style="display:none;width:100%;max-width:280px;margin:0 auto 12px;padding:11px 14px;border-radius:10px;border:1px solid rgba(42,171,238,0.45);background:rgba(42,171,238,0.12);color:#b9e6fb;font-size:12px;font-weight:700;cursor:pointer;">Try Telegram sign-in again</button>
       <button id="gate-session-retry" type="button" onclick="restoreSessionOrShowSignIn()" style="display:none;width:100%;max-width:280px;margin:0 auto 12px;padding:11px 14px;border-radius:10px;border:1px solid rgba(42,171,238,0.45);background:rgba(42,171,238,0.12);color:#b9e6fb;font-size:12px;font-weight:700;cursor:pointer;">Try again</button>
       <div id="gate-signing" role="status" aria-live="polite" style="display:none;text-align:center;padding:8px 0;font-size:13px;color:#2aabee;">Linking account…</div>
 
@@ -637,6 +638,24 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 #gate-step2.visible { animation: stepIn .3s cubic-bezier(.23,1,.32,1) both; }
 </style>
 
+<script src="/tali-telegram-launch.js"></script>
+<script>
+// If the launch asset is blocked or stale, never treat a Mini App as a browser restore.
+if (!window.TaliTelegramLaunch?.launch &&
+    ([...new URLSearchParams(location.hash.slice(1)).keys()].some(k=>k.startsWith('tgWebApp')) ||
+     window.Telegram?.WebApp?.initData)) {
+  try { history.replaceState(null, '', location.pathname + location.search); } catch {}
+  try {
+    localStorage.removeItem('tali_session_token_v1');
+    localStorage.removeItem('tali_user_v1');
+    sessionStorage.removeItem('tali_tg_done');
+  } catch {}
+  window.TaliTelegramLaunch = {
+    launch: { recognized: true, initData: '', previousUserId: '' },
+    failure: () => ({retry:false, text:'Close TaliTrade and open it again from the Telegram bot, or sign in below.'})
+  };
+}
+</script>
 <script src="/tali-api-base.js"></script>
 <script src="/tali-matchtrader-api.js"></script>
 <script src="/tali-matchtrader-dashboard.js"></script>
@@ -649,6 +668,13 @@ const TALI_TG_DONE_KEY = 'tali_tg_done';
 const TALI_AUTH_STATE_KEY = 'tali_tg_oidc_state';
 const TALI_AUTH_NONCE_KEY = 'tali_tg_oidc_nonce';
 const TALI_AUTH_FLOW_KEY = 'tali_tg_oidc_flow';
+
+// Telegram Mini App launch, captured by tali-telegram-launch.js before any other script ran: launch
+// parameters are already out of the address bar and any stored session is already removed.
+const TALI_TG_LAUNCH = (window.TaliTelegramLaunch && TaliTelegramLaunch.launch) || { recognized: false, initData: '', previousUserId: '' };
+let taliMiniAppInitData = TALI_TG_LAUNCH.initData;
+let taliMiniAppSignInRunning = false;
+let verifiedLaunchSession = '';
 
 let TALI_LOGIN_CONFIG = {
   authMode: 'legacy_widget',
@@ -947,12 +973,7 @@ async function restoreSessionOrShowSignIn() {
   signing.textContent = 'Linking account…';
   taliSessionRestoreRunning = false;
   if (result.state === 'valid') {
-    localStorage.setItem(TALI_USER_KEY, JSON.stringify(result.user));
-    sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
-    taliSessionAccepted = true;
-    applyUserToTopbar(result.user);
-    unlockGate();
-    loadAccountsForSession(result.user.telegramUserId);
+    acceptRestoredSession(result.user);
     return;
   }
   if (widget) widget.style.display = '';
@@ -968,6 +989,103 @@ async function restoreSessionOrShowSignIn() {
     ? 'TaliTrade could not confirm your sign-in right now (server error ' + result.status + '). You are still signed in. Try again in a moment.'
     : 'TaliTrade could not be reached to confirm your sign-in. Check your connection; you are still signed in. Try again.');
   if (retry) retry.style.display = 'block';
+}
+
+function acceptRestoredSession(user) {
+  localStorage.setItem(TALI_USER_KEY, JSON.stringify(user));
+  sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
+  taliSessionAccepted = true;
+  applyUserToTopbar(user);
+  unlockGate();
+  loadAccountsForSession(user.telegramUserId);
+}
+
+// Account choices remembered on this device belong to whoever used it last. When a different Telegram
+// account opens TaliTrade here, they are dropped before anything is drawn.
+function clearPreviousUserDeviceData() {
+  clearStoredSession();
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key && (key.indexOf('tali_payout_') === 0 || key === 'tali_pref_active_acct' || key === 'tali_pref_history')) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch (_) {}
+}
+
+// Telegram Mini App: sign in automatically with the launch data, verified by the API.
+// * A recognized launch never falls back to a stored session: it was removed before any script ran.
+// * The unsigned id in the launch data approves nothing. Only a session the server issued for the
+//   verified user opens the workspace.
+// * If the verified user is not the one who used this device before, that user's remembered account
+//   choices are removed too.
+// * Unusable launch data is never sent; the trader is told to reopen from Telegram or sign in below.
+async function signInFromTelegramLaunch() {
+  if (taliMiniAppSignInRunning) return;
+  taliMiniAppSignInRunning = true;
+  const step2 = document.getElementById('gate-step2');
+  const signing = document.getElementById('gate-signing');
+  const widget = document.getElementById('tg-widget-wrap');
+  const miniRetry = document.getElementById('gate-miniapp-retry');
+  step2.style.display = 'block';
+  if (widget) widget.style.display = 'none';
+  if (miniRetry) miniRetry.style.display = 'none';
+  clearGateTelegramError();
+  clearStoredSession();
+  let failure = null;
+  try {
+    if (!taliMiniAppInitData || location.origin !== 'https://www.talitrade.com') {
+      failure = TaliTelegramLaunch.failure(0, 'launch_unusable');
+      return;
+    }
+    signing.textContent = 'Signing you in with Telegram…';
+    signing.style.display = 'block';
+    let res = null;
+    let data = {};
+    try {
+      res = await fetch(getBaseApiUrl() + '/auth/telegram/webapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ init_data: taliMiniAppInitData }),
+        redirect: 'error', signal: AbortSignal.timeout(15000),
+        credentials: 'omit',
+        cache: 'no-store',
+      });
+      try { data = await res.json(); } catch (_) { data = {}; }
+    } catch (_) {
+      res = null;
+    }
+    pushGateDiagnostic(`session_create_status=${res ? res.status : 'network'} via=miniapp`);
+    const verifiedId = String((data && data.user && data.user.telegramUserId) || '');
+    if (res && res.ok && data && data.ok === true && data.access_token && verifiedId) {
+      taliMiniAppInitData = '';
+      if (TALI_TG_LAUNCH.previousUserId !== verifiedId) clearPreviousUserDeviceData();
+      if (data.founderBeta === true) {
+        localStorage.setItem(TALI_SESSION_TOKEN_KEY, data.access_token);
+        location.replace('/founder-beta');
+        return;
+      }
+      signing.textContent = 'Linking account…';
+      await finishTelegramLogin(data);
+      return;
+    }
+    failure = TaliTelegramLaunch.failure(res ? res.status : 0, data && data.reason);
+  } catch (e) {
+    clearStoredSession();
+    failure = { retry: false, text: 'Telegram sign-in could not be completed. Close TaliTrade and open it again from Telegram, or sign in below.' };
+  } finally {
+    taliMiniAppSignInRunning = false;
+    if (failure) {
+      signing.style.display = 'none';
+      signing.textContent = 'Linking account…';
+      if (!failure.retry) taliMiniAppInitData = '';
+      if (widget) widget.style.display = '';
+      await showTelegramStep();
+      setGateTelegramError(failure.text);
+      if (failure.retry && taliMiniAppInitData && miniRetry) miniRetry.style.display = 'block';
+    }
+  }
 }
 
 // Called after the backend accepted the session (sign-in or restore): the account list and API
@@ -986,6 +1104,12 @@ function handleSessionRejected() {
 }
 
 (function() {
+  // A Telegram Mini App launch signs in only with its own server-verified launch data.
+  if (TALI_TG_LAUNCH.recognized) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { void signInFromTelegramLaunch(); });
+    else void signInFromTelegramLaunch();
+    return;
+  }
   // An OIDC callback means sign-in is completing. Let the Telegram step finish it.
   if (getSessionToken() && !parseTelegramOidcCallbackFromLocation()) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { void restoreSessionOrShowSignIn(); });
@@ -994,7 +1118,9 @@ function handleSessionRejected() {
   }
   const notice = sessionStorage.getItem(TALI_SESSION_NOTICE_KEY);
   sessionStorage.removeItem(TALI_SESSION_NOTICE_KEY);
-  void showTelegramStep().then(() => { if (notice === 'expired') setGateTelegramError(TALI_SESSION_EXPIRED_TEXT); });
+  void showTelegramStep().then(() => {
+    if (notice === 'expired') setGateTelegramError(TALI_SESSION_EXPIRED_TEXT);
+  });
 })();
 
 function renderTelegramOidcButton() {
@@ -1248,6 +1374,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
   if (!token) throw new Error('missing_session_token');
   hydrateAccountsMap(data.accounts || []);
   localStorage.setItem(TALI_SESSION_TOKEN_KEY, token);
+  verifiedLaunchSession = token;
   sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
   taliSessionAccepted = true;      // the backend just issued this session
 
@@ -1427,7 +1554,8 @@ function hydrateAccountsMap(linkedAccounts, keepActive=true) {
 }
 
 function getSessionToken(){
-  return localStorage.getItem(TALI_SESSION_TOKEN_KEY) || '';
+  const stored = localStorage.getItem(TALI_SESSION_TOKEN_KEY) || '';
+  return TALI_TG_LAUNCH.recognized && stored !== verifiedLaunchSession ? '' : stored;
 }
 
 // Private trading data is served only to the signed-in owner.
@@ -1445,7 +1573,7 @@ async function authFetch(path, options={}){
 
 async function syncLinkedAccountsFromBackend(telegramUserId) {
   if (!telegramUserId) return false;
-  const token = localStorage.getItem(TALI_SESSION_TOKEN_KEY) || '';
+  const token = getSessionToken();
   if (!token) return false;
   if (window.TaliMatchTrader) TaliMatchTrader.loadConnections();   // independent of /auth/me: one failing never hides the other
   try {
@@ -3427,7 +3555,7 @@ if(window.TaliMatchTrader){
     isBusy:()=>!!document.querySelector('#add-acct-sheet.open,#acct-sheet.open'),
     // Server-controlled: the flag arrives with the Match-Trader service status. Off => the dashboard keeps its existing flow.
     isEnabled:()=>!!(TaliMatchTrader.serviceStatus()||{}).account_setup,
-    getSessionToken:()=>{ try{ return localStorage.getItem('tali_session_token_v1')||''; }catch(e){ return ''; } },
+    getSessionToken:()=>{ try{ return getSessionToken(); }catch(e){ return ''; } },
     getApiBase:()=>TaliApiBase.resolveApiBase(),
     onSessionRejected:()=>handleSessionRejected(),
     getProgress:(key)=>TaliMatchTrader.progressFor(key),

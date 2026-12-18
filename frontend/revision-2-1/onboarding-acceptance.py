@@ -8,7 +8,8 @@ with sync_playwright() as pw:
  for engine in [pw.chromium,pw.webkit]:
   browser=engine.launch()
   for width,height in [(1280,850),(820,1024),(390,844),(320,700)]:
-   p=browser.new_page(viewport={'width':width,'height':height},service_workers='block')
+   motion='reduce' if width<=390 else 'no-preference'
+   p=browser.new_page(viewport={'width':width,'height':height},service_workers='block',reduced_motion=motion)
    p.set_default_timeout(3300)
    state={'status':'needs_reauth'}
    errors=[]
@@ -64,7 +65,7 @@ with sync_playwright() as pw:
      return res({'ok':True,'connection':{'id':7,'status':'active'}})
     if path=='/account-setup/connections/7':
      if req.method=='PUT':
-      state['saved']=req.post_data_json['profile']
+      state['saved']=req.post_data_json['profile'];state['puts']=state.get('puts',0)+1
       return res({'version':1,'profile':state['saved']})
      return res({'version':0,'profile':None,'connection_id':7})
     if path=='/account-setup/profiles':return res({'profiles':[]})
@@ -120,13 +121,23 @@ with sync_playwright() as pw:
    p.fill('[name=token]','synthetic-correct-replacement')
    p.click('#connectAccountForm button');check('Where')
    assert '…1234' in p.inner_text('#ticket')
+   assert p.locator('.verifiedCard').is_visible() and 'Verified by Match-Trader' in p.inner_text('.verifiedCard')
+   anim=p.eval_on_selector('.verifiedCard','e=>getComputedStyle(e).animationName')
+   assert (anim=='none')==(motion=='reduce'),(engine.name,width,motion,anim)
    p.select_option('[name=stage]','1');p.select_option('[name=count]','2');p.fill('[name=size]','50000')
    p.click('#linkRules [type=submit]');check('Set your')
    for k,v in dict(target='8',daily='5',overall='10',reset='00:00',zone='America/New_York').items():p.fill('[name='+k+']',v)
    for k,v in dict(basis='starting',fromRef='sod_balance',mode='static',ref='equity').items():p.select_option('[name='+k+']',v)
    assert '$4,000.00' in p.inner_text('#ruleTotals')
    p.click('#linkRules [type=submit]');check('Review account')
+   assert 'starting balance, counted from the opening balance at each reset, 00:00 America/New_York' in p.inner_text('.resetBasis')
+   assert p.locator('#ruleSummary [data-edit-step]').count()==2
+   p.click('#linkRules [type=submit]')
+   p.get_by_text('Confirm that these limits',exact=False).wait_for()
+   assert 'puts' not in state
+   p.check('[name=confirmRules]')
    p.click('#linkRules [type=submit]');p.locator('#linkRules').wait_for(state='detached')
+   assert state['puts']==1
    assert state['saved']['status']=='saved' and not errors,errors
    p.locator('[data-page=home]:visible').first.click()
    p.locator('.historySlider').wait_for()
