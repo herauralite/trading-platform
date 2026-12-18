@@ -1590,7 +1590,7 @@ async function beginProfile(key,linked,reconnected=false){
       Object.keys(profile.done||{}).length ||
       Object.keys(profile.draft||{}).some(k=>!TaliRevisionEntry.setup.fields.includes(k)) ||
       (profile.resume && !['account','limits','review'].includes(profile.resume.step)))){
-    openDialog('Continue setup','<p>Your existing draft includes details saved in the original dashboard. Finish it there to keep your answers.</p><a class="btn primary" href="/app">Open dashboard</a>');
+    openDialog('Continue setup','<p>Your existing draft includes details saved in the original dashboard. Finish it there to keep your answers.</p><a class="btn primary" href="/app?view=classic">Open dashboard</a>');
     return;
   }
   runSetupFlow(ctx);

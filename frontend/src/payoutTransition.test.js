@@ -41,6 +41,7 @@ function fakeApi() {
   api.fetch = async (url) => {
     api.calls.push(String(url).replace('http://api.test', ''))
     if (api.disconnected && String(url).includes('/extension/status')) throw new Error('offline')
+    if (new URL(url, 'http://api.test').pathname === '/discipline/founder-access') return { ok: false, status: 404 } // ordinary dashboard user
     const body = route(String(url))
     if (String(url).includes('/extension/payout') && api.holdPayout) await api.holdPayout
     return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body), headers: { get: () => null } }
