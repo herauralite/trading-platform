@@ -55,7 +55,7 @@
   function measuredRules(fr){
     const d=fr?.dailyLoss,o=fr?.overall;
     const daily=!!d&&(d.base==='sod_higher'||d.base==='sod_balance'||d.base==='sod_equity'||(d.base==='starting'&&!!fr.dailyFrom))&&!!fr.dailyReset&&!!fr.dailyResetZone;
-    const overall=!!o&&['static','trailing'].includes(fr.overallMode)&&['balance','equity'].includes(fr.overallRef);
+    const overall=!!o&&['static','trailing'].includes(fr.overallMode)&&(['balance','equity'].includes(fr.overallRef)||(fr.overallMode==='static'&&fr.overallRef==='lower'));
     return daily&&overall?'complete':'unverified';
   }
   function fromApi(card,profile,s,closed,now=Date.now()){

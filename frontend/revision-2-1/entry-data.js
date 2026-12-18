@@ -76,7 +76,7 @@
   const SETUP_FIELDS=['stage','count','size','target','daily','basis','fromRef','reset','zone','overall','mode','ref','firm','program','variant'];
   const SETUP_BASES={starting:'Starting balance',sod_balance:'Opening balance',sod_equity:'Opening equity',sod_higher:'Higher opening balance or equity'};
   const SETUP_MODES={static:'Fixed · starting balance',trailing:'Trailing · high water mark'};
-  const SETUP_REFS={balance:'Balance',equity:'Equity'};
+  const SETUP_REFS={balance:'Balance',equity:'Equity',lower:'Lower of balance and equity'};
   const pctOf=m=>m&&m.unit==='percent'&&Number(m.value)>0?String(m.value):'';
   function setupValues(profile,currency,draft){
     const p=profile&&typeof profile==='object'?profile:{},e=p.evaluation||{},r=p.firmRules||{},v={};
@@ -117,7 +117,7 @@
     const m=[];
     if(!v.basis||(v.basis==='starting'&&!v.fromRef))m.push('basis');
     if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(v.reset||'')||!validZone((v.zone||'').trim()))m.push('reset');
-    if(!v.mode||!v.ref)m.push('drawdown');
+    if(!v.mode||!v.ref||(v.ref==='lower'&&v.mode!=='static'))m.push('drawdown');
     return m;
   }
   function setupFirstStep(v){const m=setupMissing(v);return m[0].length?0:m[1].length?1:2}
@@ -170,7 +170,7 @@
   }
   // ── Published firm rules ─────────────────────────────────────────────────────────────────────
   // Only rules read on the firm's own help center, with the date they were checked. Standard and Pro
-  // are separate programs. Funded (Master) limits, reset time/zone and the drawdown reference are
+  // are separate programs. Funded (Master) limits and the exact UTC reset are
   // not stated precisely enough there, so they stay with the trader. Nothing here is inferred from
   // the broker connection, the balance or the trading history.
   const FIRM_PRESETS=Object.freeze({
@@ -181,7 +181,7 @@
         '2step_pro':Object.freeze({name:'2 Step Pro',phases:2,targets:{1:'6',2:'6'},daily:['3'],dailyNote:'3%',basis:'sod_higher',overall:'6',mode:'static',
           sizes:[5000,10000,25000,50000,100000,200000],source:'https://help.fundingpips.com/hc/en-us/articles/34502027344017'})
       }),
-      resetNote:'FundingPips states 00:00 platform time without naming a time zone. Enter the reset your FundingPips dashboard shows.'})
+      resetNote:'The lower of balance and equity counts. FundingPips lists midnight platform time. Dashboard times differ, so we leave the reset unconfirmed.'})
   });
   // The broker's reported name and platform host are hints for a suggestion, never proof.
   function firmHint(card,detected){
@@ -196,7 +196,7 @@
     if(v.stage==='funded'||!v.stage)return out;
     out.target=pr.targets[v.stage]||'';
     const daily=pr.daily.length===1?pr.daily[0]:pr.daily.includes(String(v.variant).replace('daily_',''))?String(v.variant).replace('daily_',''):'';
-    Object.assign(out,{daily,basis:pr.basis,overall:pr.overall,mode:pr.mode});
+    Object.assign(out,{daily,basis:pr.basis,overall:pr.overall,mode:pr.mode,ref:v.ref||'lower'});
     if(out.basis!=='starting')out.fromRef='';
     return out;
   }

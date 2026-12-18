@@ -1163,12 +1163,14 @@ def overall_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash, opened: da
            "source": "Firm rule", "entered": entered(e), "mode": mode, "measured_on": ref}
     if mode not in ("static", "trailing"):
         return unavailable(row, "Needs whether the drawdown is static or trailing.", ACT_OVERALL())
-    if ref not in ("balance", "equity"):
+    if ref not in ("balance", "equity") and not (mode == "static" and ref == "lower"):
         return unavailable(row, "Needs whether your firm measures this on balance or equity.", ACT_OVERALL("Choose balance or equity"))
     if f.balance is None or f.equity is None:
         return unavailable(row, "Waiting for the balance and equity from your broker.", None, status="pending", label="Waiting for data")
     flows = cash.after(opened)
-    current = (f.balance if ref == "balance" else f.equity) - flow_sum(flows)       # cash taken out
+    # Either observation touching a fixed floor counts, including floating losses.
+    observed = min(f.balance, f.equity) if ref == "lower" else (f.balance if ref == "balance" else f.equity)
+    current = observed - flow_sum(flows)       # cash taken out
     confirmed, why = cash_confirmed(f, cash, None)
     if mode == "static":
         if size is None:

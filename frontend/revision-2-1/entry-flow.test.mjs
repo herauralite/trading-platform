@@ -495,7 +495,7 @@ test('published presets are sourced, dated and keep Standard and Pro apart',()=>
  assert.deepEqual([st.targets,st.daily,st.overall,st.mode,st.basis],[{1:'8',2:'5'},['3','5'],'10','static','sod_higher'])
  assert.deepEqual([pro.targets,pro.daily,pro.overall,pro.mode,pro.basis],[{1:'6',2:'6'},['3'],'6','static','sod_higher'])
  const base={stage:'1',size:'100000',firm:'fundingpips',program:'2step_pro',reset:'',zone:'',ref:''}
- const p=S.applyPreset(base);assert.deepEqual([p.target,p.daily,p.overall,p.count],['6','3','6','2']);assert.equal(p.reset,'');assert.equal(p.zone,'');assert.equal(p.ref,'')
+ const p=S.applyPreset(base);assert.deepEqual([p.target,p.daily,p.overall,p.count],['6','3','6','2']);assert.equal(p.reset,'');assert.equal(p.zone,'');assert.equal(p.ref,'lower');assert.deepEqual(S.unverified(p),['reset'])
  const s1=S.applyPreset({...base,program:'2step_standard'});assert.equal(s1.daily,'','Standard daily depends on the checkout choice');assert.deepEqual(S.presetQuestions({...base,program:'2step_standard'}),['variant'])
  assert.equal(S.applyPreset({...base,program:'2step_standard',variant:'daily_5',stage:'2'}).target,'5')
  const funded=S.applyPreset({...base,stage:'funded'});assert.equal(funded.daily,undefined);assert.equal(funded.overall,undefined)
@@ -522,13 +522,13 @@ test('FundingPips Pro: suggested firm, three taps, only missing essentials, expl
   const card=q(w,'.presetRules').textContent
   assert.match(card,/Phase 1 of 2.*Profit target6%.*Daily loss3%.*Maximum loss6%/s)
   for(const jargon of [/Higher opening/i,/Fixed/i,/reset/i,/time zone/i])assert.doesNotMatch(card,jargon,'upfront card has phase and three percentages only')
-  assert.match(q(w,'#advPreset').textContent,/higher opening balance or equity.*fixed · starting balance.*without naming a time zone/s,'formula and reset wording live in Advanced')
+  assert.match(q(w,'#advPreset').textContent,/higher opening balance or equity.*fixed · starting balance.*lower of balance and equity.*reset unconfirmed/s,'formula and reset wording live in Advanced')
   const f=q(w,'#linkRules');f.elements.reset.value='20:00';tap(w,'[data-zone="UTC"]');f.elements.ref.value='equity'
   f.requestSubmit();await until(()=>title(w)==='Review account')
   const text=q(w,'#ruleSummary').textContent
   assert.equal(q(w,'#ruleSummary details.summaryDetail').open,false,'measurement rows are collapsed on review')
   for(const want of ['Phase 1 of 2','$100,000.00','6% · $6,000.00','3%','Higher opening balance or equity','20:00 · UTC','Fixed · starting balance · Equity'])assert.ok(text.includes(want),want)
-  assert.match(q(w,'#ruleSummary .presetSource').textContent,/Matches published FundingPips 2 Step Pro rules, checked 2026-12-18/)
+  assert.match(q(w,'#ruleSummary .presetSource').textContent,/Percentages match FundingPips 2 Step Pro rules, checked 2026-12-18/)
   f.requestSubmit();await pause(20);assert.equal(puts.length,0,'nothing saved before the trader confirms')
   f.elements.confirmRules.checked=true;f.requestSubmit();f.requestSubmit();await until(()=>puts.length===1&&q(w,'#overlay').hidden);await pause(30)
   assert.equal(puts.length,1)
@@ -576,7 +576,7 @@ test('finish later keeps quick choices server-side and a returning trader resume
  try{
   tap(w,'[data-program="2step_standard"]');tap(w,'[data-stage="1"]')
   click(w,'#linkRules [data-defer]');await until(()=>puts.length===1)
-  assert.deepEqual(puts[0].profile.draft,{stage:'1',count:'2',firm:'fundingpips',program:'2step_standard',target:'8',basis:'sod_higher',overall:'10',mode:'static'})
+  assert.deepEqual(puts[0].profile.draft,{stage:'1',count:'2',firm:'fundingpips',program:'2step_standard',target:'8',basis:'sod_higher',overall:'10',mode:'static',ref:'lower'})
   assert.equal(w.localStorage.getItem('tali_setup_draft'),null)
  }finally{w.close()}
  const r=await openSetup({profile:{schema_version:1,status:'in_progress',draft:{stage:'1',count:'2',firm:'fundingpips',program:'2step_standard'},done:{},resume:{flow:'basics',step:'account'}},version:1})
@@ -595,6 +595,16 @@ test('Show me how is a skippable, keyboard-navigable simulation that never captu
    assert.equal(q(w,'#keyGuide input,#keyGuide textarea,#keyGuide select,#keyGuide [contenteditable]'),null,'no field in the simulation')
    assert.match(q(w,'#keyGuide figcaption').textContent,/Simulated screen/);assert.equal(w.document.activeElement,q(w,'#keyGuide h3'))
    steps.push(q(w,'#keyGuide h3').textContent);assert.match(q(w,'#keyGuide [aria-live]').textContent,new RegExp('step '+(i+1)+' of 5'))
+   if(i===2){
+    assert.ok(q(w,'#keyGuide [role=switch]:disabled'))
+    click(w,'#keyGuide [data-scope]')
+    assert.equal(q(w,'#keyGuide [data-scope]').getAttribute('aria-checked'),'false')
+    assert.ok(q(w,'#keyGuide [data-guide=next]').disabled)
+    q(w,'#keyGuide h3').dispatchEvent(new w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))
+    assert.ok(q(w,'#keyGuide [data-scope]'))
+    click(w,'#keyGuide [data-scope]')
+   }
+   if(i===4){click(w,'#keyGuide [data-practice]');assert.match(q(w,'#keyGuide [role=status]').textContent,/clipboard is unchanged/)}
    if(i<4)click(w,'#keyGuide [data-guide=next]')
   }
   assert.deepEqual(steps,['Open API Access','Create a token for one account','Allow reading only','Choose how long it lasts','Paste it into TaliTrade'])
@@ -614,7 +624,7 @@ test('a novice can save only phase, target, daily loss and maximum loss: saved a
   assert.equal(q(w,'#advancedRules').open,false)
   f.elements.target.value='8';f.elements.daily.value='5';f.elements.overall.value='10'
   f.requestSubmit();await until(()=>title(w)==='Review account')
-  assert.match(q(w,'.unverifiedNote').textContent,/Limits unverified.*no room to trade or alerts/s)
+  assert.match(q(w,'.unverifiedNote').textContent,/Limits unverified.*alerts stay off/s)
   assert.equal(q(w,'#ruleSummary .protectionOff'),null,'one status line, not stacked disclaimers');assert.equal(q(w,'#setupHint').hidden,true)
   assert.equal(q(w,'.resetBasis'),null)
   f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
@@ -629,10 +639,10 @@ test('published Pro rules with no advanced details: provenance kept, still unver
   tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="2"]');tap(w,'[data-size="50000"]')
   q(w,'#linkRules').requestSubmit();await until(()=>title(w)==='Set your limits')
   q(w,'#linkRules').requestSubmit();await until(()=>title(w)==='Review account')
-  assert.match(q(w,'.unverifiedNote').textContent,/when the trading day resets.*how the maximum loss is measured/s)
+  assert.match(q(w,'.unverifiedNote').textContent,/Daily reset pending.*daily loss room.*alerts stay off/s)
   const f=q(w,'#linkRules');f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
   const p=puts[0].profile;assert.deepEqual(p.preset,{firm:'fundingpips',program:'2step_pro',version:'2026-12-18'})
-  assert.deepEqual(p.firmRules,{dailyLoss:{unit:'percent',value:'3',base:'sod_higher'},overall:{unit:'percent',value:'6',base:'starting'},overallMode:'static'})
+  assert.deepEqual(p.firmRules,{dailyLoss:{unit:'percent',value:'3',base:'sod_higher'},overall:{unit:'percent',value:'6',base:'starting'},overallMode:'static',overallRef:'lower'})
   const ctx={};new Function('globalThis',fs.readFileSync(new URL('./workspace-data.js',import.meta.url),'utf8'))(ctx)
   const card={id:7,account_key:'mtapi:7',masked_login:'…1234',currency:'USD',status:'active',broker_name:'FundingPips'}
   assert.equal(ctx.TaliRevisionData.fromApi(card,p,null,null).setupDetail,'unverified')
@@ -652,5 +662,28 @@ test('invalid optional details are refused, valid ones make the setup measurable
   f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
   const ctx={};new Function('globalThis',fs.readFileSync(new URL('./workspace-data.js',import.meta.url),'utf8'))(ctx)
   assert.equal(ctx.TaliRevisionData.fromApi({id:7,account_key:'mtapi:7',masked_login:'…1',currency:'USD',status:'active'},puts[0].profile,null,null).setupDetail,'complete')
+ }finally{w.close()}
+})
+
+test('Accounts uses labeled Guardian shields for cards, health and table including stale data',async()=>{
+ const a=api();a.connected=true
+ const w=await boot(a,{token:session})
+ try{
+  await until(()=>w.eval('workspaceAccepted && accounts.length===1'))
+  for(const [freshness,status,tone,label] of [
+   ['fresh','within','green','Within monitored limits'],['fresh','caution','amber','Approaching a limit'],
+   ['fresh','breached','red','Limit breached'],['fresh','unknown','neutral','Not fully measured'],
+   ['delayed','within','amber','Data delayed'],['disconnected','within','red','Reconnect needed']
+  ]){
+   w.eval(`page='accounts';view='Cards';accounts[0].freshness='${freshness}';accounts[0].rules=[{status:'${status}'}];render()`)
+   assert.ok(q(w,'.accountcard .guardian-mark.'+tone))
+   assert.equal(q(w,'.accountcard .guardian-label').textContent,label)
+   assert.equal(q(w,'.accountcard .avatar,.accountcard .dot'),null)
+   assert.ok(q(w,'.risk-inline .guardian-mark.'+tone))
+   assert.equal(w.document.querySelectorAll('.guardian-label .guardian-mark').length,4)
+   click(w,'[data-view="Table"]')
+   assert.equal(q(w,'td .guardian-label.'+tone).textContent,label)
+   assert.ok(q(w,'td .guardian-mark.'+tone))
+  }
  }finally{w.close()}
 })

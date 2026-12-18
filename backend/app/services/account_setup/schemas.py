@@ -110,7 +110,7 @@ class FirmRules(_Doc):
     dailyFrom: Literal["sod_balance", "sod_equity"] | None = None     # what a starting-size limit counts each day from
     overall: Money | None = None
     overallMode: Literal["static", "trailing"] | None = None
-    overallRef: Literal["balance", "equity"] | None = None
+    overallRef: Literal["balance", "equity", "lower"] | None = None
 
     @field_validator("dailyReset")
     @classmethod

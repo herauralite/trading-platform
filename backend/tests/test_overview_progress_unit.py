@@ -545,3 +545,15 @@ def test_no_optional_settings_means_no_rows():
     out = pg.build(facts({"status": "new"}), "UTC")
     assert out["rows"] == [] and out["overview"]["state"] == "setup"
     assert pg.build(facts(personal(style="Swing")), "UTC")["labels"] == [{"title": "Trading style", "value": "Swing"}]
+
+
+def test_static_lower_checks_both_observations_and_rejects_trailing():
+    from app.services.account_setup.schemas import FirmRules
+    profile = overall("static", "lower")
+    assert FirmRules.model_validate(profile["firmRules"]).overallRef == "lower"
+    for balance, equity in [(90000, 92000), (92000, 90000), (89999, 89000)]:
+        facts_in = facts(profile, balance=Decimal(balance), equity=Decimal(equity))
+        result = row(pg.build(facts_in, "UTC"), "overall_drawdown")
+        assert Decimal(result["remaining"]) == min(balance, equity) - 90000
+        assert result["status"] in ("limit_reached", "breached")
+    assert not row(pg.build(facts(overall("trailing", "lower")), "UTC"), "overall_drawdown")["measurable"]
