@@ -416,6 +416,117 @@ body.reduce .station:hover .coin,body.reduce .profile-avatar:hover,body.reduce .
 #keyGuide .mtToggle.on i:after{left:17px}
 @media(prefers-reduced-motion:no-preference){#keyGuide .mtToggle i:after{transition:left .16s ease}}
 .unverifiedNote b{display:block;margin-bottom:4px}
+/* Keep the original account ticket as the single visual anchor. */
+.dialog:has(#ticket),.dialog:has(#keyGuide){width:min(556px,100%);padding:20px 24px 22px}
+.dialog:has(#ticket)>.sectionhead,.dialog:has(#keyGuide)>.sectionhead{margin-bottom:8px}
+#ticket{position:relative;overflow:hidden;margin:0;padding:16px 18px;border-radius:15px}
+#ticket .ticketTop>span:last-child{font-variant-numeric:tabular-nums}
+#ticket .ticketId{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;font-size:14px;overflow-wrap:anywhere}
+#ticket .ticketId .muted{font-size:12px}
+#ticket .ticketProgress{display:flex;gap:5px;margin-top:16px}
+.ticketProgress i{height:3px;border-radius:4px;flex:1;background:#ffffff1a}
+.ticketProgress .fill{background:var(--blue)}
+#ticket .dollars{margin-top:10px}
+#ticket .connectorArt{padding:8px 0 2px}
+#ticket .connectorArt span,#ticket .connectorArt b{width:44px;height:44px;border-radius:13px}
+#ticket .connectorArt i{width:84px}
+#ticket .connectTitle{margin:10px 0 0;font-size:20px;letter-spacing:-.03em}
+#ticket .connectSub{text-align:center;margin:4px 0 0;color:var(--muted);font-size:13px}
+#connectAccountForm:not([hidden]){margin-top:18px;gap:10px}
+#connectAccountForm input{height:48px;background:var(--bg);font-size:16px}
+#connectAccountForm .btn{margin:0}
+#connectAccountForm .tokenHead{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#connectAccountForm .tokenHead label{font-size:13px;font-weight:600}
+#connectAccountForm .showHow{padding:0;min-height:32px;font-size:13px}
+#connectAccountForm .tokenHelp{font-size:12px;line-height:1.5;color:var(--muted);margin:0}
+#connectNotice:empty,#linkRules [role=alert]:empty{display:none}
+#linkRules .verifiedCard{border:none;margin:0;padding:0;background:none}
+#linkRules .verifiedCard summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;min-height:32px}
+#linkRules .verifiedCard summary::-webkit-details-marker{display:none}
+#linkRules .verifiedCard summary:after{content:'Details  +';color:var(--action);font-size:12px}
+#linkRules .verifiedCard[open] summary:after{content:'Details  −'}
+#linkRules .verifiedCard dl{margin:8px 0}
+#linkRules .chip{padding:8px 10px;min-height:42px;border-radius:10px;font-size:13px;flex:1}
+#linkRules .chip[aria-pressed=true]{box-shadow:none;color:var(--action);background:#2aabee15}
+#linkRules .chips{gap:6px}
+#linkRules .chips:has([data-size]){display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+#linkRules .quickRules{gap:14px}
+#linkRules .quickRules p{margin:4px 0 0;font-size:12px}
+#linkRules .quickRules .presetSource{margin:0}
+#linkRules .linkFoot{margin:0;gap:6px}
+#linkRules .linkFoot .btn{margin:0}
+#linkRules #setupHint{margin:0;font-size:12px}
+#linkRules .presetRules{background:none;padding:0;border:none;gap:0}
+#linkRules .summaryGroup{margin:0 0 10px;padding:0 0 6px;border:0;background:none}
+#linkRules .summaryGroup .linkLine{padding:5px 0}
+#linkRules .summaryGroup button{min-height:34px;margin:0}
+#linkRules .confirmRules{margin:8px 0}
+@media(max-width:520px){
+ .dialog:has(#ticket),.dialog:has(#keyGuide){padding:16px 16px calc(18px + env(safe-area-inset-bottom))}
+ #linkRules .chips:has([data-size]){grid-template-columns:repeat(3,minmax(0,1fr))}
+ #linkRules .chip{font-size:12px;padding:7px 4px}
+ #linkRules .chip small{display:block;margin:0}
+ #ticket{padding:12px}
+ #ticket .ticketId{font-size:13px}
+ #ticket .connectTitle{font-size:18px}
+}
+@media(prefers-reduced-motion:no-preference){.ticketProgress .fill:last-of-type,#quickRules fieldset{animation:stepIn .2s ease-out}}
+#keyGuide.linkFilm{gap:6px}
+.linkFilm .filmBar,.filmControls{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.linkFilm .filmBar .btn,.linkFilm .filmControls .btn{margin:0;min-height:38px;padding:0;font-size:13px}
+.filmControls .btn{min-width:52px}
+.filmControls input{flex:1;min-width:0;min-height:36px;accent-color:var(--action);cursor:pointer}
+.filmStage{background:#17212b;border:1px solid var(--line);border-radius:16px;overflow:hidden;display:grid;place-items:center}
+.filmStage canvas{display:block;width:100%;max-height:43dvh;object-fit:contain}
+.filmCaption{font-size:14px;line-height:1.4;min-height:2.8em;text-align:center;margin:0}
+.linkFilm .eyebrow{font-size:10px}
+@media(max-width:420px){.linkFilm .filmBar{gap:2px}.linkFilm .filmBar .btn{font-size:12px}}
+.dialog:has(#keyGuide) #dialogTitle,.dialog:has(#linkRules) #dialogTitle{outline:none}
+#linkRules .linkFoot>.row{margin-left:auto}
+#linkRules .summaryGroup button,#linkRules .linkFoot .btn{width:auto}
+#linkRules .summaryGroup header{padding-top:0}
+#linkRules .summaryGroup{margin:0 0 4px}
+#linkRules .verifiedCard .vhead svg{display:none}
+#linkRules .verifiedCard .vhead:before{content:'✓';font-weight:700}
+#linkRules .verifiedCard .vhead{font-size:13px}
+#linkRules .linkFoot{position:sticky;bottom:-20px;padding:10px 0;background:var(--card);z-index:1}
+.dialog:has(#keyGuide){width:min(684px,100%)}
+.dialog:has(#keyGuide) .filmControls input{appearance:auto}
+@media(min-width:880px){
+ .dialog:has(#linkRules){width:min(888px,100%)}
+ #dialog #linkRules{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:auto auto 1fr auto auto auto;gap:10px 24px;align-items:start}
+ #linkRules>*{grid-column:2}
+ #linkRules #stepLabel{grid-area:1/1}
+ #linkRules .verifiedCard{grid-area:2/1/4/2}
+ #linkRules .verifiedCard dl{grid-template-columns:1fr 1fr}
+ #linkRules .linkGrid,#linkRules #ruleSummary{grid-area:1/2/4/3}
+ #linkRules #setupHint{grid-area:4/2}
+ #linkRules [role=alert]{grid-area:5/2}
+ #linkRules .linkFoot{grid-area:6/2}
+ #linkRules .dollars{display:grid;grid-template-columns:1fr;gap:12px;padding:16px 0 2px}
+ #linkRules .dollars>div{display:flex;align-items:center;justify-content:space-between}
+ #linkRules .ticketId{display:grid;gap:4px;margin-top:22px}
+ #linkRules #cashSize{font-size:23px;color:var(--text);font-weight:650}
+}
+@media(max-width:520px){
+ #linkRules .linkFoot,#linkRules .linkFoot>.row{flex-direction:row;align-items:center;flex-wrap:wrap}
+ #linkRules .linkFoot{bottom:-16px}
+ #linkRules .linkFoot .btn{padding:8px 10px;font-size:13px}
+ #linkRules .linkFoot>.row{gap:2px}
+ #linkRules .linkFoot .btn.link{padding:6px}
+}
+#linkRules .linkFoot{margin-top:0;box-shadow:0 -6px 10px var(--card)}
+#linkRules .summaryGroup .linkLine{padding:4px 0}
+#linkRules .summaryGroup button{margin:0;min-height:30px}
+#linkRules .summaryGroup header{padding:0}
+#linkRules .summaryDetail{margin:4px 0}
+#linkRules .unverifiedNote{margin:6px 0}
+#linkRules .confirmRules{margin:0}
+#linkRules:has(#ruleSummary:not([hidden])){row-gap:5px}
+@media(min-width:880px){
+ #linkRules:has(#ruleSummary:not([hidden])) #stepLabel{grid-area:1/1/4/2}
+ #linkRules #ruleSummary .presetSource{font-size:12px}
+}
 .guardian-mark{width:20px;height:20px;flex:none;vertical-align:middle}
 .accountcard .guardian-mark{width:40px;height:40px}
 .guardian-label{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
@@ -491,18 +602,20 @@ document.addEventListener('click',e=>{
   if(b.dataset.profileId&&a.connectionStatus==='active')void beginProfile(a.id,false);
 });
 const ticketRow=(label,value)=>'<div class="row" style="justify-content:space-between">'+label+value+'</div>';
-function stepHeader(n,label){
- return '<div id="ticket"><div class="ticketTop">'+brandLogo+'<span>Step '+n+' / 4</span></div><div class="route" id="pathBadge">'+['Link','Account','Limits','Review'].map((x,i)=>'<i class="'+(i===n-1?'here':i<n-1?'done':'')+'">'+x+'</i>').join('')+'</div>'+ticketRow('<b>'+esc(label)+'</b>',n===1?'Read-only':'<b class="num" id="cashSize"></b>')+'<div id="ruleTotals"></div></div>'
+function stepHeader(n,label,replace=false){
+ const link=n===1;
+ const top='<div class="ticketTop">'+brandLogo+'<span>Step '+n+' / 4</span></div>';
+ const art=link?connectorArt()+'<h2 class="connectTitle">'+(replace?'Verify this login':'Connect with Match-Trader')+'</h2><p class="connectSub">Read-only access · No trading permissions</p>':'';
+ const identity=link&&!replace?'':'<div class="ticketId"><b>'+esc(label)+'</b><span class="num muted" id="cashSize"></span></div>';
+ const progress='<div class="ticketProgress" aria-hidden="true">'+[1,2,3,4].map(step=>'<i class="'+(step<=n?'fill':'')+'"></i>').join('')+'</div>';
+ return '<div id="ticket">'+top+art+identity+'<div id="ruleTotals"></div>'+progress+'</div>';
 }
 function paintTicket(flow,currency){
  const usd=n=>money(n,currency),hint=t=>'<div class="small muted">'+esc(t)+'</div>';
  const v=k=>flow.elements.namedItem(k).value, amount=Number(v('size')),stage=v('stage')
  $('#cashSize').textContent=amount>0?usd(amount):currency
- if(stage){
- const route=stage==='funded'?[]:Array.from({length:+v('count')},(_,j)=>'<i class="'+(+stage===j+1?'here':+stage>j+1?'done':'')+'">P'+(j+1)+'</i>')
- $('#pathBadge').innerHTML=route.join('')+'<i class="'+(stage==='funded'?'here':'')+'">Funded</i>'
- }
- if(!flow.querySelectorAll('.linkGrid')[0].hidden)return
+ const [basics,limits]=flow.querySelectorAll('.linkGrid');
+ if(!basics.hidden||limits.hidden)return
  const vals=[['Target','target',true],['Daily loss','daily',v('basis')==='starting'],['Max loss','overall',v('mode')==='static']]
  $('#ruleTotals').innerHTML='<div class="dollars">'+vals.filter(([,k])=>k!=='target'||stage!=='funded').map(([label,k,fixed])=>'<div>'+hint(label)+'<b>'+(!v(k)||+v(k)>100||+v(k)<=0?'—':fixed?usd(amount*Number(v(k))/100):esc(v(k))+'%')+'</b></div>').join('')+'</div>'
 }
@@ -1601,10 +1714,10 @@ async function restoreEntry(){
 function signOut(){const token=storedToken();if(token)rejectSession(token);else showSignInRequired();}
 function verifiedCard(card,detected){
   const f=TaliRevisionEntry.setup.verified(card,detected);
-  return '<section class="verifiedCard" aria-label="Verified by Match-Trader"><div class="vhead">'+icon('check')+'<span>Verified by Match-Trader</span></div><dl>'+
+  return '<details class="verifiedCard" aria-label="Verified by Match-Trader"><summary><div class="vhead">'+icon('check')+'<span>Verified by Match-Trader</span></div></summary><dl>'+
     f.rows.map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v)+'</dd></div>').join('')+
     (f.balance?'<div><dt>Last reported balance · '+esc(new Date(f.balance.at).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))+'</dt><dd class="num">'+esc(money(f.balance.value,card.currency))+'</dd></div>':'')+
-    '</dl><p class="missingNote">The broker does not report your starting size, stage, target or loss limits. Choose them below. Published firm rules are offered only as a starting point you review; nothing is guessed from your balance or history.</p></section>';
+    '</dl><p class="missingNote">The broker does not report your starting size, stage, target or loss limits. Review the preset before saving.</p></details>';
 }
 const unvText=list=>'Still missing: '+list.map(x=>({basis:'what the daily loss is measured from',reset:'when the trading day resets',drawdown:'how the maximum loss is measured'})[x]).join(', ')+'.';
 const protectionOff='<p class="protectionOff" role="note"><b>Limit protection unavailable.</b> TaliTrade does not check limits for this account until you confirm your firm’s rules.</p>';
@@ -1698,13 +1811,13 @@ function runSetupFlow(ctx,{edit=false}={}){
   function quick(){
     const v=collect(),fp=S.presets.fundingpips,pr=S.presetProgram(v),box=flow.querySelector('#quickRules');
     let h='<fieldset><legend>Firm</legend><div class="chips">'+chip('data-firm="fundingpips"',fp.name,v.firm==='fundingpips',hinted==='fundingpips'?' <small>Suggested</small>':'')+chip('data-firm=""','Another firm',!v.firm)+'</div>'+
-      (hinted==='fundingpips'&&v.firm==='fundingpips'?'<p class="small muted">Suggested from the broker name Match-Trader reported. Change it if this is not your firm.</p>':'')+'</fieldset>';
+      (hinted==='fundingpips'&&v.firm==='fundingpips'?'<p class="srLive">Suggested from the broker name.</p>':'')+'</fieldset>';
     if(v.firm==='fundingpips')h+='<fieldset><legend>Program</legend><div class="chips">'+Object.entries(fp.programs).map(([id,p])=>chip('data-program="'+id+'"',p.name,v.program===id)).join('')+chip('data-program=""','Other program',!v.program&&otherProgram)+'</div></fieldset>';
     if(pr){
-      h+='<fieldset><legend>Where are you now?</legend><div class="chips">'+[['1','Phase 1'],['2','Phase 2'],['funded','Master (funded)']].map(([id,t])=>chip('data-stage="'+id+'"',t,v.stage===id)).join('')+'</div></fieldset>';
-      h+='<fieldset><legend>Starting account size</legend><div class="chips">'+pr.sizes.map(n=>chip('data-size="'+n+'"',money0(n),Number(v.size)===n)).join('')+chip('data-size=""','Other',v.size&&!pr.sizes.includes(Number(v.size)))+'</div><p class="small muted">The size you bought. Your current balance is never used as the starting size.</p></fieldset>';
+      h+='<fieldset><legend>Current stage</legend><div class="chips">'+[['1','Phase 1'],['2','Phase 2'],['funded','Master (funded)']].map(([id,t])=>chip('data-stage="'+id+'"',t,v.stage===id)).join('')+'</div></fieldset>';
+      h+='<fieldset><legend>Starting size · '+esc(card.currency)+'</legend><div class="chips">'+pr.sizes.map(n=>chip('data-size="'+n+'"',money0(n),Number(v.size)===n)).join('')+chip('data-size=""','Other',customSize||!!v.size&&!pr.sizes.includes(Number(v.size)))+'</div></fieldset>';
       if(pr.daily.length>1&&v.stage&&v.stage!=='funded')h+='<fieldset><legend>Daily loss limit you chose at checkout</legend><div class="chips">'+pr.daily.map(d=>chip('data-variant="daily_'+d+'"',d+'%',v.variant==='daily_'+d)).join('')+'</div></fieldset>';
-      h+='<p class="presetSource small muted">Published '+esc(fp.name+' '+pr.name)+' rules · <a href="'+esc(pr.source)+'" target="_blank" rel="noopener noreferrer">FundingPips Help Center</a> · checked '+esc(new Date(fp.checked+'T12:00:00Z').toLocaleDateString('en-US',{day:'numeric',month:'short',year:'numeric'}))+'. You review every value before saving.</p>';
+      h+='<p class="presetSource small muted"><a href="'+esc(pr.source)+'" target="_blank" rel="noopener noreferrer">FundingPips rules ↗</a> · checked '+esc(new Date(fp.checked+'T12:00:00Z').toLocaleDateString('en-US',{day:'numeric',month:'short',year:'numeric'}))+'.</p>';
     }
     box.innerHTML=h;box.hidden=false;
     const adv=flow.querySelector('#advPreset');
@@ -1730,6 +1843,7 @@ function runSetupFlow(ctx,{edit=false}={}){
   const hinted=S.firmHint(card,ctx.detected);
   if(!initial.firm&&hinted&&!ctx.profile)initial.firm=hinted;
   const draftCustom=ctx.profile?.status==='in_progress'&&ctx.profile.draft?.customRules===true;
+  let customSize=false;
   let otherProgram=false,customRules=draftCustom||!!(initial.program&&ctx.profile?.status==='saved'&&!S.presetMatches(initial));
   for(const k of S.fields)input(k).value=initial[k]||'';
   // Reuse an id only for an unchanged retry within this account and version.
@@ -1745,11 +1859,12 @@ function runSetupFlow(ctx,{edit=false}={}){
       panel.hidden=j!==step;
       for(const el of panel.querySelectorAll('label > input,label > select')){
         const covered=presetOn()&&(['stage','count'].includes(el.name)||(value('stage')!=='funded'&&['target','daily','basis','fromRef','overall','mode'].includes(el.name)));
-        const skip=covered||(['count','target'].includes(el.name)&&value('stage')==='funded')||(el.name==='fromRef'&&value('basis')!=='starting');
+        const sizeChoice=el.name==='size'&&!!S.presetProgram(collect())&&!customSize&&(!value('size')||S.presetProgram(collect()).sizes.includes(+value('size')));
+        const skip=sizeChoice||covered||(['count','target'].includes(el.name)&&value('stage')==='funded')||(el.name==='fromRef'&&value('basis')!=='starting');
         el.closest('label').hidden=skip;el.disabled=skip||panel.hidden;
       }
     });
-    verified.hidden=step!==0;flow.querySelector('#setupHint').hidden=step===2;
+    verified.hidden=step!==0;flow.querySelector('#setupHint').hidden=step===2||step===0&&presetOn();
     back.hidden=step===0;next.textContent=['Continue','Review account','Save rules'][step];
     const title=['Where are you now?','Set your limits','Review account'][step];
     $('#dialogTitle').textContent=title;live.textContent='Step '+(step+2)+' of 4: '+title;
@@ -1772,7 +1887,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     step=n;error.textContent='';if(step===2)review();update();
     if(focusName&&input(focusName)?.closest('details'))input(focusName).closest('details').open=true;
     const firstField=[...flow.querySelectorAll('.linkGrid:not([hidden]) :is(input,select):enabled')].find(el=>!el.closest('details:not([open])'));
-    const focusTarget=(focusName&&input(focusName)&&!input(focusName).disabled&&input(focusName))||(step===2?$('#dialogTitle'):firstField||flow.querySelector('.linkGrid:not([hidden]) :is(.chip,summary)')||next);
+    const focusTarget=(focusName&&input(focusName)&&!input(focusName).disabled&&input(focusName))||(step===2||presetOn()?$('#dialogTitle'):firstField||flow.querySelector('.linkGrid:not([hidden]) :is(.chip,summary)')||next);
     if(focusTarget===$('#dialogTitle'))focusTarget.tabIndex=-1;
     focusTarget?.focus({preventScroll:true});$('#dialog').scrollTop=0;
   };
@@ -1791,7 +1906,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     else if('program'in d)choose({program:d.program});
     else if('stage'in d)choose({stage:d.stage});
     else if('variant'in d)choose({variant:d.variant});
-    else if('size'in d){if(d.size)choose({size:d.size});else{input('size').value='';quick();input('size').focus()}}
+    else if('size'in d){customSize=!d.size;if(d.size)choose({size:d.size});else{input('size').value='';quick();update();input('size').focus();return}}
     else if('zone'in d){input('zone').value=d.zone;input('zone').removeAttribute('aria-invalid');paintTicket(flow,card.currency)}
     else if('customRules'in d){customRules=true;quick();update();flow.querySelector('.linkGrid:not([hidden]) label:not([hidden]) :is(input,select):enabled')?.focus()}
     live.textContent=c.textContent.trim()+(c.getAttribute('aria-pressed')!==null?' selected':'');
@@ -1884,13 +1999,18 @@ async function openConnectionForm(existing=null){
     if(epoch!==entryEpoch||token!==storedToken())return;
     if(existing&&!data.connections?.some(x=>x.card?.id===rotation&&x.card.account_key===existing.id&&x.card.status==='needs_reauth')){openDialog('Reconnect','<p>Account status changed. Refresh and check Accounts.</p>');return}
     if(!existing&&!TaliRevisionEntry.canConnect(data.service)){openDialog('Add account','<p class="small muted">New Match-Trader connections are unavailable for this session. Existing accounts are unaffected.</p>');return;}
-    openDialog(existing?'Reconnect Match-Trader':'Add account',(founderPilot?stepHeader(1,existing?existing.firm+' · '+existing.number:'Link your account'):'')+
-      (founderPilot?connectorArt()+'<h2 class="connectTitle">'+(existing?'Verify this login':'Connect with Match-Trader')+'</h2>':'')+
+    openDialog(existing?'Reconnect Match-Trader':'Add account',(founderPilot?stepHeader(1,existing?existing.firm+' · '+existing.number:'Link your account',!!existing):'')+
       (existing?'<section class="verifiedCard" aria-label="Login to reconnect"><div class="vhead">'+icon('lock')+'<span>Same login only</span></div><dl><div><dt>Provider</dt><dd>'+esc(existing.firm)+'</dd></div><div><dt>Login</dt><dd>'+esc(existing.number)+'</dd></div><div><dt>Currency</dt><dd>'+esc(existing.currency)+'</dd></div></dl>'+
-        '<p class="missingNote">Your trade history, journal and '+(existing.setupStatus==='saved'?'saved rules':existing.setupStatus==='in_progress'?'setup progress':'account')+' stay in place. A key for any other login is refused and nothing changes.</p></section>'+btn('Different login? Add account','data-open="add"','link'):founderPilot?'<p>Use a key for a new login or phase. To replace a key for an existing login, choose Reconnect on its card.</p>':'')+
-      '<p class="small muted">Match-Trader API · Read-only access. Your broker token is sent to the server for verification; no order execution is enabled.</p><form class="pillarform" id="connectAccountForm">'+(founderPilot?'<button class="btn link showHow" type="button" data-show-how>Show me how to create a key</button>':'')+'<label>Read-only API token<input type="password" name="token" autocomplete="off" required maxlength="4096"></label><button class="btn primary" type="submit">'+(existing?'Replace token':'Connect account')+'</button><p id="connectNotice" class="small muted" role="status"></p></form>');
+        '<p class="missingNote">Your trade history, journal and '+(existing.setupStatus==='saved'?'saved rules':existing.setupStatus==='in_progress'?'setup progress':'account')+' stay in place. A key for any other login is refused and nothing changes.</p></section>'+btn('Different login? Add account','data-open="add"','link'):'')+
+      '<form class="pillarform" id="connectAccountForm"><div class="tokenHead"><label for="linkToken">Read-only API token</label>'+
+      (founderPilot?'<button class="btn link showHow" type="button" data-show-how aria-label="Watch the key demo"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.7Q4 1.6 5 2.2L14 7.5Q14.8 8 14 8.5L5 13.8Q4 14.4 4 13.3Z"/></svg> Watch demo</button>':'')+'</div>'+
+      '<input id="linkToken" type="password" name="token" placeholder="Paste your Match-Trader key" autocomplete="off" required maxlength="4096">'+
+      '<p class="tokenHelp">Your broker token is sent to the server for verification; no order execution is enabled.</p>'+
+      '<button class="btn primary" type="submit">'+(existing?'Replace token':'Connect account')+'</button><p id="connectNotice" class="small muted" role="status"></p>'+
+      (!existing&&founderPilot?'<p class="tokenHelp">Replacing a key? Choose Reconnect on your account card.</p>':'')+'</form>');
+    $('#dialog').scrollTop=0;
     $('#connectAccountForm').onsubmit=e=>submitConnection(e,existing);
-    const how=$('#connectAccountForm [data-show-how]');if(how)how.onclick=()=>keyWalkthrough($('#connectAccountForm'));
+    const how=$('#connectAccountForm [data-show-how]');if(how)how.onclick=()=>keyFilm($('#connectAccountForm'));
   }catch(e){if(epoch!==entryEpoch||token!==storedToken())return;if(e.status===401){rejectSession(token);return;}openDialog(existing?'Reconnect Match-Trader':'Add account','<p class="small muted">Provider availability could not be verified. No connection was requested.</p>'+(existing?btn('View accounts','data-page="accounts"'):btn('Retry','data-open="add"')));}
 }
 // A simulated guide to creating a Match-Trader API key. Every screen is a picture made of plain text:
@@ -1908,6 +2028,73 @@ const KEY_STEPS=[
   {title:'Paste it into TaliTrade',text:'Copy the token Match-Trader shows and paste it in the field below. Treat it like a password. You can revoke it in Match-Trader at any time.',
    screen:'<div class="mtBody"><span class="mtLabel">Your token</span><span class="mtField mono">SAMPLE-0000-NOT-A-REAL-KEY</span><button type="button" class="mtBtn" data-practice>Practice copy</button><span class="small muted" role="status"></span></div>'}
 ];
+// Use the same first chapter as the public landing page. This scene only sees a
+// canvas and a time fraction. It cannot read a token or the system clipboard.
+function keyFilm(form){
+  if(!form?.isConnected||$('#keyGuide'))return;
+  const section=document.createElement('section'),dialog=form.parentElement,title=$('#dialogTitle'),original=title.textContent;
+  title.textContent='Link your account';
+  section.id='keyGuide';section.className='keyGuide linkFilm';
+  section.innerHTML=`<div class="filmBar"><span class="eyebrow blue">Match-Trader · Demo</span><button type="button" class="btn link" data-steps>Create a key · Guide →</button></div>
+    <div class="filmStage"><canvas aria-hidden="true"></canvas></div>
+    <div class="filmControls"><button class="btn link" type="button" data-play disabled>Play</button><input type="range" min="0" max="1000" value="0" aria-label="Demo progress" disabled></div>
+    <p class="filmCaption" aria-live="polite"></p>
+    <button type="button" class="btn primary" data-return>Back to connection</button>`;
+  form.before(section);form.hidden=true;
+  const canvas=section.querySelector('canvas'),progress=section.querySelector('input'),toggle=section.querySelector('[data-play]'),caption=section.querySelector('.filmCaption');
+  const steps=section.querySelector('[data-steps]'),back=section.querySelector('[data-return]');
+  const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches||document.body.classList.contains('reduce');
+  let t=0,start=0,frame=0,playing=false,ctx;
+  const duration=10500;
+  function draw(){
+    const compact=canvas.clientWidth<420,w=compact?420:760,h=compact?475:418;
+    const density=Math.min(2,window.devicePixelRatio||1);
+    const width=Math.round(w*density),height=Math.round(h*density);
+    if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
+    canvas.style.aspectRatio=w+'/'+h;
+    ctx.clearRect(0,0,width,height);
+    ctx.save();
+    if(!compact)ctx.translate(-20*density,-90*density);
+    window.TaliStory.draw(ctx,compact?width:800*density,compact?height:610*density,0,t,1,compact);
+    ctx.restore();
+    progress.value=String(Math.round(t*1000));
+    progress.setAttribute('aria-valuetext',Math.round(t*100)+'%');
+    const message=t<.19?'Copy the read-only key for your Match-Trader login.':t<.46?'Paste it into the API token field in TaliTrade.':t<.8?'Choose Connect account. TaliTrade checks the key.':'Demo complete. Return to link your own account.';
+    if(caption.textContent!==message)caption.textContent=message;
+    toggle.textContent=playing?'Pause':t>=1?'Replay':'Play';
+  }
+  function tick(now){
+    if(!section.isConnected||!playing)return;
+    if(document.hidden){pause();draw();return}
+    t=Math.max(0,Math.min(1,(now-start)/duration));
+    if(t>=1)playing=false;
+    draw();if(playing)frame=requestAnimationFrame(tick);
+  }
+  function play(){
+    if(t>=1)t=0;
+    playing=true;start=performance.now()-t*duration;tick(start+t*duration);
+  }
+  function pause(){playing=false;cancelAnimationFrame(frame)}
+  function exit(){
+    pause();section.remove();form.hidden=false;title.textContent=original;dialog.scrollTop=0;
+  }
+  steps.onclick=()=>{exit();keyWalkthrough(form)};
+  back.onclick=()=>{exit();form.elements.token.focus({preventScroll:true})};
+  toggle.onclick=()=>{if(playing){pause();draw()}else play()};
+  progress.oninput=()=>{pause();t=Number(progress.value)/1000;draw()};
+  const fallback=()=>{if(section.isConnected)steps.click()};
+  function ready(){
+    if(!section.isConnected)return;
+    if(!window.TaliStory?.draw||!(ctx=canvas.getContext('2d')))return fallback();
+    toggle.disabled=progress.disabled=false;
+    if(reduced)draw();else play();
+  }
+  dialog.scrollTop=0;title.tabIndex=-1;title.focus({preventScroll:true});
+  if(window.TaliStory)return ready();
+  const script=document.createElement('script');
+  script.src='/landing/scenes.js';script.onload=ready;script.onerror=fallback;
+  section.append(script);
+}
 function keyWalkthrough(form){
   if(!form?.isConnected||$('#keyGuide'))return;
   let i=0;
@@ -1928,7 +2115,7 @@ function keyWalkthrough(form){
   const close=()=>{guide.remove();form.hidden=false;form.elements.token?.focus();};
   function paint(){
     const st=KEY_STEPS[i];
-    guide.innerHTML='<div class="row keyGuideTop"><span class="eyebrow blue" aria-live="polite">Practice · step '+(i+1)+' of '+KEY_STEPS.length+'</span><button class="btn link" type="button" data-guide="skip">Skip guide</button></div>'+
+    guide.innerHTML='<div class="row keyGuideTop"><span class="eyebrow blue" aria-live="polite">Key guide · step '+(i+1)+' of '+KEY_STEPS.length+'</span><button class="btn link" type="button" data-guide="skip">Skip guide</button></div>'+
       '<h3 tabindex="-1">'+esc(st.title)+'</h3><p class="small">'+esc(st.text)+'</p>'+
       '<figure class="mtScreen" aria-label="Simulated Match-Trader screen"><figcaption>Simulated screen · not your account</figcaption>'+st.screen+'</figure>'+
       '<ol class="keyDots" aria-hidden="true">'+KEY_STEPS.map((_,j)=>'<li class="'+(j===i?'on':j<i?'done':'')+'"></li>').join('')+'</ol>'+

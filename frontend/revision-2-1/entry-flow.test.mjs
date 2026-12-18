@@ -589,7 +589,7 @@ test('Show me how is a skippable, keyboard-navigable simulation that never captu
  const {w,puts,posts}=await founderSetup('active',{profile:null,version:0})
  try{
   w.eval('page="accounts";render()');w.eval("open('add')");await until(()=>q(w,'#connectAccountForm [data-show-how]'))
-  click(w,'[data-show-how]');assert.ok(q(w,'#keyGuide'));assert.equal(q(w,'#connectAccountForm').hidden,true)
+  click(w,'[data-show-how]');assert.ok(q(w,'#keyGuide canvas'));await until(()=>q(w,'#keyGuide h3'));assert.equal(q(w,'#connectAccountForm').hidden,true)
   const steps=[]
   for(let i=0;i<5;i++){
    assert.equal(q(w,'#keyGuide input,#keyGuide textarea,#keyGuide select,#keyGuide [contenteditable]'),null,'no field in the simulation')
@@ -740,5 +740,20 @@ test('a pending rule save blocks dismissal until it can invalidate the previous 
   click(w,'#overlay')
   assert.equal(title(w),'Review account')
   finish();await until(()=>q(w,'#overlay').hidden)
+ }finally{w.close()}
+})
+
+
+test('preset size uses a single choice or a custom amount and the guide remains optional',async()=>{
+ const {w}=await openSetup()
+ try{
+  tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="1"]')
+  tap(w,'[data-size="50000"]')
+  assert.ok(!visibleFields(w).includes('size'))
+  tap(w,'[data-size=""]')
+  assert.ok(visibleFields(w).includes('size'))
+  assert.equal(w.document.activeElement,q(w,'#linkRules [name=size]'))
+  assert.equal(q(w,'#linkRules [name=size]').value,'')
+  assert.equal(q(w,'.verifiedCard').open,false)
  }finally{w.close()}
 })

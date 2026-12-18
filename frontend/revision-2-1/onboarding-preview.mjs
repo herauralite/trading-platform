@@ -95,6 +95,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const u = new URL(req.url, 'http://127.0.0.1')
     const send = (code, body, type = 'application/json') => { res.writeHead(code, {'Content-Type': type, 'Cache-Control': 'no-store'}); res.end(type === 'application/json' ? JSON.stringify(body) : body) }
     if (u.pathname === '/' ) { res.writeHead(302, {Location: '/founder-beta?scenario=new'}); return res.end() }
+    if (u.pathname === '/landing/scenes.js') return send(200, fs.readFileSync(path.join(dir,'../public/landing/scenes.js')), TYPES['.js'])
     if (u.pathname === '/founder-beta') return send(200, page(), TYPES['.html'])
     if (u.pathname === '/__preview/reset') { backends[u.searchParams.get('scenario')] = null; return send(200, {ok: true}) }
     if (['/entry-data.js', '/workspace-data.js', '/review-data.js'].includes(u.pathname)) return send(200, fs.readFileSync(path.join(dir, u.pathname.slice(1))), TYPES['.js'])

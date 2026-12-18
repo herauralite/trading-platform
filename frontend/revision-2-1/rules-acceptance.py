@@ -78,7 +78,14 @@ with sync_playwright() as pw:
             p.evaluate("open('add')")
             p.locator('[data-show-how]').focus()
             p.keyboard.press('Enter')
-            p.locator('#keyGuide').wait_for()
+            p.locator('#keyGuide [data-play]:enabled').wait_for()
+            assert p.inner_text('[data-play]') == ('Play' if motion == 'reduce' else 'Pause')
+            p.locator('.filmControls input').press('End')
+            assert p.inner_text('[data-play]') == 'Replay'
+            p.click('[data-play]')
+            assert p.inner_text('[data-play]') == 'Pause'
+            p.click('[data-steps]')
+            p.locator('#keyGuide h3').wait_for()
             for i in range(4):
                 assert p.evaluate("document.activeElement.tagName") == 'H3'
                 assert p.locator('#keyGuide input, #keyGuide textarea, #keyGuide select').count() == 0
