@@ -13,7 +13,7 @@ const C={blue:'var(--action)',green:'var(--green)',red:'var(--red)',gold:'var(--
 const palette=[C.blue,C.green,C.purple,C.gold,C.red];
 const tone=n=>n<0?C.red:n>0?C.green:C.muted;
 const str=x=>typeof x==='string'&&x.length>0&&x.length<=100;
-const hhmm=s=>typeof s==='string'&&/^\d{1,2}:\d{2}$/.test(s)?Number(s.split(':')[0])*60+Number(s.split(':')[1]):null;
+const hhmm=s=>typeof s==='string'&&/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(s)?Number(s.split(':')[0])*60+Number(s.split(':')[1]):null;
 const group=(rows,key)=>{let m=new Map();for(const r of rows){let k=key(r);if(!m.has(k))m.set(k,[]);m.get(k).push(r)}return [...m].map(([label,items])=>({label,items,value:round(sum(items.map(r=>r.pnl))),count:items.length,wins:items.filter(r=>r.pnl>0).length,losses:items.filter(r=>r.pnl<0).length,flat:items.filter(r=>r.pnl===0).length}))};
 const quant=(a,p)=>{let x=[...a].sort((a,b)=>a-b);let i=(x.length-1)*p;return x.length?x[Math.floor(i)]+(x[Math.ceil(i)]-x[Math.floor(i)])*(i-Math.floor(i)):null};
 const point=(label,value,extra={})=>({label:String(label),value,...extra});
@@ -24,7 +24,7 @@ const rowsFrom=(a,days,offset=0)=>{
  for(const r of a.closed){
    if(!r||!str(r.symbol)||!str(r.side)||!finite(r.pnl)||!Number.isInteger(r.age)||r.age<0||r.age>10000||!Number.isSafeInteger(r.key)||ids.has(r.key)||hhmm(r.time)===null||hhmm(r.time)<0||hhmm(r.time)>=1440)return null;
    ids.add(r.key);
-   all.push({key:r.key,symbol:r.symbol,side:r.side,pnl:round(r.pnl),age:r.age,time:r.time,opened:r.opened,position:r.position,lots:finite(Number(r.lots))?Number(r.lots):null});
+   all.push({key:r.key,symbol:r.symbol,side:r.side,pnl:round(r.pnl),age:r.age,time:r.time,opened:r.opened,position:r.position,lots:finite(Number(r.lots))&&Number(r.lots)>0?Number(r.lots):null});
  }
  return all.filter(r=>r.age>=offset&&r.age<offset+days).sort((a,b)=>b.age-a.age||hhmm(a.time)-hhmm(b.time)||a.key-b.key);
 };
@@ -33,14 +33,14 @@ function selectedContext(a,{days=30,paused=false,now=Date.now(),routine=null,sig
  days=[7,14,30].includes(days)?days:30;
  const scope='account:'+String(a?.id??'none')+':'+String(a?.scenarioID??'base');
  const label='Sample '+String(a?.number??'—');
- const fresh=!!a&&!paused&&a.freshness==='fresh',archive=!!a?.passed,partial=a?.scenarioID===4;
+ const fresh=str(a?.id)&&a.currency==='USD'&&!paused&&a.freshness==='fresh',archive=!!a?.passed,partial=a?.scenarioID===4;
  const rows=rowsFrom(a,days),previous=rowsFrom(a,days,days);
- const history=!!rows&&!partial&&(fresh||archive);
+ const history=!!rows&&!partial&&fresh;
  const recent=history?rows:[],date=Number.isFinite(a?.last)?a.last:now;
  const daily=Array.from({length:days},(_,i)=>{const age=days-i-1,rs=recent.filter(r=>r.age===age);return {label:dateLabel(age,date),age,value:round(sum(rs.map(r=>r.pnl))),count:rs.length,wins:rs.filter(r=>r.pnl>0).length,losses:rs.filter(r=>r.pnl<0).length,flat:rs.filter(r=>r.pnl===0).length}});
  let running=0;
  const cumulative=daily.map(d=>point(d.label,running=round(running+d.value)));
- const rules=fresh&&!archive&&!a.missing&&!a.basis&&Array.isArray(a.rules)?a.rules.filter(r=>str(r.name)&&finite(r.limit)&&r.limit>0&&finite(r.remaining)).map(r=>({...r,used:round((r.limit-r.remaining)/r.limit*100)})):[];
+ const rules=fresh&&!archive&&!a.missing&&!a.basis&&Array.isArray(a.rules)?a.rules.filter(r=>r&&['within','caution','breached'].includes(r.status)&&str(r.name)&&finite(r.limit)&&r.limit>0&&finite(r.remaining)).map(r=>({...r,used:round((r.limit-r.remaining)/r.limit*100)})):[];
  const positions=fresh&&!archive&&Array.isArray(a.positions)?a.positions.filter(p=>str(p.symbol)&&finite(p.pnl)).map(p=>({symbol:p.symbol,pnl:p.pnl,lots:Number(p.lots)})):[];
  const observations=fresh&&!archive&&Array.isArray(a.samples)?a.samples.filter(s=>finite(s.t)&&finite(s.eq)&&finite(s.v)).map(s=>({label:new Date(s.t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}),equity:s.eq,open:s.v})):[];
  const groups=group(recent,r=>r.symbol),count=recent.length,net=round(sum(recent.map(r=>r.pnl))),wins=recent.filter(r=>r.pnl>0).length,losses=recent.filter(r=>r.pnl<0).length;
@@ -51,7 +51,7 @@ function selectedContext(a,{days=30,paused=false,now=Date.now(),routine=null,sig
  return {version,mode:'account',scope,label,asOf:date,days,currency:a?.currency==='USD'?'USD':null,fresh,archive,history,status:reportStatus,
    reason:!history?reportStatus+'; aggregate visualizations are withheld.':null,rows:recent,previous:history?previous??[]:[],daily,cumulative,groups,count,net,wins,losses,flat:count-wins-losses,
    rules,positions,observations,balance:fresh&&finite(a.balance)?a.balance:null,equity:fresh&&finite(a.equity)?a.equity:null,starting:fresh&&finite(a.starting)&&a.starting>0?a.starting:null,
-   target:fresh&&a.phase&&finite(a.target)&&!a.missing&&!a.basis?a.target:null,durations,signal, routine:Array.isArray(routine)?routine:[],
+   target:fresh&&!archive&&a.phase&&finite(a.target)&&!a.missing&&!a.basis?a.target:null,durations,signal:fresh?signal:null, routine:fresh&&Array.isArray(routine)?routine:[],
    // No historical complete equity path, original risk, live OHLC, firm payout rules or cohorts in account fixtures.
    candles:[],equityHistory:[],funnel:[],cohorts:[],payout:null,riskExamples:[],sim:false};
 }
@@ -95,12 +95,13 @@ function lines(ps,kind='line',second=null,unit=money){
  b+=path(d,C.blue,2.4);
  if(second)b+=path(second.map((p,i)=>(i?'L':'M')+x(i)+' '+s.y(p.value)).join(' '),C.purple,2);
  b+=circle(x(ps.length-1),s.y(ps.at(-1).value),3,C.blue)+labels(ps);
+ b+=ps.map((p,i)=>'<circle cx="'+x(i)+'" cy="'+s.y(p.value)+'" r="6" fill="transparent" stroke="none"><title>'+E(p.label+' · '+unit(p.value))+'</title></circle>').join('');
  return svg(kind+' chart',b);
 }
 function bars(ps,kind='vertical',unit=money){
  if(kind==='horizontal'||kind==='bullet'||kind==='dumbbell'){
   const m=Math.max(1,...ps.map(p=>Math.abs(p.value)),...ps.map(p=>Math.abs(p.ref??0)));
-  const signed=ps.some(p=>p.value<0),x=v=>signed?180+v/m*90:100+Math.max(0,v)/m*164;
+  const signed=ps.some(p=>p.value<0||p.ref<0),x=v=>signed?180+v/m*90:100+Math.max(0,v)/m*164;
   const z=x(0),h=ps.length*27+14;
   return svg(kind+' chart',line(z,4,z,h-6,C.line)+ps.map((p,i)=>{let y=i*27+9,xx=x(p.value);let r=p.ref??0;
    return txt(5,y+12,p.label,'start',10)+(kind==='dumbbell'?line(x(r),y+8,xx,y+8,C.muted,2)+circle(x(r),y+8,4,C.purple)+circle(xx,y+8,4,C.blue):rect(Math.min(z,xx),y+1,Math.abs(xx-z),14,kind==='bullet'?C.blue:tone(p.value)))+(kind==='bullet'?line(x(r),y,x(r),y+17,C.gold,2):'')+txt(355,y+12,unit(p.value),'end',10);
@@ -174,7 +175,7 @@ const prob=c=>c.count?percent(c.wins/c.count*100):'—';
 const ruleTone=r=>r.used>=100?C.red:r.used>=75?C.gold:C.blue;
 const registry={};
 const register=(category,id,title,requires,draw)=>{if(registry[id])throw Error('Duplicate component');registry[id]=Object.freeze({category,id,title,requires,draw})};
-const h=c=>requireHistory(c)?null:'Complete available sample trade history required.';
+const h=c=>requireHistory(c)?null:'Complete trade history with closes required.';
 const r=c=>requireRules(c)?null:'Current modeled account rules are unavailable or unverified.';
 const candleReq=c=>c.candles.length?null:'No verified price OHLC in this account preview. Use the illustrative catalog.';
 const eqReq=c=>c.equityHistory.length?null:'A complete equity path is required. Closed P&L is not equity history.';
@@ -196,7 +197,11 @@ register('Comparison','vertical-bar','Daily P&L bars',h,c=>pack(bars(c.daily),c.
 register('Comparison','horizontal-bar','Net P&L by symbol',h,c=>pack(bars(rg(c),'horizontal'),rg(c),money,{summary:'Observed symbol results; not proof of a strategy edge.'}));
 for(const [id,title,mode] of [['grouped-bar','Grouped outcome bars','grouped'],['stacked-bar','Stacked outcomes','stacked'],['percent-bar','100% stacked outcomes','percent']])register('Comparison',id,title,h,c=>({html:multibars(c.groups,mode),headers:['Symbol','Wins','Losses','Flat'],data:c.groups.map(g=>[g.label,g.wins,g.losses,g.flat])}));
 register('Comparison','waterfall','Realized P&L waterfall',h,c=>pack(waterfall(c.daily),c.daily));
-register('Comparison','dumbbell','Current vs previous period',h,c=>{const old=group(c.previous,t=>t.symbol),ps=rg(c).map(p=>({...p,ref:old.find(g=>g.label===p.label)?.value??0}));return {html:bars(ps,'dumbbell')+legend([['Current period',C.blue],['Previous stored period',C.purple]]),headers:['Symbol','Current','Previous stored'],data:ps.map(p=>[p.label,money(p.value),money(p.ref)]),summary:'Comparison covers the entries stored in this preview, not verified broker coverage.'}});
+register('Comparison','dumbbell','Current vs previous period',c=>h(c)||(c.mode==='catalog'||c.previousCovered?null:'Previous period coverage unavailable.'),c=>{
+ const prev=new Map(group(c.previous,t=>t.symbol).map(g=>[g.label,g.value]));
+ const cur=new Map(rg(c).map(p=>[p.label,p.value]));
+ const ps=[...new Set([...cur.keys(),...prev.keys()])].map(label=>point(label,cur.get(label)??0,{ref:prev.get(label)??0}));
+ return {html:bars(ps,'dumbbell')+legend([['Current period',C.blue],['Previous stored period',C.purple]]),headers:['Symbol','Current','Previous stored'],data:ps.map(p=>[p.label,money(p.value),money(p.ref)]),summary:'Comparison covers the entries stored in this preview, not verified broker coverage.'}});
 register('Comparison','bullet','Modeled rule utilization',r,c=>pack(bars(c.rules.map(x=>point(x.name,x.used,{ref:100})),'bullet',percent)+legend([['Utilization',C.blue],['Modeled threshold',C.gold]]),c.rules.map(x=>point(x.name,x.used)),percent));
 
 register('Distribution','pie','Trade outcome pie',h,c=>pack(pie(outcome(c),'pie'),outcome(c),fmt));
@@ -213,7 +218,7 @@ register('Advanced','funnel','Evaluation funnel',catReq,c=>pack(funnel(c.funnel)
 register('Advanced','sankey','Trade outcome flow',h,c=>pack(sankey(outcome(c)),outcome(c),fmt));
 register('Advanced','radar','Win rates by symbol',c=>h(c)||(c.groups.length<3?'At least three symbols required.':null),c=>{const ps=c.groups.map(g=>point(g.label,g.wins/g.count*100));return pack(radar(ps),ps,percent)});
 register('Advanced','cohort','Cohort matrix',catReq,c=>({html:cohort(c.cohorts),headers:['Group','Period 1','Period 2','Period 3','Period 4'],data:c.cohorts.map((x,i)=>['Group '+(i+1),...x]),summary:'Synthetic cohort counts only.'}));
-register('Advanced','parallel','Parallel coordinates',h,c=>({html:parallel(c.rows),headers:['Symbol','Net P&L','Close time','Lots'],data:c.rows.slice(-20).map(t=>[t.symbol,money(t.pnl),t.time,t.lots]),summary:'Last 20 visible closes; lines use independently scaled axes.'}));
+register('Advanced','parallel','Parallel coordinates',c=>h(c)||(c.rows.some(t=>!finite(t.lots))?'Verified lots required.':null),c=>({html:parallel(c.rows),headers:['Symbol','Net P&L','Close time','Lots'],data:c.rows.slice(-20).map(t=>[t.symbol,money(t.pnl),t.time,t.lots]),summary:'Last 20 visible closes; lines use independently scaled axes.'}));
 
 register('Guardian','progress','Loss limit progress',r,c=>pack(c.rules.map(x=>meter(x.used,ruleTone(x),x.name)).join(''),c.rules.map(x=>point(x.name,x.used)),percent));
 register('Guardian','segmented','Segmented risk meter',r,c=>pack(c.rules.map(x=>'<div class="tv-meter"><div class="tv-between"><span>'+E(x.name)+'</span><b>'+percent(x.used)+'</b></div><div class="tv-segments">'+Array.from({length:20},(_,i)=>'<i style="background:'+(i<x.used/5?ruleTone(x):C.track)+'"></i>').join('')+'</div></div>').join(''),c.rules.map(x=>point(x.name,x.used)),percent));
@@ -229,7 +234,7 @@ register('Discipline','frequency','Trading activity frequency',h,c=>pack(bars(c.
 register('Discipline','post-loss','Post-loss close comparison',c=>h(c)||(c.count<3?'At least three closes required.':null),c=>{const after=[],other=[];c.rows.slice(1).forEach((t,i)=>(c.rows[i].pnl<0?after:other).push(t.pnl));const ps=[point('After loss',avg(after)),point('Other closes',avg(other))].filter(p=>finite(p.value));return pack(bars(ps,'horizontal'),ps,money,{summary:'Average later closes: '+after.length+' after a losing close, '+other.length+' other. Close order does not establish entry behavior or revenge trading.'})});
 register('Discipline','session-calendar','Activity session calendar',h,c=>{const ps=c.daily.map(d=>point(d.label,d.count));return pack(tiles(ps,'activity',fmt),ps,fmt)});
 register('Discipline','duration','Trade duration distribution',durationReq,c=>pack(histogram(c.durations.map(p=>p.value)),c.durations,fmt,{summary:'Minutes from supplied opening and closing times.'}));
-register('Discipline','session-breakdown','Closing session breakdown',h,c=>{const ps=group(c.rows,t=>hhmm(t.time)<720?'Before noon':hhmm(t.time)<1020?'Noon–17:00':'After 17:00').map(g=>point(g.label,g.value));return pack(bars(ps,'horizontal'),ps,money,{summary:'Grouped by sample close time, not entry session.'})});
+register('Discipline','session-breakdown','Closing session breakdown',h,c=>{const ps=group(c.rows,t=>hhmm(t.time)<720?'Before noon':hhmm(t.time)<1020?'Noon–17:00':'After 17:00').map(g=>point(g.label,g.value));return pack(bars(ps,'horizontal'),ps,money,{summary:'Grouped by close time, not entry session.'})});
 register('Discipline','routine-streak','Routine calendar',dateReq,c=>pack(tiles(c.routine,'routine',fmt),c.routine,fmt,{summary:'Self-reported sample routine completion, not trading performance.'}));
 register('Discipline','decision-flow','Decision evidence flow',h,c=>{const steps=[['Review history',c.count+' stored closes'],['Check data coverage',c.status],['Consider evidence',c.signal?.reason??'No verified behavioral signal'],['Reflect','Check original plan; do not infer intent']];return {html:timeline(steps),headers:['Step','Evidence'],data:steps,summary:c.signal?.note??'No behavioral diagnosis.'}});
 
@@ -239,8 +244,8 @@ register('Presentation','comparison-table','Symbol comparison table',h,c=>{const
 register('Presentation','ledger','Trade evidence ledger',h,c=>{const data=c.rows.slice(-40).reverse().map(t=>[t.symbol,dateLabel(t.age,c.asOf)+' '+t.time,t.side,money(t.pnl)]);return {html:table(['Symbol','Close','Side','Net P&L'],data),headers:['Symbol','Close','Side','Net P&L'],data,ownTable:true,summary:'Most recent 40 stored entries, or fewer.'}});
 register('Presentation','insight','Expandable performance insight',h,c=>{const ps=rg(c).sort((a,b)=>b.value-a.value);return pack('<details class="tv-insight"><summary>Best observed symbol · '+E(ps[0].label)+' · '+E(money(ps[0].value))+'</summary>'+bars(ps,'horizontal')+'</details>',ps,money,{summary:'This is an observation over the selected sample, not a recommendation.'})});
 register('Presentation','timeline','Trade event timeline',h,c=>{const data=c.rows.slice(-10).map(t=>[dateLabel(t.age,c.asOf)+' '+t.time,t.symbol+' · '+money(t.pnl)]);return {html:timeline(data),headers:['Close time','Event'],data}});
-register('Presentation','annotated','Annotated realized P&L curve',h,c=>{const ps=c.cumulative,best=c.daily.reduce((a,b)=>b.value>a.value?b:a);return pack(lines(ps,'line')+note('Highest daily net: '+best.label+' · '+money(best.value)),ps)});
-register('Presentation','freshness','Data freshness & coverage',()=>null,c=>({html:check([['Source',c.mode==='catalog'?'Illustrative catalog':'Offline selected sample'],['Status',c.status],['As of',new Date(c.asOf).toISOString()],['Scope',c.label],['History',c.history?'Usable sample range':'Withheld'],['Currency',c.currency??'Unknown']]),headers:['Field','Value'],data:[['Status',c.status],['Scope',c.label],['Range',c.days+' days'],['Source',c.mode],['As of',new Date(c.asOf).toISOString()]]}));
+register('Presentation','annotated','Annotated realized P&L curve',h,c=>{const ps=c.cumulative,best=c.daily.filter(d=>d.count).reduce((a,b)=>b.value>a.value?b:a);return pack(lines(ps,'line')+note('Highest daily net: '+best.label+' · '+money(best.value)),ps)});
+register('Presentation','freshness','Data freshness & coverage',()=>null,c=>({html:check([['Source',c.mode==='catalog'?'Illustrative catalog':c.verified?'Imported Match-Trader closes':'Offline selected sample'],['Status',c.status],['As of',new Date(c.asOf).toISOString()],['Scope',c.label],['History',c.history?'Available range':'Withheld'],['Currency',c.currency??'Unknown']]),headers:['Field','Value'],data:[['Status',c.status],['Scope',c.label],['Range',c.days+' days'],['Source',c.mode],['As of',new Date(c.asOf).toISOString()]]}));
 
 // Inputs are explicit hypothetical values. Never turn them into an order or a recommendation.
 const safeParam=(p,k,def,min,max)=>finite(p?.[k])?clamp(p[k],min,max):def;
@@ -260,8 +265,8 @@ Object.freeze(registry);
 function render(id,c,p={}){
  const comp=Object.hasOwn(registry,id)?registry[id]:null;
  if(!comp||!c||c.version!==version||!['account','catalog'].includes(c.mode))return no('Unknown component or invalid visual context.');
- const reason=comp.requires(c);if(reason)return {...no(c.reason&&comp.requires===h?c.reason:reason),id,title:comp.title};
  try{
+ const reason=comp.requires(c);if(reason)return {...no(c.reason&&comp.requires===h?c.reason:reason),id,title:comp.title};
   const result=comp.draw(c,p);if(!result||typeof result.html!=='string'||!Array.isArray(result.headers)||!Array.isArray(result.data)||result.data.some(r=>!Array.isArray(r)||r.length!==result.headers.length))return {...no('Invalid component response.'),title:comp.title,id};
   return {...result,status:'ready',id,title:comp.title,category:comp.category,source:c.label,scope:c.scope};
  }catch{return {...no('Component could not render safely.'),id,title:comp.title}}
@@ -269,6 +274,23 @@ function render(id,c,p={}){
 function route(q){
  const x=String(q??'').trim().toLowerCase().slice(0,240);
  if(!x)return [];
+ if(/\b(?:execute|place|cancel|submit) (?:an? |my )?(?:trade|order)\b/.test(x))return [];
+ const matches=[];
+ for(const component of Object.values(registry)){
+   const title=component.title.toLowerCase();
+   if(x.includes(title)||x===component.id)matches.push(component.id);
+ }
+ if(matches.length)return matches.slice(0,4);
+ const topics=[
+  [/\b(?:replay|ledger|trade history|closed trades)\b/,['ledger','replay']],
+  [/\b(?:symbols?|assets?|instruments?)\b/,['horizontal-bar','comparison-table']],
+  [/\b(?:candles?|ohlc|candlestick)\b/,['candlestick','volume']],
+  [/\b(?:how fresh|stale|last sync)\b/,['freshness']],
+  [/\b(?:win rate|win ratio)\b/,['donut','waffle','grouped-bar']],
+  [/\b(?:drawdown|risk limits?)\b/,['progress','threshold','drawdown']]
+ ];
+ const chosen=topics.filter(([re])=>re.test(x)).flatMap(([,ids])=>ids);
+ if(chosen.length&&!/what if|simulat|calculator|why/.test(x))return [...new Set(chosen)].slice(0,4);
  if(/\b(?:revenge|overtrad\w*|after (?:a )?loss|loss streak|behavior|behaviour)\b/.test(x))return ['loss-streak','post-loss','decision-flow'];
  if(/\b(?:payout|withdrawal|eligib\w*)\b/.test(x))return ['payout','rule-checklist'];
  if(/\b(?:drawdown|limit|risk|breach)\b/.test(x)&&!/\b(?:calculator|simulate|what if|scenario|reward|position siz)\b/.test(x))return ['progress','threshold','drawdown'];

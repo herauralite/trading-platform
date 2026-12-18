@@ -202,3 +202,9 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 - **Observations (not changed):** Challenges' "Three days of practice" counts only correct daily answers while Discipline counts participation; after a wrong answer the daily card still shows "+20 XP" beside "Answered". Low priority wording question for the owner.
 - **Release decision:** unchanged. Production Discipline NO-GO; public launch NO-GO; Neon revocation INCONCLUSIVE.
 - **Next executable tasks:** (1) Work: independent review of #192 and #196. (2) Owner: merge approval for #196 (production deploy), then Work verifies a stale legacy account in production shows "Waiting for a fresh account update". (3) Work: review #186 at its new head; Claude addresses findings. (4) Owner + Work: Neon provider evidence; TLS 1.2 minimum proposal; edge identity tests. (5) Claude: P2 UX completeness pass (analytics filters, history pagination, journal, settings) on the local stack.
+
+### 2026-12-17 · TRIS Visual Engine isolated checkpoint
+
+- Codex owns `codex/tris-visual-integration` stacked on `60d0a71`. [Build, scope and verification](docs/previews/tris-visual-engine/README.md). The refined source and frozen candidate are unchanged.
+- Local synthetic QA passed for the 64-component catalog, scoped reader contracts and 24 baseline comparisons. Review and hosted checks must match the PR head. No live authentication or customer-data acceptance claimed.
+- Before any activation, require Phase 1 acceptance, separate Intelligence approval, server ownership and freshness verification, supported data contracts and independent release review. No changes to F7, #186, deployment or launch gates. This work does not block Revision 2.1.

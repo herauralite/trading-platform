@@ -1,27 +1,27 @@
-# TRIS Visual Engine — Revision 2.1 Refined (offline preview)
+# TRIS Visual Engine · isolated integration
 
-This is an **isolated design preview**, not a release candidate or production integration. Baseline: `bcf62c83586a7df764be5966cc8bae6b9671529e` / original preview blob `7166ad40335462d9e9d9dddbf8b3ab086b577a6f`. Main/production, the Revision 2.1 release gates, #186, F7 and Discipline flag are not changed.
-
-## Try it
-Open `docs/previews/TaliTrade-2.1-Refined.html` locally. Choose the existing profile menu > **IntelliTrade**, or Learn > **Ask IntelliTrade** (also available in the TRIS learning plan). No new primary navigation, identity or layout replacement. The existing Home and Accounts code, local TRIS recommendation function, Learn exercises, Activity candle renderer and motion definitions are unchanged.
-
-- Ask a supported question, select a component, change its 7/14/30 day range, or inspect its source data.
-- Selected account uses the existing synthetic account snapshot, not live broker records. The local keyword rules select approved components; this is not a connected LLM. Unsupported questions do not execute code or invent an answer.
-- Illustrative catalog exercises all 64 registered components across eight categories. It uses separate, explicitly fictional fixtures, never an account-data replacement. Some specialized templates reuse rendering primitives. In account mode, missing OHLC, equity history, contract exposure, payout data, and incomplete/stale history yield explicit unavailable states.
-- Guardian rule calculations are the preview's modeled rules, not confirmed prop-firm restrictions or payout eligibility. Closed P&L is not equity; counts of closes are not verified decisions; causal intent is not inferred. Calculators use explicit hypothetical inputs. CSV export is local only and formula-escaped. No persistence, network adapter, credentials, orders, or external AI dependency.
-
-## Sources
-The standalone HTML embeds the engine, scoped modal stylesheet and adapter. Editable sources: `visual-engine.js`, `visual-studio.js`, `visual-studio.css`.
-To reproduce from the exact immutable baseline (run from repository root):
+The approved standalone page at 60d0a71126d55562b6ec4d7ff9d2b9ef0ba083b9 remains byte-identical. Generate the candidate separately from the hash-checked pre-engine design. From the repository root:
 
 ```sh
+d=docs/previews/tris-visual-engine
 git show bcf62c83586a7df764be5966cc8bae6b9671529e:docs/previews/TaliTrade-2.1-Refined.html > /tmp/refined-original.html
-python docs/previews/tris-visual-engine/build-preview.py /tmp/refined-original.html docs/previews/TaliTrade-2.1-Refined.html
-node --test docs/previews/tris-visual-engine/visual-engine.test.cjs
+python3 "$d/build-preview.py" /tmp/refined-original.html /tmp/TRIS.html
 ```
 
-## Verification and release boundary
-- 70 local Node tests passed: 64 catalog renders, registry counts, sample metric arithmetic, account/period isolation, stale/partial/invalid data, component allowlist/escaping, deterministic routing and interactive arithmetic.
-- JavaScript syntax validation passed for the combined inline script; original CSP remains offline `connect-src 'none'`. Source comparison confirms changes outside the new blocks are limited to the existing profile/Learn entry points and local command cases.
-- Browser acceptance **BLOCKED** in author workspace: Chromium launcher exists but the executable is missing. Run `python docs/previews/tris-visual-engine/test-browser.py` with Playwright Chromium installed to verify three viewports, component selection, preview flows, overflow, keyboard, download and outbound request checks. Independent reviewer should additionally run baseline screenshots and full Learn exercise/animation regression; no browser pass claimed.
-- Full production TRIS wiring remains out of scope: authenticated real read models, audited metrics, validated AI tool dispatch, product authorization, independent exact-head review, and applicable release gates. No changes to production, customer data or feature flags. No new provider or deployment is requested.
+Open /tmp/TRIS.html locally. Choose Profile → IntelliTrade or Learn → Ask IntelliTrade. Try “Compare my win rate by asset”, inspect a symbol, change the date range, move the data point slider and export the table. The catalog uses fictional data across 64 components in eight categories. Local routing recognizes supported topics and component titles. It cannot infer unrestricted intent or provide advice. The offline page keeps its original network-denying CSP, sample data, personalization and exercises.
+
+## Data boundary
+
+The isolated host hook openTRISAccount({request, epoch, workspace}) uses the host's existing authenticated request function, session generation callback, current account selection and TaliRevisionData.fromApi. Call its returned disposer on logout or switch. The client requires server-side ownership enforcement and a new epoch for each session. No credentials, network transport, flags or production call sites were added. The offline shell has no authenticated session. Never inject credentials into the sample.
+
+Only recent, complete, reconcilable USD Match-Trader closed fills are eligible. The requested backfill end is a historical coverage boundary, never an inferred live watermark. A missing or old boundary, partial page, more than 100 fills, unavailable range, non-cent precision or unsupported currency withholds the result. Calendar periods use UTC through the stated cutoff. Comparisons require both windows. No reconstructed equity, risk, OHLC, lot conversion, behavioral diagnoses or payouts. The integration is deliberately limited pending a reliable server coverage watermark and coherent paginated snapshot contract.
+
+## Reproduction and evidence
+
+Run `bash docs/previews/tris-visual-engine/verify.sh` with full git history, Node 22+, Python and Playwright 1.51 Chromium. December 17 isolated Mac run:
+
+- Original 70 tests retained. 18 additional tests cover the read boundary, selection and session races, freshness, arithmetic, injected scope, coverage, routing and response shape.
+- Chromium at 1280×900, 820×1180, 390×844 and 320×720 rendered all 64 catalog selections per viewport. Tested keyboard input, data inspection, drill-down, calculator, CSV download, missing payout, modal overflow, Learn entry, Escape, lesson launch and no outbound requests.
+- Fixed clock, reduced motion, same browser. Full-page PNGs identical to the supplied source across Home, Accounts, Activity, Review, Learn and lesson launch at all four sizes. These 24 checks exclude changed modal content, transitions and other states.
+
+No live QA, exhaustive accessibility certification, independent release sign-off or activation implied. Phase 1, F7, public launch and production restrictions remain unchanged. Review and hosted checks belong to the PR head.
