@@ -843,3 +843,60 @@ test('closing a detail redraws Activity after a background snapshot changed row 
   assert.doesNotMatch(q(w,'.historyArea').textContent,/BEFORE/)
  }finally{w.close()}
 })
+
+test('First visit shortcuts keep the selected connection and gated setup flow',async()=>{
+ const {w,posts,puts}=await founderSetup('active')
+ try{
+  const profile=()=>click(w,'button.profile-avatar')
+  profile()
+  assert.deepEqual(Array.from(w.document.querySelectorAll('#dialog .menurow b'),b=>b.textContent),
+   ['Switch account','Link an account','Phase & limits','Daily review','Learning preferences','Private check-ins','Workspace settings','Sign out on this browser'])
+  assert.match(q(w,'.menurow[data-profile-id="mtapi:7"]').textContent,/1234/)
+  click(w,'.menurow[data-profile-id]')
+  await until(()=>q(w,'#linkRules'))
+  click(w,'[data-close]')
+  profile();click(w,'.menurow[data-open="add"]')
+  await until(()=>q(w,'#connectAccountForm'))
+  assert.deepEqual(posts,[]);assert.deepEqual(puts,[])
+ }finally{w.close()}
+})
+
+test('Profile shortcuts open working preferences, check-ins, motion and daily review',async()=>{
+ const {w}=await founderSetup('active')
+ try{
+  for(const [attr,heading] of [['data-course','Your learning plan'],['data-open="checkins"','Private check-ins'],['data-open="settings"','Workspace settings']]){
+   click(w,'button.profile-avatar');click(w,'.menurow['+attr+']')
+   assert.equal(title(w),heading)
+   if(heading==='Workspace settings'){
+    click(w,'[data-motion]');assert.equal(q(w,'[data-motion]').getAttribute('aria-pressed'),'true')
+   }
+   click(w,'[data-close]')
+  }
+  click(w,'button.profile-avatar');click(w,'.menurow[data-page="discipline"]')
+  assert.ok(q(w,'.dayWork'));assert.ok(q(w,'.rhythm'))
+ }finally{w.close()}
+})
+
+test('An empty workspace offers linking without a phantom selected account',async()=>{
+ const {w}=await founderSetup(null)
+ try{
+  click(w,'button.profile-avatar')
+  assert.equal(q(w,'.menurow[data-open="switch"]'),null)
+  assert.equal(q(w,'.menurow[data-profile-id]'),null)
+  assert.ok(q(w,'.menurow[data-open="add"]'))
+ }finally{w.close()}
+})
+
+test('Open P&L uses fresh distinct observations and resets across accounts, position sets and missing evidence',async()=>{
+ const {w}=await founderSetup('active')
+ try{
+  const observe=(i,rows,id='mtapi:7')=>w.eval(`observePositions({id:${JSON.stringify(id)},currency:'USD',connectionStatus:'active',freshness:'fresh',positionsUntil:${i},validUntil:500,positions:${JSON.stringify(rows)}},100)`)
+  const rows=[{positionId:'a',pnl:14},{positionId:'b',pnl:-6}]
+  observe(200,rows);observe(200,rows);observe(210,[rows[1],{positionId:'a',pnl:17}])
+  assert.deepEqual(Array.from(w.eval('openTrace.values')),[8,11])
+  observe(220,[rows[0]]);assert.deepEqual(Array.from(w.eval('openTrace.values')),[14])
+  for(const [i,v,id] of [[90,rows],[240,rows,'mtapi:8'],[240,[{positionId:'a',pnl:null}]],[240,[rows[0],rows[0]]],[240,[]]]){
+   observe(225,rows);observe(i,v,id);assert.equal(w.eval('openTrace'),null)
+  }
+ }finally{w.close()}
+})

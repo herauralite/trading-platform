@@ -387,9 +387,9 @@ body.reduce .station:hover .coin,body.reduce .profile-avatar:hover,body.reduce .
 .cal .dates .d4{background:#4dcd8a17;color:#9de1c3}.cal .dates .d2{background:#ffcb4212;color:#f6d366}
 .focusedReview .step[aria-pressed=true]{border-color:var(--gold);background:#f5c84209}
 .focusedReview [hidden]{display:none!important}
-.focusedReview .card:has(form[data-routine]){grid-column:span 7}
-.focusedReview #journal{grid-column:span 5}
-@media(max-width:970px){.focusedReview .card:has(form[data-routine]),.focusedReview #journal{grid-column:1/-1}}
+.focusedReview:has(.reviewGraphic) #journal{grid-column:span 5}
+.focusedReview #journal{grid-column:1/-1}
+@media(max-width:970px){.focusedReview:has(.reviewGraphic) #journal{grid-column:1/-1}}
 @media(max-width:500px){.chapters{display:grid;grid-template-columns:1fr 1fr}.chapters button{font-size:12px;padding:6px 4px}.cal .dates{gap:3px}.cal .legend{gap:9px}.courseTools{gap:4px}.school .launch{padding:16px}}
 </style><style>
 
@@ -608,7 +608,41 @@ body.reduce .station:hover .coin,body.reduce .profile-avatar:hover,body.reduce .
 .phaseProgress progress{width:100%;height:7px;accent-color:var(--action);margin:10px 0 6px}
 .phaseProgress .row{flex-wrap:wrap}
 </style>
-</head><body><div class="layout" id="shell"><aside class="rail" id="rail"></aside><div><header class="top" id="top"></header><main id="main" class="page" tabindex="-1"></main></div><nav class="bottomnav" id="mobile" aria-label="Main navigation"></nav></div><div class="overlay" id="overlay" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" id="dialog"></section></div><div class="sr" role="status" id="announce"></div><script>
+<style>/* First visit · account shortcuts and daily workspace */
+.dialog:has(.menurow){overscroll-behavior:contain}
+.menurow{display:grid;grid-template-columns:30px minmax(0,1fr) 20px;align-items:center;gap:14px;width:100%;text-align:left;border-top:1px solid var(--line);padding:15px 8px}
+.menurow small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+.menurow svg:first-child{color:var(--action)}
+.menurow svg:last-child{transform:rotate(-90deg);color:var(--muted);width:16px}
+.top .lab button{display:grid;place-items:center;width:42px;height:42px;padding:0;border:0}
+.top .lab button:hover{background:var(--raised)}
+.top .lab span{color:var(--action);background:#70caff0b;padding:8px;border-radius:9px}
+.dayWork{min-width:0;display:flex;flex-direction:column;gap:16px}
+.dayWork .steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin:0}
+.dayWork .step{border:0;border-radius:0;border-bottom:2px solid var(--line);text-align:center;padding:10px 2px;min-height:44px}
+.dayWork .step[aria-pressed=true]{color:var(--gold);border-bottom-color:var(--gold)}
+.dayWork .step b{font-size:13px}
+.dayWork .card{border:0;padding:0;background:transparent;box-shadow:none}
+.dayWork .card .sectionhead{position:static}
+.dayWork [role=status]:empty{display:none}
+.dayWork .step:hover{background:var(--raised)}
+.dayWork .step.done{color:var(--green)}
+.dayWork .card:not([hidden]){animation:stepIn .22s ease-out}
+.focusedReview .reviewGraphic{grid-column:span 7;min-width:0;margin:0}
+@media(max-width:970px){.focusedReview .reviewGraphic,.focusedReview .dayWork,.focusedReview .rhythm{grid-column:1/-1}}
+@media(max-width:759px){.menurow{gap:9px}.dayWork .step b{font-size:12px}.top .lab button{width:36px}}
+@media(prefers-reduced-motion:reduce){.dayWork .card:not([hidden]){animation:none}}
+body.reduce *,body.reduce *::before,body.reduce *::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+.arrival{border:0;padding:0;margin:0;min-width:0}
+.arrival legend{font-weight:600;margin-bottom:10px}
+.arrival div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.pillarform .arrival label{position:relative;display:grid;place-items:center;min-height:44px;cursor:pointer;margin:0;padding:4px 2px;text-align:center;border-radius:10px;background:var(--raised);font-size:13px;overflow-wrap:anywhere}
+.arrival input{position:absolute;opacity:0;inset:0;cursor:inherit}
+.arrival label:has(:checked){color:var(--action);box-shadow:inset 0 0 0 1px var(--action);background:#70caff12}
+.arrival label:has(:focus-visible){outline:2px solid var(--action);outline-offset:2px}
+.openPerformance{margin:16px 0}.openPerformance .proGraph{margin-block:16px}.activityFlag{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+@media(max-width:420px){.pillarform .arrival label{font-size:12px}.historyArea .tabs .tab{padding-inline:7px}}
+</style></head><body><div class="layout" id="shell"><aside class="rail" id="rail"></aside><div><header class="top" id="top"></header><main id="main" class="page" tabindex="-1"></main></div><nav class="bottomnav" id="mobile" aria-label="Main navigation"></nav></div><div class="overlay" id="overlay" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" id="dialog"></section></div><div class="sr" role="status" id="announce"></div><script>
 /* TaliTrade adaptive workspace — isolated design implementation. No network or execution. */
 // Display-only state mapping: authoritative statuses, never infer risk from a balance or missing field.
 function guardianState(a){
@@ -657,7 +691,30 @@ function newsRows(){if(!workspaceNews.available||Date.now()>=workspaceNews.valid
 function ruleContext(a){return !a?'No account selected.':'News-trading restrictions have not been confirmed for this account. Do not infer permission from an empty calendar.'}
 function newsPanel(){const a=current();return `<section class="card span12 news-home">${section('Market news',btn('Open calendar '+icon('arrow'),'data-news','link'))}${workspaceNews.available&&Date.now()<workspaceNews.validUntil&&workspaceNews.events.length?`<div class="row news-brief"><span class="event-time num">${esc(workspaceNews.events[0].time)}</span><div><h3>${esc(workspaceNews.events[0].name)}</h3><p class="small muted">${esc(workspaceNews.events[0].currency)} · ${esc(workspaceNews.events[0].impact)}</p></div></div>`: '<p class="small muted">No current event to display.</p>'}<p class="small muted">${esc(ruleContext(a))}</p></section>`}
 function notificationContent(){const a=current();let rows=accounts.filter(x=>guardianState(x).tone!=='green').map(x=>{let g=guardianState(x);return `<article class="notice-row"><div class="notice-icon ${g.tone}">${icon('guardian')}</div><div><h3>${esc(g.label)}</h3><p class="small muted">${accountIdentity(x)} · ${esc(x.firm)}</p><p class="small">${esc(g.detail)}</p>${btn('Risk details',`data-guardian="${x.id}"`,'link')}<p class="small muted">${x.limitAlerts===false?'In-app account status; API limit push alerts unavailable.':'In-app account status; delivery capability unconfirmed.'}</p></div></article>`});return `<div class="tabs notice-tabs" aria-label="Notification type">${['All','Account alerts','Market news'].map(n=>`<button class="tab ${noticeTab===n?'active':''}" data-notice="${n}" aria-pressed="${noticeTab===n}">${n}</button>`).join('')}</div>${noticeTab!=='Market news'?`<h3 class="notice-section">Account monitoring</h3>${rows.join('')||'<p class="empty">No account notices. This is not a guarantee of rule compliance.</p>'}`:''}${noticeTab!=='Account alerts'?`<h3 class="notice-section">Market news</h3><p class="small muted">${esc(ruleContext(a))}</p>${newsRows()}`:''}<p class="small muted">In-app status only; delivery capability is not implied.</p>`}
-function profileDialog(){if(!workspaceAccepted){refreshWorkspace();return;}openDialog('Your profile',`<div class="profile-preview"><div class="profile-avatar">${avatarMarkup()}</div><div><h2>${esc(workspaceUser.name)}</h2><p class="small muted">Authenticated session</p></div></div>${btn('Workspace settings','data-open="settings"','link')}${btn('Sign out on this browser','data-sign-out','link')}`)}
+icons.exit='<path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/>';
+icons.refresh='<path d="M4 10a8 8 0 0 1 14-4l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 4l-2-3m0 6v-6h6"/>';
+function profileDialog(){
+ if(!workspaceAccepted){refreshWorkspace();return}
+ if(!founderPilot){return openDialog('Your profile',`<div class="profile-preview"><div class="profile-avatar">${avatarMarkup()}</div><div><h2>${esc(workspaceUser.name)}</h2><p class="small muted">Authenticated session</p></div></div>${btn('Workspace settings','data-open="settings"','link')}${btn('Sign out on this browser','data-sign-out','link')}`)}
+
+ const a=current();
+ const row=(symbol,title,detail,action)=>`<button class="menurow" ${action}>${icon(symbol)}<span><b>${esc(title)}</b><small>${esc(detail)}</small></span>${icon('chev')}</button>`;
+ const phase=setupActions(a)&&a.connectionStatus==='active'?'data-profile-id="'+esc(a.id)+'"':'data-page="guardian"';
+ openDialog('Your profile',`<div class="profile-preview"><div class="profile-avatar">${avatarMarkup()}</div><div><h2>${esc(workspaceUser.name)}</h2><p class="small muted">Authenticated session</p></div></div>`+
+ (accounts.length?row('accounts','Switch account','Choose a connected workspace','data-open="switch"'):'')+
+ row('plus','Link an account','Connect Match-Trader','data-open="add"')+
+ (a?row('guardian','Phase & limits',accountIdentity(a),phase):'')+
+ row('discipline','Daily review',routineState?progress()+' of 4 complete':'Open your daily routine','data-page="discipline"')+
+ row('learn','Learning preferences','Lesson suggestions and topic focus','data-course="whyLearn"')+
+ row('bell','Private check-ins','Review account alerts and coverage','data-open="checkins"')+
+ row('settings','Workspace settings','Sync and motion','data-open="settings"')+
+ row('exit','Sign out on this browser','End this session','data-sign-out'));
+}
+function workspaceSettings(){
+ openDialog('Workspace settings',section('Account sync')+'<p class="small muted">Refresh your read-only account data.</p>'+btn('Refresh account data','data-reset','link')+
+ '<div class="divider"></div>'+section('Motion')+'<p class="small muted">Applies to this tab until reload. Your device preferences still apply.</p>'+
+ btn('Reduce motion','data-motion aria-pressed="'+document.body.classList.contains('reduce')+'"',document.body.classList.contains('reduce')?'chosen':''));
+}
 function setupActions(a){
   if(!founderPilot||!a||!/^mtapi:[1-9]\d*$/.test(a.id))return '';
   if(a.connectionStatus==='needs_reauth')return btn('Reconnect Match-Trader','data-link-id="'+a.id+'"','primary');
@@ -700,13 +757,14 @@ function connectorArt(){
 }
 function discoveryDialog(){void openConnectionForm()}
 
-function shell(){const a=current();$('#rail').innerHTML=`<div class="brand">${brandLogo}</div><nav aria-label="Main navigation">${nav.map(([id,n])=>navButton(id,n)).join('')}</nav><div class="railnote">${founderPilot?'<b>Founder beta</b>Read-only monitoring':'<b>Premium design foundation</b>Adaptive workspace<br>Read-only candidate'}</div>`;$('#mobile').innerHTML=nav.map(([id,n])=>navButton(id,n)).join('');$('#top').innerHTML=`<div class="mobile-brand" aria-label="TaliTrade">${brandLogo}</div><button class="acctpick" data-open="switch" aria-label="Switch account"><div><b class="num">${esc(accountIdentity(a))}</b><small class="muted">${a?esc(a.firm+' · '+a.provider):'Workspace'}</small><small class="${a?.freshness==='fresh'?'green':'amber'}">${a?(a.freshness==='fresh'?'Synced '+a.age:a.freshness==='delayed'?'Delayed · '+a.age:'Reconnect needed'):'No account'}</small></div><span class="chev muted">${icon('chev')}</span></button><div class="topright"><span class="lab"><span>${founderPilot?'Founder beta':'REPLACEMENT · QA'}</span><button data-reset>Refresh</button></span><button class="iconbtn bell" data-open="notifications" aria-label="Notifications">${icon('bell')}<i class="bell-dot"></i></button><button class="profile-avatar" data-open="profile" aria-label="Your profile">${avatarMarkup()}</button></div>`}
+function shell(){const a=current();$('#rail').innerHTML=`<div class="brand">${brandLogo}</div><nav aria-label="Main navigation">${nav.map(([id,n])=>navButton(id,n)).join('')}</nav><div class="railnote">${founderPilot?'<b>Founder beta</b>Read-only monitoring':'<b>Premium design foundation</b>Adaptive workspace<br>Read-only candidate'}</div>`;$('#mobile').innerHTML=nav.map(([id,n])=>navButton(id,n)).join('');$('#top').innerHTML=`<div class="mobile-brand" aria-label="TaliTrade">${brandLogo}</div><button class="acctpick" data-open="switch" aria-label="Switch account"><div><b class="num">${esc(accountIdentity(a))}</b><small class="muted">${a?esc(a.firm+' · '+a.provider):'Workspace'}</small><small class="${a?.freshness==='fresh'?'green':'amber'}">${a?(a.freshness==='fresh'?'Synced '+a.age:a.freshness==='delayed'?'Delayed · '+a.age:'Reconnect needed'):'No account'}</small></div><span class="chev muted">${icon('chev')}</span></button><div class="topright"><span class="lab"><span>${founderPilot?'Founder beta':'REPLACEMENT · QA'}</span><button data-reset aria-label="Refresh account data" title="Refresh account data">${icon('refresh')}</button></span><button class="iconbtn bell" data-open="notifications" aria-label="Notifications">${icon('bell')}<i class="bell-dot"></i></button><button class="profile-avatar" data-open="profile" aria-label="Your profile">${avatarMarkup()}</button></div>`}
 function navButton(id,n){return `<button class="navitem ${page===id||(page==='guardian'&&id==='accounts')?'active':''}" data-page="${id}" ${page===id?'aria-current="page"':''}>${icon(id)}<span>${n}</span></button>`}
 function priority(){const candidates=accounts.filter(a=>!seenRisk.has(riskKey(a))&&(guardianState(a).tone==='red'||(scenario==='caution'&&a.freshness==='fresh'&&guardianState(a).tone==='amber'))),p=priorityFor(candidates,selected),a=p.account;if(!a)return '';return `<section class="card priority ${p.tone} span12" aria-label="Urgent account notice"><div class="statusIcon">${icon('guardian')}</div><div class="prioritybody"><div class="eyebrow">Account notice · ${esc(accountIdentity(a))}</div><h2>${esc(p.label)}</h2><p class="small">${esc(p.detail)}</p></div>${setupActions(a)||btn('Review risk '+icon('arrow'),`data-guardian="${a.id}"`)}${btn('Acknowledge notice',`data-ack="${a.id}"`,'link')}</section>`}
 function metric(label,value,detail,tone=''){return `<div class="metric"><div class="small muted">${label}</div><div class="value num ${tone}">${value}</div><p class="small muted">${detail}</p></div>`}
 function compactGuardianButton(a,g){const label=({'Approaching a limit':'Near limit','Within monitored limits':'Within limits','Not fully measured':'Not measured','Data delayed':'Delayed','Reconnect needed':'Reconnect','Limit breached':'Breached','Limit reached':'Limit reached','Last known: critical':'Last known critical'})[g.label]||g.label;return `<button class="risk-inline ${g.tone}" data-guardian="${a.id}" aria-label="#${esc(a.number)} · ${esc(g.label)} — risk details" title="${esc(g.label)}"><span class="guardian-identity">${icon('guardian')}<span class="num">#${esc(a.number)}</span></span><span class="guardian-status">${esc(label)}</span></button>`}
 function portfolio(){let {groups,excluded}=comparableTotals(accounts);return `<section class="card span7">${section('Account overview',btn('All accounts '+icon('arrow'),'data-page="accounts"','link'))}<div class="overview-risk ${page==='home'?'compact-guardian':''}">${accounts.length?accounts.map(a=>{const g=guardianState(a);return page==='home'?compactGuardianButton(a,g):`<button class="risk-inline ${g.tone}" data-guardian="${a.id}">${guardianMark(g.tone)}#${esc(a.number)} · ${esc(g.label)}</button>`}).join(''):'<span class="small muted">No accounts connected.</span>'}</div>${Object.keys(groups).length?Object.entries(groups).map(([c,g])=>`<div class="eyebrow">${c} · ${g.count} current ${g.count===1?'account':'accounts'}</div><div class="value num">${money(g.balance,c)}</div><div class="metricgrid">${metric('Equity',money(g.equity,c),'Current eligible accounts')}${metric('Equity − balance',money(g.equity-g.balance,c,true),'Difference, not realized P&L',color(g.equity-g.balance))}</div>`).join('<div class="divider"></div>'):'<div class="empty">No comparable current balances available.</div>'}<p class="note">${excluded} ${excluded===1?'account excluded':'accounts excluded'} from totals due to stale, disconnected or incomplete data. Currencies are never combined.</p></section>`}
-function selectedOverview(){const a=current();return `<section class="card span5">${section('Selected account',freshness(a))}${a?`<h3>${esc(a.name)} · ${accountLabel(a)} · ${a.currency}</h3><div class="value num">${amount(a,'balance')}</div><p class="small muted">${a.freshness==='fresh'?'Balance':'Last-known balance — not current'}</p><div class="divider"></div><div class="metricgrid">${metric('Equity',amount(a,'equity'),a.freshness==='fresh'?'Current report':'Not current')}${metric('Today’s P&L',amount(a,'today',true),'Account-specific snapshot',color(a.today))}</div>`:'<div class="empty">Select an account.</div>'}</section>`}
+function selectedOverview(){const a=current();return `<section class="card span5">${section('Selected account',freshness(a))}${a?`<h3>${esc(a.name)} · ${accountLabel(a)} · ${a.currency}</h3><div class="value num">${amount(a,'balance')}</div><p class="small muted">${a.freshness==='fresh'?'Balance':'Last-known balance — not current'}</p><div class="divider"></div><div class="metricgrid">${metric('Equity',amount(a,'equity'),a.freshness==='fresh'?'Current report':'Not current')}${metric('Today’s P&L',amount(a,'today',true),'Account-specific snapshot',color(a.today))}</div>
+ ${founderPilot?phaseProgress(a)+btn('Phase & limits '+icon('arrow'),'data-page="guardian"','link'):''}`:'<div class="empty">Select an account.</div>'}</section>`}
 function guardianMark(tone){
  const glyph={green:'m9 12 2 2 4-4',amber:'M12 8v4m0 3v.1',red:'m9.5 9.5 5 5m0-5-5 5',neutral:'M9 12h6'};
  return `<svg class="guardian-mark ${tone}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" fill-opacity=".12" d="m12 3-8 3v6c0 5 4 8 8 10 4-2 8-5 8-10V6z"/><path d="${glyph[tone]}"/></svg>`;
@@ -737,6 +795,36 @@ function phaseProgress(a){
  (t.reached?'Target reached. Your firm still needs to confirm the phase result.':money(t.remaining,a.currency)+' remaining · Closed results only')+'</p></div>';
 }
 function guardianCard(a,full=false){if(!a)return `<section class="card"><div class="empty">Connect an account to view rule information.</div></section>`;const g=guardianState(a);return `<section class="card ${full?'span8':'span5'}">${section('Risk & limits',pill(g.label,g.tone))}<p class="small muted">${esc(g.detail)}</p>${phaseProgress(a)}${a.rules.map(r=>rule(a,r)).join('')}${a.limitAlerts===false?'<div class="note"><b>Limit alerts: not available for this account.</b> Check daily loss and drawdown on the dashboard. TaliTrade does not send a warning as these limits approach.</div>':'<div class="note">Alert capability is not confirmed in this account.</div>'}${!full?btn('View risk details '+icon('arrow'),'data-page="guardian"','link'):''}</section>`}
+// In-memory observations of the selected position set. Never infer pre-session prices.
+let openTrace=null;
+function observePositions(a,now=Date.now()){
+ const rows=a?.positions;
+ if(!founderPilot||!workspaceAccepted||!acceptedToken||acceptedToken!==storedToken()||
+    a?.id!==selected||a?.connectionStatus!=='active'||a.freshness!=='fresh'||!a.currency||
+    !(a.validUntil>now&&a.positionsUntil>now)||!rows?.length||
+    rows.some(t=>!t.positionId||!Number.isFinite(t.pnl))||
+    new Set(rows.map(t=>t.positionId)).size!==rows.length){openTrace=null;return}
+ const key=JSON.stringify([a.id,a.currency,rows.map(t=>t.positionId).sort()]);
+ const total=rows.reduce((sum,t)=>sum+t.pnl,0);
+ if(!Number.isFinite(total)){openTrace=null;return}
+ if(openTrace?.key!==key||openTrace.until<=now)openTrace={key,account:a.id,values:[],until:0};
+ if(a.positionsUntil<=openTrace.until)return;
+ openTrace.until=a.positionsUntil;
+ openTrace.values.push(total);
+ if(openTrace.values.length>90)openTrace.values.shift();
+}
+function positionChart(a){
+ if(activity!=='Open'||!openTrace||openTrace.account!==selected||a?.id!==selected||!workspaceAccepted||!acceptedToken||
+    storedToken()!==acceptedToken||!a.positions?.length||a.freshness!=='fresh'||
+    openTrace.until!==a.positionsUntil||!(Math.min(a.validUntil,a.positionsUntil)>Date.now()))return '';
+ const v=openTrace.values,net=v.at(-1);
+ return `<section class="openPerformance" aria-label="Open P&L">
+  <div class="row apart"><div><p class="small muted">Open P&L</p><div class="value num ${color(net)}">${money(net,a.currency,true)}</div></div>
+  <span class="small muted">${a.positions.length} open · ${v.length} ${v.length===1?'snapshot':'snapshots'}</span></div>
+  ${v.length>1?school.openCurve(v,a.currency):''}
+  <p class="small muted">${v.length>1?'Reported P&L by sync, oldest to newest · Change '+money(net-v[0],a.currency,true):'The chart starts with the next fresh position update.'}</p>
+ </section>`;
+}
 let historyPage=0,historyPeriod=0;
 function matchClose(t,now){
  if(symbolFilter!=='All'&&t.symbol!==symbolFilter)return false;
@@ -776,8 +864,10 @@ document.addEventListener('click',event=>{
  target?.focus({preventScroll:true});
  target?.scrollIntoView({block:'start'});
 });
-function activityBlock(a,mini=false){let items=a?({Open:a.positions,Pending:a.pending,Closed:a.closed}[activity]):null;let closed=activity==='Closed',pending=activity==='Pending',stale=a?.freshness==='delayed';if(a?.freshness==='disconnected')items=null;let cols=closed?['Symbol','Side','Lots','Entry','Exit','Net P&L']:pending?['Symbol','Order','Lots','Order price']:['Symbol','Side','Lots','Entry','Open P&L'];
+function activityBlock(a,mini=false,flag='',trace=''){let items=a?({Open:a.positions,Pending:a.pending,Closed:a.closed}[activity]):null;let closed=activity==='Closed',pending=activity==='Pending',stale=a?.freshness==='delayed';if(a?.freshness==='disconnected')items=null;let cols=closed?['Symbol','Side','Lots','Entry','Exit','Net P&L']:pending?['Symbol','Order','Lots','Order price']:['Symbol','Side','Lots','Entry','Open P&L'];
  const paged=founderPilot&&!mini;
+ const buckets={Open:a?.positions,Pending:a?.pending,Closed:a?.closed};
+ const count=x=>paged&&a?.freshness!=='disconnected'&&Array.isArray(buckets[x])?' · '+buckets[x].length:'';
  const now=Date.now(), size=8;
  const source=items??[],indices=source.map((_,i)=>i).filter(i=>!paged||!closed||matchClose(source[i],now));
  if(paged&&closed)indices.sort((i,j)=>Date.parse(source[j].closeTime)-Date.parse(source[i].closeTime));
@@ -785,7 +875,7 @@ function activityBlock(a,mini=false){let items=a?({Open:a.positions,Pending:a.pe
  if(paged)historyPage=Math.max(0,Math.min(historyPage,Math.ceil(total/size)-1));
  const start=paged?historyPage*size:0;
  const visible=indices.slice(start,mini?3:paged?start+size:total),rows=visible.map(i=>source[i]);
- return `<section class="card ${mini?'span7':'span12'} ${paged?'historyArea':''}" ${paged?'tabindex="-1" aria-label="Trading activity"':''}>${section('Trading activity',mini?btn('View activity '+icon('arrow'),'data-page="trade"','link'):freshness(a))}<div class="tabs" aria-label="Activity type">${['Open','Pending','Closed'].map(x=>`<button class="tab ${activity===x?'active':''}" data-activity="${x}" aria-pressed="${activity===x}">${x}</button>`).join('')}</div>${paged&&closed&&source.length?historyFilters(source)+`<p class="small muted">${total} of ${source.length} loaded trades · UTC</p>`:''}${stale?'<p class="note">Last-known activity — not live.</p>':''}${items===null?'<p class="empty">This activity is unavailable for the selected account.</p>':!rows.length?`<p class="small muted quiet">${closed&&source.length?'No closes match these filters.':'No '+activity.toLowerCase()+' activity in this account.'}</p>`:`<div class="tablewrap activitytable"><table><thead><tr>${cols.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map((t,i)=>`<tr><td><button data-detail="${visible[i]}">${esc(t.symbol)}</button>${paged&&closed?`<p class="small muted">${esc(t.day)}</p>`:''}</td><td>${esc(t.side)}</td><td>${t.lots}</td><td>${t.entry}</td>${closed?`<td>${t.exit}</td>`:''}${!pending?`<td class="${color(t.pnl)}">${money(t.pnl,a.currency,true)}</td>`:''}</tr>`).join('')}</tbody></table></div><div class="tradecards">${rows.map((t,i)=>`<button class="tradecard" data-detail="${visible[i]}" style="text-align:left"><span class="row"><b>${esc(t.symbol)} · ${esc(t.side)}</b>${!pending?`<b class="num ${color(t.pnl)}">${money(t.pnl,a.currency,true)}</b>`:''}</span><span class="small muted">${t.lots} lots · ${pending?'Order':'Entry'} ${t.entry}${closed?' · Exit '+t.exit:''}</span>${closed?`<span class="small muted">${t.day}</span>`:''}</button>`).join('')}</div>`}
+ return `<section class="card ${mini?'span7':'span12'} ${paged?'historyArea':''}" ${paged?'tabindex="-1" aria-label="Trading activity"':''}>${section('Trading activity',mini?btn('View activity '+icon('arrow'),'data-page="trade"','link'):freshness(a))}${flag}<div class="tabs" aria-label="Activity type">${['Open','Pending','Closed'].map(x=>`<button class="tab ${activity===x?'active':''}" data-activity="${x}" aria-pressed="${activity===x}">${x}${count(x)}</button>`).join('')}</div>${trace}${paged&&closed&&source.length?historyFilters(source)+`<p class="small muted">${total} of ${source.length} loaded trades · UTC</p>`:''}${stale?'<p class="note">Last-known activity — not live.</p>':''}${items===null?'<p class="empty">This activity is unavailable for the selected account.</p>':!rows.length?`<p class="small muted quiet">${closed&&source.length?'No closes match these filters.':'No '+activity.toLowerCase()+' activity in this account.'}</p>`:`<div class="tablewrap activitytable"><table><thead><tr>${cols.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map((t,i)=>`<tr><td><button data-detail="${visible[i]}">${esc(t.symbol)}</button>${paged&&closed?`<p class="small muted">${esc(t.day)}</p>`:''}</td><td>${esc(t.side)}</td><td>${t.lots}</td><td>${t.entry}</td>${closed?`<td>${t.exit}</td>`:''}${!pending?`<td class="${color(t.pnl)}">${money(t.pnl,a.currency,true)}</td>`:''}</tr>`).join('')}</tbody></table></div><div class="tradecards">${rows.map((t,i)=>`<button class="tradecard" data-detail="${visible[i]}" style="text-align:left"><span class="row"><b>${esc(t.symbol)} · ${esc(t.side)}</b>${!pending?`<b class="num ${color(t.pnl)}">${money(t.pnl,a.currency,true)}</b>`:''}</span><span class="small muted">${t.lots} lots · ${pending?'Order':'Entry'} ${t.entry}${closed?' · Exit '+t.exit:''}</span>${closed?`<span class="small muted">${t.day}</span>`:''}</button>`).join('')}</div>`}
  ${paged&&total>size?`<div class="historyPager">
  ${btn('Previous','data-shift="-1" '+(!start?'disabled':''))}
  <span class="small muted num">${start+1}–${start+rows.length} of ${total}</span>
@@ -901,7 +991,7 @@ function lensCard(){
  if(!founderPilot||!workspaceAccepted||a?.connectionStatus!=='active')return '';
  if(!lens||lens.id!==a.id){
    const graphic=accountGraphic(a,'review',30);
-   return graphic?'<section class="card reviewGraphic" aria-label="Selected account performance">'+section('Trade review',reviewLink(a))+graphic+'</section>':reviewLink(a);
+   return graphic?'<section class="card reviewGraphic" aria-label="Selected account performance">'+section('Trade review',reviewLink(a))+graphic+'</section>':'';
  }
  const result=lensData();
  const head='<div class="lensRow"><div class="eyebrow blue">'+esc(a.number)+' · Trade review</div><div class="lensRow"><div class="lensDays" role="group" aria-label="Review period">'+
@@ -978,7 +1068,36 @@ function lensClick(b){
  }
 }
 
-function routinePage(){const a=current(),g=guardianState(a);return heading('Review','Daily routine and journal',btn('Open journal','data-journal','link'))+lensCard()+`<div class="grid"><section class="card span8"><div class="sectionhead"><div><span class="gold eyebrow">Your trading journey</span><h2>One day at a time</h2></div>${pill(routineState?progress()+' of 4 steps':'Unavailable',routineState?(progress()===4?'green':'gold'):'neutral')}</div>${routineState?progressBar():''}<div class="steps">${routineSteps.map(([k,n])=>`<button class="step ${routineState?.activities?.[k]?'done':nextStep()===k&&routineState?'next':''}" data-step="${k}"><b>${routineState?.activities?.[k]?'✓ ':''}${n}</b>${routineState?(routineState.activities[k]?'Recorded':nextStep()===k?'Next step':'Open'):'Unavailable'}</button>`).join('')}</div><p class="muted small">Preparation, intentional day plan, learning and reflection. A rest or no-trade day counts equally. No trade is required.</p>${routineWeek()}<p class="small muted" role="status">${esc(reviewNotice)}</p>${reviewConflict?btn('Discard drafts and refresh routine','data-review-refresh','link'):''}</section><section class="card span4">${section('Account awareness',pill(g.label,g.tone))}<p class="muted small">${esc(g.detail)}</p>${a&&a.limitAlerts===false?'<p class="note">Limit alerts are not available for API accounts.</p>':''}<div class="pillar-action">${btn('Review account risk','data-page="guardian"','link')}</div><p class="small muted">Optional. A missing account never blocks your routine.</p></section>${routineCard('prepare','01 · Prepare','Take a moment to set your intention.',`<label>How are you feeling? (optional)<select name="emotion"><option value="">Skip check-in</option>${['Focused','Calm','Confident','Tired','Distracted','Stressed','Frustrated','Overexcited'].map(x=>`<option ${routine.prepare?.emotion===x?'selected':''}>${x}</option>`).join('')}</select></label><label>Intention (optional)<textarea name="intention" maxlength="200" placeholder="Wait for your planned setup">${esc(routine.prepare?.intention||'')}</textarea></label>`)}${routineCard('plan','02 · Plan','Choose an intentional day. Personal boundaries do not change broker or firm settings.',`<label>Day type<select name="dayType" id="dayType">${Object.entries(dayTypes).map(([v,n])=>`<option value="${v}" ${(routine.plan?.dayType||'rest')===v?'selected':''}>${n}</option>`).join('')}</select></label><div id="planLimits" ${['rest','no-trade'].includes(routine.plan?.dayType||'rest')?'hidden':''}><div class="metricgrid"><label>Personal risk per trade (%)<input type="number" name="risk" min="0" max="100" step="0.1" value="${esc(routine.plan?.risk||'')}"></label><label>Maximum trades<input type="number" name="maxTrades" min="0" max="100" step="1" value="${esc(routine.plan?.maxTrades??'')}"></label></div><div class="metricgrid" style="margin-top:10px"><label>Personal daily stop<input type="number" name="dailyStop" min="0" step="0.01" value="${esc(routine.plan?.dailyStop||'')}"></label><label>Stop unit<select name="dailyUnit"><option value="percent" ${routine.plan?.dailyUnit==='percent'?'selected':''}>Percent</option><option value="amount" ${routine.plan?.dailyUnit==='amount'?'selected':''}>Amount</option></select></label></div>${extraPlanFields()}</div><label>Plan notes<textarea name="notes" maxlength="500">${esc(routine.plan?.notes||'')}</textarea></label>`)}${routineCard('learn','03 · Learn','Daily learning participation is recorded by the server.',lessonFields())}${routineCard('reflect','04 · Reflect','Private, self-reported reflection. A winning day is not proof of discipline.',reflectionFields(routine.reflect))}${previousReflection()}${journalCard()}</div>`}
+function arrivalFields(){
+ const feelings=['Calm','Focused','Confident','Tired','Distracted','Stressed','Frustrated','Overexcited'];
+ const emotion=routine.prepare?.emotion||'';
+ if(!founderPilot)return '<label>How are you feeling? (optional)<select name="emotion"><option value="">Skip check-in</option>'+feelings.map(x=>`<option ${emotion===x?'selected':''}>${x}</option>`).join('')+'</select></label>';
+ return '<fieldset class="arrival"><legend>How are you arriving today?</legend><div>'+
+  [...feelings,''].map(x=>`<label><input type="radio" name="emotion" value="${x}" ${emotion===x?'checked':''}>${x||'Skip'}</label>`).join('')+'</div></fieldset>';
+}
+function routinePage(){
+ const a=current(),g=guardianState(a);
+ const forms=`${routineCard('prepare','01 · Prepare','Take a moment to set your intention.',`${arrivalFields()}<label>Intention (optional)<textarea name="intention" maxlength="200" placeholder="Wait for your planned setup">${esc(routine.prepare?.intention||'')}</textarea></label>`)}${routineCard('plan','02 · Plan','Choose an intentional day. Personal boundaries do not change broker or firm settings.',`<label>Day type<select name="dayType" id="dayType">${Object.entries(dayTypes).map(([v,n])=>`<option value="${v}" ${(routine.plan?.dayType||'rest')===v?'selected':''}>${n}</option>`).join('')}</select></label><div id="planLimits" ${['rest','no-trade'].includes(routine.plan?.dayType||'rest')?'hidden':''}><div class="metricgrid"><label>Personal risk per trade (%)<input type="number" name="risk" min="0" max="100" step="0.1" value="${esc(routine.plan?.risk||'')}"></label><label>Maximum trades<input type="number" name="maxTrades" min="0" max="100" step="1" value="${esc(routine.plan?.maxTrades??'')}"></label></div><div class="metricgrid" style="margin-top:10px"><label>Personal daily stop<input type="number" name="dailyStop" min="0" step="0.01" value="${esc(routine.plan?.dailyStop||'')}"></label><label>Stop unit<select name="dailyUnit"><option value="percent" ${routine.plan?.dailyUnit==='percent'?'selected':''}>Percent</option><option value="amount" ${routine.plan?.dailyUnit==='amount'?'selected':''}>Amount</option></select></label></div>${extraPlanFields()}</div><label>Plan notes<textarea name="notes" maxlength="500">${esc(routine.plan?.notes||'')}</textarea></label>`)}${routineCard('learn','03 · Learn','Daily learning participation is recorded by the server.',lessonFields())}${routineCard('reflect','04 · Reflect','Private, self-reported reflection. A winning day is not proof of discipline.',reflectionFields(routine.reflect))}`;
+ if(founderPilot){
+  const chart=lens?'':lensCard();
+  return heading('Review',esc(routineState?.date||'Today')+' · One step at a time',lens||chart?btn('Open journal','data-journal','link'):reviewLink(a))+
+   (lens?lensCard():'')+`<div class="grid">
+    <section class="card dayWork span7" aria-label="Daily routine">
+     <div class="steps">${routineSteps.map(([k,n])=>`<button class="step ${routineState?.activities?.[k]?'done':nextStep()===k&&routineState?'next':''}" data-step="${k}"><b>${routineState?.activities?.[k]?'✓ ':''}${n}</b></button>`).join('')}</div>
+     <p class="small muted" role="status">${esc(reviewNotice)}</p>${reviewConflict?btn('Discard drafts and refresh routine','data-review-refresh','link'):''}
+     ${forms}
+     <p class="small muted">A rest or no-trade day counts equally. No trade is required.</p>
+    </section>
+    <section class="card span5 rhythm">${section('Your rhythm',pill(routineState?progress()+' / 4':'Unavailable','gold'))}${routineWeek()}</section>
+    ${journalCard()}${chart}
+    ${previousReflection()}
+    <section class="card span12">${section('Account awareness',pill(g.label,g.tone))}
+     <p class="small muted">${esc(g.detail)}</p>${a?.limitAlerts===false?'<p class="note">Limit alerts are not available for API accounts.</p>':''}
+     ${btn('Review account risk','data-page="guardian"','link')}
+    </section>
+   </div>`
+ }
+ return heading('Review','Daily routine and journal',btn('Open journal','data-journal','link'))+lensCard()+`<div class="grid"><section class="card span8"><div class="sectionhead"><div><span class="gold eyebrow">Your trading journey</span><h2>One day at a time</h2></div>${pill(routineState?progress()+' of 4 steps':'Unavailable',routineState?(progress()===4?'green':'gold'):'neutral')}</div>${routineState?progressBar():''}<div class="steps">${routineSteps.map(([k,n])=>`<button class="step ${routineState?.activities?.[k]?'done':nextStep()===k&&routineState?'next':''}" data-step="${k}"><b>${routineState?.activities?.[k]?'✓ ':''}${n}</b>${routineState?(routineState.activities[k]?'Recorded':nextStep()===k?'Next step':'Open'):'Unavailable'}</button>`).join('')}</div><p class="muted small">Preparation, intentional day plan, learning and reflection. A rest or no-trade day counts equally. No trade is required.</p>${routineWeek()}<p class="small muted" role="status">${esc(reviewNotice)}</p>${reviewConflict?btn('Discard drafts and refresh routine','data-review-refresh','link'):''}</section><section class="card span4">${section('Account awareness',pill(g.label,g.tone))}<p class="muted small">${esc(g.detail)}</p>${a&&a.limitAlerts===false?'<p class="note">Limit alerts are not available for API accounts.</p>':''}<div class="pillar-action">${btn('Review account risk','data-page="guardian"','link')}</div><p class="small muted">Optional. A missing account never blocks your routine.</p></section>${forms}${previousReflection()}${journalCard()}</div>`}
 function routineCard(k,title,desc,fields){const enabled=workspaceAccepted&&!!routineState&&!reviewBusy&&!reviewConflict&&(k!=='learn'||!!lessonState&&!lessonState.result&&!routineState.activities.learn);return `<section class="card span6" id="routine-${k}">${section(title,pill(routineState?.activities?.[k]?'Recorded':routineState?'Open':'Unavailable',routineState?.activities?.[k]?'green':'neutral'))}<p class="muted small pillar-note">${desc}</p>${founderPilot&&k==='learn'?btn('Open Learn '+icon('arrow'),'data-page="learn"','link'):''}<form class="pillarform" data-routine="${k}" data-date="${esc(routineState?.date||'')}"><fieldset style="border:0;padding:0;margin:0" ${enabled?'':'disabled'}>${fields}<button class="btn ${nextStep()===k&&enabled?'primary':''}" type="submit" ${enabled?'':'disabled'}>${reviewBusy?'Saving…':!routineState?'Unavailable':k==='learn'?(routineState.activities.learn?'Lesson recorded':enabled?'Record lesson participation':'Lesson unavailable'):routine[k]?'Update step':'Save step'}</button></fieldset></form></section>`}
 let activeRoutine='',weekBack=0;
 function calendarPanel(){
@@ -1067,7 +1186,7 @@ function refinedHome(){
  const notice=a?.connectionStatus==='needs_reauth'?
   '<section class="card reconnectNotice"><div><span class="eyebrow blue">Reconnect needed</span><h2>'+esc(a.firm)+' · '+esc(a.number)+'</h2><p class="muted">Replace the key for this login. For a different login or phase, add a separate account.</p></div>'+setupActions(a)+'</section>':'';
  const daily=routineSummary();
- return heading('Home','Your accounts and daily routine',btn(icon('plus')+' Add account','data-open="add"','primary'))+notice+
+ return heading('Home','Your accounts and daily routine',btn(icon('plus')+' Add account','data-open="add"','link'))+notice+
  '<div class="grid">'+priority()+portfolio()+selectedOverview()+(perf?daily+perf:daily.replace('span6','span12'))+
  guardianCard(a)+activityBlock(a,true)+school.suggest()+newsPanel()+'<section class="card span12">'+section('Your accounts')+accountList(accounts)+'</section></div>'
 }
@@ -1078,7 +1197,16 @@ function home(){
  return heading('Home','A clear picture of your accounts and what needs attention.',btn('Manage accounts '+icon('arrow'),'data-page="accounts"'))+`<div class="grid">${priority()}${portfolio()}${selectedOverview()}${future()}<section class="card span6">${section('Recent performance')}${homeInsight()||'<p class="small muted">Not enough usable history to summarize performance.</p>'}${btn('View performance','data-performance','link')}</section>${newsPanel()}<section class="card span12">${section('Your accounts',`<span class="small muted">${accounts.length} linked accounts</span>`)}${accountList(accounts)}</section>${guardianCard(current())}${activityBlock(current(),true)}</div>`}
 function accountsPage(){const list=accounts.filter(a=>accountFilter==='All'||a.type===accountFilter),t=comparableTotals(accounts);return heading('Accounts','Switch workspaces or update your evaluation rules.',btn(icon('plus')+' Add account','data-open="add"','primary'))+`<div class="grid">${portfolio()}<section class="card span5">${section('Account health',btn('Risk center '+icon('arrow'),'data-page="guardian"','link'))}<div class="value num">${accounts.length}</div><p class="small muted">Linked accounts</p><div class="divider"></div>${['red','amber','neutral','green'].map(tone=>{const n=accounts.filter(a=>guardianState(a).tone===tone).length;return `<div class="row" style="justify-content:space-between;margin:8px 0">${guardianLabel(({red:'Critical / disconnected',amber:'Caution / delayed',neutral:'Not measured',green:'Within monitored limits'})[tone],tone)}<b class="num">${n}</b></div>`}).join('')}</section><section class="card span12">${section('Account directory',`<div class="tabs" style="margin:0">${['Cards','Table'].map(x=>`<button class="tab ${view===x?'active':''}" data-view="${x}" aria-pressed="${view===x}">${x}</button>`).join('')}</div>`)}<div class="tabs">${['All','Funded','Evaluation'].map(x=>`<button class="tab ${accountFilter===x?'active':''}" data-filter="${x}" aria-pressed="${accountFilter===x}">${x}</button>`).join('')}</div>${view==='Cards'?accountList(list):`<div class="tablewrap"><table><thead><tr><th>Account</th><th>Freshness</th><th>Balance</th><th>Equity</th><th>Risk status</th></tr></thead><tbody>${list.map(a=>`<tr><td><button data-guardian="${a.id}">${accountLabel(a)}</button><p class="small muted">#${esc(a.number)} · ${esc(a.firm)} · ${a.currency}</p>${removalLink(a)}</td><td>${freshness(a,true)}</td><td>${amount(a,'balance')}</td><td>${amount(a,'equity')}</td><td>${guardianLabel(guardianState(a).label,guardianState(a).tone)}</td></tr>`).join('')}</tbody></table>${!list.length?'<div class="empty">No accounts match.</div>':''}</div>`}</section></div>`}
 function guardianPage(){const a=current();return heading('Risk center','Account-specific rules, data freshness and coverage.',btn('Switch account','data-open="switch"'))+`<div class="grid">${guardianCard(a,true)}<section class="card span4">${section('Account context')}${setupActions(a)}${a?`${freshness(a)}<h2 style="margin:14px 0 4px">${accountLabel(a)}</h2><p class="small muted">#${esc(a.number)} · ${esc(a.firm)} · ${esc(a.provider)} · ${a.currency}</p><div class="divider"></div>${metric('Balance',amount(a,'balance'),a.freshness==='fresh'?'Current':'Last known')}${btn('View activity','data-page="trade"','link')}<p class="note">Rule status is based on server measurements, not inferred from balance or P&L. No claim of broker enforcement.</p>`:'<div class="empty">No account selected.</div>'}</section><section class="card span12">${section('All account health')}${accountList(accounts)}</section></div>`}
-function tradePage(){const a=current(),g=guardianState(a);return heading('Activity','Inspect open positions, pending orders and closed trades.',btn('Switch account','data-open="switch"'))+`<div class="grid"><section class="card span12 activitycontext"><div class="row" style="justify-content:space-between;flex-wrap:wrap">${pill(g.label,g.tone)}${btn('Risk details','data-page="guardian"','link')}</div><p class="small muted">${esc(g.detail)}</p>${a?.limitAlerts===false?'<p class="small muted">API limit alerts unavailable.</p>':''}</section>${activityBlock(a)}${analytics()}</div>`}
+function tradePage(){
+ const a=current(),g=guardianState(a);
+ if(founderPilot){
+  const perf=recentPerformance(a);
+  const flag=a&&g.tone!=='green'?`<div class="activityFlag">${pill(g.label,g.tone)}${btn('Risk details','data-page="guardian"','link')}</div>`:'';
+  return heading('Activity',esc(accountIdentity(a)),btn('Switch account','data-open="switch"','link'))+
+   '<div class="grid">'+activityBlock(a,false,flag,positionChart(a))+perf.replace('span6','span7')+
+   (a?guardianCard(a).replace('span5',perf?'span5':'span12'):'')+analytics()+'</div>';
+ }
+ return heading('Activity','Inspect open positions, pending orders and closed trades.',btn('Switch account','data-open="switch"'))+`<div class="grid"><section class="card span12 activitycontext"><div class="row" style="justify-content:space-between;flex-wrap:wrap">${pill(g.label,g.tone)}${btn('Risk details','data-page="guardian"','link')}</div><p class="small muted">${esc(g.detail)}</p>${a?.limitAlerts===false?'<p class="small muted">API limit alerts unavailable.</p>':''}</section>${activityBlock(a)}${analytics()}</div>`}
 function analytics(){const a=current(),source=a&&a.freshness!=='disconnected'?a.closed:null;if(!source)return '<section class="card span12 empty">Closed-trade history is unavailable for this account.</section>';const data=visibleCloses(source);
  if(!data.length)return `<section class="card span12">${section('Performance',freshness(a))}${source.length&&activity!=='Closed'?historyFilters(source):''}<p class="small muted">${source.length?'No closes match these filters.':'No closed trades yet.'}</p></section>`;
  const net=data.reduce((s,t)=>s+t.pnl,0),wins=data.filter(t=>t.pnl>0),losses=data.filter(t=>t.pnl<0),by=Object.create(null);for(const t of data)by[t.symbol]=(by[t.symbol]||0)+t.pnl;let running=0,values=[0,...[...data].sort((a,b)=>Date.parse(a.closeTime)-Date.parse(b.closeTime)).map(t=>running+=t.pnl)],lo=Math.min(...values,0),hi=Math.max(...values,0),range=Math.max(1,hi-lo),points=values.map((v,i)=>`${8+i*304/Math.max(1,values.length-1)},${12+(hi-v)*116/range}`).join(' '),max=Math.max(1,...Object.values(by).map(Math.abs));return `<section class="card span12" id="performance">${section('Performance',freshness(a))}<p class="small muted">${esc(accountIdentity(a))} · Loaded closed-trade history</p>${founderPilot&&activity==='Closed'?'':historyFilters(source)}${!data.length?'<p class="small muted">No matching closed trades.</p>':''}<div class="metricgrid">${metric('Net P&L',money(net,a.currency,true),'Filtered loaded closed trades',color(net))}${metric('Win rate',data.length?(wins.length/data.length*100).toFixed(1)+'%':'—',`${wins.length} of ${data.length} loaded trades`)}${metric('Profit factor',losses.length?(wins.reduce((s,t)=>s+t.pnl,0)/Math.abs(losses.reduce((s,t)=>s+t.pnl,0))).toFixed(2):'—','Gross wins / gross losses')}${metric('Closed trades',String(data.length),'Filtered sample only')}</div>${inlineInsight(a,data,'Current Activity filters')}</section><section class="card span7">${section('Cumulative realized P&L')}<svg class="chart" viewBox="0 0 320 150" role="img" aria-label="Cumulative realized P and L from filtered sample"><path class="gridline" d="M8 12H312M8 70H312M8 128H312"/><polyline class="curve" points="${points}"/><text x="8" y="145">Start</text><text x="280" y="145">End</text></svg><p class="small muted">Loaded closed trades, not account equity or full account history.</p></section><section class="card span5">${section('By instrument')}${Object.entries(by).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).map(([s,v])=>`<div class="symbolrow"><b>${esc(s)}</b><div class="bar ${color(v)}"><i style="width:${Math.abs(v)/max*100}%"></i></div><span class="num ${color(v)}" style="text-align:right">${money(v,a.currency,true)}</span></div>`).join('')||'<p class="empty">No matching trades.</p>'}</section><section class="card span12">${section('Reflect on your session')}<p class="small muted">Review the evidence and record what you learned in your routine journal. Financial results alone do not establish plan adherence.</p>${btn('Open review journal','data-open-journal','link')}</section>`}
@@ -1091,7 +1219,7 @@ function render(keep=false){
  $('#main').innerHTML=({home,learn:school.view,accounts:accountsPage,guardian:guardianPage,trade:tradePage,review:routinePage,discipline:routinePage}[page]||home)();if(page==='discipline'){
   restoreReviewDrafts();
   if(founderPilot){
-   $('#main .grid')?.classList.add('focusedReview');
+   $('#main .dayWork')?.parentElement.classList.add('focusedReview');
    chooseStep(activeRoutine||(nextStep()==='done'?'reflect':nextStep()));
   }
  }
@@ -1099,17 +1227,22 @@ function render(keep=false){
  if(next&&focus){next.focus({preventScroll:true});next.setSelectionRange(...focus)}
  const chart=$('.lensPlot');if(chart)chart.scrollLeft=offset??chart.scrollWidth;
  scrollTo(0,keep?y:0);if(founderPilot)school.enterPage(keep)}
-function openDialog(title,body){if($('#overlay').hidden)opener=document.activeElement;$('#dialog').innerHTML=`<div class="sectionhead"><h2 id="dialogTitle">${esc(title)}</h2><button class="iconbtn" data-close aria-label="Close">${icon('close')}</button></div>${body}`;$('#overlay').hidden=false;$('#shell').inert=true;$('#dialog button').focus()}
+function openDialog(title,body){if($('#overlay').hidden)opener=document.activeElement;$('#dialog').scrollTop=0;$('#dialog').innerHTML=`<div class="sectionhead"><h2 id="dialogTitle">${esc(title)}</h2><button class="iconbtn" data-close aria-label="Close">${icon('close')}</button></div>${body}`;$('#overlay').hidden=false;$('#shell').inert=true;$('#dialog button').focus()}
 function closeDialog(){if($('#overlay').hidden)return;
  const updateDirectory=(page==='accounts'&&$('#ticket'))||syncBehindDialog;
  entryEpoch++;entryConfig=null;if(widgetCallback){delete window[widgetCallback];widgetCallback=null;}$('#overlay').hidden=true;$('#dialog').replaceChildren();$('#shell').inert=false;if(opener?.isConnected)opener.focus();opener=null;if(updateDirectory)renderSync()}
 function switchContext(id){
- if(id!==selected){journalCue='';school.reset();weekBack=0;activeRoutine='';historyPage=historyPeriod=0;symbolFilter=resultFilter='All';activityLimit=12;historyDays=30;selected=id;if(page==='learn')$('#main').replaceChildren()}
+ if(id!==selected){openTrace=null;journalCue='';school.reset();weekBack=0;activeRoutine='';historyPage=historyPeriod=0;symbolFilter=resultFilter='All';activityLimit=12;historyDays=30;selected=id;if(page==='learn')$('#main').replaceChildren()}
 }
 function select(id,destination){if(!accounts.some(a=>a.id===id))return;switchContext(id);symbolFilter='All';resultFilter='All';activity='Open';if(destination)page=destination;closeDialog();render();$('#announce').textContent='Selected '+accountIdentity(current());refreshWorkspace()}
-function open(name){const a=current();if(name==='performance-evidence'){performanceEvidence();return}if(name==='more'){moreMenu();return}if(name==='discipline'){closeDialog();page=name;render();return}if(name==='switch')openDialog('Switch account',`<p class="small muted">Choose by trading account number, allocation and stage.</p><div class="switch-list">${accountPicker()}</div>`+btn('Manage accounts','data-page="accounts"'));else if(name==='notifications')openDialog('Notifications',notificationContent());else if(name==='profile')profileDialog();else if(name==='add')discoveryDialog();else if(name==='settings')openDialog('Workspace settings','<p class="muted">Replacement candidate. Account data is read-only.</p>'+btn('Refresh account data','data-reset'));}
+function open(name){const a=current();if(name==='performance-evidence'){performanceEvidence();return}if(name==='more'){moreMenu();return}if(name==='discipline'){closeDialog();page=name;render();return}if(name==='switch')openDialog('Switch account',`<p class="small muted">Choose by trading account number, allocation and stage.</p><div class="switch-list">${accountPicker()}</div>`+btn('Manage accounts','data-page="accounts"'));else if(name==='notifications'){noticeTab='All';openDialog('Notifications',notificationContent())}else if(name==='profile')profileDialog();else if(name==='add')discoveryDialog();else if(name==='settings')workspaceSettings();
+ else if(name==='checkins'){noticeTab='Account alerts';openDialog('Private check-ins',notificationContent())};}
 function reset(){closeDialog();refreshWorkspace()}
 document.addEventListener('click',e=>{let b=e.target.closest('button');if($('#linkRules[aria-busy="true"]')&&(e.target===$('#overlay')||b?.hasAttribute('data-close')))return;if(!b){if(e.target===$('#overlay'))closeDialog();return}let d=b.dataset;
+ if('motion'in d){
+  const on=document.body.classList.toggle('reduce');
+  b.setAttribute('aria-pressed',String(on));b.classList.toggle('chosen',on);return
+ }
  if(d.dateRead){openDay(d.dateRead);return}
  if(d.week){weekBack=Math.max(0,weekBack+Number(d.week));render(true);return}
  if(d.days){historyDays=Number(d.days);render(true);return}
@@ -1148,7 +1281,7 @@ const school=(()=>{
 const allowed=()=>founderPilot&&workspaceAccepted&&acceptedToken&&acceptedToken===storedToken();
 const scopeKey=()=>current()?.id||'no-account';
 const usd=v=>money(v,'USD');
-const motionOK=()=>!document.hidden&&!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const motionOK=()=>!document.body.classList.contains('reduce')&&!document.hidden&&!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const row=(a,b)=>'<div class="row apart">'+a+b+'</div>';
 const hint=t=>'<p class="muted small">'+t+'</p>';
 const action=(t,k,c='link')=>btn(t,'data-course="'+k+'"',c);
@@ -1691,7 +1824,7 @@ function handle(b){
  closeDialog();track='path';render();
  if(key==='focusTopic'&&cleared.has(focusedSkill))startRound(focusedSkill)
 }
-return {curve:(data,c,i)=>sparkData(data,c==='USD'?'$':' '+c,'home',true,i),view:()=>allowed()?classroom():'',suggest:()=>allowed()?coachBlock(true):'',handle,reset:resetPractice,enterPage};
+return {curve:(data,c,i)=>sparkData(data,c==='USD'?'$':' '+c,'home',true,i),openCurve:(data,c)=>sparkData(data,c==='USD'?'$':' '+c,'openPL'),view:()=>allowed()?classroom():'',suggest:()=>allowed()?coachBlock(true):'',handle,reset:resetPractice,enterPage};
 })();
 let journalCue='';
 window.matchMedia?.('(max-width:759px)').addEventListener?.('change',()=>{
@@ -1747,7 +1880,7 @@ document.addEventListener('submit',async e=>{
 });
 
 // Unpublished candidate. Do not deploy or expose the QA harness.
-function clearWorkspace(){activeRoutine='';weekBack=0;historyPage=historyPeriod=0;symbolFilter=resultFilter='All';activityLimit=12;historyDays=30;school.reset();journalCue='';lens=null;workspaceAccepted=false;clearReview();accounts=[];selected=null;workspaceUser={name:'Trader'};workspaceNews={available:false,events:[],validUntil:0};seenRisk.clear();closeDialog();render();}
+function clearWorkspace(){openTrace=null;activeRoutine='';weekBack=0;historyPage=historyPeriod=0;symbolFilter=resultFilter='All';activityLimit=12;historyDays=30;school.reset();journalCue='';lens=null;workspaceAccepted=false;clearReview();accounts=[];selected=null;workspaceUser={name:'Trader'};workspaceNews={available:false,events:[],validUntil:0};seenRisk.clear();closeDialog();render();}
 function storedToken(){if(!canonicalEntry())return null;try{const stored=localStorage.getItem('tali_session_token_v1')||null;return telegramLaunch.recognized&&stored!==verifiedLaunchSession?null:stored}catch(_){return null}}
 function invalidateWorkspace(token){
   entryEpoch++;entryConfig=null;if(widgetCallback){delete window[widgetCallback];widgetCallback=null;}
@@ -2396,6 +2529,7 @@ function renderSync(){
   if(form&&name){const next=[...document.querySelectorAll('form[data-routine]')].find(f=>f.dataset.routine===form.dataset.routine);const field=[...(next?.elements||[])].find(e=>e.name===name&&(e.type!=='radio'||e.value===value));if(field&&!field.disabled){field.focus({preventScroll:true});if(selection)try{field.setSelectionRange(...selection)}catch(_){}}}
 }
 function markWorkspaceDelayed(){
+  openTrace=null;
   accounts=accounts.map(TaliRevisionData.staleAccount);workspaceNews={available:false,events:[],validUntil:0};
   closeDialog();renderSync();
   $('#announce').textContent='Connection unavailable. Last-known account values are not current.';
@@ -2433,10 +2567,11 @@ async function refreshWorkspace(){
     workspaceAccepted=true;accounts=TaliRevisionData.reconcileAccounts(accounts,next.accounts,next.apiListingAvailable);
     workspaceUser=next.user;workspaceNews=next.news;
     if(!accounts.some(a=>a.id===selected))switchContext(accounts[0]?.id??null);
+    observePositions(current());
     workspaceFailures=0;workspaceRetryAt=Date.now()+10000;
     // Close the initial retry gate only after the server accepts the session.
     if(initial&&['Sign in required','Workspace unavailable','Founder access unavailable'].includes($('#dialogTitle')?.textContent))closeDialog();
-    if(!$('#overlay').hidden&&['Switch account','Notifications'].includes($('#dialogTitle')?.textContent))closeDialog();
+    if(!$('#overlay').hidden&&['Switch account','Notifications','Private check-ins'].includes($('#dialogTitle')?.textContent))closeDialog();
     renderSync();
     $('#announce').textContent=next.partial?'Some account data is unavailable.':'Account data refreshed.';
     if((initial||page==='discipline'||routineState)&&!reviewBusy&&$('#overlay').hidden)void loadReview({lesson:page==='discipline'});
@@ -2459,6 +2594,11 @@ setInterval(()=>{
   let changed=false;
   accounts=accounts.map(a=>{if(a.freshness==='fresh'&&Date.now()>=a.validUntil){changed=true;return TaliRevisionData.staleAccount(a)}return a});
   accounts=accounts.map(a=>{
+    if(a.positions&&a.positionsUntil&&a.positionsUntil<=Date.now()){
+      changed=true;
+      if(a.id===selected)openTrace=null;
+      a={...a,positions:null,positionsUntil:0};
+    }
     if(a.closed&&!(a.historyUntil>Date.now())){
       changed=true;
       return {...a,closed:null,net:null,historyUntil:0};
