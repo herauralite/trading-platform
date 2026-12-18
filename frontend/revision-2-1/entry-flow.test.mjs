@@ -39,8 +39,8 @@ function api(){
  }
  return a
 }
-async function boot(a,{token=null,url='https://www.talitrade.com/app',callback=false}={}){
- const dom=new JSDOM(html,{url,runScripts:'dangerously',pretendToBeVisual:true,resources:{interceptors:[resources]},beforeParse(w){
+async function boot(a,{token=null,url='https://www.talitrade.com/app',callback=false,fixture=html}={}){
+ const dom=new JSDOM(fixture,{url,runScripts:'dangerously',pretendToBeVisual:true,resources:{interceptors:[resources]},beforeParse(w){
   w.fetch=a.fetch;w.scrollTo=()=>{};w.HTMLElement.prototype.scrollIntoView=()=>{};
   if(token)w.localStorage.setItem('tali_session_token_v1',token)
   if(callback){w.sessionStorage.setItem('tali_revision_oidc_state','fixture-state');w.sessionStorage.setItem('tali_revision_oidc_nonce','fixture-nonce')}
@@ -215,3 +215,51 @@ test('revoked founder access prevents token submission even with the reconnect s
   assert.equal(w.eval('accounts.length'),0);
  }finally{w.close()}
 });
+
+test('refined founder course completes both paths locally without mutating the daily routine',async()=>{
+ const a=api(),base=a.fetch,posts=[];
+ a.fetch=async(url,opts={})=>{
+  if(opts.method&&opts.method!=='GET')posts.push(new URL(url).pathname);
+  if(new URL(url).pathname==='/discipline/founder-access')return {ok:true,status:200,json:async()=>({allowed:true})};
+  return base(url,opts)
+ };
+ // Expose course data only in this synthetic DOM for the answer driver.
+ const fixture=html.replace('return {curve:(data,c,i)=>','window.practiceFixture={course,getQuestion,round:()=>round};return {curve:(data,c,i)=>');
+ const w=await boot(a,{token:session,url:'https://www.talitrade.com/founder-beta',fixture});
+ const errors=[];w.addEventListener('error',e=>errors.push(e.message));
+ try{
+  await until(()=>w.eval('workspaceAccepted&&!workspaceBusy'));
+  click(w,'#rail [data-page=learn]');
+  const study=x=>click(w,'[data-study="'+x+'"]');
+  const {course,getQuestion,round}=w.practiceFixture;
+  assert.equal(course.length,14);
+  let answers=0;
+  for(let i=0;i<course.length;i++){
+   if(i===7)study('chapter:1');
+   study('start:'+i);
+   while(round().queue.length){
+    const key=round().queue[0],question=getQuestion(key);
+    assert.ok(q(w,'.exercise'),key);
+    if(question.kind==='dial'){
+     const field=q(w,'#exerciseDial');field.value=String(question.answer);
+     field.dispatchEvent(new w.Event('input',{bubbles:true}));
+    }else if(question.kind==='order')question.order.forEach(k=>study('tile:'+k));
+    else if(question.kind==='pair')question.pairs.forEach((_,k)=>{study('pair:0:'+k);study('pair:1:'+k)});
+    else if(question.kind==='multi')question.answer.forEach(k=>study('pick:'+k));
+    else{
+     if(question.kind==='replay')for(let n=0;n<question.answer;n++)study('nextFrame');
+     study('pick:'+question.answer);
+    }
+    study('grade');assert.equal(round().correct,true,key+' '+JSON.stringify(errors));
+    study('advance');answers++;
+   }
+   assert.ok(q(w,'.results'),String(i));
+   study('exit');
+  }
+  assert.equal(answers,60);
+  assert.deepEqual(posts,[]);
+  assert.deepEqual(errors,[]);
+  w.eval('invalidateWorkspace(null)');
+  assert.equal(q(w,'.school'),null)
+ }finally{w.close()}
+})

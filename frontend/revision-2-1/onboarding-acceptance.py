@@ -37,10 +37,17 @@ with sync_playwright() as pw:
     if path.endswith('/7/trades'):
      return res(dict(has_more=False,trades=[dict(entry_key=f'mtapi:7:{i}',symbol='EURUSD',net_profit=pnl,
        close_time=(now-timedelta(days=i+1)).isoformat().replace('+00:00','Z')) for i,pnl in enumerate([20,-5,-30,100])]))
-    if path=='/discipline/today':return res(dict(enabled=True,date='2026-12-17',activities={}))
+    if path=='/discipline/today':return res(dict(enabled=True,date='2026-12-17',activities={},consistency=dict(history=[
+     dict(date=(datetime(2026,12,17)-timedelta(days=i)).date().isoformat(),state='today' if not i else 'partial',status='partial') for i in reversed(range(30))])))
     if path=='/auth/me':return res({'user':{'telegram_user_id':'900000001','first_name':'Test'},'accounts':[]})
+    if path=='/account-setup/connections/8':return res(dict(version=0,profile=None,connection_id=8))
     if path=='/connectors/matchtrader-api/connections':
-     return res({'connections':[{'card':{'id':7,'account_key':'mtapi:7','masked_login':'…1234','broker_name':'Sample','currency':'USD','status':state['status']}}],'service':{'accepting_connections':False}})
+     second=dict(id=8,account_key='mtapi:8',masked_login='…5678',broker_name='Example',currency='USD',status='active')
+     if req.method=='POST':
+      assert req.post_data_json=={'token':'second-synthetic-key-only'}
+      state['added']=True
+      return res(dict(ok=True,card=second))
+     return res({'connections':[{'card':{'id':7,'account_key':'mtapi:7','masked_login':'…1234','broker_name':'Sample','currency':'USD','status':state['status']}}]+([dict(card=second)] if state.get('added') else []),'service':{'accepting_connections':True}})
     if path.endswith('/7/rotate') and req.method=='POST':
      if not state.get('attempted'):
       state['attempted']=True
@@ -60,7 +67,30 @@ with sync_playwright() as pw:
    def check(step):
     p.locator('#dialogTitle').filter(has_text=step).wait_for()
     assert p.locator('#dialog').evaluate('d=>d.scrollWidth<=d.clientWidth+1'),(step,width)
-   p.locator('[data-link-id]').first.click();check('Reconnect')
+   p.locator('[data-date-read]').first.wait_for()
+   assert p.locator('[data-date-read]').count()==(7 if width<760 else 30)
+   p.locator('[data-page=learn]:visible').first.click()
+   p.locator('.school').wait_for()
+   assert p.locator('.station').count()==7
+   assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),width
+   p.locator('.launch [data-study]').click()
+   p.locator('.exercise').wait_for()
+   p.click('[data-study=tip]')
+   p.evaluate("renderSync()")
+   assert p.locator('.playCard .coach').is_visible()
+   p.click('[data-study=exit]')
+   p.click('[data-study="chapter:1"]')
+   p.locator('.launch [data-study]').click()
+   p.locator('.exercise').wait_for()
+   p.click('[data-study=exit]')
+   p.locator('[data-page=accounts]:visible').first.click()
+   p.locator('[data-open=add]').first.click()
+   p.fill('[name=token]','second-synthetic-key-only')
+   p.click('#connectAccountForm button');check('Where')
+   assert '…5678' in p.inner_text('#ticket') and state['status']=='needs_reauth'
+   assert 'second-synthetic-key-only' not in p.content()
+   p.click('[data-close]')
+   p.locator('[data-link-id="mtapi:7"]').first.click();check('Reconnect')
    p.fill('[name=token]','synthetic-test-input-only')
    p.click('#connectAccountForm button')
    p.get_by_text('This key belongs to another login. Nothing changed.',exact=True).first.wait_for()
@@ -76,8 +106,15 @@ with sync_playwright() as pw:
    p.click('#linkRules [type=submit]');check('Review account')
    p.click('#linkRules [type=submit]');p.locator('#linkRules').wait_for(state='detached')
    assert state['saved']['status']=='saved' and not errors,errors
+   p.locator('[data-page=home]:visible').first.click()
+   p.locator('.historySlider').wait_for()
+   p.evaluate('window.historyExpiry=current().historyUntil; current().historyUntil=0; workspaceRetryAt=Date.now()+5000')
+   p.locator('.refinedPerformance').wait_for(state='detached')
+   p.evaluate('current().historyUntil=window.historyExpiry; renderSync()')
+   p.locator('.historySlider').wait_for()
+   assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
    p.locator('[data-page=accounts]:visible').first.click()
-   p.locator('[data-lens-id]').first.click()
+   p.locator('[data-lens-id="mtapi:7"]').first.click()
    p.get_by_text('1 of 2 finished positive').wait_for()
    p.locator('[data-closepoint]').first.click()
    assert '5.00' in p.inner_text('#lensTrade')
