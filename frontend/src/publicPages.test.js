@@ -39,3 +39,23 @@ test('landing: FAQ toggle icons are not read aloud and logo links go home', () =
   assert.equal(page.includes('class="brand" href="#"'), false, 'no logo link points at "#"')
   assert.equal((page.match(/class="brand" href="\/" aria-label="TaliTrade home"/g) || []).length, 2)
 })
+
+test('homepage forwards only Telegram fragments to the fixed same-origin entry', async () => {
+  const { runInNewContext } = await import('node:vm')
+  const page = read('landing.html')
+  const script = page.match(/<script id="telegram-entry">([\s\S]*?)<\/script>/)[1]
+  assert.ok(page.indexOf(script) < page.indexOf('<link'))
+  function open(hash, origin = 'https://www.talitrade.com') {
+    const calls = []
+    runInNewContext(script, { URLSearchParams, location: { origin, hash, search: '?view=classic', replace: path => calls.push(path) } })
+    return calls
+  }
+  for (const hash of ['', '#questions', '#journey-intro', '#next=tgWebAppData']) assert.deepEqual(open(hash), [])
+  assert.deepEqual(open('#tgWebAppData=test', 'https://preview.example'), [])
+  const signed = 'user=%7B%22first_name%22%3A%22A%2BB%22%7D&hash=' + 'a'.repeat(64)
+  const fragment = '#tgWebAppData=' + encodeURIComponent(signed) + '&tgWebAppVersion=8.0'
+  assert.deepEqual(open(fragment + '&next=https://example.org'), ['/app' + fragment])
+  // Preserve malformed markers and duplicates so /app fails closed.
+  assert.deepEqual(open('#tgWebAppPlatform=ios'), ['/app#tgWebAppPlatform=ios'])
+  assert.deepEqual(open('#tgWebAppData=a&tgWebAppData=b'), ['/app#tgWebAppData=a&tgWebAppData=b'])
+})
