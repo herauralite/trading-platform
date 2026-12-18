@@ -108,6 +108,10 @@ with sync_playwright() as pw:
    assert state['saved']['status']=='saved' and not errors,errors
    p.locator('[data-page=home]:visible').first.click()
    p.locator('.historySlider').wait_for()
+   p.evaluate('window.historyExpiry=current().historyUntil; current().historyUntil=0; workspaceRetryAt=Date.now()+5000')
+   p.locator('.refinedPerformance').wait_for(state='detached')
+   p.evaluate('current().historyUntil=window.historyExpiry; renderSync()')
+   p.locator('.historySlider').wait_for()
    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
    p.locator('[data-page=accounts]:visible').first.click()
    p.locator('[data-lens-id="mtapi:7"]').first.click()

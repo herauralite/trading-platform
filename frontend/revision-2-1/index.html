@@ -1661,6 +1661,9 @@ setInterval(()=>{
   let changed=false;
   accounts=accounts.map(a=>{if(a.freshness==='fresh'&&Date.now()>=a.validUntil){changed=true;return TaliRevisionData.staleAccount(a)}return a});
   if(workspaceNews.available&&Date.now()>=workspaceNews.validUntil){workspaceNews.available=false;changed=true}
+  // History expires independently of the snapshot. Leave any key form untouched.
+  const performanceCard=$('.refinedPerformance');
+  if(performanceCard&&!TaliRevisionData.reviewCloses(current(),historyDays))performanceCard.remove();
   if(lens&&$('#lensTrade')&&!lensData())changed=true;
   if(changed){closeDialog();renderSync()}
   if(token&&!document.hidden&&navigator.onLine!==false&&Date.now()>=workspaceRetryAt&&!workspaceBusy)refreshWorkspace();
