@@ -51,6 +51,13 @@
       (stats.winning_entries===undefined||stats.winning_entries===pnl.filter(x=>x>0n).length)&&
       (stats.losing_entries===undefined||stats.losing_entries===pnl.filter(x=>x<0n).length);
   }
+  // Saved limits are only measurable when the trader also said how they are measured and when the day resets.
+  function measuredRules(fr){
+    const d=fr?.dailyLoss,o=fr?.overall;
+    const daily=!!d&&(d.base==='sod_higher'||d.base==='sod_balance'||d.base==='sod_equity'||(d.base==='starting'&&!!fr.dailyFrom))&&!!fr.dailyReset&&!!fr.dailyResetZone;
+    const overall=!!o&&['static','trailing'].includes(fr.overallMode)&&['balance','equity'].includes(fr.overallRef);
+    return daily&&overall?'complete':'unverified';
+  }
   function fromApi(card,profile,s,closed,now=Date.now()){
     if(!Number.isSafeInteger(card?.id)||card.id<=0||card.account_key!=='mtapi:'+card.id) return null;
     const matched=s?.connection?.id===card.id&&s.connection.account_key===card.account_key&&s.connection.currency===card.currency;
@@ -63,7 +70,7 @@
     const available=fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&closed?.has_more===false&&Array.isArray(closed.trades)&&closed.trades.length===s.history.closed_entry_count&&closed.trades.every(t=>typeof t?.entry_key==='string'&&t.entry_key.startsWith(card.account_key+':')&&number(t.net_profit)!==null)&&new Set(closed.trades.map(t=>t.entry_key)).size===closed.trades.length&&matchesLedger(closed.trades,s.history.period_stats);
     return {id:card.account_key,connectionStatus:card.status,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
       starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
-      setupStatus:profile?.status==='saved'?'saved':profile?.status==='in_progress'?'in_progress':'none',limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
+      setupDetail:profile?.status==='saved'?measuredRules(profile.firmRules):null,setupStatus:profile?.status==='saved'?'saved':profile?.status==='in_progress'?'in_progress':'none',limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
       validUntil:fresh?Math.min(Date.parse(s.summary.fetched_at),Date.parse(s.freshness.summary.last_success_at))+60000:0,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
       positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,

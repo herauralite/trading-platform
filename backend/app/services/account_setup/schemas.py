@@ -144,6 +144,16 @@ class Personal(_Doc):
     alerts: Alerts | None = None
 
 
+class Preset(_Doc):
+    """Which published firm rules the trader started from, and which version of them. Only a record
+    of provenance: the values that apply are the ones in ``evaluation``/``firmRules``, which the
+    trader reviewed and confirmed. Never used to fill anything in on the server."""
+    firm: Literal["fundingpips"]
+    program: Literal["2step_standard", "2step_pro"]
+    version: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")     # the date the published rules were checked
+    variant: str | None = Field(default=None, max_length=24, pattern=r"^[a-z0-9_]+$")   # e.g. daily_5
+
+
 FLOWS = ("basics", "phase", "payout", "growth", "firm", "personal", "phaseStart", "cycle")
 
 
@@ -162,6 +172,7 @@ class Profile(_Doc):
     master: Master | None = None
     firmRules: FirmRules | None = None
     personal: Personal | None = None
+    preset: Preset | None = None
     done: dict[Literal["basics", "phase", "payout", "growth", "firm", "personal", "phaseStart", "cycle"], bool] = Field(default_factory=dict)
     resume: Resume | None = None
     draft: dict[str, Any] = Field(default_factory=dict)   # typed but not yet confirmed answers

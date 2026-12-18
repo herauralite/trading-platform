@@ -232,3 +232,19 @@ def test_unknown_reference_is_kept_as_entered():
     assert schemas.dump(p)["firmRules"]["dailyLoss"] == {"value": "4", "unit": "percent", "base": "sod_equity"}
     with pytest.raises(Exception):
         schemas.Profile.model_validate({"firmRules": {"dailyReset": "25:00"}})
+
+
+def test_preset_provenance_is_optional_and_strict():
+    from pydantic import ValidationError
+    base = {"schema_version": 1, "status": "saved", "firmRules": {"dailyLoss": {"unit": "percent", "value": "3", "base": "sod_higher"},
+                                                                  "overall": {"unit": "percent", "value": "6"}}}
+    ok = schemas.Profile.model_validate({**base, "preset": {"firm": "fundingpips", "program": "2step_pro", "version": "2026-12-18"}})
+    assert schemas.dump(ok)["preset"] == {"firm": "fundingpips", "program": "2step_pro", "version": "2026-12-18"}
+    assert "preset" not in schemas.dump(schemas.Profile.model_validate(base))          # percentage-only, no measurement details
+    for bad in ({"firm": "otherfirm", "program": "2step_pro", "version": "2026-12-18"},
+                {"firm": "fundingpips", "program": "2step_flex", "version": "2026-12-18"},
+                {"firm": "fundingpips", "program": "2step_pro", "version": "yesterday"},
+                {"firm": "fundingpips", "program": "2step_pro", "version": "2026-12-18", "variant": "DAILY 5"},
+                {"firm": "fundingpips", "program": "2step_pro", "version": "2026-12-18", "limits": {"daily": 3}}):
+        with pytest.raises(ValidationError):
+            schemas.Profile.model_validate({**base, "preset": bad})
