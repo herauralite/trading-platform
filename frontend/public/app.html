@@ -750,6 +750,9 @@ function clearGateTelegramError() {
 }
 
 function retryTelegramGateSetup() {
+  if (taliWidgetFailureTimer) clearTimeout(taliWidgetFailureTimer);
+  taliTelegramAuthStarted = false;
+  clearGateTelegramError();
   taliStep2InitStarted = false;
   taliWidgetScriptInjected = false;
   taliTelegramConfigFetchFailed = false;
@@ -918,7 +921,7 @@ async function validateStoredSession() {
     const data = await res.json();
     const user = normalizeTaliUserShape(data.user);
     if (!user) return { state: 'unavailable', status: res.status };
-    return { state: 'valid', user };
+    return { state: 'valid', user, token };
   } catch (_) {
     pushGateDiagnostic('/auth/me_failure=network session_restore');
     return { state: 'unavailable', status: 0 };
@@ -955,6 +958,35 @@ function unlockGate() {
   setTimeout(() => gate.style.display = 'none', 450);
 }
 
+// A reload loses Telegram's one-use launch fragment. Route normal sign-in and
+// verified session restoration using the same server gate as the workspace.
+async function routeFounderSession(token) {
+  if (location.origin !== 'https://www.talitrade.com' ||
+      !['/app', '/app/', '/app.html'].includes(location.pathname) ||
+      new URLSearchParams(location.search).get('view') === 'classic') return false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TALI_SESSION_CHECK_TIMEOUT_MS);
+  try {
+    const response = await fetch(getBaseApiUrl() + '/discipline/founder-access', {
+      headers: { Authorization: 'Bearer ' + token },
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: ctrl.signal,
+    });
+    if (token !== getSessionToken()) throw new Error('session_changed');
+    if (response.status === 404) return false;
+    if (!response.ok || (await response.json()).allowed !== true || token !== getSessionToken())
+      throw new Error('workspace_unconfirmed');
+    location.replace('/founder-beta');
+  } catch (_) {
+    document.getElementById('gate-signing').style.display = 'none';
+    document.getElementById('tg-widget-wrap').style.display = 'none';
+    setGateTelegramError('Could not confirm your workspace. Try again to continue.');
+    document.getElementById('gate-session-retry').style.display = 'block';
+  } finally {
+    clearTimeout(timer);
+  }
+  return true;
+}
+
 async function restoreSessionOrShowSignIn() {
   if (taliSessionRestoreRunning) return;
   taliSessionRestoreRunning = true;
@@ -969,6 +1001,10 @@ async function restoreSessionOrShowSignIn() {
   signing.textContent = 'Checking your sign-in…';
   signing.style.display = 'block';
   const result = await validateStoredSession();
+  if (result.state === 'valid' && await routeFounderSession(result.token)) {
+    taliSessionRestoreRunning = false;
+    return;
+  }
   signing.style.display = 'none';
   signing.textContent = 'Linking account…';
   taliSessionRestoreRunning = false;
@@ -1152,21 +1188,26 @@ function renderTelegramLegacyWidget() {
   script.setAttribute('data-onauth', 'onTelegramAuth(user)');
   script.setAttribute('data-request-access', 'write');
   script.setAttribute('data-tali-telegram-widget', '1');
+  // Cover both a stalled script and a missing widget with one load check.
+  // A rendered button never times out while waiting for the user.
+  const widgetRendered = () => !!wrap.querySelector('iframe, .telegram-login, div[id^="telegram-login"]');
+  taliWidgetFailureTimer = setTimeout(() => {
+    if (script.isConnected && !widgetRendered() && !taliTelegramAuthStarted) {
+      taliConfigRetryVisible = true;
+      setGateTelegramError('Telegram sign-in did not finish loading. Try again.');
+    }
+  }, 10000);
   script.onload = () => {
+    if (!script.isConnected) return;
     taliWidgetScriptInjected = true;
     const loading = document.getElementById('tg-widget-loading');
     if (loading) loading.style.display = 'none';
-    if (taliWidgetFailureTimer) clearTimeout(taliWidgetFailureTimer);
-    // Only a widget that never appeared is a failure. Someone who has not pressed the button yet
-    // has not failed to sign in, so no idle timer reports "did not complete".
-    taliWidgetFailureTimer = setTimeout(() => {
-      const widgetRendered = !!wrap.querySelector('iframe, .telegram-login, div[id^="telegram-login"]');
-      if (!widgetRendered && !taliTelegramAuthStarted) {
-        setGateTelegramError('Telegram sign-in did not finish loading. Disable blockers and verify you are on www.talitrade.com.');
-      }
-    }, 3000);
+    if (widgetRendered() && !taliTelegramAuthStarted && taliConfigRetryVisible) clearGateTelegramError();
   };
   script.onerror = () => {
+    if (!script.isConnected || taliTelegramAuthStarted) return;
+    clearTimeout(taliWidgetFailureTimer);
+    taliConfigRetryVisible = true;
     taliStep2InitStarted = false;
     taliWidgetScriptInjected = false;
     setGateTelegramError('Telegram sign-in widget could not be loaded. Check browser blockers and retry.');
@@ -1326,6 +1367,7 @@ window.onTelegramAuth = async function(tgUser) {
       throw new Error('widget_payload_incomplete');
     }
     const res = await fetch(getBaseApiUrl() + '/auth/telegram', {
+      signal: AbortSignal.timeout(15000),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(tgUser),
@@ -1343,10 +1385,9 @@ window.onTelegramAuth = async function(tgUser) {
   } catch (e) {
     document.getElementById('gate-signing').style.display = 'none';
     document.getElementById('tg-widget-wrap').style.opacity = '1';
-    if (!document.getElementById('gate-tg-error').textContent?.trim()) {
-      setGateTelegramError('Authentication failed. Please try again.');
-    }
-    console.error('TaliTrade: Telegram auth failed', e);
+    taliConfigRetryVisible = true;
+    setGateTelegramError(document.getElementById('gate-tg-error').textContent.trim() ||
+      'Telegram sign-in was interrupted. Try again without reloading.');
   }
 };
 
@@ -1376,6 +1417,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
   localStorage.setItem(TALI_SESSION_TOKEN_KEY, token);
   verifiedLaunchSession = token;
   sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
+  if (await routeFounderSession(token)) return;
   taliSessionAccepted = true;      // the backend just issued this session
 
   try {

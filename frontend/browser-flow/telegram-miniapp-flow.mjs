@@ -57,6 +57,9 @@ function makeBackend(opts = {}) {
         user: { telegramUserId: String(uid), firstName: 'Synthetic' }, accounts: [] })
     }
     const token = auth.replace(/^Bearer /, '')
+    if (p === '/discipline/founder-access') return json(opts.gate || 404, { allowed: opts.gate === 200 })
+    if (p === '/auth/telegram' && opts.interrupt) throw new TypeError('offline')
+    if (p === '/auth/telegram') return json(200, { ok: true, access_token: 'session-A', user: { telegramUserId: USER_A } })
     if (p === '/auth/me') {
       if (opts.meDown) throw new TypeError('Failed to fetch')
       const uid = db.sessions[token]
@@ -216,6 +219,28 @@ section('founder handoff')
 {
   const p = await boot(makeBackend({ founderBeta: true }), { fragment: launchFragment(initData(USER_A)) })
   check('persist only verified session and keep legacy dashboard closed during handoff', p.token() === 'session-A' && p.gateShown() && !p.db.requests.some(r => r.auth))
+}
+
+section('founder fallback after reload')
+{
+  const stored = { token: 'session-A', uid: USER_A }
+  const routed = (p) => p.gateShown() && p.db.requests.some(r => r.path === '/discipline/founder-access' && r.auth === 'Bearer session-A') &&
+    !p.db.requests.some(r => r.path.startsWith('/connectors/') || r.path === '/extension/status')
+  const r = await boot(makeBackend({ gate: 200 }), { stored })
+  check('restored founder stays behind gate through handoff', routed(r))
+  const w = await boot(makeBackend({ gate: 200 }))
+  await w.w.onTelegramAuth({ id: Number(USER_A), hash: 'ab'.repeat(32), auth_date: 1 })
+  check('widget login after reload uses founder gate before classic data', routed(w))
+  const interrupted = await boot(makeBackend({ interrupt: true }))
+  await interrupted.w.onTelegramAuth({ id: Number(USER_A), hash: 'ab'.repeat(32), auth_date: 1 })
+  check('interrupted Telegram auth offers in-place retry', interrupted.visible('gate-tg-retry') && !interrupted.token())
+  interrupted.w.document.getElementById('gate-tg-retry').click()
+  await sleep(50)
+  check('retry restores sign-in without reload', !interrupted.visible('gate-tg-retry') && !!interrupted.w.document.getElementById('tgOidcBtn'))
+  const down = await boot(makeBackend({ gate: 503 }), { stored })
+  check('gate outage allows retry without legacy data', routed(down) && down.visible('gate-session-retry'))
+  const draft = await boot(makeBackend({ gate: 200 }), { stored, fragment: '?view=classic' })
+  check('old setup draft still accessible', !draft.gateShown() && !draft.db.requests.some(r => r.path === '/discipline/founder-access'))
 }
 
 section('ordinary browser visits are unchanged')
