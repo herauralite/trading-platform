@@ -1767,11 +1767,18 @@ async function beginProfile(key,linked,reconnected=false){
   const profile=record.profile&&typeof record.profile==='object'?record.profile:null;
   const ctx={key,path,card,detected:record.detected,profile,version:record.version,currentFlow,token,lead};
   if(profile?.status==='saved'){showSavedSetup(ctx);return;}
+  const pending=profile?.draft;
+  const supportedModel=pending?.firm==='fundingpips'&&!pending.program&&
+    ['flex1','flex2','labs','zero'].includes(pending.model)&&
+    (pending.model==='flex2'?['','80','95'].includes(pending.split):pending.split==='')&&
+    (pending.model==='zero'?pending.stage==='funded':
+      pending.count===(pending.model==='flex2'?'2':'1')&&
+      (!pending.stage||pending.stage==='funded'||pending.stage==='1'||pending.model==='flex2'&&pending.stage==='2'));
   // A legacy setup can contain other flows whose drafts this editor cannot represent.
   if(profile && (profile.status!=='in_progress' ||
       Object.keys(profile).some(k=>!['schema_version','status','done','resume','draft'].includes(k)) ||
       Object.keys(profile.done||{}).length ||
-      Object.keys(profile.draft||{}).some(k=>!(k==='customRules'&&profile.draft[k]===true)&&!TaliRevisionEntry.setup.fields.includes(k)) ||
+      Object.keys(profile.draft||{}).some(k=>!(supportedModel&&['model','split'].includes(k))&&!(k==='customRules'&&profile.draft[k]===true)&&!TaliRevisionEntry.setup.fields.includes(k)) ||
       (profile.resume && !['account','limits','review'].includes(profile.resume.step)))){
     openDialog('Continue setup','<p>Your existing draft includes details saved in the original dashboard. Finish it there to keep your answers.</p><a class="btn primary" href="/app?view=classic">Open dashboard</a>');
     return;

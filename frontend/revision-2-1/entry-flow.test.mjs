@@ -770,3 +770,31 @@ test('FundingPips account type collapses, can change, and never reuses Pro limit
   }
  }finally{w.close()}
 })
+
+test('Finish later resumes assisted models and enforces a profitable-day plan after reopening',async()=>{
+ for(const model of ['flex1','labs','zero','flex2']){
+  const {w,puts}=await openSetup()
+  try{
+   tap(w,'[data-model="'+model+'"]')
+   const f=q(w,'#linkRules')
+   f.elements.size.value='50000'
+   if(model==='flex2'){
+    f.elements.stage.value='1'
+    f.elements.stage.dispatchEvent(new w.Event('change',{bubbles:true}))
+    tap(w,'[data-split="95"]')
+   }
+   click(w,'#linkRules [data-defer]');await until(()=>puts.length===1)
+  }finally{w.close()}
+  const resumed=await openSetup({profile:puts[0].profile,version:1})
+  try{
+   const page=resumed.w
+   assert.equal(q(page,'[data-model="'+model+'"]').getAttribute('aria-pressed'),'true')
+   if(model==='flex2'){
+    assert.equal(title(page),'Where are you now?')
+    q(page,'#linkRules').requestSubmit()
+    assert.match(q(page,'#linkRules [role=alert]').textContent,/Profitable-day/)
+    assert.equal(resumed.puts.length,0)
+   }
+  }finally{resumed.w.close()}
+ }
+})
