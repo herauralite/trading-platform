@@ -27,14 +27,18 @@ async def _allowed(principal: Principal = Depends(ingest_auth.require_session_pr
     return principal.user_id
 
 
+def is_single_founder(user_id: str) -> bool:
+    raw = os.getenv(discipline.ENV_FLAG, "").strip()
+    return bool(re.fullmatch(r"[1-9][0-9]+", raw)) and raw == str(user_id)
+
+
 @router.get("/founder-access")
 async def founder_access(response: Response, principal: Principal = Depends(ingest_auth.require_session_principal)):
     """Read-only eligibility check for the separately packaged founder review.
     A single numeric owner ID is required; off, global and multi-user settings all deny.
     No identity or routine is returned, and no routine day is created.
     """
-    raw = os.getenv(discipline.ENV_FLAG, "").strip()
-    if not re.fullmatch(r"[1-9][0-9]+", raw) or raw != str(principal.user_id):
+    if not is_single_founder(principal.user_id):
         raise HTTPException(404, "Not found", headers={"Cache-Control": "private, no-store"})
     response.headers["Cache-Control"] = "private, no-store"
     return {"allowed": True}

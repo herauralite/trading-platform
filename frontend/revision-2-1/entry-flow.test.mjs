@@ -143,6 +143,7 @@ async function founderSetup(status,options={}){
   const reply=(body,status=200)=>({ok:status<300,status,json:async()=>body});
   if(path==='/discipline/founder-access')return options.revoked?reply({},404):reply({allowed:true});
   if(path.endsWith('/connections')&&(opts.method||'GET')==='GET')return reply({service:{accepting_connections:true},connections:state?[{card:card()}]:[]});
+  if(path==='/account-setup/profiles')return reply({profiles:options.listed?[{connection_id:7,version:1,profile:options.listed}]:[]});
   if(path.endsWith('/connections')||path.endsWith('/rotate')){
     posts.push(path);assert.deepEqual(JSON.parse(opts.body),{token:brokerInput});
     if(options.reject)return reply({},409);
@@ -152,10 +153,12 @@ async function founderSetup(status,options={}){
   if(path==='/account-setup/connections/7'){
    if(opts.method==='PUT'){
     const body=JSON.parse(opts.body);puts.push(body);
+    if(options.loseFirst&&puts.length===1)throw Error('response lost');
     if(options.conflict)return reply({},409);
-    return reply({version:1,profile:body.profile});
+    return reply({version:body.base_version+1,profile:body.profile});
    }
-   return reply({connection_id:7,version:options.saved?1:0,profile:options.saved?{status:'saved'}:null});
+   if(options.profile)return reply({connection_id:7,version:options.version??1,profile:options.profile,detected:options.detected});
+   return reply({connection_id:7,version:options.saved?1:0,profile:options.saved?{status:'saved'}:null,detected:options.detected});
   }
   return base(url,opts);
  };
@@ -196,12 +199,23 @@ for(const funded of [false,true])test('first visit, reviewed '+(funded?'funded p
   fill({target:'8',daily:'5',basis:'sod_higher',reset:'00:00',zone:'America/New_York',overall:'10',mode:'static',ref:'equity'});
   f.requestSubmit();assert.equal(title(w),'Review account');assert.equal(puts.length,0);
   assert.match(q(w,'#ruleSummary').textContent,/5,000/);
-  click(w,'#linkRules [type=button]');assert.equal(f.elements.daily.value,'5');
-  f.requestSubmit();f.requestSubmit();await until(()=>puts.length===1);
+  // Compact summary: both groups are editable; the reset basis is spelled out.
+  assert.ok(q(w,'#ruleSummary [data-edit-step="0"]')&&q(w,'#ruleSummary [data-edit-step="1"]'));
+  assert.match(q(w,'#ruleSummary .resetBasis').textContent,/higher opening balance or equity at each reset, 00:00 America\/New_York/);
+  click(w,'#ruleSummary [data-edit-step="1"]');assert.equal(title(w),'Set your limits');assert.equal(f.elements.daily.value,'5');
+  f.requestSubmit();assert.equal(title(w),'Review account');
+  click(w,'#linkRules [data-back]');assert.equal(title(w),'Set your limits');f.requestSubmit();assert.equal(title(w),'Review account');
+  // Save is refused until the trader confirms limits and reset basis.
+  f.requestSubmit();await pause(60);assert.equal(puts.length,0);assert.match(f.querySelector('[role=alert]').textContent,/Confirm that these limits/);
+  assert.equal(w.document.activeElement,f.elements.confirmRules);
+  f.elements.confirmRules.checked=true;
+  f.requestSubmit();f.requestSubmit();await until(()=>puts.length===1);await pause(60);assert.equal(puts.length,1);
   const {profile,base_version}=puts[0];assert.equal(base_version,0);
   assert.equal(profile.type,funded?'master':'evaluation');assert.equal(profile.evaluation?.currentPhase,funded?undefined:2);
   assert.equal(profile.firmRules.dailyLoss.base,'sod_higher');assert.equal(profile.firmRules.overall.value,'10');
-  if(funded)await until(()=>q(w,'#dialog').textContent.includes('changed elsewhere'));
+  assert.equal(puts[0].profile.status,'saved');assert.deepEqual(puts[0].profile.draft,{});
+  if(funded){await until(()=>q(w,'#dialog').textContent.includes('changed elsewhere'));await pause(60);assert.equal(puts.length,1);assert.equal(q(w,'#linkRules'),null)}
+  else{await until(()=>q(w,'#overlay').hidden);assert.equal(puts.length,1)}
  }finally{w.close()}
 });
 test('revoked founder access prevents token submission even with the reconnect sheet open',async()=>{
@@ -262,4 +276,193 @@ test('refined founder course completes both paths locally without mutating the d
   w.eval('invalidateWorkspace(null)');
   assert.equal(q(w,'.school'),null)
  }finally{w.close()}
+})
+
+// ── Telegram Mini App launches (synthetic launch data; only the server can verify the signature) ──
+const launchData=(id)=>new URLSearchParams({query_id:'AAEsynthetic',user:JSON.stringify({id,first_name:'Synthetic'}),auth_date:String(Math.floor(Date.now()/1000)),hash:'cd'.repeat(32)}).toString()
+const launchUrl=(path,id)=>'https://www.talitrade.com'+path+'#tgWebAppData='+encodeURIComponent(launchData(id))+'&tgWebAppVersion=8.0&tgWebAppPlatform=ios'
+function miniApi({founder=true,exchange='ok',me={}}={}){
+ const a={calls:[]}
+ a.fetch=async(url,opts={})=>{
+  const u=new URL(url),path=u.pathname,auth=opts.headers?.Authorization||''
+  a.calls.push({path,auth,body:opts.body||null,url:String(url)})
+  const reply=(body,status=200)=>({ok:status<300,status,json:async()=>body})
+  if(path==='/auth/telegram/config')return reply(config)
+  if(path==='/auth/telegram/webapp'){
+   if(exchange==='replayed')return reply({reason:'webapp_replayed'},401)
+   const uid=JSON.parse(new URLSearchParams(JSON.parse(opts.body).init_data).get('user')).id
+   return reply({ok:true,access_token:'mini-'+uid})
+  }
+  if(path==='/auth/me'){const uid=me[auth.replace('Bearer ','')]??(auth.startsWith('Bearer mini-')?auth.slice(12):null);return uid?reply({user:{telegram_user_id:uid,first_name:'Synthetic'},accounts:[]}):reply({},401)}
+  if(path==='/discipline/founder-access')return founder?reply({allowed:true}):reply({},404)
+  if(path==='/connectors/matchtrader-api/connections')return reply({service:{accepting_connections:false},connections:[]})
+  if(path==='/extension/news')return reply({available:false})
+  return reply({},404)
+ }
+ return a
+}
+const noLaunchLeak=(w,a)=>!w.location.href.includes('tgWebApp')&&!a.calls.some(c=>c.url.includes('tgWebApp')||c.url.includes('cdcdcd')||c.url.includes('init_data'))&&!JSON.stringify(Object.entries(w.localStorage)).includes('cdcdcd')&&!JSON.stringify(Object.entries(w.sessionStorage)).includes('cdcdcd')
+test('founder Mini App launch signs in automatically and still requires the founder gate',async()=>{
+ const a=miniApi(),w=await boot(a,{url:launchUrl('/founder-beta',900000001)})
+ try{
+  await until(()=>w.eval('workspaceAccepted'));
+  assert.equal(w.localStorage.getItem('tali_session_token_v1'),'mini-900000001')
+  const paths=a.calls.map(c=>c.path);assert.equal(paths.filter(p=>p==='/auth/telegram/webapp').length,1)
+  assert.ok(paths.indexOf('/discipline/founder-access')>paths.indexOf('/auth/telegram/webapp'))
+  assert.ok(noLaunchLeak(w,a))
+ }finally{w.close()}
+})
+test('non-founder Mini App launch is denied by the server gate with no workspace data',async()=>{
+ const a=miniApi({founder:false}),w=await boot(a,{url:launchUrl('/founder-beta',900000002)})
+ try{await until(()=>title(w)==='Founder access unavailable');assert.equal(w.eval('accounts.length'),0);assert.ok(!a.calls.some(c=>c.path.startsWith('/connectors/')));assert.ok(noLaunchLeak(w,a))}finally{w.close()}
+})
+for(const [who,prior] of [['another user','900000003'],['the same user','900000001']])test('Mini App launch never uses a prior session ('+who+') before server verification',async()=>{
+ let release;const a=miniApi({me:{[session]:prior}}),base=a.fetch
+ a.fetch=async(url,opts={})=>{if(new URL(url).pathname==='/auth/telegram/webapp'&&!release){const held=new Promise(r=>{release=r});a.calls.push({path:'/auth/telegram/webapp',auth:opts.headers?.Authorization||'',url:String(url)});await held;a.calls.pop()}return base(url,opts)}
+ const w=await boot(a,{token:session,url:launchUrl('/founder-beta',900000001)})
+ try{
+  await until(()=>typeof release==='function');
+  assert.equal(w.localStorage.getItem('tali_session_token_v1'),null);assert.equal(w.eval('workspaceAccepted'),false);assert.equal(w.eval('accounts.length'),0)
+  assert.deepEqual(a.calls.map(c=>c.path),['/auth/telegram/webapp']);assert.ok(!a.calls.some(c=>c.auth))
+  assert.equal(title(w),'Sign in required');assert.ok(!w.location.href.includes('tgWebApp'))
+  release();await until(()=>w.eval('workspaceAccepted'))
+  assert.equal(w.localStorage.getItem('tali_session_token_v1'),'mini-900000001');assert.ok(!a.calls.some(c=>c.auth==='Bearer '+session))
+ }finally{w.close()}
+})
+const big='user='+encodeURIComponent('{"id":900000001}')+'&pad='+'x'.repeat(4200)+'&hash='+'cd'.repeat(32)
+for(const path of ['/founder-beta','/app'])for(const [label,fragment] of [
+ ['missing data','#tgWebAppVersion=8.0&tgWebAppPlatform=ios'],
+ ['malformed data only','#tgWebAppData='+encodeURIComponent('user=%7B%7D&hash=nothex')],
+ ['duplicate data','#tgWebAppData='+encodeURIComponent(launchData(900000001))+'&tgWebAppData='+encodeURIComponent(launchData(900000003))],
+ ['duplicate hash','#tgWebAppData='+encodeURIComponent(launchData(900000001)+'&hash='+'ab'.repeat(32))],
+ ['oversized data','#tgWebAppData='+encodeURIComponent(big)],
+])test(path+' '+label+' with a prior session: nothing restored, scrubbed, reopen guidance',async()=>{
+ const a=miniApi({me:{[session]:'900000003'}}),w=await boot(a,{token:session,url:'https://www.talitrade.com'+path+fragment})
+ try{
+  await until(()=>q(w,'#dialog')?.textContent.includes('open it again from the TaliTrade bot'))
+  await pause(150)
+  assert.deepEqual(a.calls,[]);assert.equal(w.localStorage.getItem('tali_session_token_v1'),null);assert.equal(w.eval('workspaceAccepted'),false)
+  assert.ok(!w.location.href.includes('tgWebApp'),w.location.href);assert.equal(q(w,'[data-miniapp-retry]'),null)
+  if(path==='/founder-beta')assert.ok(q(w,'#dialog a[href="/app"]'));else{assert.ok(q(w,'[data-sign-in]'));click(w,'[data-sign-in]');await until(()=>q(w,'[data-oidc-start]'));assert.deepEqual(a.calls.map(c=>c.path),['/auth/telegram/config'])}
+ }finally{w.close()}
+})
+test('Mini App network failure offers a safe retry and never restores the prior session',async()=>{
+ let n=0;const a=miniApi({me:{[session]:'900000003'}}),base=a.fetch
+ a.fetch=async(url,opts={})=>{if(new URL(url).pathname==='/auth/telegram/webapp'&&++n===1){a.calls.push({path:'/auth/telegram/webapp',auth:'',url:String(url)});throw new TypeError('Failed to fetch')}return base(url,opts)}
+ const w=await boot(a,{token:session,url:launchUrl('/founder-beta',900000001)})
+ try{
+  await until(()=>q(w,'[data-miniapp-retry]'));assert.equal(w.localStorage.getItem('tali_session_token_v1'),null);assert.ok(!a.calls.some(c=>c.auth))
+  click(w,'[data-miniapp-retry]');await until(()=>w.eval('workspaceAccepted'));assert.equal(w.localStorage.getItem('tali_session_token_v1'),'mini-900000001')
+ }finally{w.close()}
+})
+test('replayed Mini App launch shows a clear way forward and no data',async()=>{
+ const a=miniApi({exchange:'replayed'}),w=await boot(a,{url:launchUrl('/founder-beta',900000001)})
+ try{await until(()=>q(w,'#dialog')?.textContent.includes('open it again from Telegram'));assert.equal(w.localStorage.getItem('tali_session_token_v1'),null);assert.equal(q(w,'[data-miniapp-retry]'),null);assert.ok(q(w,'#dialog a[href="/app"]'));assert.ok(!a.calls.some(c=>c.path.startsWith('/connectors/')||c.path==='/discipline/founder-access'))}finally{w.close()}
+})
+test('Mini App launch helpers reject malformed data and strip only Telegram parameters',()=>{
+ const E=globalThis.TaliRevisionEntry??(()=>{const ctx={};new Function('globalThis',fs.readFileSync(new URL('./entry-data.js',import.meta.url),'utf8'))(ctx);return ctx.TaliRevisionEntry})()
+ assert.equal(E.telegramLaunch('#tgWebAppData='+encodeURIComponent('user=%7B%7D&hash=zz')).initData,'')
+ assert.equal(E.telegramLaunch('#tgWebAppData=a&tgWebAppData=b').initData,'')
+ assert.equal(E.telegramLaunch('#tgWebAppVersion=6.0').recognized,true);assert.equal(E.telegramLaunch('#tgWebAppData=bad').recognized,true);assert.equal(E.telegramLaunch('#other=1').recognized,false)
+ assert.equal(E.withoutTelegramLaunch('#tgWebAppData=x&tgWebAppVersion=8&keep=1'),'#keep=1')
+ assert.equal(E.webAppFailure(401,'webapp_stale').retry,false);assert.equal(E.webAppFailure(0).retry,true)
+})
+
+// ── Revision 2.1 onboarding: returning traders, verified facts, deferral, motion, mobile ──
+const detected={source:'Match-Trader',broker:'Fixture Broker',masked_login:'…1234',currency:'USD',reported_account_type:'DEMO',balance:'50123.45',equity:'50100.00',observed_at:new Date().toISOString(),not_supplied:['starting_size','evaluation_or_funded','evaluation_phase','profit_target','loss_limits','payout_rules']}
+const draft={schema_version:1,status:'in_progress',draft:{stage:'2',count:'2',size:'100000',daily:'4'},done:{},resume:{flow:'basics',step:'account'}}
+const savedProfile={schema_version:1,status:'saved',type:'evaluation',size:{amount:'100000',currency:'USD'},evaluation:{phaseCount:2,currentPhase:1,phaseTarget:{unit:'percent',value:'8',base:'starting'}},
+ firmRules:{dailyLoss:{unit:'percent',value:'5',base:'sod_balance'},dailyReset:'17:00',dailyResetZone:'America/New_York',overall:{unit:'percent',value:'10',base:'starting'},overallMode:'static',overallRef:'balance'},personal:{style:'Swing'},done:{basics:true,firm:true,phase:true}}
+test('first visit shows verified broker facts and asks only what the broker cannot supply, with no assumed rules',async()=>{
+ const {w}=await founderSetup('active',{profile:null,version:0,detected});
+ try{
+  w.eval('page="accounts";render()');click(w,'[data-profile-id="mtapi:7"]');await until(()=>q(w,'#linkRules'));
+  const v=q(w,'.verifiedCard');assert.match(v.textContent,/Verified by Match-Trader/);assert.match(v.textContent,/Fixture Broker/);assert.match(v.textContent,/…1234/);assert.match(v.textContent,/Demo/);assert.match(v.textContent,/50,123\.45/)
+  assert.match(v.textContent,/does not report your starting size, stage, target or loss limits/)
+  const f=q(w,'#linkRules');for(const k of ['stage','count','size','target','daily','basis','reset','zone','overall','mode','ref'])assert.equal(f.elements.namedItem(k).value,'',k+' is never prefilled')
+  f.requestSubmit();assert.equal(title(w),'Where are you now?');assert.equal(f.elements.stage.getAttribute('aria-invalid'),'true');assert.match(f.querySelector('[role=alert]').textContent,/Finish later/)
+  assert.match(q(w,'#setupLive').textContent,/Step 2 of 4/)
+ }finally{w.close()}
+})
+test('unsaved accounts are clearly marked as without limit protection',async()=>{
+ for(const [listed,label,action] of [[null,'Rules not set','Set up account'],[draft,'Setup in progress','Continue setup']]){
+  const {w}=await founderSetup('active',{listed});
+  try{w.eval('page="accounts";render()');const card=q(w,'.accountcard');assert.match(card.textContent,new RegExp(label));assert.match(card.textContent,/Limit protection unavailable/);assert.equal(q(w,'[data-profile-id="mtapi:7"]').textContent,action)}finally{w.close()}
+ }
+ const {w}=await founderSetup('active',{listed:savedProfile});
+ try{w.eval('page="accounts";render()');assert.doesNotMatch(q(w,'.accountcard').textContent,/Limit protection unavailable/);assert.equal(q(w,'[data-profile-id="mtapi:7"]').textContent,'Review rules')}finally{w.close()}
+})
+test('returning trader resumes a saved draft at the first missing step with earlier answers kept',async()=>{
+ const {w,puts}=await founderSetup('active',{profile:draft,version:3,detected,listed:draft});
+ try{
+  w.eval('page="accounts";render()');click(w,'[data-profile-id="mtapi:7"]');await until(()=>q(w,'#linkRules'));
+  const f=q(w,'#linkRules');assert.equal(title(w),'Set your limits');assert.equal(f.elements.daily.value,'4');assert.equal(f.elements.size.value,'100000');
+  assert.equal(f.elements.basis.value,'');assert.equal(f.elements.zone.value,'')
+  f.elements.target.value='8';f.elements.target.dispatchEvent(new w.Event('input',{bubbles:true}))
+  click(w,'[data-defer]');await until(()=>puts.length===1);
+  assert.equal(puts[0].base_version,3);assert.equal(puts[0].profile.status,'in_progress');assert.deepEqual(puts[0].profile.draft,{stage:'2',count:'2',size:'100000',target:'8',daily:'4'})
+  assert.ok(!JSON.stringify(puts[0]).includes(brokerInput));assert.equal(puts[0].profile.firmRules,undefined)
+  await until(()=>q(w,'#overlay').hidden)
+  assert.ok(!JSON.stringify(Object.entries(w.localStorage)).includes('100000'),'progress is not written to browser storage')
+ }finally{w.close()}
+})
+test('finish later with nothing entered saves nothing',async()=>{
+ const {w,puts}=await founderSetup('active',{profile:null,version:0});
+ try{w.eval('page="accounts";render()');click(w,'[data-profile-id="mtapi:7"]');await until(()=>q(w,'#linkRules'));click(w,'[data-defer]');await until(()=>q(w,'#overlay').hidden);await pause(60);assert.equal(puts.length,0)}finally{w.close()}
+})
+test('deferral conflict and failure keep answers and never overwrite',async()=>{
+ const {w,puts}=await founderSetup('active',{profile:draft,version:3,conflict:true});
+ try{w.eval('page="accounts";render()');click(w,'[data-profile-id="mtapi:7"]');await until(()=>q(w,'#linkRules'));click(w,'[data-defer]');await until(()=>q(w,'#dialog').textContent.includes('changed elsewhere'));assert.equal(puts.length,1)}finally{w.close()}
+})
+test('saved rules open as a compact summary; editing keeps other saved details and needs confirmation',async()=>{
+ const {w,puts}=await founderSetup('active',{profile:savedProfile,version:5,detected,listed:savedProfile});
+ try{
+  w.eval('page="accounts";render()');click(w,'[data-profile-id="mtapi:7"]');await until(()=>q(w,'[data-setup-edit]'));
+  assert.equal(title(w),'Account rules');assert.match(q(w,'#dialog').textContent,/Phase 1 of 2/);assert.match(q(w,'#dialog').textContent,/17:00 · America\/New_York/);assert.doesNotMatch(q(w,'#dialog').textContent,/Not set/)
+  click(w,'[data-setup-edit]');await until(()=>q(w,'#linkRules'));assert.equal(title(w),'Review account');
+  const f=q(w,'#linkRules');assert.equal(q(w,'[data-defer]').textContent,'Cancel');
+  click(w,'#ruleSummary [data-edit-step="1"]');f.elements.daily.value='4';f.elements.daily.dispatchEvent(new w.Event('input',{bubbles:true}));f.requestSubmit();
+  assert.match(q(w,'#ruleSummary').textContent,/4%/);f.requestSubmit();await pause(40);assert.equal(puts.length,0)
+  f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
+  const {profile,base_version}=puts[0];assert.equal(base_version,5);assert.equal(profile.firmRules.dailyLoss.value,'4');assert.deepEqual(profile.personal,{style:'Swing'});assert.equal(profile.status,'saved');assert.equal(profile.resume,undefined)
+ }finally{w.close()}
+})
+test('cancel while editing saved rules changes nothing',async()=>{
+ const {w,puts}=await founderSetup('active',{profile:savedProfile,version:5});
+ try{w.eval('page="accounts";render()');click(w,'[data-profile-id="mtapi:7"]');await until(()=>q(w,'[data-setup-edit]'));click(w,'[data-setup-edit]');await until(()=>q(w,'#linkRules'));click(w,'[data-defer]');await pause(60);assert.equal(puts.length,0);assert.ok(q(w,'#overlay').hidden)}finally{w.close()}
+})
+test('reconnect shows the same-login identity and resumes setup progress afterwards',async()=>{
+ const {w,posts}=await founderSetup('needs_reauth',{profile:draft,version:2,listed:draft});
+ try{
+  click(w,'[data-link-id="mtapi:7"]');await until(()=>q(w,'#connectAccountForm'));
+  assert.match(q(w,'#dialog').textContent,/Same login only/);assert.match(q(w,'#dialog').textContent,/setup progress stay in place/)
+  const f=q(w,'#connectAccountForm');f.elements.token.value=brokerInput;f.requestSubmit();
+  await until(()=>q(w,'#linkRules'));assert.deepEqual(posts,['/connectors/matchtrader-api/connections/7/rotate']);assert.equal(title(w),'Set your limits')
+  assert.ok(!w.document.documentElement.innerHTML.includes(brokerInput));assert.ok(!Object.values(w.localStorage).includes(brokerInput))
+ }finally{w.close()}
+})
+test('onboarding motion is subtle and fully disabled for reduced motion',()=>{
+ const css=[...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m=>m[1]).join('\n')
+ const block=css.slice(css.indexOf('#linkRules [aria-invalid'),css.indexOf('#tv-studio'))
+ const outside=block.replace(/@media\(prefers-reduced-motion:no-preference\)\{(?:[^{}]|\{[^{}]*\})*\}/g,'')
+ assert.doesNotMatch(outside,/animation|transition/,'every onboarding animation sits behind prefers-reduced-motion: no-preference')
+ for(const m of block.matchAll(/animation:stepIn ([.\d]+)s/g))assert.ok(Number(m[1])<=0.3)
+ assert.match(block,/@media\(max-width:420px\)\{#linkRules \.linkFoot/)
+})
+
+test('editing saved limits preserves unrelated resumable work',async()=>{
+ const {w}=await founderSetup('active',{profile:savedProfile,version:5})
+ try{
+  const S=w.TaliRevisionEntry.setup,p={...savedProfile,draft:{cycleAfter:'next'},resume:{flow:'cycle',step:'when'}}
+  const out=S.profile(S.values(p,'USD'),'USD',p)
+  assert.deepEqual(out.resume,p.resume);assert.deepEqual(out.draft,p.draft)
+ }finally{w.close()}
+})
+test('legacy work in progress is never replaced by the smaller rules form',async()=>{
+ const {w,puts}=await founderSetup('active',{profile:{...draft,personal:{style:'Swing'}},version:3})
+ try{w.eval('page="accounts";render()');click(w,'[data-profile-id="mtapi:7"]');await until(()=>q(w,'#dialog').textContent.includes('original dashboard'));assert.equal(q(w,'#linkRules'),null);assert.equal(puts.length,0)}finally{w.close()}
+})
+test('a lost deferral response retries with the same save identifier',async()=>{
+ const {w,puts}=await founderSetup('active',{profile:draft,version:3,loseFirst:true})
+ try{w.eval('page="accounts";render()');click(w,'[data-profile-id="mtapi:7"]');await until(()=>q(w,'#linkRules'));click(w,'[data-defer]');await until(()=>q(w,'#dialog').textContent.includes('Progress not saved'));click(w,'[data-defer]');await until(()=>puts.length===2);assert.deepEqual(puts[1],puts[0])}finally{w.close()}
 })

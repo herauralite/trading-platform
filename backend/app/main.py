@@ -102,6 +102,7 @@ from app.core import execution_gate
 from app.core import http_security
 from app.core import config_check
 from app.core import auth_rate_limit
+from app.core import telegram_webapp_auth
 from app.core.auth_session import (
     DEFAULT_SESSION_TTL_SECONDS,
     create_session_token,
@@ -1477,6 +1478,7 @@ async def _run_schema_steps(step):
     await step("ensure_waitlist_table", ensure_waitlist_table)
     await step("ensure_demo_scores_table", ensure_demo_scores_table)
     await step("auth_rate_limit_schema", auth_rate_limit.ensure_schema)
+    await step("telegram_webapp_auth_schema", telegram_webapp_auth.ensure_schema)
     await step("discipline_schema", ensure_discipline_tables)
     await step("community_bot_setup", community_bot.setup)
 
@@ -1785,6 +1787,8 @@ async def telegram_auth_config(request: Request):
             "oidcAuthorizeHost": authorize_host,
             "oidcIssuer": TELEGRAM_OIDC_ISSUER,
             "oidcScopes": ["openid", "profile"],
+            # Telegram Mini App launches sign in automatically with server-verified initData.
+            "webAppAuth": bool(os.getenv("TELEGRAM_BOT_TOKEN", "")),
         }
         logger.info(
             "Telegram config request served: origin=%s origin_allowed=%s auth_mode=%s frontend_host=%s oidc_authorize_host=%s has_bot_token=%s login_domain=%s status=200",
@@ -1807,6 +1811,10 @@ class TelegramAuthData(BaseModel):
     hash: str
 
 
+class TelegramWebAppAuthData(BaseModel):
+    init_data: str = Field(min_length=1, max_length=telegram_webapp_auth.MAX_INIT_DATA_LENGTH)
+
+
 class TelegramOidcAuthData(BaseModel):
     id_token: str
     nonce: str | None = None
@@ -1825,6 +1833,35 @@ async def telegram_login(data: TelegramAuthData):
     accounts = await db_get_user_accounts(str(data.id))
     logger.info("Telegram legacy login: %s (%s accounts)", data.username or data.id, len(accounts))
     return build_auth_success_payload(str(data.id), data.username, data.first_name, data.last_name, data.photo_url, accounts)
+
+
+@app.post("/auth/telegram/webapp", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.AUTH_LOGIN))])
+async def telegram_login_webapp(data: TelegramWebAppAuthData):
+    """Telegram Mini App sign-in. The identity comes only from launch data whose signature, age and
+    single use the server verified; a session is issued for that user and nobody else. Neither the
+    launch data nor the user's identifiers are logged."""
+    no_store = {"Cache-Control": "no-store"}
+    try:
+        launch = telegram_webapp_auth.verify_init_data(data.init_data, os.getenv("TELEGRAM_BOT_TOKEN", ""))
+        if not discipline_routes.is_single_founder(launch.user_id):
+            return JSONResponse(status_code=403, headers=no_store,
+                                content={"reason": "webapp_unavailable"})
+        if not await telegram_webapp_auth.claim_once(launch):
+            raise telegram_webapp_auth.InitDataRejected("replayed")
+    except telegram_webapp_auth.InitDataRejected as exc:
+        reason = str(exc)
+        logger.warning("Telegram Mini App sign-in rejected: reason=%s", reason)
+        status = 503 if reason == "not_configured" else 401
+        return JSONResponse(status_code=status, headers=no_store,
+                            content={"detail": "Telegram Mini App sign-in was not accepted", "reason": "webapp_" + reason})
+    profile = {"id": launch.user_id, "username": launch.username, "first_name": launch.first_name,
+               "last_name": launch.last_name, "photo_url": launch.photo_url}
+    await db_upsert_user(profile)
+    # The workspace loads account data only after its separate founder check.
+    payload = build_auth_success_payload(launch.user_id, launch.username, launch.first_name,
+                                         launch.last_name, launch.photo_url, [])
+    payload["founderBeta"] = True
+    return JSONResponse(content=payload, headers=no_store)
 
 
 @app.post("/auth/telegram/oidc", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.AUTH_LOGIN))])

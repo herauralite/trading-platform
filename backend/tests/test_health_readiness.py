@@ -147,6 +147,7 @@ def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch, 
         monkeypatch.setattr(main, name, stub(name))
     monkeypatch.setattr(main.ingest_auth, "ensure_integration_tokens_table", stub("tokens"))
     monkeypatch.setattr(main.auth_rate_limit, "ensure_schema", stub("auth_rate_limit_schema"))
+    monkeypatch.setattr(main.telegram_webapp_auth, "ensure_schema", stub("telegram_webapp_auth_schema"))
     monkeypatch.setattr(main.mt_api_config, "api_enabled", lambda: False)
     monkeypatch.setattr(main.mt_api_config, "worker_enabled", lambda: False)
     monkeypatch.setattr(main.setup_config, "enabled", lambda: False)
@@ -190,6 +191,8 @@ def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch, 
     # Discipline tables are created after users (foreign key) and inside the lock.
     assert calls.index("ensure_users_tables") < calls.index("ensure_discipline_tables") < calls.index("lock:release")
     assert calls.index("auth_rate_limit_schema") < calls.index("lock:release")
+    # Mini App replay records are created inside the lock too.
+    assert calls.index("telegram_webapp_auth_schema") < calls.index("lock:release")
 
 
 _FAILING_APP = '''
