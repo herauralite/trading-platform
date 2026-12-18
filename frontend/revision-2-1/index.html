@@ -1101,7 +1101,7 @@ function render(keep=false){
  scrollTo(0,keep?y:0);if(founderPilot)school.enterPage(keep)}
 function openDialog(title,body){if($('#overlay').hidden)opener=document.activeElement;$('#dialog').innerHTML=`<div class="sectionhead"><h2 id="dialogTitle">${esc(title)}</h2><button class="iconbtn" data-close aria-label="Close">${icon('close')}</button></div>${body}`;$('#overlay').hidden=false;$('#shell').inert=true;$('#dialog button').focus()}
 function closeDialog(){if($('#overlay').hidden)return;
- const updateDirectory=page==='accounts'&&$('#ticket');
+ const updateDirectory=(page==='accounts'&&$('#ticket'))||syncBehindDialog;
  entryEpoch++;entryConfig=null;if(widgetCallback){delete window[widgetCallback];widgetCallback=null;}$('#overlay').hidden=true;$('#dialog').replaceChildren();$('#shell').inert=false;if(opener?.isConnected)opener.focus();opener=null;if(updateDirectory)renderSync()}
 function switchContext(id){
  if(id!==selected){journalCue='';school.reset();weekBack=0;activeRoutine='';historyPage=historyPeriod=0;symbolFilter=resultFilter='All';activityLimit=12;historyDays=30;selected=id;if(page==='learn')$('#main').replaceChildren()}
@@ -2163,7 +2163,7 @@ function runSetupFlow(ctx,{edit=false}={}){
   function invalidateRules(){
     // Reject even a completed response queued before this write.
     workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;
-    accounts=accounts.map(a=>a.id===key?{...a,setupDetail:'unverified',rules:a.rules.map(r=>({name:r.name,status:'unknown',remaining:null,limit:null}))}:a);
+    accounts=accounts.map(a=>a.id===key?{...a,phaseTarget:null,setupDetail:'unverified',rules:a.rules.map(r=>({name:r.name,status:'unknown',remaining:null,limit:null}))}:a);
     workspaceRetryAt=0;
   }
   defer.onclick=async()=>{
@@ -2372,8 +2372,10 @@ async function submitConnection(e,existing){
   }catch(e){if(storedToken()!==token)return;if(e.status===401){rejectSession(token);return;}if(epoch===entryEpoch)notice.textContent=e.status===409?(existing?'This key belongs to another login. Nothing changed.':'Already linked. Use Reconnect on the existing account if needed.'):'Connection not confirmed. Check your account list before retrying.';workspaceRetryAt=0;void refreshWorkspace();}
   finally{body=null;connectionBusy=false;if(form.isConnected)for(const el of form.elements)el.disabled=false;}
 }
+let syncBehindDialog=false;
 function renderSync(){
-  if(!$('#overlay').hidden)return;
+  syncBehindDialog=!$('#overlay').hidden;
+  if(syncBehindDialog)return;
   const active=document.activeElement,visual=$('.tv-account');
   const keepChart=visual?.dataset.account===selected&&visual?.dataset.scope;
   const expanded=keepChart&&[...visual.querySelectorAll('.tv-panel details')].map(d=>d.open);

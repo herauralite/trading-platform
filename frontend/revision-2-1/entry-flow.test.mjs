@@ -705,10 +705,12 @@ test('rule save invalidates a pending refresh before rendering any old green shi
   await until(()=>!w.eval('workspaceBusy'))
   const original=w.fetch,reads=[]
   w.fetch=(url,opts)=>new URL(url).pathname==='/auth/me'?new Promise(resolve=>reads.push(()=>resolve(original(url,opts)))):original(url,opts)
-  w.eval("accounts[0].freshness='fresh';accounts[0].rules=[{status:'within',remaining:500}];void refreshWorkspace()")
+  w.eval("accounts[0].freshness='fresh';accounts[0].phaseTarget={reached:true,current:500,amount:500,remaining:0};accounts[0].rules=[{status:'within',remaining:500}];void refreshWorkspace()")
   await until(()=>reads.length===1)
   form.requestSubmit();await until(()=>reads.length===2)
   assert.equal(w.eval('accounts[0].rules[0].status'),'unknown')
+  assert.equal(w.eval('accounts[0].phaseTarget'),null)
+  assert.equal(q(w,'.phaseProgress'),null)
   reads[0]();await pause(30)
   assert.equal(w.eval('accounts[0].rules[0].remaining'),null)
   assert.equal(w.eval('workspaceBusy'),true)
@@ -824,5 +826,20 @@ test('unknown broker keeps its reported name visible and defaults to manual rule
   assert.equal(q(w,'[data-program]'),null)
   assert.equal(q(w,'#linkRules [name=firm]').value,'')
   assert.doesNotMatch(q(w,'#quickRules').textContent,/Suggested/)
+ }finally{w.close()}
+})
+
+test('closing a detail redraws Activity after a background snapshot changed row order',async()=>{
+ const {w}=await openSetup()
+ try{
+  await until(()=>!w.eval('workspaceBusy'))
+  w.eval(`closeDialog();page='trade';activity='Closed';
+    const sampleFill={symbol:'BEFORE',pnl:1,side:'BUY',lots:'1',entry:'1',exit:'2',day:'2026-12-01',closeTime:'2026-12-01T00:00:00Z'};
+    accounts[0].closed=[sampleFill];accounts[0].freshness='fresh';accounts[0].historyUntil=Date.now()+60000;
+    render();openDialog('Details','<p>BEFORE</p>');accounts[0].closed=[{...sampleFill,symbol:'AFTER'}];renderSync();`)
+  assert.match(q(w,'.historyArea').textContent,/BEFORE/)
+  w.eval('closeDialog()')
+  assert.match(q(w,'.historyArea').textContent,/AFTER/)
+  assert.doesNotMatch(q(w,'.historyArea').textContent,/BEFORE/)
  }finally{w.close()}
 })
