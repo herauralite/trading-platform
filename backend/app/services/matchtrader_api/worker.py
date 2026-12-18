@@ -42,6 +42,8 @@ async def _pass(store: SqlStore, owner: str, connection_id: int, client_factory,
                                      metrics=metrics, schedule=True)
     except Exception as exc:
         logger.error("matchtrader worker pass failed connection=%s live=%s history=%s error_type=%s", connection_id, live, history, type(exc).__name__)
+    from app.services import guardian_alerts
+    guardian_alerts.nudge()
     if not metrics.get("scheduled"):
         try:
             await store.schedule(connection_id, live_in=RETRY_AFTER_SKIP_SECONDS if live else None, history_in=RETRY_AFTER_SKIP_SECONDS if history else None)

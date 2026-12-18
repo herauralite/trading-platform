@@ -58,6 +58,8 @@ def env(monkeypatch):
 def run(db, scenario):
     async def _main():
         try:
+            await main.ensure_trades_table()
+            await main.ensure_users_tables()
             await main.ensure_connector_tables()        # trading_accounts (account_pass reads it)
             await SqlStore(lambda: db).ensure_schema()
             await community_bot.setup()
@@ -126,3 +128,77 @@ def test_relinking_a_match_trader_account_does_not_replay_old_close_alerts(env):
         closes = _closes_to(sent, user)
         assert len(closes) == 1 and "GBPUSD" in (closes[0].get("text") or ""), _texts(sent, user)
     run(db, scenario)
+
+
+def test_guardian_private_delivery(env,monkeypatch):
+    from app.services import guardian_alerts as g
+    db,sent=env
+    uid=str(uuid.uuid4().int % 100000000 + 100000000)
+    monkeypatch.setenv(g.discipline.ENV_FLAG,uid)
+    monkeypatch.setenv("TALITRADE_MT_API_ENABLED","true")
+    monkeypatch.setenv("TALITRADE_MT_API_WORKER_ENABLED","true")
+
+    async def api(client,method,*,data,**kw):
+        sent.append(data)
+        return {"chat":{"id":int(uid),"type":"private"}}
+    monkeypatch.setattr(community_bot,"api",api)
+
+    async def scenario():
+        assert not await g.command("99","/guardian_on",1)
+        assert "is on" in await g.command(uid,"/guardian_on",1)
+        await g.command(uid,"/guardian_test",2)
+        await g.command(uid,"/guardian_test",2)
+        assert len(sent)==1 and "test only" in sent[0]["text"]
+        assert "pending" in await g.command(uid,"/guardian_status",3)
+        now=datetime.now(timezone.utc)
+        cid=await _connect(db,uid,uid+".example.test","8765",now-timedelta(hours=1))
+        async with db.begin() as conn:
+            await conn.execute(text("""INSERT INTO mtapi_sync_state(connection_id,resource,snapshot_at,last_success_at)
+               VALUES (:id,'positions',now(),now()),(:id,'closed_positions',now(),now())"""),{"id":cid})
+            await conn.execute(text("""INSERT INTO mtapi_history_intervals(connection_id,resource,range_from,range_to,kind,status)
+               VALUES (:id,'closed_positions',:a,:b,'incremental','done')"""),
+               {"id":cid,"a":int(now.timestamp()*1000)-1800000,"b":int(now.timestamp()*1000)})
+            for i in range(3):
+                await conn.execute(text("""INSERT INTO mtapi_closed_positions(connection_id,uid,position_id,symbol,
+                  open_time,close_time,volume,side,net_profit,raw)
+                  VALUES (:id,:i,:i,'INDEX',:a,:b,1,'BUY',-2,'{}')"""),
+                  {"id":cid,"i":str(i),"a":now-timedelta(seconds=170-i*60),"b":now-timedelta(seconds=150-i*60)})
+        await g.check()
+        assert len(sent)==1  # before opt-in
+        async with db.begin() as conn:
+            await conn.execute(text("UPDATE telegram_guardian_pilot SET enabled_since=now()-interval '1 hour' WHERE user_id=:u"),{"u":uid})
+            await conn.execute(text("INSERT INTO mtapi_positions(connection_id,external_id,symbol,fetched_at) VALUES(:id,'p','INDEX',now())"),{"id":cid})
+        await g.check()
+        assert len(sent)==1
+        async with db.begin() as conn:
+            await conn.execute(text("DELETE FROM mtapi_positions WHERE connection_id=:id"),{"id":cid})
+        await asyncio.gather(g.check(),g.check())
+        assert len(sent)==2 and "8765" in sent[1]["text"] and sent[1]["chat_id"]==uid
+        assert "pending" not in await g.command(uid,"/guardian_status",4)
+        await g.command(uid,"/stop",5)
+        await g.command(uid,"/guardian_on",1)
+        assert "is off" in await g.command(uid,"/guardian_status",6)
+        async with db.connect() as conn:
+            assert not await conn.scalar(text("SELECT 1 FROM telegram_alert_preferences WHERE user_id=:u"),{"u":uid})
+    run(db,scenario)
+
+
+@pytest.mark.parametrize("command", ["/stop", "/stop@TaliTradeBot", "/stop all"])
+def test_guardian_stop_matches_private_webhook(monkeypatch,command):
+    from app.services import guardian_alerts as g
+    monkeypatch.setenv(g.discipline.ENV_FLAG,"5001")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN","000:synthetic")
+    monkeypatch.setattr(main,"TELEGRAM_BOT_USERNAME","TaliTradeBot")
+    events=[]
+    async def pilot(uid,name,number):
+        events.append((uid,name,number))
+    async def subscribe(uid,enabled):
+        events.append((uid,enabled))
+    monkeypatch.setattr(g,"command",pilot)
+    monkeypatch.setattr(community_bot,"subscribe",subscribe)
+    class Request:
+        headers={"X-Telegram-Bot-Api-Secret-Token":community_bot.webhook_secret("000:synthetic")}
+        async def json(self):
+            return {"message":{"message_id":42,"text":command,"chat":{"type":"private","id":5001},"from":{"id":5001}}}
+    asyncio.run(main.telegram_webhook(Request()))
+    assert events==[("5001","/stop",42),("5001",False)]

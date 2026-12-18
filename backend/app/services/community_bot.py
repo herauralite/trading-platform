@@ -132,7 +132,9 @@ async def restore_profile():
 
 
 async def setup():
+    from app.services import guardian_alerts
     async with engine.begin() as conn:
+        await guardian_alerts.setup(conn)
         await conn.execute(text("""CREATE TABLE IF NOT EXISTS telegram_alert_preferences (
             user_id TEXT PRIMARY KEY, enabled_since TIMESTAMPTZ NOT NULL DEFAULT NOW())"""))
         await conn.execute(text("""CREATE TABLE IF NOT EXISTS telegram_alert_receipts (
