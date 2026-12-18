@@ -60,6 +60,11 @@ html=html.replace('<body>','<body><div role="status" style="position:sticky;top:
 const pattern=/<script>\n(\/\* TaliTrade adaptive workspace[\s\S]*?)<\/script>/
 assert.ok(pattern.test(html),'candidate inline script not found')
 html=html.replace(pattern,(_,code)=>{
+ // The offline renderer has neither Telegram launch handling nor access to device sessions.
+ const launch=code.indexOf('let verifiedLaunchSession=null;')
+ const launchEnd=code.indexOf('\nif(founderPilot){',launch)
+ assert.ok(launch>=0&&launchEnd>launch,'Mini App capture boundary changed')
+ code=code.slice(0,launch)+'const telegramLaunch={recognized:false},verifiedLaunchSession=null;'+code.slice(launchEnd)
  const start=code.indexOf('function showSignInRequired('),end=code.indexOf('function renderSync(',start)
  assert.ok(start>=0&&end>start,'entry functions changed')
  code=code.slice(0,start)+`function showSignInRequired(){openDialog('Offline review','<p>This is a local sample. Reload the file to reset it.</p>')}
@@ -75,7 +80,7 @@ function openConnectionForm(){openDialog('Add account','<p>Live onboarding is in
  .replace(/\blocalStorage\b|\bsessionStorage\b/g,'reviewStorage').replace(/\bfetch\(/g,'reviewFetch(')
  .replaceAll('navigator.onLine===false','false').replaceAll('navigator.onLine!==false','true')
  .replace('REPLACEMENT · QA','OFFLINE SAMPLE')
- assert.ok(!/TaliRevisionEntry|https:\/\/api\.talitrade\.com|telegram\.org|\bfetch\(/.test(code),'unexpected live path')
+ assert.ok(!/tgWebApp|window\.Telegram|TaliRevisionEntry|https:\/\/api\.talitrade\.com|telegram\.org|\bfetch\(/.test(code),'unexpected live path')
  return '<script>\n'+code+'</script>'
 })
 assert.equal(html.match(/<style>[\s\S]*?<\/style>/)[0],source.match(/<style>[\s\S]*?<\/style>/)[0])
