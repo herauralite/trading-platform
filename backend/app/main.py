@@ -2818,9 +2818,10 @@ async def telegram_webhook(request: Request):
     def reply(message):
         return {"method":"sendMessage", "chat_id":chat_id, "text":message[:4050]}
     from app.services import guardian_alerts
-    if tg_uid == guardian_alerts.owner() and cmd in {"/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test", "/stop"}:
-        notice = await guardian_alerts.command(tg_uid, cmd, message.get("message_id"))
-        if cmd != "/stop":
+    pilot_command = "/stop" if telegram_command_matches(command, "/stop") else cmd
+    if tg_uid == guardian_alerts.owner() and pilot_command in {"/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test", "/stop"}:
+        notice = await guardian_alerts.command(tg_uid, pilot_command, message.get("message_id"))
+        if pilot_command != "/stop":
             return reply(notice) if notice else {"ok": True}
     name = next((key for key in COMMANDS if telegram_command_matches(command, "/" + key)), None)
     if name == "help":

@@ -181,3 +181,24 @@ def test_guardian_private_delivery(env,monkeypatch):
         async with db.connect() as conn:
             assert not await conn.scalar(text("SELECT 1 FROM telegram_alert_preferences WHERE user_id=:u"),{"u":uid})
     run(db,scenario)
+
+
+@pytest.mark.parametrize("command", ["/stop", "/stop@TaliTradeBot", "/stop all"])
+def test_guardian_stop_matches_private_webhook(monkeypatch,command):
+    from app.services import guardian_alerts as g
+    monkeypatch.setenv(g.discipline.ENV_FLAG,"5001")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN","000:synthetic")
+    monkeypatch.setattr(main,"TELEGRAM_BOT_USERNAME","TaliTradeBot")
+    events=[]
+    async def pilot(uid,name,number):
+        events.append((uid,name,number))
+    async def subscribe(uid,enabled):
+        events.append((uid,enabled))
+    monkeypatch.setattr(g,"command",pilot)
+    monkeypatch.setattr(community_bot,"subscribe",subscribe)
+    class Request:
+        headers={"X-Telegram-Bot-Api-Secret-Token":community_bot.webhook_secret("000:synthetic")}
+        async def json(self):
+            return {"message":{"message_id":42,"text":command,"chat":{"type":"private","id":5001},"from":{"id":5001}}}
+    asyncio.run(main.telegram_webhook(Request()))
+    assert events==[("5001","/stop",42),("5001",False)]

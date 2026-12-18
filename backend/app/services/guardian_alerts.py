@@ -11,6 +11,7 @@ from decimal import localcontext
 
 import httpx
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from app.services import community_bot as bot, discipline
 from app.services.matchtrader_api import config
@@ -169,6 +170,15 @@ _SCOPE = """
 """
 
 
+async def _signals(conn, scope):
+    rows = (await conn.execute(text("""
+        SELECT position_id,symbol,side,volume,open_time,close_time,net_profit
+        FROM mtapi_closed_positions WHERE connection_id=:id
+        AND close_time>=now()-interval '30 days' LIMIT 101
+    """), {"id": scope["id"]})).mappings().all()
+    return detect(rows, scope["observed"], scope["since"])
+
+
 async def check():
     uid = owner()
     if not uid or not config.worker_enabled():
@@ -177,16 +187,17 @@ async def check():
     async with bot.engine.connect() as conn:
         await conn.execution_options(isolation_level="REPEATABLE READ")
         for scope in (await conn.execute(text(_SCOPE), {"u": uid})).mappings():
-            rows = (await conn.execute(text("""
-                SELECT position_id,symbol,side,volume,open_time,close_time,net_profit
-                FROM mtapi_closed_positions WHERE connection_id=:id
-                AND close_time>=now()-interval '30 days' LIMIT 101
-            """), {"id": scope["id"]})).mappings().all()
-            for symbol, end in detect(rows, scope["observed"], scope["since"]):
+            for symbol, end in await _signals(conn, scope):
                 if end <= scope["snapshot_at"] and end.timestamp()*1000 <= scope["range_to"]:
                     pending.append((scope, symbol, end))
     for scope, symbol, end in pending:
-        await notify(uid, scope, symbol, end)
+        try:
+            await notify(uid, scope, symbol, end)
+        except DBAPIError as exc:
+            # Another worker may win the same receipt during our repeatable read.
+            # Re-evaluate on the next sync, never resend blindly.
+            if getattr(exc.orig, "sqlstate", None) != "40001":
+                raise
 
 
 async def notify(uid, scope, symbol, end):
@@ -194,17 +205,23 @@ async def notify(uid, scope, symbol, end):
     params = dict(u=uid, key="guardian:"+digest, id=scope["id"], gen=scope["generation"],
                   enabled=scope["enabled_since"], sym=symbol, end=end)
     # Claim before network I/O. A timeout is ambiguous, so never repeat the same nudge.
-    async with bot.engine.begin() as conn:
+    async with bot.engine.connect() as conn:
+        await conn.execution_options(isolation_level="REPEATABLE READ")
+        # Reconciliation can revise earlier fills after the initial scan.
+        if (symbol, end) not in await _signals(conn, scope):
+            return
         claimed = await conn.scalar(text("""
           INSERT INTO telegram_alert_receipts(user_id,event_key)
           SELECT :u,:key FROM (""" + _SCOPE + """) q
           WHERE q.id=:id AND q.generation=:gen AND q.enabled_since=:enabled
+          AND q.snapshot_at>=:end AND to_timestamp(q.range_to/1000.0)>=:end
           AND CAST(:end AS timestamptz)>=now()-interval '3 minutes'
           AND NOT EXISTS (SELECT 1 FROM mtapi_positions WHERE connection_id=:id AND symbol=:sym)
           AND NOT EXISTS (SELECT 1 FROM mtapi_closed_positions WHERE connection_id=:id
                           AND symbol=:sym AND close_time>:end)
           ON CONFLICT DO NOTHING RETURNING 1
         """), params)
+        await conn.commit()
     if not claimed:
         return
     label = symbol if re.fullmatch(r"[A-Za-z0-9._-]{1,24}", symbol) else "One instrument"
