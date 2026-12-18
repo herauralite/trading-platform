@@ -5,7 +5,7 @@ import logging
 import os
 import re
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import timedelta
 from decimal import localcontext
 
@@ -19,6 +19,27 @@ from app.services.matchtrader_api import config
 log = logging.getLogger(__name__)
 _wake = None
 MAX_AGE = timedelta(minutes=3)
+# Bounded, process-local telemetry. No account or position identifiers in chat.
+_samples = {}
+_gaps = deque(maxlen=40)
+
+
+def observe_gap(row):
+    key = (row["id"], row["generation"], row["fast_since"])
+    stamp = row["snapshot_at"]
+    previous = _samples.get(key)
+    if previous and previous < stamp:
+        _gaps.append(round((stamp - previous).total_seconds(), 2))
+    if len(_samples) >= 64 and key not in _samples:
+        _samples.clear()
+    _samples[key] = stamp
+
+
+def gap_summary():
+    if not _gaps:
+        return "Sample spacing pending"
+    return f"Observed position gaps · {len(_gaps)} samples · mean {sum(_gaps)/len(_gaps):.2f}s · max {max(_gaps):.2f}s"
+
 
 
 def owner():
@@ -30,6 +51,13 @@ async def setup(conn):
     await conn.execute(text("""CREATE TABLE IF NOT EXISTS telegram_guardian_pilot (
         user_id TEXT PRIMARY KEY, enabled_since TIMESTAMPTZ, last_command BIGINT NOT NULL,
         last_test_ms INTEGER, last_alert_ms INTEGER, last_close_ms INTEGER)"""))
+
+
+    await conn.execute(text("""ALTER TABLE telegram_guardian_pilot
+        ADD COLUMN IF NOT EXISTS fast_since TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS probe_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS probe_ms INTEGER,
+        ADD COLUMN IF NOT EXISTS profit_ms INTEGER"""))
 
 
 def detect(rows, now, since):
@@ -94,6 +122,30 @@ async def _send(uid, message):
 async def command(uid, name, number):
     if uid != owner() or not uid or type(number) is not int or number <= 0:
         return None
+    if name in ("/guardian_fast", "/guardian_slow", "/guardian_probe"):
+        fast = name == "/guardian_fast"
+        probe = name == "/guardian_probe"
+        if (fast or probe) and not config.worker_enabled():
+            return "Sync worker unavailable."
+        async with bot.engine.begin() as conn:
+            changed = await conn.scalar(text("""
+                UPDATE telegram_guardian_pilot SET last_command=:n,
+                  fast_since=CASE WHEN :probe THEN fast_since WHEN :fast THEN coalesce(fast_since,now()) END,
+                  probe_at=CASE WHEN :probe THEN now() END,
+                  probe_ms=CASE WHEN :probe THEN NULL ELSE probe_ms END
+                WHERE user_id=:u AND enabled_since IS NOT NULL AND last_command<:n
+                AND (NOT :probe OR fast_since IS NOT NULL) RETURNING 1
+            """), dict(n=number,u=uid,probe=probe,fast=fast))
+        if not changed:
+            return "No change. Check /guardian_status first."
+        if probe:
+            return None
+        _gaps.clear()
+        _samples.clear()
+        if not fast:
+            return "Regular sync restored. Open profit reminders off. Loss check-ins remain enabled."
+        return ("Guardian fast mode on · 6s position target. One reminder per position at first observed "
+                "positive net P&L. No orders changed. /guardian_slow for regular sync.")
     if name in ("/guardian_on", "/guardian_off", "/stop"):
         enabled = name == "/guardian_on"
         if enabled and not config.worker_enabled():
@@ -103,12 +155,15 @@ async def command(uid, name, number):
                 INSERT INTO telegram_guardian_pilot(user_id,enabled_since,last_command)
                 VALUES(:u,CASE WHEN :on THEN now() END,:n)
                 ON CONFLICT(user_id) DO UPDATE SET last_command=:n,
+                    fast_since=CASE WHEN :on THEN telegram_guardian_pilot.fast_since END, probe_at=NULL,
                     enabled_since=CASE WHEN :on THEN COALESCE(telegram_guardian_pilot.enabled_since,now()) END
                 WHERE telegram_guardian_pilot.last_command<:n RETURNING 1
             """), {"u": uid, "n": number, "on": enabled})
         if not changed:
             return None
         if not enabled:
+            _gaps.clear()
+            _samples.clear()
             return "Guardian check-ins are off."
         return ("Guardian is on for active Match-Trader accounts. New sequences only. "
                 "Closes sync periodically, so messages can arrive after another entry. "
@@ -121,8 +176,14 @@ async def command(uid, name, number):
     if name == "/guardian_status":
         def timing(key):
             return "pending" if state[key] is None else str(state[key]) + " ms"
+        cadence = (f"History target {config.history_interval_seconds()}s · positions {config.live_interval_seconds()}s")
+        if state["fast_since"]:
+            cadence = ("Fast · 6s position target · close on reduction + ~30s fallback\n"
+                       f"{gap_summary()}\n"
+                       f"Probe request to Telegram · {timing('probe_ms')}\n"
+                       f"Last positive sample to Telegram · {timing('profit_ms')}")
         return (f"Guardian · {'on' if config.worker_enabled() else 'worker off'}\n"
-                f"History target {config.history_interval_seconds()}s · positions {config.live_interval_seconds()}s\n"
+                f"{cadence}\n"
                 f"Test send to Telegram acceptance · {timing('last_test_ms')}\n"
                 f"Last alert send · {timing('last_alert_ms')}\n"
                 f"Last close to Telegram acceptance · {timing('last_close_ms')}\n"
@@ -198,6 +259,7 @@ async def check():
             # Re-evaluate on the next sync, never resend blindly.
             if getattr(exc.orig, "sqlstate", None) != "40001":
                 raise
+    await monitor_open(uid)
 
 
 async def notify(uid, scope, symbol, end):
@@ -257,3 +319,91 @@ async def run():
                 pass
     finally:
         _wake = None
+
+
+_FRESH = """
+    FROM telegram_guardian_pilot p JOIN mtapi_connections c ON c.user_id=p.user_id
+    JOIN mtapi_sync_state s ON s.connection_id=c.id AND s.resource='positions'
+    WHERE p.user_id=:u AND p.fast_since IS NOT NULL AND p.enabled_since IS NOT NULL
+      AND c.status='active' AND c.disconnected_at IS NULL AND s.last_error_code IS NULL
+      AND s.snapshot_at BETWEEN greatest(p.fast_since,now()-interval '10 seconds') AND now()
+      AND s.last_success_at IS NOT NULL
+"""
+
+
+async def monitor_open(uid):
+    """Independent of history coverage. Observe only committed, complete position sets."""
+    async with bot.engine.connect() as conn:
+        fresh = (await conn.execute(text("""
+            SELECT c.id,c.generation,c.account_currency,right(c.external_login,4) AS suffix,
+                   s.snapshot_at,p.fast_since,p.probe_at
+        """ + _FRESH), {"u": uid})).mappings().all()
+    for row in fresh:
+        observe_gap(row)
+        if row["probe_at"] and row["snapshot_at"] >= row["probe_at"]:
+            await _probe(uid, row)
+        try:
+            await _profit(uid, row)
+        except Exception as exc:
+            log.warning("Guardian profit reminder unavailable (%s)", type(exc).__name__)
+
+
+async def _probe(uid, row):
+    async with bot.engine.begin() as conn:
+        started = await conn.scalar(text("""
+          UPDATE telegram_guardian_pilot SET probe_at=NULL
+          WHERE user_id=:u AND probe_at=:probe AND fast_since=:armed
+            AND probe_at>=now()-interval '90 seconds'
+            AND EXISTS (SELECT 1 """ + _FRESH + """
+              AND c.id=:id AND c.generation=:gen AND s.snapshot_at>=:probe)
+          RETURNING CAST(:probe AS timestamptz)
+        """), dict(u=uid,probe=row["probe_at"],armed=row["fast_since"],id=row["id"],gen=row["generation"]))
+    if not started:
+        return
+    ms = await _send(uid, "Guardian · Sync timing test only\nA fresh position snapshot arrived. "
+                     "No trade event or order. /guardian_status for timing.")
+    async with bot.engine.begin() as conn:
+        await conn.execute(text("""UPDATE telegram_guardian_pilot SET last_test_ms=:ms,
+          probe_ms=CAST(extract(epoch FROM clock_timestamp()-CAST(:start AS timestamptz))*1000 AS integer)
+          WHERE user_id=:u AND probe_at IS NULL"""), dict(u=uid,ms=ms,start=started))
+
+
+async def _profit(uid, row):
+    params = dict(u=uid,id=row["id"],gen=row["generation"],armed=row["fast_since"])
+    query = """SELECT x.external_id,x.open_time,x.symbol,x.net_profit,x.trailing_distance,x.sl_price,s.snapshot_at
+        """ + _FRESH.replace("WHERE p.user_id", """JOIN mtapi_positions x ON x.connection_id=c.id
+        WHERE p.user_id""") + """
+        AND c.id=:id AND c.generation=:gen AND p.fast_since=:armed
+        AND x.fetched_at=s.snapshot_at AND x.open_time<=s.snapshot_at
+        AND x.volume>0 AND x.volume<'Infinity'::numeric
+        AND x.net_profit>0 AND x.net_profit<'Infinity'::numeric
+    """
+    async with bot.engine.connect() as conn:
+        positions = (await conn.execute(text(query),params)).mappings().all()
+    for pos in positions:
+        identity = (row["id"],pos["external_id"],pos["open_time"].isoformat())
+        key = "guardian-profit:"+hashlib.sha256(repr(identity).encode()).hexdigest()
+        # Recheck consent, ownership, generation, freshness and profit at claim.
+        async with bot.engine.begin() as conn:
+            claimed = (await conn.execute(text("""
+              WITH live AS (""" + query + """ AND x.external_id=:eid AND x.open_time=:opened),
+              sent AS (INSERT INTO telegram_alert_receipts(user_id,event_key)
+                 SELECT :u,:key FROM live ON CONFLICT DO NOTHING RETURNING 1)
+              SELECT live.* FROM live,sent
+            """), dict(params,key=key,eid=pos["external_id"],opened=pos["open_time"]))).mappings().first()
+        if not claimed:
+            continue
+        symbol = claimed["symbol"]
+        label = symbol if re.fullmatch(r"[A-Za-z0-9._-]{1,24}", symbol) else "Position"
+        suffix = row["suffix"] if re.fullmatch(r"[0-9]{4}", row["suffix"]) else "••••"
+        trail = claimed["trailing_distance"]
+        stop = claimed["sl_price"]
+        detail = ("Trailing stop reported. Check your exit plan." if trail and trail.is_finite() and trail > 0 else
+                  "Stop price reported. Does your plan call for trailing it?" if stop and stop.is_finite() and stop > 0 else "Stop status unconfirmed. Review your exit plan.")
+        await _send(uid, f"Guardian · {label} · …{suffix}\nPositive open net P&L observed at "
+                    f"{claimed['snapshot_at']:%H:%M:%S} UTC. {detail} "
+                    "Prices can change. No order changed.\n/guardian_slow to stop profit reminders.")
+        async with bot.engine.begin() as conn:
+            await conn.execute(text("""UPDATE telegram_guardian_pilot SET
+                profit_ms=CAST(extract(epoch FROM clock_timestamp()-CAST(:sample AS timestamptz))*1000 AS integer)
+                WHERE user_id=:u"""), dict(u=uid,sample=claimed["snapshot_at"]))

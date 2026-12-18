@@ -417,6 +417,7 @@ async def run_pass(store: SqlStore, connection_id: int, feeds: list[dict], *, ow
             except crypto.TokenCryptoError:
                 return {"skipped": "credential_unreadable"}   # account sync reports this state; market data just stops
             budget = ratelimit.budget_for(f"{opened['platform_host']}|{opened['external_login']}")
+            live_period = await _live_period(store, opened["user_id"])
             by_key = {f["key"]: f for f in feeds}
             symbols_rows: list[dict] | None = None
             quotes_rows: list[dict] | None = None
@@ -499,7 +500,7 @@ async def run_pass(store: SqlStore, connection_id: int, feeds: list[dict], *, ow
                             raise answer
                         if key == "quotes":
                             for k in quote_keys:
-                                record(k, answer, config.market_live_quote_interval_seconds() if k.startswith(LIVE_PREFIX) else normal)
+                                record(k, answer, live_period if k.startswith(LIVE_PREFIX) else normal)
                         else:
                             record(key, answer, normal)
                     elif key == "quotes":
@@ -507,7 +508,7 @@ async def run_pass(store: SqlStore, connection_id: int, feeds: list[dict], *, ow
                                                        "provider_time": datetime.fromtimestamp(q.timestamp / 1000, tz=timezone.utc) if q.timestamp else None}
                                             for q in answer}.values())
                         for k in quote_keys:
-                            record(k, None, config.market_live_quote_interval_seconds() if k.startswith(LIVE_PREFIX) else normal)
+                            record(k, None, live_period if k.startswith(LIVE_PREFIX) else normal)
                     else:
                         if answer and feed["symbol"] in basis_for:
                             newest = max(answer, key=lambda c: c.timestamp)
@@ -715,7 +716,7 @@ async def read_live(store: SqlStore, connection_id: int, user_id: str, *, instru
     Database only: however many tabs ask, the worker makes one broker request per interval."""
     if instrument not in LIVE_INSTRUMENTS:
         raise ValueError("unsupported instrument")
-    ttl, poll = config.market_interest_seconds(), config.market_live_quote_interval_seconds()
+    ttl, poll = config.market_interest_seconds(), await _live_period(store, user_id)
     first = await store._one(f"""
         WITH c AS (SELECT c.id, c.status FROM mtapi_connections c WHERE {_OWNED}),
         touch AS (
@@ -820,3 +821,16 @@ def _iso_text(value: Any) -> str | None:
 
 def _ms_iso(value: int) -> str:
     return _iso(datetime.fromtimestamp(int(value) / 1000, tz=timezone.utc))
+
+
+async def _live_period(store, user_id):
+    # Reserve headroom for the opt-in position watcher. Report the same
+    # cadence on the read side so the UI can display truthful freshness.
+    from app.services.guardian_alerts import owner
+    normal = config.market_live_quote_interval_seconds()
+    if user_id and user_id == owner() and config.worker_enabled():
+        rows = await store._one('''SELECT 1 FROM telegram_guardian_pilot
+            WHERE user_id=:u AND enabled_since IS NOT NULL AND fast_since IS NOT NULL''', {"u":user_id})
+        if rows:
+            return max(15, normal)
+    return normal

@@ -481,3 +481,47 @@ def test_pilot_readiness_is_owner_specific(monkeypatch):
     assert not config.service_status()["accepting_connections"]
     monkeypatch.setenv("TALITRADE_MT_API_WORKER_ENABLED", "false")
     assert not config.service_status("123")["accepting_connections"]
+
+
+def test_fast_monitor_market_headroom_is_temporary_and_scoped(monkeypatch):
+    monkeypatch.setenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE","30")
+    seconds = 0
+    budget = ratelimit.AccountRateBudget(clock=lambda:seconds)
+    for _ in range(8):
+        budget.reserve("/v1/positions")
+        budget.reserve("/v1/closed-positions")
+    with pytest.raises(ratelimit.BudgetExhausted):
+        budget.reserve("/v1/symbols",low_priority=True)
+    budget.set_fast_monitor(True)
+    budget.reserve("/v1/symbols",low_priority=True)
+    with pytest.raises(ratelimit.BudgetExhausted):
+        budget.reserve("/v1/ledgers",low_priority=True)
+    seconds = 11
+    with pytest.raises(ratelimit.BudgetExhausted):
+        budget.reserve("/v1/symbols",low_priority=True)
+
+
+def test_fast_monitor_catchup_with_live_chart(monkeypatch):
+    monkeypatch.setenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE","30")
+    clock = 0
+    budget = ratelimit.AccountRateBudget(clock=lambda:clock)
+    served = 0
+    for clock in range(660):
+        if clock%30==0:
+            budget.set_fast_monitor(False,catchup=True)
+            for endpoint in ("positions","account-summary","pending-orders"):
+                budget.reserve("/v1/"+endpoint)
+        if clock%20==0:
+            budget.reserve("/v1/closed-positions")
+            budget.reserve("/v1/ledgers")
+            try:
+                budget.reserve("/v1/closed-positions",low_priority=True)
+                served += int(clock>=60)
+            except ratelimit.BudgetExhausted:
+                pass
+        if clock%15==0:
+            try:
+                budget.reserve("/v1/quotes",live=True)
+            except ratelimit.BudgetExhausted:
+                pass
+    assert served >= 15
