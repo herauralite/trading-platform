@@ -639,6 +639,23 @@ h1.sec-label,h2.sec-label{font-size:12px;font-weight:600;margin:0}
 </style>
 
 <script src="/tali-telegram-launch.js"></script>
+<script>
+// If the launch asset is blocked or stale, never treat a Mini App as a browser restore.
+if (!window.TaliTelegramLaunch?.launch &&
+    ([...new URLSearchParams(location.hash.slice(1)).keys()].some(k=>k.startsWith('tgWebApp')) ||
+     window.Telegram?.WebApp?.initData)) {
+  try { history.replaceState(null, '', location.pathname + location.search); } catch {}
+  try {
+    localStorage.removeItem('tali_session_token_v1');
+    localStorage.removeItem('tali_user_v1');
+    sessionStorage.removeItem('tali_tg_done');
+  } catch {}
+  window.TaliTelegramLaunch = {
+    launch: { recognized: true, initData: '', previousUserId: '' },
+    failure: () => ({retry:false, text:'Close TaliTrade and open it again from the Telegram bot, or sign in below.'})
+  };
+}
+</script>
 <script src="/tali-api-base.js"></script>
 <script src="/tali-matchtrader-api.js"></script>
 <script src="/tali-matchtrader-dashboard.js"></script>
@@ -657,6 +674,7 @@ const TALI_AUTH_FLOW_KEY = 'tali_tg_oidc_flow';
 const TALI_TG_LAUNCH = (window.TaliTelegramLaunch && TaliTelegramLaunch.launch) || { recognized: false, initData: '', previousUserId: '' };
 let taliMiniAppInitData = TALI_TG_LAUNCH.initData;
 let taliMiniAppSignInRunning = false;
+let verifiedLaunchSession = '';
 
 let TALI_LOGIN_CONFIG = {
   authMode: 'legacy_widget',
@@ -1356,6 +1374,7 @@ async function finishTelegramLogin(data, widgetUser = null) {
   if (!token) throw new Error('missing_session_token');
   hydrateAccountsMap(data.accounts || []);
   localStorage.setItem(TALI_SESSION_TOKEN_KEY, token);
+  verifiedLaunchSession = token;
   sessionStorage.setItem(TALI_TG_DONE_KEY, '1');
   taliSessionAccepted = true;      // the backend just issued this session
 
@@ -1535,7 +1554,8 @@ function hydrateAccountsMap(linkedAccounts, keepActive=true) {
 }
 
 function getSessionToken(){
-  return localStorage.getItem(TALI_SESSION_TOKEN_KEY) || '';
+  const stored = localStorage.getItem(TALI_SESSION_TOKEN_KEY) || '';
+  return TALI_TG_LAUNCH.recognized && stored !== verifiedLaunchSession ? '' : stored;
 }
 
 // Private trading data is served only to the signed-in owner.
@@ -1553,7 +1573,7 @@ async function authFetch(path, options={}){
 
 async function syncLinkedAccountsFromBackend(telegramUserId) {
   if (!telegramUserId) return false;
-  const token = localStorage.getItem(TALI_SESSION_TOKEN_KEY) || '';
+  const token = getSessionToken();
   if (!token) return false;
   if (window.TaliMatchTrader) TaliMatchTrader.loadConnections();   // independent of /auth/me: one failing never hides the other
   try {
@@ -3535,7 +3555,7 @@ if(window.TaliMatchTrader){
     isBusy:()=>!!document.querySelector('#add-acct-sheet.open,#acct-sheet.open'),
     // Server-controlled: the flag arrives with the Match-Trader service status. Off => the dashboard keeps its existing flow.
     isEnabled:()=>!!(TaliMatchTrader.serviceStatus()||{}).account_setup,
-    getSessionToken:()=>{ try{ return localStorage.getItem('tali_session_token_v1')||''; }catch(e){ return ''; } },
+    getSessionToken:()=>{ try{ return getSessionToken(); }catch(e){ return ''; } },
     getApiBase:()=>TaliApiBase.resolveApiBase(),
     onSessionRejected:()=>handleSessionRejected(),
     getProgress:(key)=>TaliMatchTrader.progressFor(key),

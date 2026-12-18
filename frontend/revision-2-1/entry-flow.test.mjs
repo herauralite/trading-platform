@@ -466,3 +466,15 @@ test('a lost deferral response retries with the same save identifier',async()=>{
  const {w,puts}=await founderSetup('active',{profile:draft,version:3,loseFirst:true})
  try{w.eval('page="accounts";render()');click(w,'[data-profile-id="mtapi:7"]');await until(()=>q(w,'#linkRules'));click(w,'[data-defer]');await until(()=>q(w,'#dialog').textContent.includes('Progress not saved'));click(w,'[data-defer]');await until(()=>puts.length===2);assert.deepEqual(puts[1],puts[0])}finally{w.close()}
 })
+
+test('a stale launch helper and a later cross-tab token cannot restore another account',async()=>{
+ const a=miniApi(),fixture=html.replace('const telegramLaunch=(()=>{','window.TaliRevisionEntry={canonical:()=>true};const telegramLaunch=(()=>{')
+ const w=await boot(a,{fixture,url:launchUrl('/founder-beta',900000001),token:session})
+ try{
+  assert.equal(w.location.hash,'');assert.equal(w.localStorage.getItem('tali_session_token_v1'),null)
+  w.localStorage.setItem('tali_session_token_v1','foreign')
+  w.dispatchEvent(new w.StorageEvent('storage',{key:'tali_session_token_v1'}))
+  w.dispatchEvent(new w.Event('online'));await pause(100)
+  assert.equal(w.eval('workspaceAccepted'),false);assert.deepEqual(a.calls,[])
+ }finally{w.close()}
+})

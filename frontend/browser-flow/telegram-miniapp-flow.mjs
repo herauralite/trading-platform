@@ -70,11 +70,11 @@ function makeBackend(opts = {}) {
   return { db, handle }
 }
 
-async function boot(backend, { fragment = '', stored = null, wait = 1200, sdk = null, extraStorage = {} } = {}) {
+async function boot(backend, { fragment = '', stored = null, wait = 1200, sdk = null, extraStorage = {}, missingHelper = false } = {}) {
   const errors = []
   const vc = new VirtualConsole()
   vc.on('jsdomError', (e) => errors.push(String(e.message || e).slice(0, 200)))
-  const dom = new JSDOM(html, { url: 'https://www.talitrade.com/app' + fragment, runScripts: 'dangerously', virtualConsole: vc, pretendToBeVisual: true,
+  const dom = new JSDOM(missingHelper ? html.replace(/<script>\/\* Telegram Mini App launch handling[\s\S]*?<\/script>/,'') : html, { url: 'https://www.talitrade.com/app' + fragment, runScripts: 'dangerously', virtualConsole: vc, pretendToBeVisual: true,
     beforeParse(window) {
       window.__TALI_CONFIG__ = { apiBase: 'https://api.talitrade.com' }
       window.fetch = backend.handle
@@ -204,6 +204,12 @@ section('launch data from telegram-web-app.js is used when present')
   const data = initData(USER_A)
   const p = await boot(makeBackend(), { fragment: '#tgWebAppVersion=8.0&tgWebAppPlatform=android', sdk: { initData: data, platform: 'android' } })
   check('Telegram.WebApp.initData is exchanged', exchangeCalls(p).length === 1 && JSON.parse(exchangeCalls(p)[0].body).init_data === data && !p.gateShown())
+}
+
+section('blocked launch asset')
+{
+  const p=await boot(makeBackend(),{missingHelper:true,fragment:launchFragment(initData(USER_A)),stored:{token:'session-B',uid:USER_B}})
+  check('missing helper prevents session restore and scrubs launch data',p.gateShown()&&!p.token()&&!p.w.location.hash&&!p.db.requests.some(r=>r.auth)&&exchangeCalls(p).length===0)
 }
 
 section('founder handoff')

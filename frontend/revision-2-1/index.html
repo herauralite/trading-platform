@@ -785,11 +785,14 @@ const API_BASE='https://api.talitrade.com';
 let entryEpoch=0,entryConfig=null,connectionBusy=false,loginBusy=false,widgetCallback=null;
 const canonicalEntry=()=>TaliRevisionEntry.canonical(location);
 const founderPilot=location.pathname==='/founder-beta'||location.pathname==='/founder-beta/';
+let verifiedLaunchSession=null;
 const telegramLaunch=(()=>{
-  let launch={recognized:false,initData:''};
+  const marked=[...new URLSearchParams(location.hash.slice(1)).keys()].some(k=>k.startsWith('tgWebApp'))||!!window.Telegram?.WebApp?.initData;
+  let launch={recognized:marked,initData:''};
   try{launch=TaliRevisionEntry.telegramLaunch(location.hash,window.Telegram?.WebApp)}catch(_){}
+  if(marked&&!launch?.recognized)launch={recognized:true,initData:''};
   if(launch.recognized){
-    try{history.replaceState(history.state,'',location.pathname+location.search+TaliRevisionEntry.withoutTelegramLaunch(location.hash))}catch(_){}
+    try{history.replaceState(history.state,'',location.pathname+location.search+TaliRevisionEntry.withoutTelegramLaunch(location.hash))}catch(_){history.replaceState(null,'',location.pathname+location.search)}
     try{localStorage.removeItem('tali_session_token_v1');localStorage.removeItem('tali_user_v1');sessionStorage.removeItem('tali_tg_done')}catch(_){}
   }
   return launch;
@@ -1406,7 +1409,7 @@ document.addEventListener('submit',async e=>{
 
 // Unpublished candidate. Do not deploy or expose the QA harness.
 function clearWorkspace(){activeRoutine='';weekBack=0;activityLimit=12;historyDays=30;school.reset();journalCue='';lens=null;workspaceAccepted=false;clearReview();accounts=[];selected=null;workspaceUser={name:'Trader'};workspaceNews={available:false,events:[],validUntil:0};seenRisk.clear();closeDialog();render();}
-function storedToken(){if(!canonicalEntry())return null;try{return localStorage.getItem('tali_session_token_v1')||null}catch(_){return null}}
+function storedToken(){if(!canonicalEntry())return null;try{const stored=localStorage.getItem('tali_session_token_v1')||null;return telegramLaunch.recognized&&stored!==verifiedLaunchSession?null:stored}catch(_){return null}}
 function invalidateWorkspace(token){
   entryEpoch++;entryConfig=null;if(widgetCallback){delete window[widgetCallback];widgetCallback=null;}
   workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;
@@ -1485,7 +1488,7 @@ async function completeLogin(path,payload,epoch){
     const data=await entryRequest(path,{method:'POST',body:payload(),timeout:20000});
     if(epoch!==entryEpoch||storedToken())return;
     const token=TaliRevisionEntry.sessionToken(data);
-    localStorage.setItem('tali_session_token_v1',token);
+    localStorage.setItem('tali_session_token_v1',token);verifiedLaunchSession=token;
     invalidateWorkspace(token);loginBusy=false;await refreshWorkspace();
   }catch(_){if(epoch===entryEpoch&&!storedToken())showSignInRequired('Telegram sign-in could not be verified. Please retry.')}
   finally{loginBusy=false;}
@@ -1505,7 +1508,7 @@ function miniAppFailed(failure){
 async function miniAppEntry(){
   if(miniAppBusy||!canonicalEntry())return;
   forgetStoredSession();invalidateWorkspace(null);
-  if(!miniAppInitData){miniAppFailed(TaliRevisionEntry.webAppFailure(0,'launch_unusable'));return;}
+  if(!miniAppInitData){miniAppFailed({retry:false,text:'Close TaliTrade and open it again from the TaliTrade bot.'});return;}
   miniAppBusy=true;const epoch=entryEpoch;let failure=null;
   openDialog('Sign in required','<p class="small muted" role="status">Signing you in with Telegram…</p>');
   try{
@@ -1517,7 +1520,7 @@ async function miniAppEntry(){
     if(epoch!==entryEpoch)return;
     if(res?.ok){
       const issued=TaliRevisionEntry.sessionToken(data);miniAppInitData='';
-      localStorage.setItem('tali_session_token_v1',issued);invalidateWorkspace(issued);miniAppBusy=false;await refreshWorkspace();return;
+      localStorage.setItem('tali_session_token_v1',issued);verifiedLaunchSession=issued;invalidateWorkspace(issued);miniAppBusy=false;await refreshWorkspace();return;
     }
     failure=TaliRevisionEntry.webAppFailure(res?res.status:0,data?.reason);
   }catch(_){forgetStoredSession();failure={retry:false,text:'Telegram sign-in could not be completed. Close TaliTrade and open it again from Telegram.'}}
@@ -1829,7 +1832,7 @@ async function refreshWorkspace(){
     else openDialog('Workspace unavailable','<p>Session and account data could not be verified.</p>'+btn('Retry','data-reset'));
   }finally{if(mine===workspaceGeneration){workspaceBusy=false;workspaceController=null;}}
 }
-window.addEventListener('storage',e=>{if(e.key==='tali_session_token_v1'||e.key===null){invalidateWorkspace(storedToken());refreshWorkspace()}});
+window.addEventListener('storage',e=>{if(e.key==='tali_session_token_v1'||e.key===null){if(telegramLaunch.recognized&&!acceptedToken)return;invalidateWorkspace(storedToken());refreshWorkspace()}});
 window.addEventListener('offline',()=>{workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;if(workspaceAccepted)markWorkspaceDelayed();else if(founderPilot&&storedToken())denyFounder(storedToken())});
 window.addEventListener('online',()=>{workspaceRetryAt=0;refreshWorkspace()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&storedToken()){workspaceRetryAt=0;refreshWorkspace()}});
