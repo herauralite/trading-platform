@@ -252,16 +252,26 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
         async with client_factory(token, budget) as client:
             del token
 
+            from app.services.matchtrader_api.store import guardian_state
+            fast = await guardian_state(store, opened) if schedule else None
+            urgent = False
+
             async def live_pass(into: dict, *, final: bool) -> None:
                 """Three broker reads side by side, then ONE statement that stores whatever succeeded."""
-                nonlocal request, released, live_fetch_started, live_interval
+                nonlocal request, released, live_fetch_started, live_interval, urgent
                 live_fetch_started = time.monotonic()
                 wanted = [("summary", client.account_summary), ("positions", client.positions)]
                 if capabilities.get("pending_orders", True):
                     wanted.append(("pending_orders", client.pending_orders))
+                # Preserve complete manual, reset-window and periodic account reads.
+                if fast and live and final and not request and fast["summary_at"] and (
+                    0 <= (fast["observed"] - fast["summary_at"]).total_seconds() < min(29, config.live_interval_seconds()-1)
+                    and not needs_equity_sample(opened.get("daily_rules"), now_utc())
+                ):
+                    wanted = [("positions", client.positions)]
                 fetched_at = {name: now_utc() for name, _ in wanted}
-                live_interval = next_equity_poll_delay(opened.get("daily_rules"), fetched_at["summary"],
-                                                      config.live_interval_seconds() + live_jitter)
+                live_interval = next_equity_poll_delay(opened.get("daily_rules"), fetched_at["positions"],
+                                                      6.0 if fast else config.live_interval_seconds() + live_jitter)
                 answers = await asyncio.gather(*(call() for _, call in wanted), return_exceptions=True)
                 values: dict[str, Any] = {}
                 for (name, _), answer in zip(wanted, answers):
@@ -278,14 +288,23 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                     verdict = _request_verdict(into)
                     await finish_open_request(verdict["state"], verdict["detail"], verdict["resources"])
                     raise _Stop()
+                if fast and live and final and "positions" in values:
+                    current = {str(p.id):p.volume for p in values["positions"]}
+                    reduced = any(k not in current or (v is not None and current[k] < v)
+                                  for k,v in fast["sizes"].items())
+                    # Catch round trips completed entirely between two snapshots.
+                    urgent = reduced or not fast["history_at"] or (
+                        fast["observed"]-fast["history_at"]).total_seconds() >= 29
+                    if urgent:
+                        final = False  # retain the same lease through the incremental history read
                 finishing = dict(request, **_request_verdict(into)) if request else None
                 try:
                     await store.save_live(connection_id, generation, owner, config.LEASE_SECONDS,
                                           summary=values.get("summary"), positions=values.get("positions"), pending=values.get("pending_orders"),
                                           results={name: into[name] for name, _ in wanted}, fetched_at=fetched_at, finish_request=finishing,
                                           release=final, live_in=next_live_in(),
-                                          keep_sample=(config.firm_reset_enabled(connection_id, opened.get("user_id"))
-                                                       or needs_equity_sample(opened.get("daily_rules"), fetched_at.get("summary"))))
+                                          keep_sample=("summary" in values and (config.firm_reset_enabled(connection_id, opened.get("user_id"))
+                                                       or needs_equity_sample(opened.get("daily_rules"), fetched_at.get("summary")))))
                 except StaleWriter:
                     for name, _ in wanted:
                         into[name] = "fenced"
@@ -298,9 +317,9 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                     t = time.monotonic()
                     await live_pass(outcome, final=not history)
                     metrics["live_seconds"] = round(time.monotonic() - t, 3)
-                if history:
+                if history or urgent:
                     await _history_pass(store, client, opened, generation, owner, capabilities, outcome, metrics, now_ms,
-                                        live_pass, live_ran=live, next_live_in=next_live_in)
+                                        live_pass, live_ran=live, next_live_in=next_live_in, recent_only=urgent)
             except _Stop:
                 pass
             finally:
@@ -325,7 +344,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
     return outcome
 
 
-async def _history_pass(store, client, opened, generation, owner, capabilities, outcome, metrics, now_ms, live_pass, *, live_ran: bool, next_live_in) -> None:
+async def _history_pass(store, client, opened, generation, owner, capabilities, outcome, metrics, now_ms, live_pass, *, live_ran: bool, next_live_in, recent_only=False) -> None:
     connection_id = opened["id"]
     t0 = time.monotonic()
     deadline = t0 + config.history_pass_seconds()            # covers planning, database work and nested live refreshes
@@ -357,7 +376,7 @@ async def _history_pass(store, client, opened, generation, owner, capabilities, 
         if not request.done():
             await refresh_live_if_due()
 
-    if opened.get("account_created_at") is None and connection_id not in _creation_checked:
+    if not recent_only and opened.get("account_created_at") is None and connection_id not in _creation_checked:
         # Stored before the creation time was recorded: ask once (low priority) so "all available
         # history" has a lower bound. Failure is harmless: the user is asked for a start date.
         _creation_checked.add(connection_id)
@@ -366,14 +385,15 @@ async def _history_pass(store, client, opened, generation, owner, capabilities, 
             await store.save_account_created(connection_id, generation, owner, profile.createTime)
         except (api.MatchTraderApiError, ratelimit.BudgetExhausted, StaleWriter):
             pass
-    permitted = [r for r in HISTORY_RESOURCES if capabilities.get(r) is not False]
-    for resource in HISTORY_RESOURCES:
+    resources = ("closed_positions",) if recent_only else HISTORY_RESOURCES
+    permitted = [r for r in resources if capabilities.get(r) is not False]
+    for resource in resources:
         if resource not in permitted:
             outcome[resource] = "not_permitted"
     if not permitted:
         return
     cutoff = now_ms()
-    reconcile = config.reconcile_window_seconds()
+    reconcile = 0 if recent_only else config.reconcile_window_seconds()
     try:
         await store.plan_history(connection_id, generation, owner, [{
             "resource": resource, "first_start": cutoff - 24 * 3600 * 1000, "cutoff": cutoff, "overlap": config.history_overlap_seconds() * 1000,
@@ -387,11 +407,13 @@ async def _history_pass(store, client, opened, generation, owner, capabilities, 
     per_class = 1 + config.backfill_intervals_per_cycle()
     queued: dict[tuple[str, str], deque] = {}
     for row in await store.history_candidates(connection_id, per_class):
+        if recent_only and (row["resource"], row["kind"]) != ("closed_positions", "incremental"):
+            continue
         queued.setdefault((row["resource"], row["kind"]), deque()).append(row)
     status = {resource: "ok" for resource in permitted}
     blocked: set[str] = set()                # resources that failed in this pass: no more units for them
     low_priority_paused = False              # backfill/reconcile ran out of rate budget
-    max_units = len(permitted) * per_class
+    max_units = 1 if recent_only else len(permitted) * per_class
     done = 0
     turn = _turn.get(connection_id, 0)
     idle_turns = 0
@@ -443,7 +465,8 @@ async def _history_pass(store, client, opened, generation, owner, capabilities, 
             if verdict == backfill.GAP:
                 status[resource] = "gap"
     finally:
-        _turn[connection_id] = turn % len(HISTORY_TURNS)
+        if not recent_only:
+            _turn[connection_id] = turn % len(HISTORY_TURNS)
         outcome.update(status)
         metrics["history_seconds"] = round(time.monotonic() - t0, 3)
         metrics["history_intervals"] = done

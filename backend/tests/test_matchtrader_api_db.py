@@ -72,7 +72,7 @@ def run_db(c, scenario):
             for table in DROP_ORDER:
                 await conn.execute(text(f"DROP TABLE IF EXISTS {table} CASCADE"))
             await conn.execute(text("DROP TABLE IF EXISTS trades"))
-            await conn.execute(text("CREATE TABLE trades (id SERIAL PRIMARY KEY, account_id TEXT, symbol TEXT, direction TEXT, volume DOUBLE PRECISION, close_price DOUBLE PRECISION, pnl DOUBLE PRECISION, closed_at TIMESTAMPTZ, source TEXT)"))
+            await conn.execute(text("CREATE TABLE trades (id SERIAL PRIMARY KEY, account_id TEXT, symbol TEXT, direction TEXT, volume DOUBLE PRECISION, close_price DOUBLE PRECISION, pnl DOUBLE PRECISION, closed_at TIMESTAMPTZ, source TEXT, balance_after DOUBLE PRECISION)"))
         c.store = SqlStore(lambda: c.db)
         await c.store.ensure_schema()
         await c.store.ensure_schema()  # idempotent
@@ -1311,3 +1311,67 @@ def test_live_refresh_gap_stays_within_the_documented_bound_during_a_slow_import
         print("live gaps", [round(g, 2) for g in gaps], "backfill ranges done", done)
 
     run_db(ctx, scenario)
+
+
+def test_guardian_fast_positions(ctx, monkeypatch):
+    from app.services import guardian_alerts as g, community_bot
+    monkeypatch.setenv(g.discipline.ENV_FLAG,ALICE)
+    sent = []
+
+    async def send(uid, message):
+        assert uid == ALICE
+        sent.append(message)
+        return 80
+    monkeypatch.setattr(g, "_send", send)
+
+    async def scenario():
+        monkeypatch.setattr(community_bot, "engine", ctx.db)
+        await community_bot.setup()
+        async with ctx.db.begin() as conn:
+            await conn.execute(text("DELETE FROM telegram_guardian_pilot WHERE user_id=:u"), {"u":ALICE})
+        cid = (await connect(ctx)).json()["connection"]["id"]
+        assert not await g.command(BOB, "/guardian_fast", 1)
+        assert "No change" in await g.command(ALICE, "/guardian_fast", 1)
+        await g.command(ALICE, "/guardian_on", 2)
+        assert "6s" in await g.command(ALICE, "/guardian_fast", 3)
+        assert "6s" in await g.command(ALICE, "/guardian_status", 4)
+        from app.services.matchtrader_api import market
+        assert await market._live_period(ctx.store,ALICE)>=15
+        assert await market._live_period(ctx.store,BOB)==config.market_live_quote_interval_seconds()
+        await g.command(ALICE, "/guardian_probe", 5)
+        pid = str(time.time_ns())
+        ctx.broker.accounts[TOKEN_A]["positions"] = [position(pid,netProfit=-1)]
+        async def tick():
+            return await sync_engine.sync_connection(ctx.store,cid,client_factory=ctx.factory,
+                                                     live=True,history=False,schedule=True)
+        result = await tick()
+        assert result["summary"] == result["positions"] == result["closed_positions"] == "ok",result
+        delay = (await q(ctx,"SELECT extract(epoch FROM next_live_sync_at-now()) FROM mtapi_connections"))[0][0]
+        assert 3 < delay <= 6
+        await g.check()
+        assert len(sent)==1 and "timing test" in sent[0]
+        ctx.broker.accounts[TOKEN_A]["positions"] = [position(pid,netProfit=1,trailingDistance=5)]
+        assert await tick()=={"positions":"ok"}
+        await asyncio.gather(g.check(),g.check())
+        assert len(sent)==2 and "Trailing stop reported" in sent[-1]
+        assert "Observed position gaps" in await g.command(ALICE,"/guardian_status",6)
+        ctx.broker.accounts[TOKEN_A]["positions"] = [position(pid,volume=0.05)]
+        assert (await tick())["closed_positions"]=="ok"
+        await g.check()
+        assert len(sent)==2
+        ctx.broker.accounts[TOKEN_A]["positions"] = []
+        assert (await tick())["closed_positions"]=="ok"
+        async with ctx.db.begin() as conn:
+            await conn.execute(text("UPDATE mtapi_sync_state SET last_attempt_at=now()-interval '31 seconds' WHERE resource='closed_positions'"))
+        assert (await tick())["closed_positions"]=="ok"
+        await g.command(ALICE,"/guardian_slow",6)
+        ctx.broker.accounts[TOKEN_A]["positions"] = [position(pid+"9")]
+        assert "summary" in await tick()
+        await g.check()
+        assert len(sent)==2
+        await g.command(ALICE,"/guardian_fast",7)
+        await g.command(ALICE,"/stop",8)
+        assert "summary" in await tick()
+        await g.check()
+        assert len(sent)==2
+    run_db(ctx,scenario)
