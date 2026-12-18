@@ -499,3 +499,29 @@ def test_fast_monitor_market_headroom_is_temporary_and_scoped(monkeypatch):
     seconds = 11
     with pytest.raises(ratelimit.BudgetExhausted):
         budget.reserve("/v1/symbols",low_priority=True)
+
+
+def test_fast_monitor_catchup_with_live_chart(monkeypatch):
+    monkeypatch.setenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE","30")
+    clock = 0
+    budget = ratelimit.AccountRateBudget(clock=lambda:clock)
+    served = 0
+    for clock in range(660):
+        if clock%30==0:
+            budget.set_fast_monitor(False,catchup=True)
+            for endpoint in ("positions","account-summary","pending-orders"):
+                budget.reserve("/v1/"+endpoint)
+        if clock%20==0:
+            budget.reserve("/v1/closed-positions")
+            budget.reserve("/v1/ledgers")
+            try:
+                budget.reserve("/v1/closed-positions",low_priority=True)
+                served += int(clock>=60)
+            except ratelimit.BudgetExhausted:
+                pass
+        if clock%15==0:
+            try:
+                budget.reserve("/v1/quotes",live=True)
+            except ratelimit.BudgetExhausted:
+                pass
+    assert served >= 15

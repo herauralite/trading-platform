@@ -48,13 +48,14 @@ class BudgetExhausted(Exception):
 class AccountRateBudget:
     def __init__(self, clock=time.monotonic):
         self._clock = clock
-        self._fast_until = 0.0
+        self._fast_until = self._catchup_until = 0.0
         self._calls: dict[str, deque] = defaultdict(deque)
         self._blocked_until: dict[str, float] = {}
 
-    def set_fast_monitor(self, active: bool) -> None:
+    def set_fast_monitor(self, active: bool, *, catchup=False) -> None:
         # Expires automatically if polling stops, including disconnect or revocation.
         self._fast_until = self._clock()+10 if active else 0.0
+        self._catchup_until = self._clock()+45 if catchup else 0.0
 
     def _trim(self, path: str, now: float) -> deque:
         calls = self._calls[path]
@@ -83,6 +84,9 @@ class AccountRateBudget:
         # per-endpoint limits, retry headers and the full sync reserve intact.
         if low_priority and path in ("/v1/symbols", "/v1/quotes", "/v1/candles") and now < self._fast_until:
             share = LIVE_SHARE
+        if now < self._catchup_until and path in ("/v1/symbols", "/v1/quotes", "/v1/candles"):
+            # Leave backfill room even if the user is watching a live chart.
+            share = min(share, 0.4)
         global_allowed = max(1, int(global_limit_per_minute() * share))
         if len(everything) >= global_allowed:
             raise BudgetExhausted(path, WINDOW_SECONDS - (now - everything[0]))
