@@ -559,9 +559,24 @@ body.reduce .station:hover .coin,body.reduce .profile-avatar:hover,body.reduce .
 .walletCard .walletFigures .value{font-size:clamp(22px,2vw,29px);margin:4px 0}
 .walletCard .setupNote{margin:0}
 .walletCard .btn{margin:0;min-height:44px}
-.walletCard footer{margin-top:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px}
-.walletCard footer .btn{padding:6px;font-size:13px}
-.walletCard .btn[data-remove-login]{width:auto;align-self:flex-start;color:var(--muted);padding:0;font-size:12px}
+.walletCard footer{margin-top:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.walletCard footer .btn{padding:8px 10px;font-size:14px}
+.walletCard .walletTitle>div{min-width:0}
+.walletCard .walletMore{margin:-5px -6px -5px auto;width:44px;height:44px;flex:none;color:var(--muted);background:transparent;border-color:transparent}
+.walletCard .walletMore:is(:hover,:focus-visible){color:var(--action);background:var(--raised);border-color:var(--line)}
+.walletCard .setupNote{align-items:center;gap:6px}
+.walletLimit{display:grid;gap:7px}
+.walletLimit>div{display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap}
+.walletLimit progress{appearance:none;width:100%;height:5px;border:0;border-radius:8px;overflow:hidden;background:var(--line);color:inherit}
+.walletLimit progress::-webkit-progress-bar{background:var(--line)}
+.walletLimit progress::-webkit-progress-value{background:currentColor;border-radius:8px}
+.walletLimit progress::-moz-progress-bar{background:currentColor;border-radius:8px}
+.walletCard .setupNote .small{font-size:12px}
+.walletContext{display:flex;align-items:center;gap:12px;margin:0 0 18px;overflow-wrap:anywhere}
+.walletContext .guardian-mark{width:34px;height:34px;flex:none}
+.walletContext h3{margin:0 0 3px}
+.walletContext~.menurow[data-remove-login] svg:first-child{color:var(--red)}
+@media(prefers-reduced-motion:no-preference){body:not(.reduce) .walletMore{transition:background .18s,color .18s,border-color .18s}}
 .historyFilters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
 .historyArea,.refinedPerformance{scroll-margin-top:100px}
 .historyFilters select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-repeat:no-repeat;background-size:5px 5px;background-position:calc(100% - 17px) center,calc(100% - 12px) center;width:100%;min-width:0;background-color:var(--raised);border:1px solid var(--line);color:var(--text);padding:0 30px 0 12px;min-height:44px;border-radius:10px;font-size:14px}
@@ -778,18 +793,44 @@ function guardianMark(tone){
 function guardianLabel(label,tone){
  return `<span class="guardian-label ${tone}">${guardianMark(tone)}${esc(label)}</span>`;
 }
+function walletLimit(a){
+ if(a.freshness!=='fresh'||!(a.validUntil>Date.now())||!a.currency||a.setupDetail!=='complete')return '';
+ const daily=a.rules?.find(r=>r.name==='Daily loss');
+ if(!daily||!Number.isFinite(daily.remaining)||!Number.isFinite(daily.limit)||daily.limit<=0)return '';
+ const tone=({within:'green',caution:'amber',breached:'red',reached:'red'})[daily.status];
+ if(!tone)return '';
+ const used=Math.max(0,100*(1-daily.remaining/daily.limit));
+ if(!Number.isFinite(used))return '';
+ const label=used>100?'Over limit':used>99.9&&used<100?'<100%':used.toFixed(1)+'%';
+ return `<div class="walletLimit small ${tone}"><div><span class="muted">Daily loss limit used</span><b class="num">${esc(label)}</b></div><progress aria-label="Daily loss limit used" aria-valuetext="${esc(label)}" max="100" value="${Math.min(100,used)}"></progress></div>`;
+}
 function accountCard(a){const g=guardianState(a);if(!founderPilot)return `<article class="accountcard ${a.id===selected?'selected':''}"><div class="row">${guardianMark(g.tone)}<div><h3>${accountLabel(a)}</h3><p class="small muted">#${esc(a.number)} · ${esc(a.firm)} · ${a.currency}</p></div></div><div><p class="guardian-label ${g.tone}">${esc(g.label)}</p><div>${freshness(a,true)}</div></div><div><p class="small muted">${a.freshness==='fresh'?'Balance':'Last known balance'}</p><div class="value num">${amount(a,'balance')}</div><p class="small muted">Equity <span class="num">${amount(a,'equity')}</span></p></div><p class="small muted">${esc(a.provider)}</p>${setupActions(a)}${reviewLink(a)}${btn(a.id===selected?'Account details':'Open account',`data-guardian="${a.id}"`)}${removalLink(a)}</article>`
  const title=a.starting>0?accountLabel(a):esc(a.firm);
  const subtitle='#'+esc(a.number)+' · '+(a.starting>0?esc(a.firm):esc(a.provider))+' · '+esc(a.currency||'Currency unknown');
- return `<article class="accountcard walletCard ${a.id===selected?'selected':''}">
- <header class="walletTitle">${guardianMark(g.tone)}<div><h3>${title}</h3><p class="small muted">${subtitle}</p></div></header>
- <div class="walletFigures"><p class="small muted">${a.freshness==='fresh'?'Balance':'Last known balance'}</p><div class="value num">${amount(a,'balance')}</div>
- <p class="small muted">Equity <span class="num">${amount(a,'equity')}</span></p></div>
+ const id=esc(a.id),setup=setupActions(a);
+ const more=reviewLink(a)||removalLink(a)||setup;
+ const unavailable=a.freshness==='disconnected'||!Number.isFinite(a.balance);
+ return `<article class="accountcard walletCard ${a.id===selected?'selected':''}" aria-label="${esc(a.firm)} · #${esc(a.number)}${a.id===selected?' · Selected':''}">
+ <header class="walletTitle">${guardianMark(g.tone)}<div><h3>${title}</h3><p class="small muted">${subtitle}</p></div>
+ ${more?`<button class="iconbtn walletMore" data-wallet="${id}" aria-haspopup="dialog" aria-label="Account actions for #${esc(a.number)}"><svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>`:''}</header>
+ <div class="walletFigures"><p class="small muted">${unavailable?'Balance unavailable':a.freshness==='fresh'?'Balance':'Last known balance'}</p><div class="value num">${amount(a,'balance')}</div>
+ <p class="small muted">${a.freshness==='delayed'?'Last known equity':'Equity'} <span class="num">${amount(a,'equity')}</span></p></div>
  <div class="walletSignal"><span class="guardian-label ${g.tone}">${esc(g.label)}</span>${freshness(a,true)}</div>
- ${setupActions(a)}
- <footer>${btn(a.id===selected?'Account details':'Open account',`data-guardian="${esc(a.id)}"`)}${reviewLink(a)}</footer>
- ${removalLink(a)}</article>`
+ ${walletLimit(a)}
+ <footer>${setup||btn(a.id===selected?'Account details':'Open account',`data-guardian="${id}"`)}</footer></article>`
 }
+document.addEventListener('click',e=>{
+ const id=e.target.closest('[data-wallet]')?.dataset.wallet;
+ if(!id||!founderPilot||!workspaceAccepted||!acceptedToken||storedToken()!==acceptedToken)return;
+ const a=accounts.find(x=>x.id===id);
+ if(!a)return;
+ const key=esc(id);
+ const row=(glyph,label,detail,attr)=>`<button class="menurow" ${attr}>${icon(glyph)}<span><b>${label}</b><small>${detail}</small></span>${icon('chev')}</button>`;
+ openDialog('Account actions',`<div class="walletContext">${guardianMark(guardianState(a).tone)}<div><h3>${esc(a.firm)} · #${esc(a.number)}</h3>${freshness(a,true)}</div></div>`+
+  row('guardian',a.id===selected?'Account details':'Open account','View risk and limits',`data-guardian="${key}"`)+
+  (reviewLink(a)?row('review','Review trades','Explore your closed trades',`data-lens-id="${key}"`):'')+
+  (removalLink(a)?row('close','Remove account','Stop syncing and remove the saved key',`data-remove-login="${key}"`):''));
+});
 function accountList(list){return list.length?`<div class="accountgrid">${list.map(accountCard).join('')}</div>`:'<div class="empty">No accounts match this filter.</div>'}
 function rule(a,r){const stale=a.freshness!=='fresh',available=a.freshness!=='disconnected'&&r.remaining!==null&&r.status!=='unknown';const tone=!available?'neutral':r.status==='breached'||r.status==='reached'?'red':stale?'amber':r.status==='caution'?'amber':'green';return `<div class="rule"><div class="row"><h3>${esc(r.name)} allowance</h3>${pill(!available?'Not measured':stale?'Last known':({within:'Within limit',caution:'Close to limit',breached:'Breached',reached:'Reached'}[r.status]||'Unknown'),tone)}</div><div class="value num ${tone}">${!available?'—':r.remaining<0?money(-r.remaining,a.currency)+' past limit':money(r.remaining,a.currency)+' left'}</div>${available?`<div class="bar ${tone}"><i style="width:${Math.max(0,Math.min(100,(1-r.remaining/r.limit)*100))}%"></i></div><p class="small muted">${money(r.limit-r.remaining,a.currency)} used of ${money(r.limit,a.currency)}${stale?' · Last known':''}</p>`:'<p class="small muted">No verified measurement available.</p>'}</div>`}
 function phaseProgress(a){
@@ -2563,6 +2604,7 @@ function renderSync(){
   syncBehindDialog=!$('#overlay').hidden;
   if(syncBehindDialog)return;
   const active=document.activeElement,visual=$('.tv-account');
+  const wallet=active?.closest('.walletCard')&&active.dataset.wallet;
   const keepChart=visual?.dataset.account===selected&&visual?.dataset.scope;
   const expanded=keepChart&&[...visual.querySelectorAll('.tv-panel details')].map(d=>d.open);
   const chartFocus=keepChart&&visual.contains(active)?[...visual.querySelectorAll('input,summary')].indexOf(active):-1;
@@ -2570,6 +2612,7 @@ function renderSync(){
   const form=active?.closest('form[data-routine]'),name=active?.name,value=active?.value;
   let selection=null;try{if(typeof active?.selectionStart==='number')selection=[active.selectionStart,active.selectionEnd]}catch(_){}
   render(true);
+  if(wallet)[...document.querySelectorAll('.walletMore')].find(b=>b.dataset.wallet===wallet)?.focus({preventScroll:true});
   const refreshed=$('.tv-account');
   if(keepChart&&refreshed?.dataset.scope===keepChart&&refreshed.dataset.account===visual.dataset.account){
     refreshed.querySelectorAll('.tv-panel details').forEach((d,i)=>d.open=!!expanded[i]);

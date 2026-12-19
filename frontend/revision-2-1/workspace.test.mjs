@@ -269,3 +269,18 @@ test('Home only explains actual exclusions or separate currency totals and hides
  assert.doesNotMatch(ctx.portfolioNote({USD:{},EUR:{}},0),/0 accounts/)
  for(const freshness of ['disconnected','delayed'])assert.match(ctx.todayMetric({freshness,today:500}),/— Unavailable/)
 })
+
+test('account cards show daily use only for fresh, measured limits',()=>{
+ const ctx=vm.createContext({esc:String})
+ vm.runInContext(html.slice(html.indexOf('function walletLimit('),html.indexOf('function accountCard(')),ctx)
+ const daily={name:'Daily loss',limit:3000,remaining:2766,status:'within'}
+ const a={freshness:'fresh',validUntil:Date.now()+60000,currency:'USD',setupDetail:'complete',rules:[daily]}
+ assert.match(ctx.walletLimit(a),/7\.8%/)
+ for(const invalid of [{freshness:'delayed'},{validUntil:0},{setupDetail:'unverified'},{currency:null},{rules:[]}]){
+  assert.equal(ctx.walletLimit({...a,...invalid}),'')
+ }
+ for(const invalid of [{limit:0},{remaining:null},{status:'unknown'}]){
+  assert.equal(ctx.walletLimit({...a,rules:[{...daily,...invalid}]}),'')
+ }
+ assert.match(ctx.walletLimit({...a,rules:[{...daily,status:'breached',remaining:-100}]}),/Over limit/)
+})

@@ -99,19 +99,23 @@ with sync_playwright() as pw:
    assert '…5678' in p.inner_text('#ticket') and state['status']=='needs_reauth'
    assert 'second-synthetic-key-only' not in p.content()
    p.click('[data-close]')
-   remove=p.locator('[data-remove-login="mtapi:8"]').first
+   actions=p.locator('.walletCard [data-wallet="mtapi:8"]').first
+   remove=p.locator('#dialog [data-remove-login="mtapi:8"]')
+   actions.click()
    remove.click()
    assert '…5678' in p.inner_text('#dialog') and 'history stays stored' in p.inner_text('#dialog')
    p.get_by_text('Cancel',exact=True).click()
    assert 'deletes' not in state
+   actions.click()
    remove.click()
    p.click('[data-confirm-remove]')
    p.get_by_text('Removal not confirmed.',exact=False).wait_for()
    assert state['added']
    p.locator('#dialog [data-close]').first.click()
+   actions.click()
    remove.click()
    p.click('[data-confirm-remove]')
-   remove.wait_for(state='detached')
+   actions.wait_for(state='detached')
    assert state['deletes']==2 and not state['added']
    p.locator('[data-link-id="mtapi:7"]').first.click();check('Reconnect')
    p.fill('[name=token]','synthetic-test-input-only')
@@ -155,7 +159,13 @@ with sync_playwright() as pw:
    p.locator('.historySlider').wait_for()
    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
    p.locator('[data-page=accounts]:visible').first.click()
-   p.locator('[data-lens-id="mtapi:7"]').first.click()
+   options=p.locator('.walletCard [data-wallet="mtapi:7"]').first
+   options.focus()
+   p.keyboard.press('Enter')
+   p.keyboard.press('Escape')
+   assert options.evaluate('el=>el===document.activeElement')
+   options.click()
+   p.locator('#dialog [data-lens-id="mtapi:7"]').click()
    p.get_by_text('1 of 3 finished positive').wait_for()
    p.locator('.guardianReplay').wait_for()
    assert p.locator('.guardianReplay li').count()==3
