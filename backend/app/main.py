@@ -1516,6 +1516,9 @@ async def lifespan(app: FastAPI):
             from app.services import guardian_alerts
             if guardian_alerts.owner():
                 tasks.append(sup(asyncio.create_task(guardian_alerts.run()), "guardian_alerts"))
+                from app.services import guardian_review
+                if guardian_review.enabled():
+                    tasks.append(sup(asyncio.create_task(guardian_review.run()), "guardian_review"))
             tasks.append(sup(asyncio.create_task(mt_api_worker.worker_loop(stop_event)), "mt_api_worker"))
     health.startup_state.complete = True
     logger.info("Startup complete: %s background tasks running", len(tasks))
@@ -2846,6 +2849,9 @@ async def telegram_webhook(request: Request):
     if not token or not hmac.compare_digest(request.headers.get("X-Telegram-Bot-Api-Secret-Token", ""), community_bot.webhook_secret(token)):
         raise HTTPException(status_code=403, detail="Invalid Telegram webhook")
     body     = await request.json()
+    if "callback_query" in body:
+        from app.services import guardian_review
+        return await guardian_review.callback(body["callback_query"])
     message  = body.get("message", {})
     cmd      = message.get("text", "").strip().lower()
     chat_id  = str(message.get("chat", {}).get("id", ""))

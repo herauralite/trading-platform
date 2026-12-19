@@ -970,8 +970,23 @@ function extraPlanFields(){
 }
 // Ephemeral display state only. Clear on account/session changes.
 let lens=null;
-function guardianReplayCard(a){
- const matches=TaliRevisionData.guardianReplay?.(a,lens.days);
+let reviewChoice=null;
+function guardianReviewPage(){
+ if(!founderPilot||!workspaceAccepted||!acceptedToken||storedToken()!==acceptedToken)return workspaceLoading();
+ const a=current();
+ const title=heading('Trade review','Last 30 days · Imported closes',btn('Done','data-page="home"','link'));
+ if(!a)return title+'<section class="card"><p>'+(confirmedEmpty||archivedAccounts.length?'No visible account to review.':'Account list unavailable. Try again shortly.')+'</p>'+btn('View accounts','data-page="accounts"','link')+'</section>';
+ if(accounts.length+archivedAccounts.length>1&&reviewChoice!==a.id){
+   return title+'<section class="card"><h2>Choose the account to review</h2><p class="small muted">Check the account number in your alert.</p><div class="switch-list">'+
+    accounts.map(item=>btn(esc(item.firm)+' · '+esc(item.number),'data-select="'+esc(item.id)+'"')).join('')+'</div></section>';
+ }
+ const choose=accounts.length>1?btn('Switch account','data-open="switch"','link'):'';
+ return title+'<section class="card"><div class="lensRow"><h2>'+esc(a.firm)+' · '+esc(a.number)+'</h2>'+choose+
+  '</div><p class="small muted">Showing your selected account. Check it matches your alert before reviewing.</p>'+
+  (a.connectionStatus==='active'?guardianReplayCard(a,30):'<p>Review unavailable for this account.</p>')+'</section>';
+}
+function guardianReplayCard(a,days=lens.days){
+ const matches=TaliRevisionData.guardianReplay?.(a,days);
  if(!matches)return '<p class="small muted">Guardian replay needs fresh positions and complete entry details.</p>';
  const time=ms=>new Date(ms).toISOString().slice(0,19).replace('T',' ');
  const rule='<p class="small muted">Replay only · Three losing intervals ending within 10 minutes on one instrument, both re-entries within 90 seconds. Overlaps and partial exits count together. Imports may have gaps. No alerts sent.</p>';
@@ -1401,7 +1416,7 @@ function render(keep=false){
  if(archiveUndo&&archiveUndo.page!==page)archiveUndo=null;
  // Before the first accepted read there is no account list yet: say so instead of "No accounts connected".
  if(founderPilot&&!workspaceAccepted&&(storedToken()||loginBusy)&&['home','accounts','guardian','trade'].includes(page)){$('#main').innerHTML=workspaceLoading();scrollTo(0,keep?y:0);return}
- $('#main').innerHTML=undoNotice()+selectionNotice()+({home,learn:school.view,accounts:accountsPage,guardian:guardianPage,trade:tradePage,review:routinePage,discipline:routinePage}[page]||home)();if(page==='discipline'){
+ $('#main').innerHTML=undoNotice()+selectionNotice()+({home,guardianReview:guardianReviewPage,learn:school.view,accounts:accountsPage,guardian:guardianPage,trade:tradePage,review:routinePage,discipline:routinePage}[page]||home)();if(page==='discipline'){
   restoreReviewDrafts();
   if(founderPilot){
    $('#main .dayWork')?.parentElement.classList.add('focusedReview');
@@ -1419,7 +1434,7 @@ function closeDialog(){if($('#overlay').hidden)return;
 function switchContext(id){
  if(id!==selected){openTrace=null;journalCue='';school.reset();weekBack=0;activeRoutine='';historyPage=historyPeriod=0;symbolFilter=resultFilter='All';activityLimit=12;historyDays=30;selected=id;if(page==='learn')$('#main').replaceChildren()}
 }
-function select(id,destination){if(!accounts.some(a=>a.id===id))return;switchContext(id);rememberSelection(id);symbolFilter='All';resultFilter='All';activity='Open';if(destination)page=destination;closeDialog();render();$('#announce').textContent='Selected '+accountIdentity(current());refreshWorkspace()}
+function select(id,destination){if(!accounts.some(a=>a.id===id))return;switchContext(id);if(page==='guardianReview'&&!destination)reviewChoice=id;else rememberSelection(id);symbolFilter='All';resultFilter='All';activity='Open';if(destination)page=destination;closeDialog();render();$('#announce').textContent='Selected '+accountIdentity(current());refreshWorkspace()}
 function open(name){const a=current();if(name==='performance-evidence'){performanceEvidence();return}if(name==='more'){moreMenu();return}if(name==='discipline'){closeDialog();page=name;render();return}if(name==='switch')openDialog('Switch account',`<p class="small muted">Choose by trading account number, allocation and stage.</p><div class="switch-list">${accountPicker()}</div>`+btn('Manage accounts','data-page="accounts"')+(founderPilot&&current()?btn('Manage this account','data-manage="'+esc(current().id)+'"','link'):'')+(founderPilot&&archivedAccounts.length?btn('Archived · '+archivedAccounts.length,'data-page="accounts" data-show-archived','link'):''));else if(name==='notifications'){noticeTab='All';openDialog('Notifications',notificationContent())}else if(name==='profile')profileDialog();else if(name==='add')discoveryDialog();else if(name==='settings')workspaceSettings();
  else if(name==='checkins'){noticeTab='Account alerts';openDialog('Private check-ins',notificationContent())};}
 function reset(){closeDialog();refreshWorkspace()}
@@ -1461,13 +1476,31 @@ let entryEpoch=0,entryConfig=null,connectionBusy=false,loginBusy=false,widgetCal
 const canonicalEntry=()=>TaliRevisionEntry.canonical(location);
 const founderPilot=location.pathname==='/founder-beta'||location.pathname==='/founder-beta/';
 let verifiedLaunchSession=null;
+// /app redirects verified founders back to the bare beta URL. Remember only
+// this tab's destination for ten minutes, never a session, account or URL.
+const reviewReturnKey='tali_guardian_review_until';
+if(founderPilot&&canonicalEntry()){
+  try{
+    const until=Number(sessionStorage.getItem(reviewReturnKey));
+    sessionStorage.removeItem(reviewReturnKey);
+    if(!location.hash&&until>Date.now()&&until<=Date.now()+600000)
+      history.replaceState(null,'',location.pathname+location.search+'#guardian-review');
+  }catch(_){}
+  document.addEventListener('click',e=>{
+    if(location.hash==='#guardian-review'&&e.target.closest('#dialog a[href="/app"]')&&$('#dialogTitle')?.textContent==='Sign in required'){
+      try{sessionStorage.setItem(reviewReturnKey,String(Date.now()+600000))}catch(_){}
+    }
+  });
+}
 const telegramLaunch=(()=>{
   const marked=[...new URLSearchParams(location.hash.slice(1)).keys()].some(k=>k.startsWith('tgWebApp'))||!!window.Telegram?.WebApp?.initData;
   let launch={recognized:marked,initData:''};
   try{launch=TaliRevisionEntry.telegramLaunch(location.hash,window.Telegram?.WebApp)}catch(_){}
   if(marked&&!launch?.recognized)launch={recognized:true,initData:''};
   if(launch.recognized){
-    try{history.replaceState(history.state,'',location.pathname+location.search+TaliRevisionEntry.withoutTelegramLaunch(location.hash))}catch(_){history.replaceState(null,'',location.pathname+location.search)}
+    try{const clean=TaliRevisionEntry.withoutTelegramLaunch(location.hash);
+      const review=founderPilot&&location.hash.split('&')[0]==='#guardian-review'&&clean==='#guardian-review=';
+      history.replaceState(history.state,'',location.pathname+location.search+(review?'#guardian-review':clean))}catch(_){history.replaceState(null,'',location.pathname+location.search)}
     try{localStorage.removeItem('tali_session_token_v1');localStorage.removeItem('tali_user_v1');sessionStorage.removeItem('tali_tg_done')}catch(_){}
   }
   return launch;
@@ -2083,7 +2116,7 @@ document.addEventListener('submit',async e=>{
 });
 
 // Unpublished candidate. Do not deploy or expose the QA harness.
-function clearWorkspace(){openTrace=null;activeRoutine='';weekBack=0;historyPage=historyPeriod=0;symbolFilter=resultFilter='All';activityLimit=12;historyDays=30;school.reset();journalCue='';lens=null;workspaceAccepted=false;clearReview();accounts=[];archivedAccounts=[];archivedIds=new Set();accountOrder=[];prefsAvailable=false;prefsEpoch++;archiveUndo=null;selectionChain=Promise.resolve();rememberedId=null;selectionSeq++;selectionFailed=null;selected=null;workspaceUser={name:'Trader'};workspaceNews={available:false,events:[],validUntil:0};seenRisk.clear();closeDialog();render();}
+function clearWorkspace(){reviewChoice=null;if(page==='guardianReview')page='home';openTrace=null;activeRoutine='';weekBack=0;historyPage=historyPeriod=0;symbolFilter=resultFilter='All';activityLimit=12;historyDays=30;school.reset();journalCue='';lens=null;workspaceAccepted=false;clearReview();accounts=[];archivedAccounts=[];archivedIds=new Set();accountOrder=[];prefsAvailable=false;prefsEpoch++;archiveUndo=null;selectionChain=Promise.resolve();rememberedId=null;selectionSeq++;selectionFailed=null;selected=null;workspaceUser={name:'Trader'};workspaceNews={available:false,events:[],validUntil:0};seenRisk.clear();closeDialog();render();}
 function storedToken(){if(!canonicalEntry())return null;try{const stored=localStorage.getItem('tali_session_token_v1')||null;return telegramLaunch.recognized&&stored!==verifiedLaunchSession?null:stored}catch(_){return null}}
 function invalidateWorkspace(token){
   entryEpoch++;entryConfig=null;if(widgetCallback){delete window[widgetCallback];widgetCallback=null;}
@@ -2204,7 +2237,7 @@ async function miniAppEntry(){
 async function restoreEntry(){
   if(!canonicalEntry()){showSignInRequired();return;}
   if(telegramLaunch.recognized){miniAppInitData=telegramLaunch.initData;await miniAppEntry();return;}
-  if(founderPilot){if(location.hash)history.replaceState(null,'',location.pathname+location.search);await refreshWorkspace();return;}
+  if(founderPilot){if(location.hash&&location.hash!=='#guardian-review')history.replaceState(null,'',location.pathname+location.search);await refreshWorkspace();return;}
   const params=new URLSearchParams(location.hash.slice(1));
   if(params.has('id_token')||params.has('error')){
     const hash=location.hash;history.replaceState(null,'',location.pathname+location.search);
@@ -2785,9 +2818,15 @@ async function refreshWorkspace(){
     // Close the initial retry gate only after the server accepts the session.
     if(initial&&['Sign in required','Workspace unavailable','Founder access unavailable'].includes($('#dialogTitle')?.textContent))closeDialog();
     if(!$('#overlay').hidden&&['Switch account','Notifications','Private check-ins'].includes($('#dialogTitle')?.textContent))closeDialog();
+    // No account identity travels in Telegram. Consume only after founder verification
+    // and a session-consistent account read, without opening a routine or lesson.
+    if(founderPilot&&location.hash==='#guardian-review'&&$('#overlay').hidden){
+      history.replaceState(null,'',location.pathname+location.search);
+      reviewChoice=null;page='guardianReview';
+    }
     renderSync();
     $('#announce').textContent=next.partial?'Some account data is unavailable.':'Account data refreshed.';
-    if((initial||page==='discipline'||routineState)&&!reviewBusy&&$('#overlay').hidden)void loadReview({lesson:page==='discipline'});
+    if(page!=='guardianReview'&&(initial||page==='discipline'||routineState)&&!reviewBusy&&$('#overlay').hidden)void loadReview({lesson:page==='discipline'});
   }catch(e){
     if(mine!==workspaceGeneration)return;
     if(storedToken()!==token){invalidateWorkspace(storedToken());return;}
@@ -2798,6 +2837,9 @@ async function refreshWorkspace(){
   }finally{if(mine===workspaceGeneration){workspaceBusy=false;workspaceController=null;}}
 }
 window.addEventListener('storage',e=>{if(e.key==='tali_session_token_v1'||e.key===null){if(telegramLaunch.recognized&&!acceptedToken)return;invalidateWorkspace(storedToken());refreshWorkspace()}});
+window.addEventListener('hashchange',()=>{
+  if(founderPilot&&location.hash==='#guardian-review'&&workspaceAccepted&&!workspaceBusy)void refreshWorkspace();
+});
 window.addEventListener('offline',()=>{workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;if(workspaceAccepted)markWorkspaceDelayed();else if(founderPilot&&storedToken())denyFounder(storedToken())});
 window.addEventListener('online',()=>{workspaceRetryAt=0;refreshWorkspace()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&storedToken()){workspaceRetryAt=0;refreshWorkspace()}});

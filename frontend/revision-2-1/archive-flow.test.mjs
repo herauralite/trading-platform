@@ -452,3 +452,82 @@ test('archived snapshots expire while refresh is unavailable',async()=>{
   await until(()=>w.eval("archivedAccounts.find(a=>a.id==='mtapi:7').freshness==='delayed'"),'archive stale')
  }finally{w.close()}
 })
+
+test('Guardian review link opens selected login read-only, supports ephemeral switching, consumed once',async()=>{
+ const b=backend()
+ b.selected['900000001']='mtapi:9'
+ const w=await boot(b,{path:'/founder-beta#guardian-review'})
+ try{
+  assert.equal(w.location.hash,'')
+  assert.match(main(w),/Trade review/)
+  assert.match(main(w),/5678/)
+  assert.match(main(w),/Choose the account/)
+  assert.equal(q(w,'.guardianReplay'),null)
+  click(w,'#main [data-select="mtapi:9"]')
+  await until(()=>w.eval('!workspaceBusy'))
+  assert.match(main(w),/selected account/)
+  assert.match(main(w),/No matching sequence/)
+  click(w,'#main [data-open="switch"]')
+  click(w,'#dialog [data-select="mtapi:7"]')
+  await until(()=>w.eval('!workspaceBusy'))
+  assert.match(main(w),/1234/)
+  assert.doesNotMatch(main(w),/5678/)
+  assert.equal(b.selected['900000001'],'mtapi:9')
+  assert.ok(b.calls.every(c=>c.method==='GET'&&!c.path.startsWith('/discipline/')&&!c.path.startsWith('/challenges/')))
+  click(w,'#main [data-page="home"]')
+  await refresh(w)
+  assert.equal(w.eval('page'),'home')
+ }finally{w.close()}
+})
+
+test('Guardian link fails closed before founder verification and ignores account parameters',async()=>{
+ const b=backend(),request=b.fetch
+ b.fetch=(url,opts)=>new URL(url).pathname==='/discipline/founder-access'?Promise.resolve({ok:true,status:200,json:async()=>({allowed:false})}):request(url,opts)
+ const denied=await boot(b,{path:'/founder-beta#guardian-review',wait:false})
+ try{
+  await until(()=>!denied.eval('workspaceBusy'))
+  assert.equal(denied.eval('workspaceAccepted'),false)
+  assert.doesNotMatch(main(denied),/Trade review|1234|5678/)
+  assert.equal(b.calls.length,0)
+ }finally{denied.close()}
+ for(const path of ['/founder-beta#guardian-review?account=9','/app#guardian-review']){
+  const w=await boot(backend(),{path})
+  try{assert.equal(w.eval('page'),'home')}finally{w.close()}
+ }
+})
+
+test('Guardian link rechecks live session, replays verified closes and clears delayed evidence',async()=>{
+ const b=backend(),request=b.fetch
+ const time=seconds=>new Date(Date.now()-seconds*1000).toISOString()
+ const trades=[180,120,60].map((s,i)=>({entry_key:'mtapi:7:'+i,position_id:String(i+1),symbol:'INDEX',side:'BUY',volume:'1',open_time:time(s+20),close_time:time(s),net_profit:'-1'}))
+ let delayed=false
+ b.fetch=async(url,opts)=>{
+  const reply=await request(url,opts)
+  if(!new URL(url).pathname.includes('/connections/7/'))return reply
+  const obj=await reply.json()
+  if(obj.history){
+   obj.history.closed_entry_count=3
+   obj.history.period_stats.net_profit=-3
+   if(delayed)obj.freshness.positions={...obj.freshness.positions,is_stale:true}
+  }else obj.trades=trades
+  return {...reply,json:async()=>obj}
+ }
+ const w=await boot(b,{path:'/founder-beta#guardian-review'})
+ try{
+  assert.doesNotMatch(main(w),/INDEX/)
+  click(w,'#main [data-select="mtapi:7"]')
+  await until(()=>w.eval('!workspaceBusy'))
+  assert.match(main(w),/INDEX/)
+  assert.equal(qa(w,'.guardianReplay li').length,3)
+  assert.equal(b.writes.length,0)
+  delayed=true
+  await refresh(w)
+  assert.doesNotMatch(main(w),/INDEX/)
+  assert.match(main(w),/fresh positions/)
+  click(w,'#main [data-page="home"]')
+  w.location.hash='guardian-review'
+  await until(()=>w.eval("page==='guardianReview'&&!workspaceBusy"))
+  assert.equal(w.location.hash,'')
+  assert.ok(b.calls.every(c=>c.method==='GET'))
+ }finally{w.close()}
+})

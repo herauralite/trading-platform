@@ -107,13 +107,14 @@ def detect(rows, now, since):
         return results
 
 
-async def _send(uid, message):
+async def _send(uid, message, *, markup=None):
     if uid != owner() or not uid:
         raise PermissionError()
     start = time.monotonic()
     async with httpx.AsyncClient(timeout=5) as client:
         result = await bot.api(client, "sendMessage", data={
-            "chat_id": uid, "text": message, "disable_web_page_preview": "true"})
+            "chat_id": uid, "text": message, "disable_web_page_preview": "true",
+            **({"reply_markup": markup} if markup else {})})
     if str(result.get("chat", {}).get("id")) != uid or result["chat"].get("type") != "private":
         raise ValueError("Unexpected Telegram acknowledgment")
     return round(1000 * (time.monotonic() - start))
@@ -288,10 +289,20 @@ async def notify(uid, scope, symbol, end):
         return
     label = symbol if re.fullmatch(r"[A-Za-z0-9._-]{1,24}", symbol) else "One instrument"
     suffix = scope["suffix"] if re.fullmatch(r"[0-9]{4}", scope["suffix"]) else "••••"
-    ms = await _send(uid, f"Guardian · {label} · …{suffix}\nThree separate losing intervals ended within "
+    from app.services import guardian_review
+    token, markup = None, None
+    if guardian_review.enabled():
+        try:
+            token, markup = guardian_review.offer()
+        except Exception as exc:
+            log.warning("Guardian buttons unavailable (%s)", type(exc).__name__)
+    message = (f"Guardian · {label} · …{suffix}\nThree separate losing intervals ended within "
                      "10 minutes. Both re-entries were within 90 seconds. Take a moment to check your plan?\n"
                      f"Last exit {end:%H:%M:%S} UTC · imported history may lag.\n"
                      "https://www.talitrade.com/founder-beta\n/guardian_off to stop")
+    ms = await _send(uid, message, markup=markup) if markup else await _send(uid, message)
+    if token:
+        guardian_review.schedule(params, token)
     async with bot.engine.begin() as conn:
         await conn.execute(text("""UPDATE telegram_guardian_pilot SET last_alert_ms=:ms,
           last_close_ms=CAST(extract(epoch FROM clock_timestamp()-CAST(:end AS timestamptz))*1000 AS integer)
