@@ -17,6 +17,7 @@ const dir = path.dirname(fileURLToPath(import.meta.url))
 const port = Number(process.env.PREVIEW_PORT || 5288)
 const SAMPLE_TOKEN = 'SAMPLE-0000-NOT-A-REAL-KEY'
 export const SCENARIOS = {
+  charts: 'Populated account, charts and paged trade history',
   new: 'FundingPips login just linked, no rules yet',
   draft: 'FundingPips 2 Step Standard draft saved earlier (Finish later)',
   saved: 'FundingPips 2 Step Pro rules already confirmed',
@@ -43,13 +44,19 @@ export function createBackend(name) {
   const other = {id: 7, account_key: 'mtapi:7', masked_login: '…3307', broker_name: 'Example Markets', currency: 'USD', status: 'active'}
   const s = {cards: name === 'empty' ? [] : [name === 'other' ? other : fundingpips], version: 0, profile: null, nextId: 8}
   if (name === 'draft') { s.version = 1; s.profile = {schema_version: 1, status: 'in_progress', draft: {stage: '1', count: '2', firm: 'fundingpips', program: '2step_standard'}, done: {}, resume: {flow: 'basics', step: 'account'}} }
-  if (name === 'saved') {
+  if (name === 'saved'||name==='charts') {
     s.version = 2
     s.profile = {schema_version: 1, status: 'saved', type: 'evaluation', size: {amount: '100000', currency: 'USD'},
       evaluation: {phaseCount: 2, currentPhase: 1, phaseTarget: {unit: 'percent', value: '6', base: 'starting'}},
       firmRules: {dailyLoss: {unit: 'percent', value: '3', base: 'sod_higher'}, overall: {unit: 'percent', value: '6', base: 'starting'}, overallMode: 'static'},
       preset: {firm: 'fundingpips', program: '2step_pro', version: '2026-12-18'}, done: {basics: true, firm: true, phase: true}, draft: {}}
   }
+  const fills=name==='charts'?Array.from({length:38},(_,i)=>{
+    const close=Date.now()-3600000-i*48600000;
+    return {entry_key:'mtapi:7:example'+i,position_id:String(i+1),symbol:['DJI30','EURUSD','XAUUSD','US100'][i%4],
+      side:i%3?'BUY':'SELL',volume:'0.2',open_time:new Date(close-720000).toISOString(),close_time:new Date(close).toISOString(),
+      net_profit:[-45,112,63,-85,37,98,-24,-12,-18,150][i%10]};
+  }):[];
   const detected = c => ({source: 'Synthetic preview', broker: c.broker_name, platform_host: c.broker_name === 'FundingPips' ? 'mtr.fundingpips.example' : 'mtr.example', masked_login: c.masked_login,
     currency: c.currency, reported_account_type: 'DEMO', balance: '101234.56', equity: '101180.10', observed_at: now(), not_supplied: ['starting_size', 'evaluation_phase', 'loss_limits']})
   return function handle(method, p, body) {
@@ -79,9 +86,9 @@ export function createBackend(name) {
       const card = s.cards.find(c => c.id === Number(snap[1])), f = {status: 'fresh', is_stale: false, last_success_at: now(), last_error: null}
       return [200, {connection: card, summary: {balance: '101234.56', equity: '101180.10', fetched_at: now()}, server_time: now(), background_refresh: {enabled: true},
         positions: [], pending_orders: [], freshness: {summary: f, positions: f, pending_orders: f, closed_positions: f},
-        history: {coverage_status: 'complete_for_requested_range', closed_entry_count: 0, period_stats: {net_profit: '0'}}}]
+        history: {coverage_status: 'complete_for_requested_range', closed_entry_count: card.id===7?fills.length:0, period_stats: {net_profit: card.id===7?fills.reduce((sum,t)=>sum+t.net_profit,0):0}}}]
     }
-    if (/\/trades$/.test(p)) return [200, {has_more: false, trades: []}]
+    if (/\/trades$/.test(p)) return [200, {has_more: false, trades: p.endsWith('/7/trades')?fills:[]}]
     if (p === '/extension/news') return [200, {available: false}]
     if (p === '/discipline/today') return [404, {}]
     return [404, {detail: 'Not in this preview'}]
@@ -98,7 +105,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (u.pathname === '/landing/scenes.js') return send(200, fs.readFileSync(path.join(dir,'../public/landing/scenes.js')), TYPES['.js'])
     if (u.pathname === '/founder-beta') return send(200, page(), TYPES['.html'])
     if (u.pathname === '/__preview/reset') { backends[u.searchParams.get('scenario')] = null; return send(200, {ok: true}) }
-    if (['/entry-data.js', '/workspace-data.js', '/review-data.js'].includes(u.pathname)) return send(200, fs.readFileSync(path.join(dir, u.pathname.slice(1))), TYPES['.js'])
+    if (['/entry-data.js', '/workspace-data.js','/visual-data.js', '/review-data.js'].includes(u.pathname)) return send(200, fs.readFileSync(path.join(dir, u.pathname.slice(1))), TYPES['.js'])
     if (u.pathname.startsWith('/__preview/api/')) {
       const scenario = String(req.headers.authorization || '').replace(/^Bearer preview-/, '')
       if (!SCENARIOS[scenario]) return send(401, {detail: 'no preview session'})

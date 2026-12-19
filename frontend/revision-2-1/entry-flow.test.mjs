@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import jsdom from 'jsdom'
 const {JSDOM,requestInterceptor}=jsdom
 const html=fs.readFileSync(new URL('./index.html',import.meta.url),'utf8')
-const scripts=new Set(['workspace-data.js','review-data.js','entry-data.js'])
+const scripts=new Set(['workspace-data.js','visual-data.js','review-data.js','entry-data.js'])
 const resources=requestInterceptor(req=>{
  const u=new URL(req.url),name=u.pathname.split('/').pop()
  if(u.origin==='https://www.talitrade.com'&&scripts.has(name))return new Response(fs.readFileSync(new URL('./'+name,import.meta.url)),{headers:{'Content-Type':'application/javascript'}})
@@ -378,6 +378,8 @@ test('first visit shows verified broker facts and asks only what the broker cann
  try{
   w.eval('page="accounts";render()');click(w,'[data-profile-id="mtapi:7"]');await until(()=>q(w,'#linkRules'));
   const v=q(w,'.verifiedCard');assert.match(v.textContent,/Verified by Match-Trader/);assert.match(v.textContent,/Fixture Broker/);assert.match(v.textContent,/…1234/);assert.match(v.textContent,/Demo/);assert.match(v.textContent,/50,123\.45/)
+  assert.match(v.querySelector('summary').textContent,/Provider Fixture Broker.*Login …1234.*Currency USD.*Account kind Demo/)
+  assert.equal(v.open,false)
   assert.match(v.textContent,/does not report your starting size, stage, target or loss limits/)
   const f=q(w,'#linkRules');for(const k of ['stage','count','size','target','daily','basis','reset','zone','overall','mode','ref'])assert.equal(f.elements.namedItem(k).value,'',k+' is never prefilled')
   f.requestSubmit();assert.equal(title(w),'Where are you now?');assert.equal(f.elements.stage.getAttribute('aria-invalid'),'true');assert.match(f.querySelector('[role=alert]').textContent,/Finish later/)
@@ -510,7 +512,7 @@ test('FundingPips Pro: suggested firm, three taps, only missing essentials, expl
  const {w,puts}=await openSetup()
  try{
   assert.equal(q(w,'#linkRules [data-firm="fundingpips"]').getAttribute('aria-pressed'),'true','firm suggested from the reported broker name')
-  assert.match(q(w,'#quickRules').textContent,/Suggested from the broker name/)
+  assert.match(q(w,'#quickRules p:not(.srLive)').textContent,/Suggested from the broker name/)
   assert.equal(q(w,'#linkRules [name=size]').value,'','balance is never used as the starting size')
   assert.equal(q(w,'#linkRules [data-program=""]').getAttribute('aria-pressed'),'false','no program is chosen for the trader')
   tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="1"]');tap(w,'[data-size="100000"]')
@@ -703,10 +705,12 @@ test('rule save invalidates a pending refresh before rendering any old green shi
   await until(()=>!w.eval('workspaceBusy'))
   const original=w.fetch,reads=[]
   w.fetch=(url,opts)=>new URL(url).pathname==='/auth/me'?new Promise(resolve=>reads.push(()=>resolve(original(url,opts)))):original(url,opts)
-  w.eval("accounts[0].freshness='fresh';accounts[0].rules=[{status:'within',remaining:500}];void refreshWorkspace()")
+  w.eval("accounts[0].freshness='fresh';accounts[0].phaseTarget={reached:true,current:500,amount:500,remaining:0};accounts[0].rules=[{status:'within',remaining:500}];void refreshWorkspace()")
   await until(()=>reads.length===1)
   form.requestSubmit();await until(()=>reads.length===2)
   assert.equal(w.eval('accounts[0].rules[0].status'),'unknown')
+  assert.equal(w.eval('accounts[0].phaseTarget'),null)
+  assert.equal(q(w,'.phaseProgress'),null)
   reads[0]();await pause(30)
   assert.equal(w.eval('accounts[0].rules[0].remaining'),null)
   assert.equal(w.eval('workspaceBusy'),true)
@@ -797,4 +801,142 @@ test('Finish later resumes assisted models and enforces a profitable-day plan af
    }
   }finally{resumed.w.close()}
  }
+})
+
+test('firm suggestions use an explicit broker or trusted host and fail closed on lookalikes',()=>{
+ const ctx={}
+ new Function('globalThis',fs.readFileSync(new URL('./entry-data.js',import.meta.url),'utf8'))(ctx)
+ const S=ctx.TaliRevisionEntry.setup
+ assert.deepEqual(S.firmSuggestion({}, {broker:' Fundingpips '}),{firm:'fundingpips',source:'broker name'})
+ assert.deepEqual(S.firmSuggestion({}, {platform_host:'mtr.fundingpips.com'}),{firm:'fundingpips',source:'platform domain'})
+ for(const broker of ['Other Firm','Not FundingPips','FundingPipsLookalike','FundingPips.com.evil','<b>FundingPips</b>'])
+   assert.equal(S.firmHint({broker_name:'FundingPips'},{broker,platform_host:'mtr.fundingpips.com'}),'')
+ for(const host of ['fundingpips.com.fake','notfundingpips.com','fundingpips','https://fundingpips.com',''])
+   assert.equal(S.firmHint({},{platform_host:host}),'')
+ const f=S.verified({},{observed_at:'2026-01-01',balance:' '})
+ assert.equal(f.balance,null)
+ assert.ok(f.rows.every(([,v])=>v==='Not reported'))
+})
+
+test('unknown broker keeps its reported name visible and defaults to manual rules',async()=>{
+ const {w}=await openSetup({detected:{...fpDetected,broker:'Example <b>Markets</b>'}})
+ try{
+  assert.match(q(w,'.brokerFacts').textContent,/Example <b>Markets<\/b>/)
+  assert.equal(q(w,'.brokerFacts b b'),null)
+  assert.equal(q(w,'[data-program]'),null)
+  assert.equal(q(w,'#linkRules [name=firm]').value,'')
+  assert.doesNotMatch(q(w,'#quickRules').textContent,/Suggested/)
+ }finally{w.close()}
+})
+
+test('closing a detail redraws Activity after a background snapshot changed row order',async()=>{
+ const {w}=await openSetup()
+ try{
+  await until(()=>!w.eval('workspaceBusy'))
+  w.eval(`closeDialog();page='trade';activity='Closed';
+    const sampleFill={symbol:'BEFORE',pnl:1,side:'BUY',lots:'1',entry:'1',exit:'2',day:'2026-12-01',closeTime:'2026-12-01T00:00:00Z'};
+    accounts[0].closed=[sampleFill];accounts[0].freshness='fresh';accounts[0].historyUntil=Date.now()+60000;
+    render();openDialog('Details','<p>BEFORE</p>');accounts[0].closed=[{...sampleFill,symbol:'AFTER'}];renderSync();`)
+  assert.match(q(w,'.historyArea').textContent,/BEFORE/)
+  w.eval('closeDialog()')
+  assert.match(q(w,'.historyArea').textContent,/AFTER/)
+  assert.doesNotMatch(q(w,'.historyArea').textContent,/BEFORE/)
+ }finally{w.close()}
+})
+
+test('First visit shortcuts keep the selected connection and gated setup flow',async()=>{
+ const {w,posts,puts}=await founderSetup('active')
+ try{
+  const profile=()=>click(w,'button.profile-avatar')
+  profile()
+  assert.deepEqual(Array.from(w.document.querySelectorAll('#dialog .menurow b'),b=>b.textContent),
+   ['Switch account','Link an account','Phase & limits','Daily review','Learning preferences','Private check-ins','Workspace settings','Sign out on this browser'])
+  assert.match(q(w,'.menurow[data-profile-id="mtapi:7"]').textContent,/1234/)
+  click(w,'.menurow[data-profile-id]')
+  await until(()=>q(w,'#linkRules'))
+  click(w,'[data-close]')
+  profile();click(w,'.menurow[data-open="add"]')
+  await until(()=>q(w,'#connectAccountForm'))
+  assert.deepEqual(posts,[]);assert.deepEqual(puts,[])
+ }finally{w.close()}
+})
+
+test('Profile shortcuts open working preferences, check-ins, motion and daily review',async()=>{
+ const {w}=await founderSetup('active')
+ try{
+  for(const [attr,heading] of [['data-course','Your learning plan'],['data-open="checkins"','Private check-ins'],['data-open="settings"','Workspace settings']]){
+   click(w,'button.profile-avatar');click(w,'.menurow['+attr+']')
+   assert.equal(title(w),heading)
+   if(heading==='Workspace settings'){
+    click(w,'[data-motion]');assert.equal(q(w,'[data-motion]').getAttribute('aria-pressed'),'true')
+   }
+   click(w,'[data-close]')
+  }
+  click(w,'button.profile-avatar');click(w,'.menurow[data-page="discipline"]')
+  assert.ok(q(w,'.dayWork'));assert.ok(q(w,'.rhythm'))
+ }finally{w.close()}
+})
+
+test('An empty workspace offers linking without a phantom selected account',async()=>{
+ const {w}=await founderSetup(null)
+ try{
+  click(w,'button.profile-avatar')
+  assert.equal(q(w,'.menurow[data-open="switch"]'),null)
+  assert.equal(q(w,'.menurow[data-profile-id]'),null)
+  assert.ok(q(w,'.menurow[data-open="add"]'))
+ }finally{w.close()}
+})
+
+test('Open P&L uses fresh distinct observations and resets across accounts, position sets and missing evidence',async()=>{
+ const {w}=await founderSetup('active')
+ try{
+  const observe=(i,rows,id='mtapi:7')=>w.eval(`observePositions({id:${JSON.stringify(id)},currency:'USD',connectionStatus:'active',freshness:'fresh',positionsUntil:${i},validUntil:500,positions:${JSON.stringify(rows)}},100)`)
+  const rows=[{positionId:'a',pnl:14},{positionId:'b',pnl:-6}]
+  observe(200,rows);observe(200,rows);observe(210,[rows[1],{positionId:'a',pnl:17}])
+  assert.deepEqual(Array.from(w.eval('openTrace.values')),[8,11])
+  observe(220,[rows[0]]);assert.deepEqual(Array.from(w.eval('openTrace.values')),[14])
+  for(const [i,v,id] of [[90,rows],[240,rows,'mtapi:8'],[240,[{positionId:'a',pnl:null}]],[240,[rows[0],rows[0]]],[240,[]]]){
+   observe(225,rows);observe(i,v,id);assert.equal(w.eval('openTrace'),null)
+  }
+ }finally{w.close()}
+})
+
+test('Open net P&L never aggregates gross fallback values from Match-Trader',async()=>{
+ const {w}=await founderSetup('active')
+ try{
+  const card={id:7,account_key:'mtapi:7',status:'active',currency:'USD'}
+  const now=Date.now(),stamp=new Date(now).toISOString()
+  const f={status:'fresh',is_stale:false,last_error:null,last_success_at:stamp}
+  const read=net=>w.TaliRevisionData.fromApi(card,null,{
+   connection:card,summary:{fetched_at:stamp},freshness:{summary:f,positions:f},
+   positions:[{id:'a',profit:'10',net_profit:'7'},{id:'b',profit:'-8',net_profit:net}]
+  },null,now)
+  w.sample=read('-9')
+  w.eval('observePositions(sample)')
+  assert.deepEqual(Array.from(w.eval('openTrace.values')),[-2])
+  for(const v of [null,undefined,'','invalid']){
+   w.sample=read(v)
+   assert.equal(w.sample.positions[1].pnl,null)
+   w.eval('observePositions(sample)')
+   assert.equal(w.eval('openTrace'),null)
+   assert.equal(w.eval('positionChart(sample)'),'')
+  }
+ }finally{w.close()}
+})
+
+test('First visit Review restores the checked mood and moves keyboard focus into Journal',async()=>{
+ const {w}=await founderSetup('active')
+ try{
+  w.eval("page='discipline';render()")
+  q(w,'#routine-prepare fieldset').disabled=false
+  click(w,'.arrival input[value="Confident"]')
+  click(w,'.steps [data-step="plan"]')
+  click(w,'.steps [data-step="prepare"]')
+  assert.equal(w.document.activeElement.value,'Confident')
+  const button=w.document.createElement('button')
+  button.dataset.journal=''
+  w.document.body.append(button)
+  button.click()
+  assert.equal(w.document.activeElement.id,'journal')
+ }finally{w.close()}
 })

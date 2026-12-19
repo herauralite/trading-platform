@@ -16,7 +16,7 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
         working-directory: frontend
-      - run: node --test frontend/revision-2-1/workspace.test.mjs frontend/revision-2-1/entry-flow.test.mjs
+      - run: node --test frontend/revision-2-1/*.test.mjs
       - name: Verify original visual baseline
         run: |
           git fetch --no-tags origin 00b0c28fa765557fffe236201ec1c33874e0b1ac

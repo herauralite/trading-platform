@@ -32,8 +32,9 @@
   }
   function trades(items,kind){
     if(!Array.isArray(items))return null;
+    // A gross profit is not interchangeable with net P&L, even for a single position.
     return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),netDecimal:kind==='closed'?String(t.net_profit):null,openTime:t.open_time,positionId:String((kind==='closed'?t.position_id:t.id)??'').trim(),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
-      pnl:kind==='pending'?null:number(kind==='closed'?t.net_profit:t.net_profit??t.profit),closeTime:kind==='closed'?t.close_time:null,day:kind==='closed'?text(t.close_time).slice(0,10):''}));
+      pnl:kind==='pending'?null:number(t.net_profit),closeTime:kind==='closed'?t.close_time:null,day:kind==='closed'?text(t.close_time).slice(0,10):''}));
   }
   // The aggregate and the fills come from separate reads. Compare their
   // exact decimal values before projecting any numbers for the browser.
@@ -66,12 +67,20 @@
     const stage=profile?.status==='saved'?(profile.type==='master'?'Funded':profile.type==='evaluation'?'Evaluation':null):null;
     const size=profile?.status==='saved'&&profile.size?.currency===cur?number(profile.size.amount):null;
     const p=s?.guardian_progress,day=p?.daily_pnl;
-    const validDay=fresh&&p?.connection_id===card.id&&p.currency===cur&&p.server_time===s.server_time&&recent(p.server_time,now)&&Date.parse(day?.day_end)>now&&day.status==='verified';
+    const dayEnd=fresh&&p?.connection_id===card.id&&p.currency===cur&&p.server_time===s.server_time&&recent(p.server_time,now)?Date.parse(day?.day_end):NaN;
+    const validDay=dayEnd>now&&day.status==='verified';
+    // Retire the snapshot at the provider's reset even if the next poll is late.
+    const summaryUntil=fresh?Math.min(Date.parse(s.summary.fetched_at),Date.parse(s.freshness.summary.last_success_at))+60000:0;
+    const target=validDay&&stage==='Evaluation'&&Array.isArray(p.rows)?p.rows.find(r=>r.id==='phase_target'):null;
+    const phaseTarget=target?.measurable===true&&target.stale===false&&
+      ['in_progress','reached','below_start'].includes(target.status)&&!target.unconfirmed_reason&&
+      number(target.target)>0&&number(target.current)!==null&&number(target.remaining)!==null&&number(target.remaining)>=0?
+      {amount:number(target.target),current:number(target.current),remaining:number(target.remaining),reached:target.status==='reached'}:null;
     const available=fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&closed?.has_more===false&&Array.isArray(closed.trades)&&closed.trades.length===s.history.closed_entry_count&&closed.trades.every(t=>typeof t?.entry_key==='string'&&t.entry_key.startsWith(card.account_key+':')&&number(t.net_profit)!==null)&&new Set(closed.trades.map(t=>t.entry_key)).size===closed.trades.length&&matchesLedger(closed.trades,s.history.period_stats);
     return {id:card.account_key,connectionStatus:card.status,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
-      starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
+      phaseTarget,starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
       setupDetail:profile?.status==='saved'?measuredRules(profile.firmRules):null,setupStatus:profile?.status==='saved'?'saved':profile?.status==='in_progress'?'in_progress':'none',limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
-      validUntil:fresh?Math.min(Date.parse(s.summary.fetched_at),Date.parse(s.freshness.summary.last_success_at))+60000:0,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd):summaryUntil,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
       positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
       closed:available?trades(closed.trades,'closed'):null};
@@ -90,7 +99,7 @@
   // Never retain live rule, position, pending-order or history claims on a failed read.
   function staleAccount(a){
     return {...a,freshness:a.freshness==='disconnected'?'disconnected':'delayed',age:a.lastSync||'time unknown',validUntil:0,
-      today:null,net:null,positions:null,pending:null,closed:null,rules:rules(null,0)};
+      phaseTarget:null,today:null,net:null,positions:null,pending:null,closed:null,rules:rules(null,0)};
   }
   function reconcileAccounts(previous,next,apiListingAvailable){
     const byId=new Map(previous.map(a=>[a.id,a]));
@@ -103,6 +112,27 @@
     // A failed list is not an authoritative empty list. A successful empty list is.
     if(!apiListingAvailable)for(const old of previous)if(old.id.startsWith('mtapi:')&&!result.some(a=>a.id===old.id))result.push(staleAccount(old));
     return result;
+  }
+  // Follow the existing owner-scoped keyset, never join partial or mixed pages.
+  // Bound work per refresh. fromApi still checks keys, counts and exact ledger totals.
+  async function importedHistory(card,s,optional,allowPages){
+    const n=s?.history?.closed_entry_count;
+    if(s?.connection?.id!==card.id||s.connection.account_key!==card.account_key||
+       s.connection.currency!==card.currency||s.history?.coverage_status!=='complete_for_requested_range'||
+       !Number.isSafeInteger(n)||n<0||n>(allowPages?1000:100))return null;
+    const path=BASE+'/'+card.id+'/trades?limit=100',seen=new Set(),trades=[];
+    let cursor='';
+    for(let i=0;i<Math.max(1,Math.ceil(n/100));i++){
+      const page=await optional(path+(cursor?'&cursor='+encodeURIComponent(cursor):''));
+      if(!Array.isArray(page?.trades)||page.trades.length!==Math.min(100,n-trades.length)||
+         !page.trades.every(t=>typeof t?.entry_key==='string'&&t.entry_key.startsWith(card.account_key+':')))return null;
+      trades.push(...page.trades);
+      if(trades.length===n)return page.has_more===false?{trades,has_more:false}:null;
+      cursor=page.next_cursor;
+      if(page.has_more!==true||typeof cursor!=='string'||!cursor||cursor.length>2048||seen.has(cursor))return null;
+      seen.add(cursor);
+    }
+    return null;
   }
   async function readWorkspace(request,{now=Date.now,limit=6,selected=null}={}){
     // Auth is required before any account endpoint. The caller verifies session continuity at commit.
@@ -119,7 +149,7 @@
     const loaded=new Map();
     for(const card of prioritized.filter(c=>c.status==='active').slice(0,Math.max(1,Math.min(6,limit)))){
       const s=await optional(BASE+'/'+card.id+'/snapshot?guardian=true&tz='+encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'));
-      const closed=s?.connection?.id===card.id&&s.history?.coverage_status==='complete_for_requested_range'&&Number.isInteger(s.history.closed_entry_count)&&s.history.closed_entry_count<=100?await optional(BASE+'/'+card.id+'/trades?limit=100'):null;
+      const closed=await importedHistory(card,s,optional,card.account_key===(selected||cards[0]?.account_key));
       loaded.set(card.id,{s,closed});
     }
     const accounts=cards.map(c=>fromApi(c,profileMap.get(c.id),loaded.get(c.id)?.s,loaded.get(c.id)?.closed,now())).filter(Boolean);
@@ -128,19 +158,23 @@
     const events=newsReady?news.events.slice(0,10).map(e=>({name:text(e.title),time:text(e.time_et),currency:text(e.currency),impact:text(e.impact),state:'Reported calendar event'})):[];
     return {accounts,apiListingAvailable:Array.isArray(listing?.connections),user:{name:text(me.user.first_name??me.user.firstName,'Trader')},news:{available:newsReady,events,source:text(news?.source,'Calendar'),validUntil:newsReady?Date.parse(news.fetched_at)+3600000:0},partial:!Array.isArray(listing?.connections)||cards.filter(c=>c.status==='active').length>loaded.size||[...loaded.values()].some(x=>!x.s)||!!legacy.length&&!status};
   }
-  function reviewCloses(account,days,now=Date.now()){
-    if(![7,14,30].includes(days)||!account?.currency||account.connectionStatus!=='active'||
+  function performanceCloses(account,days,now=Date.now()){
+    if(![0,7,14,30].includes(days)||!account?.currency||account.connectionStatus!=='active'||
        account.freshness!=='fresh'||!(account.validUntil>now&&account.historyUntil>now)||!Array.isArray(account.closed))return null;
     const rows=[];
     for(const t of account.closed){
       if(typeof t.closeTime!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(t.closeTime))return null;
       const at=Date.parse(t.closeTime);
       if(!Number.isFinite(at)||at>now||new Date(at).toISOString().slice(0,19)!==t.closeTime.slice(0,19)||!Number.isFinite(t.pnl))return null;
-      if(at>=now-days*86400000)rows.push({at,pnl:t.pnl,symbol:t.symbol});
+      if(!days||at>=now-days*86400000)rows.push({at,pnl:t.pnl,symbol:t.symbol});
     }
     rows.sort((a,b)=>a.at-b.at);
-    // Ambiguous ordering cannot support a next-close comparison.
-    if(rows.some((r,i)=>i&&r.at===rows[i-1].at))return null;
+    return {all:rows,ordered:!rows.some((r,i)=>i&&r.at===rows[i-1].at)};
+  }
+  function reviewCloses(account,days,now=Date.now()){
+    const result=days&&performanceCloses(account,days,now);
+    if(!result?.ordered)return null;
+    const rows=result.all;
     return {all:rows,after:rows.filter((r,i)=>i>0&&rows[i-1].pnl<0)};
   }
   // Historical only. Count distinct, flat-to-flat intervals per instrument.
@@ -192,5 +226,5 @@
     }
     return alerts.sort((a,b)=>b.at-a.at);
   }
-  global.TaliRevisionData=Object.freeze({guardianReplay,reviewCloses,readWorkspace,fromApi,fromLegacy,rules,number,staleAccount,reconcileAccounts});
+  global.TaliRevisionData=Object.freeze({guardianReplay,performanceCloses,reviewCloses,readWorkspace,fromApi,fromLegacy,rules,number,staleAccount,reconcileAccounts});
 })(globalThis);

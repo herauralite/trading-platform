@@ -50,7 +50,7 @@ function offlineHarness(){
 }
 let html=source
 html=html.replace(/content="default-src 'none';[^"]*"/, "content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'\"")
-for(const file of ['workspace-data.js','review-data.js']){
+for(const file of ['workspace-data.js','review-data.js','visual-data.js']){
  const code=fs.readFileSync(path.join(dir,file),'utf8')
  html=html.replace('<script src="./'+file+'"></script>',()=>'<script>'+code+'</script>')
 }

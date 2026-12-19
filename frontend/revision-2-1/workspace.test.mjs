@@ -204,3 +204,98 @@ test('Guardian separates rapid re-entry from partial exits, overlaps and delayed
  for(const field of ['open_time','position_id','volume'])assert.equal(run(sequence.map(t=>({...t,[field]:null}))),null)
  assert.equal(run(sequence.map(t=>({...t,entry_key:'mtapi:8:'+t.position_id}))),null)
 })
+
+test('matched cursor pages enable aggregate visuals for simultaneous fills without claiming sequence',async()=>{
+ const list=Array.from({length:101},(_,i)=>({...closed.trades[0],entry_key:'mtapi:7:'+i}))
+ const read=async(tail,more=true,total='1010')=>{
+  const result=await D.readWorkspace(async path=>{
+   if(path==='/auth/me')return {user:{id:1}}
+   if(path.endsWith('?view=cards'))return {connections:[{card}]}
+   if(path.includes('/snapshot?'))return {...snap,history:{...snap.history,closed_entry_count:list.length,period_stats:{net_profit:total}}}
+   if(path.endsWith('/7/trades?limit=100'))return {trades:list.slice(0,100),has_more:more,next_cursor:'a+/='}
+   if(path.endsWith('/7/trades?limit=100&cursor=a%2B%2F%3D'))return tail
+   return {}
+  },{now:()=>now,selected:card.account_key})
+  return result.accounts[0]
+ }
+ const end={has_more:false,trades:list.slice(-1)},a=await read(end)
+ assert.equal(D.performanceCloses(a,0,now).all.length,101)
+ assert.equal(D.performanceCloses(a,30,now).ordered,false)
+ assert.equal(D.reviewCloses(a,30,now),null)
+ for(const bad of [await read(end,false),await read(end,true,'999'),await read({...end,has_more:true}),
+    await read({...end,trades:[list[0]]}),await read({...end,trades:[{...list[0],entry_key:'mtapi:9:x'}]})]){
+   assert.equal(bad.closed,null)
+ }
+})
+
+test('only fresh, settled evaluation targets from the selected Guardian snapshot are projected',()=>{
+ const target={id:'phase_target',status:'in_progress',measurable:true,stale:false,current:'100',target:'500',remaining:'400'}
+ const read=(row,progress={})=>D.fromApi(card,{...profile,type:'evaluation'},{...snap,guardian_progress:{...snap.guardian_progress,rows:[row],...progress}},closed,now)
+ assert.equal(read(target).phaseTarget.remaining,400)
+ assert.equal(D.staleAccount(read(target)).phaseTarget,null)
+ assert.equal(read(target,{connection_id:99}).phaseTarget,null)
+ for(const extra of [{status:'unconfirmed'},{stale:true},{remaining:null},{measurable:false}])assert.equal(read({...target,...extra}).phaseTarget,null)
+})
+
+test('First-visit summary only combines one eligible selected login and preserves unknown P&L',()=>{
+ const a={id:'mtapi:1',name:'Sample',number:'…01',currency:'USD',freshness:'fresh',balance:1000,equity:980,today:null}
+ const ctx=vm.createContext({accounts:[a],a,portfolio:()=>'<portfolio>',selectedOverview:()=>'<selected>',
+  section:x=>x,esc:String,metric:(label,value,detail)=>[label,value,detail].join(' '),
+  amount:(a,k)=>a[k],money:String,color:()=>'',accountLabel:()=>'',freshness:()=>'',phaseProgress:()=>'',
+  guardianLabel:x=>x,btn:()=>'',icon:()=>''})
+ for(const [start,end] of [['guardianState','priorityFor'],['portfolioNote','refinedHome']]){
+  vm.runInContext(html.slice(html.indexOf('function '+start+'('),html.indexOf('function '+end+'(')),ctx)
+ }
+ const render=()=>vm.runInContext('homeBalances(a)',ctx)
+ assert.match(render(),/Equity − balance -20/)
+ assert.match(render(),/Today’s P&L — Unavailable/)
+ assert.match(render(),/data-guardian="mtapi:1"/)
+ a.today=0
+ assert.match(render(),/Today’s P&L 0 /)
+ for(const change of [{freshness:'delayed'},{freshness:'disconnected'},{equity:null},{currency:null}]){
+  ctx.accounts=[ctx.a={...a,...change}]
+  assert.equal(render(),'<portfolio><selected>')
+ }
+ ctx.accounts=[a,{...a,id:'mtapi:2',currency:'EUR'}];ctx.a=a
+ assert.equal(render(),'<portfolio><selected>')
+})
+
+test('Home only explains actual exclusions or separate currency totals and hides stale daily results',()=>{
+ const ctx=vm.createContext({metric:(...args)=>args.join(' '),amount:()=>{throw Error('stale amount read')}})
+ vm.runInContext(html.slice(html.indexOf('function portfolioNote('),html.indexOf('function homeBalances(')),ctx)
+ assert.equal(ctx.portfolioNote({USD:{}},0),'')
+ assert.match(ctx.portfolioNote({},1),/1 account excluded/)
+ assert.match(ctx.portfolioNote({USD:{},EUR:{}},0),/Currencies are never combined/)
+ assert.doesNotMatch(ctx.portfolioNote({USD:{},EUR:{}},0),/0 accounts/)
+ for(const freshness of ['disconnected','delayed'])assert.match(ctx.todayMetric({freshness,today:500}),/— Unavailable/)
+})
+
+test('account cards show daily use only for fresh, measured limits',()=>{
+ const ctx=vm.createContext({esc:String})
+ vm.runInContext(html.slice(html.indexOf('function walletLimit('),html.indexOf('function accountCard(')),ctx)
+ const daily={name:'Daily loss',limit:3000,remaining:2766,status:'within'}
+ const a={freshness:'fresh',validUntil:Date.now()+60000,currency:'USD',setupDetail:'complete',rules:[daily]}
+ assert.match(ctx.walletLimit(a),/7\.8%/)
+ for(const invalid of [{freshness:'delayed'},{validUntil:0},{setupDetail:'unverified'},{currency:null},{rules:[]}]){
+  assert.equal(ctx.walletLimit({...a,...invalid}),'')
+ }
+ for(const invalid of [{limit:0},{remaining:null},{status:'unknown'}]){
+  assert.equal(ctx.walletLimit({...a,rules:[{...daily,...invalid}]}),'')
+ }
+ assert.match(ctx.walletLimit({...a,rules:[{...daily,status:'breached',remaining:-100}]}),/Over limit/)
+})
+
+test('daily limit display expires exactly at provider reset, before the next poll',()=>{
+ const cutoff=now+1000
+ const sample=structuredClone(snap)
+ sample.guardian_progress.daily_pnl.day_end=new Date(cutoff).toISOString()
+ const a=D.fromApi(card,profile,sample,closed,now)
+ a.setupDetail='complete'
+ assert.equal(a.validUntil,cutoff)
+ const ctx=vm.createContext({esc:String,Date:{now:()=>cutoff-1}})
+ vm.runInContext(html.slice(html.indexOf('function walletLimit('),html.indexOf('function accountCard(')),ctx)
+ assert.match(ctx.walletLimit(a),/95\.0%/)
+ ctx.Date.now=()=>cutoff
+ assert.equal(ctx.walletLimit(a),'')
+ assert.equal(D.fromApi(card,profile,sample,closed,cutoff).rules[0].status,'unknown')
+})
