@@ -1,0 +1,1331 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'" ><meta name="referrer" content="no-referrer"><title>TaliTrade · Learn and practice</title><style>
+:root{--bg:#17212b;--card:#1e2c3a;--raised:#242f3d;--track:#2b3a4d;--line:#344452;--text:#e8f4fd;--muted:#a3c0d4;--blue:#2aabee;--action:#70caff;--green:#4dcd8a;--red:#f28b8b;--amber:#e8924a;--purple:#b6a5e9;--gold:#f5c842;--radius:15px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Arial,sans-serif;color-scheme:dark}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font-size:14px;line-height:1.45}button,input,select{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--action);outline-offset:3px}button:disabled{opacity:.5;cursor:default}h1,h2,h3,p{margin:0}h1{font-size:30px;font-weight:650;letter-spacing:-1px;line-height:1.2}h2{font-size:18px;font-weight:650;letter-spacing:-.35px}h3{font-size:14px;font-weight:600}svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;flex-shrink:0}.num{font-variant-numeric:tabular-nums lining-nums;letter-spacing:-.35px}.muted{color:var(--muted)}.small{font-size:12px}.eyebrow{color:var(--muted);font-size:11px;font-weight:600;letter-spacing:1.1px;text-transform:uppercase}.green{color:var(--green)}.red{color:var(--red)}.amber{color:var(--amber)}.neutral{color:var(--muted)}.blue{color:var(--action)}.purple{color:var(--purple)}.gold{color:var(--gold)}.layout{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:100vh}.rail{position:sticky;top:0;height:100dvh;background:var(--card);border-right:1px solid var(--line);padding:24px 13px;display:flex;flex-direction:column;gap:5px}.brand{display:flex;align-items:center;gap:11px;font-size:21px;font-weight:650;letter-spacing:-.7px;padding:0 11px 28px}.mark{width:34px;height:34px;border-radius:10px;background:var(--blue);color:#0b1620;display:grid;place-items:center;font-weight:750;font-size:22px}.navitem{display:flex;align-items:center;gap:12px;min-height:48px;padding:11px 13px;color:var(--muted);border-radius:11px;text-align:left;font-weight:550}.navitem.active{background:var(--track);color:var(--action)}.rail nav{display:flex;flex-direction:column;gap:4px}.railnote{margin-top:auto;padding:12px 10px;color:var(--muted);font-size:12px}.railnote b{display:block;color:var(--text);margin-bottom:5px}.top{position:sticky;top:0;z-index:10;background:var(--card);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;min-height:70px;padding:10px 25px;gap:12px}.acctpick{display:flex;align-items:center;text-align:left;gap:10px;min-width:0;padding:0}.acctpick b,.acctpick small{display:block}.acctpick b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.acctpick>div:nth-child(2){min-width:0}.avatar{width:40px;height:40px;display:grid;place-items:center;border-radius:50%;background:var(--blue);color:#0b1620;font-weight:700;flex-shrink:0}.topright,.row{display:flex;align-items:center;gap:10px}.topright{flex-shrink:0}.iconbtn{min-width:44px;height:44px;display:grid;place-items:center;border:1px solid var(--line);border-radius:11px;color:var(--muted)}.lab{font-size:11px;color:var(--muted);display:flex;gap:8px;align-items:center}.lab button{min-height:38px;border:1px solid var(--line);padding:6px 10px;border-radius:8px;color:var(--action)}.page{max-width:1420px;margin:0 auto;padding:26px 26px 45px}.heading{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:20px;flex-wrap:wrap}.heading p{margin-top:6px}.card{background:var(--card);border:1px solid rgba(232,244,253,.075);border-radius:var(--radius);padding:18px;min-width:0}.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px}.span12{grid-column:span 12}.span8{grid-column:span 8}.span7{grid-column:span 7}.span6{grid-column:span 6}.span5{grid-column:span 5}.span4{grid-column:span 4}.span3{grid-column:span 3}.sectionhead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px}.priority{display:flex;gap:16px;align-items:center;min-height:112px;border-left:3px solid var(--muted)}.priority.red{border-left-color:var(--red)}.priority.amber{border-left-color:var(--amber)}.priority.green{border-left-color:var(--green)}.priority h2{margin:4px 0;color:var(--text)}.priority p{color:var(--muted)}.priority .prioritybody{flex:1;min-width:0}.priority .statusIcon{width:46px;height:46px;border:1px solid currentColor;border-radius:12px;display:grid;place-items:center;background:var(--raised);flex-shrink:0}.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;padding:10px 15px;background:var(--raised);border:1px solid var(--line);border-radius:11px;font-weight:600;text-align:center}.btn.primary{background:var(--blue);color:#0b1620;border-color:var(--blue)}.btn.link{background:none;color:var(--action);border-color:transparent;padding:7px 5px}.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid currentColor;border-radius:999px;padding:3px 8px;font-size:11px;white-space:nowrap;max-width:100%}.dot{width:7px;height:7px;background:currentColor;border-radius:50%;display:inline-block;flex-shrink:0}.value{font-size:clamp(23px,2.5vw,32px);font-weight:650;letter-spacing:-.8px;line-height:1.2;margin:7px 0}.metric{padding:14px;background:var(--raised);border-radius:11px;min-width:0}.metric .value{font-size:24px;overflow-wrap:anywhere}.metricgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.accountgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.accountcard{background:var(--raised);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:9px;min-width:0}.accountcard.selected{border-color:var(--blue)}.accountcard .value{font-size:23px;overflow-wrap:anywhere}.accountcard .btn{width:100%;margin-top:auto}.divider{height:1px;background:var(--line);margin:12px 0}.rule{padding:13px;background:var(--raised);border-radius:11px;margin-top:10px}.rule .row{justify-content:space-between;flex-wrap:wrap}.bar{height:7px;border-radius:6px;background:var(--track);margin:10px 0;overflow:hidden}.bar i{height:100%;display:block;border-radius:6px;background:currentColor}.note{font-size:12px;padding:11px 12px;border:1px solid var(--line);background:var(--raised);border-radius:10px;margin-top:12px;color:var(--muted)}.tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:9px 0 13px}.tab{min-height:38px;padding:7px 12px;border:1px solid var(--line);border-radius:10px;color:var(--muted);font-weight:550}.tab.active{background:var(--track);color:var(--action);border-color:var(--blue)}.tab:focus-visible{outline-offset:2px}.tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;text-align:left;font-size:13px}th{color:var(--muted);font-size:11px;font-weight:600}td,th{padding:11px 9px;border-bottom:1px solid rgba(232,244,253,.075);vertical-align:top}td:last-child,th:last-child{text-align:right}td button{padding:3px 0;color:var(--action);font-weight:600;min-height:36px}.tradecards{display:none}.chart{width:100%;height:160px;overflow:visible;stroke:none}.chart text{fill:var(--muted);font:10px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}.chart .gridline{stroke:var(--line);stroke-width:1}.chart .curve{fill:none;stroke:var(--blue);stroke-width:2.5;vector-effect:non-scaling-stroke}.symbolrow{display:grid;grid-template-columns:65px 1fr 90px;gap:10px;align-items:center;margin:13px 0}.symbolrow .bar{margin:0}.future{border-left:2px solid var(--line);display:flex;flex-direction:column;gap:8px}.future.disc{border-left-color:var(--gold)}.future.intel{border-left-color:var(--purple)}.conceptlabel{font-size:11px;letter-spacing:.3px;color:var(--muted)}.empty{text-align:center;padding:30px 14px;color:var(--muted)}.bottomnav{display:none}.overlay{position:fixed;inset:0;background:#071018aa;z-index:30;display:flex;align-items:center;justify-content:center;padding:16px}.overlay[hidden]{display:none}.dialog{width:min(620px,100%);max-height:90dvh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px}.dialog .sectionhead{position:sticky;top:-20px;background:var(--card);z-index:1;padding:6px 0}.dialog .btn{margin:6px 0}.dialog select{background:var(--raised);border:1px solid var(--line);padding:10px;width:100%;border-radius:10px;min-height:44px}.dialog .accountcard{margin-bottom:10px}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+@media(max-width:1050px){.layout{grid-template-columns:184px minmax(0,1fr)}.page{padding:22px 18px 40px}.accountgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.span8,.span7,.span5,.span4{grid-column:span 6}.span3{grid-column:span 6}.top{padding-inline:16px}.lab span{display:none}.brand{font-size:19px}}@media(max-width:759px){.layout{display:block}.rail{display:none}.top{min-height:64px;padding:8px 12px}.topright{gap:5px}.topright .iconbtn{min-width:38px;height:40px}.topright .lab button{padding:5px 7px;min-height:40px}.page{padding:18px 12px calc(88px + env(safe-area-inset-bottom,0px))}.heading{margin-bottom:14px}h1{font-size:26px}.card{padding:14px}.grid{gap:12px}.grid>*{grid-column:span 12}.span3{grid-column:span 6}.accountgrid{grid-template-columns:1fr}.priority{align-items:flex-start;gap:12px;flex-wrap:wrap}.priority .btn{margin-left:58px}.priority .prioritybody{flex-basis:calc(100% - 60px)}.bottomnav{position:fixed;bottom:0;left:0;right:0;z-index:15;display:flex;justify-content:space-around;background:var(--card);border-top:1px solid var(--line);padding:6px 4px max(8px,env(safe-area-inset-bottom));gap:2px}.bottomnav .navitem{flex:1;min-height:52px;min-width:0;display:flex;flex-direction:column;gap:3px;padding:6px 2px;justify-content:center;font-size:10px;text-align:center;white-space:nowrap}.bottomnav .navitem.active{background:none;color:var(--action)}.acctpick small{font-size:11px}.acctpick b{font-size:13px}.avatar{width:34px;height:34px}.tablewrap.activitytable{display:none}.tradecards{display:grid;gap:8px}.tradecard{background:var(--raised);border-radius:10px;padding:11px;display:grid;gap:5px}.tradecard .row{justify-content:space-between}.dialog{padding:16px}.overlay{align-items:flex-end;padding:0}.dialog{width:100%;border-radius:18px 18px 0 0;padding-bottom:calc(20px + env(safe-area-inset-bottom))}.value{font-size:28px}.metric .value{font-size:21px}.accountcard .value{font-size:24px}}@media(max-width:370px){.topright .bell{display:none}.acctpick .chev{display:none}.symbolrow{grid-template-columns:55px 1fr 80px}.metric .value{font-size:19px}.topright .lab button{font-size:11px}}@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+/* New pillar surfaces; retain the Premium foundation. */
+.pillar-progress{height:8px;background:var(--track);border-radius:8px;overflow:hidden;margin:14px 0}.pillar-progress>i{display:block;height:100%;background:var(--gold);border-radius:8px}.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:14px 0}.step{border:1px solid var(--line);border-radius:11px;text-align:left;padding:10px;min-height:56px;color:var(--muted)}.step.done{color:var(--green);border-color:#4dcd8a65}.step.next{color:var(--gold);border-color:#f5c84280}.step b{display:block;font-size:13px;color:var(--text)}.pillarform{display:grid;gap:12px}.pillarform label{display:grid;gap:6px;font-weight:550}.pillarform input,.pillarform select,.pillarform textarea{width:100%;min-width:0;min-height:44px;background:var(--raised);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit}.pillarform textarea{min-height:82px;resize:vertical}.pillarform textarea:focus-visible{outline:2px solid var(--action);outline-offset:3px}.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin:12px 0}.week>div{border:1px solid var(--line);background:var(--raised);min-height:54px;text-align:center;border-radius:9px;padding:7px 2px;font-size:11px;color:var(--muted)}.week b{display:block;font-size:13px;color:var(--text);margin-top:4px}.week .complete{border-color:#4dcd8a70}.week .today{border-color:#f5c84280}.pillar-note{margin:12px 0}.insight-choice{display:grid;gap:8px}.insight-choice button{text-align:left;justify-content:space-between}.insight-choice button.active{border-color:var(--purple);color:var(--purple)}.insight-scope{font-size:12px;color:var(--muted);margin:10px 0}.insight-block{padding:13px;background:var(--raised);border:1px solid var(--line);border-radius:11px;margin-top:10px}.insight-block h3{margin-bottom:8px}.pillars-header{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.pillar-action{margin-top:10px}.pillar-action .btn{margin-right:6px}.intel-choices{align-self:start}.rail nav{overflow-y:auto}.railnote{flex-shrink:0}.pillarform fieldset{border:1px solid var(--line);border-radius:11px;min-width:0;padding:12px}.pillarform legend{padding:0 5px;color:var(--muted)}.pillarform .choice{display:flex;align-items:center;gap:9px;min-height:44px;font-weight:400}.pillarform .choice input{width:20px;min-height:20px}.insight-empty{padding:25px 0;text-align:center;color:var(--muted)}.sectionhead .conceptlabel{max-width:100%}@media(max-width:759px){.steps{grid-template-columns:repeat(2,minmax(0,1fr))}.week{gap:4px}.week>div{font-size:10px}.week b{font-size:12px}.pillarform .btn{width:100%}.pillar-action .btn{margin:4px 0}.bottomnav .navitem{font-size:10px}.insight-choice button{min-height:48px}.railnote{display:none}}
+
+.contextnote{margin-top:12px;border-top:1px solid var(--line);padding-top:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.contextcopy{flex:1;min-width:170px}.contextcopy p{margin:4px 0;color:var(--text);font-size:14px;font-weight:550}.contextnote .btn{flex-shrink:0}.journalentry{background:var(--raised);border-radius:11px;border:1px solid var(--line);padding:15px;margin:14px 0}.journaltext{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}.activitycontext p{margin-top:7px}.bottomnav .navitem span{font-size:10px}#journal{scroll-margin-top:90px}@media(max-width:759px){.contextnote{gap:6px}.contextnote .btn{justify-content:flex-start}.bottomnav .navitem{padding-inline:2px}}
+
+/* Founder review 2: existing premium tokens, consolidated navigation and richer contextual controls. */
+.brand{gap:9px}.brand-logo{width:30px;height:30px;color:var(--blue);flex:none}.brand-blue{color:var(--blue)}.mobile-brand{display:none}.profile-avatar{width:42px;height:42px;min-width:42px;border-radius:50%;display:grid;place-items:center;background:var(--track);color:var(--text);border:1px solid var(--line);overflow:hidden;font-weight:650}.profile-avatar img{width:100%;height:100%;object-fit:cover}.profile-preview{display:flex;align-items:center;gap:14px;padding:10px 0 18px}.profile-preview .profile-avatar{width:72px;height:72px}.file-label{display:grid;gap:10px;margin:12px 0}.file-label input{max-width:100%;font-size:12px}.bell{position:relative}.bell-dot{width:7px;height:7px;background:var(--orange);position:absolute;right:8px;top:7px;border-radius:50%;border:1px solid var(--card)}.switch-list{display:grid;gap:10px;margin:14px 0}.switch-row{display:grid;gap:9px;width:100%;text-align:left;padding:15px;background:var(--raised);border:1px solid var(--line);border-radius:12px;color:var(--text)}.switch-row.is-selected{border-color:var(--blue);background:#22394b}.switch-top,.switch-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.switch-id{font-size:19px;font-weight:650}.switch-name{font-size:16px;font-weight:600}.switch-values{display:grid;grid-template-columns:1fr 1fr;gap:12px;border-top:1px solid var(--line);padding-top:10px}.switch-values b{display:block;font-size:18px;margin-top:4px}.risk-inline{display:inline-flex;align-items:center;gap:5px;text-align:left;font-size:12px;line-height:1.35}.risk-inline svg{width:16px;height:16px;flex:none}.overview-risk{display:flex;flex-wrap:wrap;gap:5px 14px;margin:0 0 16px}.overview-risk button{min-height:36px;background:transparent;border:0;padding:4px 0}.notice-tabs{margin-top:12px;flex-wrap:wrap}.notice-tabs .tab{min-height:36px;min-width:44px}.notice-row{display:flex;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}.notice-row p{margin-top:4px}.notice-icon{display:grid;place-items:center;width:34px;height:34px;flex:none;background:var(--raised);border-radius:9px}.notice-icon svg{width:19px;height:19px}.notice-section{margin-top:18px}.news-date{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 0}.news-row{display:flex;gap:12px;align-items:center;border-top:1px solid var(--line);padding:13px 0;flex-wrap:wrap}.event-time{min-width:64px;font-weight:650;font-size:17px}.event-time small{display:block;font-size:10px;color:var(--muted);font-weight:400}.event-copy{flex:1;min-width:100px}.news-brief{gap:16px;margin-bottom:10px}.news-home>p{margin-top:8px}.discovery-card{padding:14px;background:var(--raised);border-radius:11px;margin:12px 0}.discovery-card p{margin:10px 0}#discoveryForm{display:grid;gap:12px}#discoveryForm label{display:grid;gap:6px}#performance{scroll-margin-top:100px}
+@media(max-width:759px){.top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:10px 12px}.mobile-brand{display:flex;align-items:center;gap:7px;font-weight:650;font-size:17px;grid-column:1;grid-row:1}.mobile-brand .brand-logo{width:24px;height:24px}.topright{grid-column:2;grid-row:1;gap:5px}.topright .bell{display:grid;min-width:40px;min-height:40px}.topright .lab button{font-size:11px}.topright .profile-avatar{width:40px;height:40px;min-width:40px}.acctpick{grid-column:1/-1;grid-row:2;width:100%;border:1px solid var(--line);background:var(--raised);border-radius:10px;padding:9px 12px;justify-content:space-between}.acctpick .chev{display:block}.acctpick small{display:inline-block;margin-right:9px}.acctpick b{display:block}.switch-values b{font-size:16px}.event-time{min-width:54px}.news-row .pill{font-size:10px}.overview-risk{display:grid;gap:0}.overview-risk button{justify-content:flex-start}.bottomnav .navitem{font-size:11px}}
+
+ .performance-glance{display:grid;grid-template-columns:1.2fr 1fr;align-items:start;gap:12px}.performance-glance .value{font-size:clamp(20px,2.5vw,29px);margin:4px 0}.mini-curve{display:block;width:100%;height:40px;margin-top:5px}.news-home .news-brief{margin-bottom:4px}.news-home>p{margin-top:4px}.news-home .sectionhead{margin-bottom:9px}@media(max-width:390px){.performance-glance{grid-template-columns:1fr 1fr;gap:7px}.performance-glance .value{font-size:19px}}
+/* Revision 2.1: compact Home-only Guardian status tiles. */
+.overview-risk.compact-guardian{display:grid;grid-template-columns:repeat(auto-fit,minmax(82px,1fr));gap:6px;margin:0 0 12px}
+.overview-risk.compact-guardian button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;min-width:0;min-height:44px;padding:4px 6px;border:1px solid var(--line);border-radius:8px;background:var(--raised);text-align:left;line-height:1.2}
+.overview-risk.compact-guardian .guardian-identity{display:flex;align-items:center;gap:3px;max-width:100%;font-size:11px;font-weight:600;overflow-wrap:anywhere}
+.overview-risk.compact-guardian svg{width:13px;height:13px;flex:none}
+.overview-risk.compact-guardian .guardian-status{font-size:10px;line-height:1.25;overflow-wrap:anywhere;max-width:100%}
+.overview-risk.compact-guardian button:focus-visible{outline:2px solid var(--action);outline-offset:2px}
+/* Same color system as the founder workspace. */
+body{font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+.brand-logo,.brand-logo path,.portrait{stroke:none}
+.brand-logo{width:34px}.portrait{width:100%;height:100%}.profile-avatar{padding:0}
+.sampletag,.currency{font-size:11px;border-radius:7px;font-weight:600;color:var(--action);background:#2aabee18;padding:5px 9px}
+.sampletag{letter-spacing:.7px;text-transform:uppercase;min-height:32px}
+.bell-dot{background:var(--gold)}
+.refresh{border:none;min-width:36px}.refresh svg{width:18px}
+.apart{justify-content:space-between;flex-wrap:wrap}
+.card,.btn,.navitem,.traderow,.menurow,.iconbtn,.event,.accountcard,.dates button,.step{transition:background .18s,border-color .18s,color .18s,transform .2s}
+.btn:active,.accountcard:active,.navitem:active,button.iconbtn:active{transform:scale(.97)}
+@media(hover:hover){.accountcard:hover{transform:translateY(-3px);border-color:var(--action)}.btn:hover:not(.primary),.menurow:hover,.iconbtn:hover,.traderow:hover,.event:hover,.navitem:hover,.saved:hover,.dates button:hover{background:#70caff12;color:var(--action)}.btn.primary:hover{background:var(--action)}}
+@keyframes settle{from{transform:translateY(6px);opacity:.4}to{transform:translateY(0);opacity:1}}
+.dialog,.focusBody,.accountgrid{animation:settle .25s ease-out}
+.reduce *{transition:none!important;animation:none!important}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.phase{border-top:1px solid var(--line);padding-top:15px;margin-top:14px}.phase .btn{margin-top:4px}
+.disc,.perf{display:flex;flex-direction:column}.disc .sectionhead,.perf .sectionhead,.perf .tabs{margin:0 0 6px}
+.segments{display:flex;gap:6px;margin:10px 0 18px}.segments i{height:5px;background:var(--track);flex:1;border-radius:10px}.segments i.fill{background:var(--gold)}
+.cal{margin:auto 0}.dates{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;text-align:center;margin:13px 0}
+.dates small{color:var(--muted);font-size:11px;margin-bottom:3px}.dates button{min-height:35px;border-radius:9px;display:grid;justify-items:center;align-content:center;gap:3px;color:var(--muted);border:1px solid transparent;font-size:12px;background:var(--raised)}
+.dates button.today{border-color:var(--gold);color:var(--gold)}.dates button.d4{background:#4dcd8a17;color:#9de1c3}
+.dates button.d2,.dates button.d3,.dates button.d1{background:#ffcb4212;color:#f6d366}
+.legend{display:flex;gap:16px;align-items:center;color:var(--muted);font-size:11px}.dates i,.legend i{width:5px;height:5px;border-radius:50%;background:#587083;display:inline-block}.legend i{margin:0 6px 2px 0}
+.dates .d4 i,.legend .d4{background:var(--green)}.dates button:not(.d4,.d0) i,.legend .d2{background:var(--gold)}
+.perf>.btn{margin-top:auto;align-self:flex-start}.plot{position:relative;cursor:crosshair;margin:10px 0 2px;flex:1;display:flex;min-height:118px;align-items:center}
+.plot svg{width:100%;height:100%;min-height:116px;max-height:176px;overflow:visible}
+.plot output{position:absolute;pointer-events:none;top:0;background:#101923;color:#eef8ff;padding:6px 10px;font-size:12px;border-radius:8px;border:1px solid var(--line)}
+.plot:not(:hover) output{display:none}.axis,.pager{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--muted);font-size:11px}
+.tri{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line);padding:14px 0 6px;gap:8px;margin:16px 0 5px}
+.tri b{font-size:17px;display:block;margin-top:4px}.tri div+div{padding-left:12px;border-left:1px solid var(--line)}
+.floatrow,.samplePanel{border:1px solid var(--line);background:#172534;padding:16px;border-radius:14px;margin:12px 0}.floatrow .plot,.floatrow .plot svg{height:108px;min-height:90px}.floatrow strong{font-size:24px}
+.event,.menurow,.traderow,.saved{display:grid;align-items:center;text-align:left;width:100%;border-top:1px solid var(--line);padding:14px 4px;gap:14px}
+.event{grid-template-columns:54px auto 1fr auto 18px}.event svg,.menurow svg:last-child,.saved svg{transform:rotate(-90deg);color:var(--muted);width:16px}
+.traderow{grid-template-columns:36px 1fr 1fr auto}.pair{display:grid;place-items:center;width:35px;height:35px;color:var(--action);background:var(--track);border-radius:50%;font-weight:650;font-size:12px}
+.menurow{grid-template-columns:30px 1fr 20px;padding:15px 8px}.menurow svg:first-child{color:var(--action)}
+.saved{grid-template-columns:90px 1fr 18px}.summaryline,.journalEntry{padding:14px 0;border-bottom:1px solid var(--line);margin-bottom:8px;overflow-wrap:anywhere}
+.pager{margin-top:12px;font-size:13px}.quiet{background:var(--raised);padding:20px 14px;border-radius:12px;color:var(--muted);margin:14px 0;text-align:center}.filters{display:flex;gap:10px;margin:16px 0}
+select,input,textarea{font:inherit;padding:11px;border-radius:10px;background:var(--raised);color:var(--text);border:1px solid var(--line);min-width:0;max-width:100%}
+textarea{resize:vertical;display:block;width:100%;min-height:86px;margin:12px 0}.filters select{flex:1}
+.step{width:25%;padding:10px 1px 14px;border-bottom:2px solid var(--line);color:var(--muted);font-weight:600;font-size:13px}
+.step.now{color:var(--gold);border-color:var(--gold)}.focusBody{padding:28px 0}.focusBody h2,.samplePanel h2{font-size:23px;margin:9px 0 18px}.choices{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px}
+.chosen{color:var(--action);background:#2aabee18;border-color:var(--action)}.focusBody .primary{margin-top:14px}.completeHero{padding:24px;text-align:center}.completeHero svg,.samplePanel>svg{width:36px;height:36px;color:var(--green)}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:16px}
+#setup label{display:grid;gap:8px}#setup input{width:100%}.samplePanel label{margin:14px 0}#error{margin:10px 0}
+#activity{scroll-margin-top:92px}.dialog{overscroll-behavior:contain}.dialog:has(.profile-preview){max-width:420px}
+@media(min-width:760px) and (max-width:1000px){.grid>.card:is(.span5,.span7,.span6){grid-column:span 12}}
+@media(max-width:759px){
+#activity{scroll-margin-top:160px}.sampletag{font-size:10px;padding:4px 6px}.topright{gap:2px}.topright .iconbtn{min-width:36px}.topright .profile-avatar{min-width:34px;width:34px;height:34px}
+.fields{grid-template-columns:1fr}.event{grid-template-columns:auto 1fr auto;gap:5px 10px}.event .currency{grid-column:1;grid-row:2}.event>span:nth-child(3){grid-row:1/3;grid-column:2}.event>.pill{grid-row:1/3;grid-column:3}.event svg{display:none}
+.traderow{gap:5px 10px;grid-template-columns:34px 1fr auto}.traderow .pair{grid-row:1/3}.traderow>b{grid-column:3;grid-row:1/3}.traderow>span:nth-child(3){grid-column:2}
+.tri b{font-size:15px}.tri div+div{padding-left:7px}.step{font-size:12px}.dates{gap:4px}.dates button{min-height:47px}
+.acctpick>div{min-width:0}.acctpick small{margin-right:7px}.heading{align-items:center}.heading .eyebrow{display:none}.heading p.muted{display:none}
+.focusBody{padding:20px 0}.focusBody h2{font-size:20px}.menurow{gap:9px}.dialog .sectionhead{top:-16px}.filters{gap:5px}.filters select{font-size:12px;padding:8px 3px;min-height:40px}.tabs{gap:5px}.tab{padding:8px 9px;font-size:12px}
+}
+.welcome{max-width:540px;text-align:center;margin:9vh auto;padding:36px}.welcome .brand{justify-content:center}.welcome h1,.welcome p{margin:20px 0}.welcome button{display:flex;width:100%;margin-top:6px}
+.focus .step{position:relative;text-align:center;border:0;border-bottom:3px solid var(--line);border-radius:0;min-height:46px;padding:6px 0 13px;vertical-align:top}
+.focus .step.now{border-color:var(--gold);background:linear-gradient(transparent,rgba(245,200,66,.05))}
+.focus .step:disabled{opacity:.76}.focus .step.done{border-color:var(--green)}
+.focusBody .choices{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.focusBody .choices:has(:nth-child(3):last-child){grid-template-columns:1fr}
+.focusBody>.primary{margin-top:6px}
+.focusBody .btn{min-height:46px}
+.focusBody{padding-bottom:10px}.focusBody .primary:disabled{background:var(--track);border-color:var(--line);color:var(--muted);opacity:.85}
+button.step:not(:disabled):hover{background:var(--track)}
+#journal{align-self:stretch}.journalEntry p{white-space:pre-wrap}
+.welcome p{line-height:1.65}.samplePanel>svg{display:block}
+.profile-avatar .portrait{border-radius:50%}
+#dialog .switch-row{width:100%}
+@media(max-width:390px){.focus .step{font-size:11px}.mobile-brand{gap:4px;font-size:16px}.topright .iconbtn{min-width:30px;padding:3px}.topright .sampletag{font-size:9px}.traderow .num{font-size:13px}}
+.brand-logo{width:36px;height:auto;flex:none;color:var(--action)}
+.idle{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--muted);padding:3px 8px}
+.idle svg{flex:none;width:18px;height:18px}
+.insight{margin:12px 0 2px;background:#14233088;border-radius:12px;border:1px solid var(--line)}
+.insight summary{display:flex;align-items:center;gap:10px;cursor:pointer;padding:12px;list-style:none}
+.insight summary::-webkit-details-marker{display:none}
+.insight summary span{margin-right:auto}
+.insight summary svg{width:16px;height:16px}
+.insight[open] summary svg{transform:rotate(90deg)}
+.insight-body{padding:0 12px 6px;font-size:14px}
+.ratio{height:4px;background:var(--track);border-radius:8px;margin:10px 0 16px}
+.ratio i{height:100%;display:block;background:var(--green);border-radius:8px}
+.nudge{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-color:#e8924a77;background:linear-gradient(105deg,#352e2b,var(--card) 70%)}
+.nudge h2{margin:10px 0 6px}
+.nudge p{margin:6px 0}
+#ticket{border:1px solid #5389ad70;border-radius:16px;padding:16px 18px;margin:10px 0 14px;background:radial-gradient(ellipse at top right,#24577880,transparent 70%),linear-gradient(130deg,#122437,#16222e)}
+.ticketTop,.route,.dollars{display:flex;align-items:center;gap:8px}
+.ticketTop{font-weight:750;font-size:18px}
+.ticketTop>span:last-child{margin-left:auto;color:var(--muted);font-size:12px;font-weight:500}
+.ticketTop .brand-logo{width:28px}
+.route{margin:14px 0;gap:0}
+.route i{font:600 12px inherit;font-style:normal;font-size:12px;color:var(--muted);padding:6px 10px;border-radius:20px;border:1px solid var(--line)}
+.route i.here{background:#2aabee22;color:#9bdcff;border-color:#70caff;box-shadow:0 0 18px #2aabee20}
+.route i.done{color:var(--green)}
+.route i+i{margin-left:8px}
+.dollars{justify-content:space-between;font-size:14px;border-top:1px solid var(--line);margin-top:12px;padding-top:8px;flex-wrap:wrap}
+#setup .segments{display:none}
+#ticket .row{flex-wrap:wrap}
+@media(prefers-reduced-motion:no-preference){
+ body:not(.reduce) :is(.insight-body,#setup,.nudge){animation:arrive .34s cubic-bezier(.2,.75,.25,1)}
+ body:not(.reduce) :is(.accountcard,.insight,.traderow){transition:background .18s,transform .22s,border-color .22s}
+ body:not(.reduce) :is(.insight,.accountcard):hover{transform:translateY(-2px);border-color:#70caff80}
+ body:not(.reduce) .ratio i{transform-origin:left;animation:revealRatio .48s ease-out}
+}
+@keyframes arrive{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes revealRatio{from{transform:scaleX(0)}}
+@media(max-width:460px){#ticket{padding:12px}.ticketTop{font-size:15px}.route i{padding:5px 8px}.dollars{font-size:12px}.insight-body .traderow{grid-template-columns:auto 1fr auto}.insight-body .traderow>span:nth-child(3){display:none}}
+@media(min-width:760px){
+ .disc .cal{margin:16px 0 0;display:flex;flex:1;flex-direction:column}
+ .disc .dates{flex:1;grid-template-rows:auto;grid-auto-rows:1fr}
+}
+.insight[open] summary svg{transform:rotate(180deg)}
+.endPanel,.lessonLab,#experiment{line-height:1.55}
+.endPanel>svg{color:var(--gold);width:32px;height:32px;margin-bottom:14px}
+.step[aria-label*="locked"]{color:var(--muted);opacity:.8}
+.step svg{width:13px;height:13px;margin-right:3px;vertical-align:middle}
+#lockNote{margin-top:12px;background:var(--track);padding:12px;border-radius:10px;font-size:14px}
+.learnGrid{align-items:start}
+.lessonLab{scroll-margin-top:140px}
+.lessonLab p,.endPanel p{margin:12px 0 18px;color:var(--muted)}
+.lessonLab h2,.lessonLab h3{margin:10px 0}
+.lessonLab input{display:block;width:100%;margin:12px 0;accent-color:var(--action)}
+#reading{float:right;color:var(--action)}
+#experiment{background:#132332;padding:10px 16px;margin:16px 0;border-radius:14px}
+#experiment p{margin:8px 0;font-size:14px}
+.scale{background:var(--track);border-radius:6px;overflow:hidden;margin:5px 0 12px}
+.scale i{display:block;height:9px;background:linear-gradient(90deg,#369cdb,#73dbd0);border-radius:6px}
+@media(prefers-reduced-motion:no-preference){
+ body:not(.reduce) :is(#lockNote,.endPanel,.lessonLab,.learnGrid .menurow){animation:arrive .32s ease-out}
+ body:not(.reduce) .navitem svg{transition:transform .2s}
+ body:not(.reduce) .navitem:hover svg{transform:translateY(-2px) scale(1.1)}
+ body:not(.reduce) .btn:active{transform:scale(.97)}
+ body:not(.reduce) .modebar .active,body:not(.reduce) .step.now{animation:arrive .25s ease}
+ body:not(.reduce) .ratio i,body:not(.reduce) .segments .fill{transform-origin:left;animation:revealRatio .45s ease-out}
+}
+
+.dayhead .figures{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}
+.figures b{font-size:clamp(17px,2vw,27px);letter-spacing:-.04em}
+.figures p,.daybar p{margin:0 0 5px}
+.dayhead .phase{margin-top:14px}
+.summaryTotals{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
+.summaryTotals summary,.exam{color:var(--muted);font-size:13px;padding:12px 0}
+.summaryTotals summary{cursor:pointer}
+.summaryTotals .row{padding:6px 0}
+.checkin h2{font-size:clamp(21px,2.8vw,29px);letter-spacing:-.03em;margin:8px 0}
+.checkin p{line-height:1.5;margin:7px 0 12px}
+.checkin.warm{background:linear-gradient(110deg,#312e2e,var(--card) 65%);border-color:#e8924a66}
+.tools,.daybar{display:flex;gap:6px 14px;align-items:center;flex-wrap:wrap}
+.tools .btn,.daybar .btn,.dayhead .btn,.lessonLab .btn{min-height:44px;white-space:normal}
+.minor{border-top:1px solid var(--line);margin-top:12px}
+.minor .btn{color:var(--muted);font-size:13px}
+.run{margin:16px 0}
+.daybar{margin:0 0 16px;padding:5px 0;border-block:1px solid var(--line)}
+.daybar .small{margin:0}
+#journal,.lessonLab,.focus{scroll-margin-top:140px}
+#sampleDial{width:100%;accent-color:var(--action)}
+#reminder{display:block;margin:10px 0}
+button:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--action);outline-offset:3px}
+#main .grid{align-items:start}
+#main .grid>.disc{align-self:stretch}
+#main .grid>.disc .dates{max-height:380px}
+@media(max-width:759px){
+.dayhead .figures{grid-template-columns:1fr 1fr}
+.dayhead .figures>div:first-child{grid-column:span 2}.dayhead .figures>div:first-child b{font-size:26px}
+.checkin .tools{gap:4px 10px}.daybar{gap:5px}.checkin .tools .link{padding-inline:3px}
+.checkin .row,.dayhead .row,.dayhead .phase .row,#journal .sectionhead{flex-wrap:wrap;gap:4px}
+.checkin .row>.btn{font-size:13px}
+#main .grid>.disc{align-self:start}
+#journal .btn{min-height:44px}
+}
+@media(prefers-reduced-motion:no-preference){
+body:not(.reduce) .checkin{animation:arrive .2s ease-out}
+body:not(.reduce) .insight-body{animation-duration:.18s}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+.guardianStory{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(260px,37%);gap:18px;margin:2px 0 12px}
+.miniTime{padding:14px 12px;background:#142331;border-radius:12px;font-size:11px;font-variant-numeric:tabular-nums}
+.timeHead{display:flex;justify-content:space-between;color:var(--muted);margin:0 28px 9px 9px}
+.band{display:grid;grid-template-columns:14px 1fr 36px;align-items:center;gap:6px;margin:5px 0;color:var(--muted)}
+.band>div{height:7px;border-radius:10px;background:var(--track);position:relative}
+.band i{display:block;position:absolute;height:100%;border-radius:8px;background:var(--action)}
+.band>span{text-align:right;color:#f4a6a6}.unknown>div{background:repeating-linear-gradient(120deg,#42586b 0 3px,transparent 3px 6px)}.unknown>span{color:var(--muted)}
+@media(max-width:950px){.guardianStory{grid-template-columns:1fr;gap:4px}}
+@media(max-width:480px){.daybar .small{font-size:12px}.checkin .tools .btn{padding-inline:9px}.checkin .minor{gap:6px}.checkin .minor .btn{padding-inline:4px}}
+#setup select{max-width:100%}.route{flex-wrap:wrap}.dates button:focus-visible{outline-offset:0}
+
+/* Learn. Keep the existing navy canvas, blue controls and shared type scale. */
+.school{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(285px,1fr);gap:18px;align-items:start;max-width:1140px;margin:auto}
+.school>*,.studySide,.player,.playCard{min-width:0}
+.studySide{display:grid;gap:15px}
+.school .sectionhead{margin:0 0 13px}
+.trail{overflow:hidden;padding:0!important}
+.launch{display:flex;align-items:center;position:relative;min-height:184px;padding:24px;isolation:isolate;background:radial-gradient(ellipse at 90% 10%,#29587a,transparent 72%),#172e43;border-bottom:1px solid var(--line)}
+.launch>div{position:relative;z-index:1;max-width:70%}
+.launch h2{font-size:clamp(21px,2.3vw,29px);line-height:1.1;letter-spacing:-.8px;margin:9px 0}
+.launch p{color:#bad3e5;margin-bottom:16px;font-size:13px}
+.launch .eyebrow{color:var(--action)}
+svg.flight{position:absolute;bottom:0;right:0;width:45%;height:auto;pointer-events:none;stroke:none;z-index:0}
+.flight .glide,.flight .shine{transform-box:fill-box;transform-origin:center}
+.routeHead{padding:22px 24px 0}
+.stations{padding:0 20px 18px}
+.station{position:relative;height:94px;width:100%;display:flex;align-items:center;gap:20px;text-align:left;border-radius:14px;padding:0 8px 0 calc(12px + var(--offset));isolation:isolate}
+.station .branch{width:100px;height:94px;position:absolute;left:calc(var(--offset) - 8px);top:50%;stroke:#4c6479;stroke-width:3.5;stroke-dasharray:3 8;pointer-events:none;z-index:-1}
+.station.won .branch{stroke:var(--green)}
+.station .coin{position:relative;display:grid;place-items:center;width:60px;height:60px;flex:none;border-radius:50%;background:#283e51;color:var(--hue);border:1px solid #45627a;box-shadow:0 5px 0 #0e1d29,inset 0 2px 0 #ffffff15;transition:transform .16s,box-shadow .16s}
+.station .coin svg{width:28px;height:28px;stroke-width:1.8}
+.station.next .coin,.station.won .coin{background:var(--hue);color:#132737;border-color:#ffffff40;box-shadow:0 5px 0 color-mix(in srgb,var(--hue) 45%,#102338),inset 0 2px 0 #ffffff40}
+.station.won{--hue:var(--green)!important}
+.station.next .coin:before{content:'';position:absolute;inset:-8px;border-radius:50%;border:2px solid var(--hue);opacity:.6}
+.stText{display:grid;gap:3px;flex:1;min-width:0}
+.stText span{color:var(--muted);font-size:12px}
+.stText b{font-size:16px;line-height:1.28;letter-spacing:-.25px;font-weight:600}
+.station.next .stText span,.station.won .stText span{color:var(--hue)}
+.station.future .stText,.station.future .coin{color:var(--muted)}
+.station>svg:last-child,.labLink>svg:last-child{transform:rotate(-90deg);width:17px;color:var(--muted)}
+.goalLine,.xp,.studyBtn,.playTheme,.playerTop,.grade b,.answers button,.sortList button,.tileBank,.chartTop{display:flex;align-items:center;gap:10px}
+.goalLine{gap:15px;margin:16px 0 21px}
+.goalLine h3{margin-bottom:5px;font-size:16px}
+.scoreArc{display:grid;place-items:center;flex:none;width:68px;aspect-ratio:1;border-radius:50%;background:conic-gradient(var(--gold) var(--pct),var(--line) 0)}
+.scoreArc b{display:grid;place-items:center;width:56px;aspect-ratio:1;border-radius:50%;background:var(--card);font-size:23px}
+.studySide .sectionhead>svg,.xp{color:var(--gold)}
+.xp{width:max-content;white-space:nowrap;border-radius:30px;background:#f5c84212;padding:7px 13px;gap:5px;font-size:13px}
+.xp svg{fill:currentColor;width:16px;height:16px}
+.medals{display:flex;justify-content:space-around;text-align:center;border-top:1px solid var(--line);padding-top:15px;gap:4px}
+.medals div{font-size:11px;color:var(--muted)}
+.medals span{display:grid;place-items:center;margin:0 auto 6px;border:1px dashed #536b81;width:39px;height:39px;border-radius:50%;background:#172737;color:#799ab3}
+.medals .earned span{color:#ffda72;background:#423e30;border:1px solid #977a3e}
+.studyBtn{min-height:46px;justify-content:center;gap:8px;border:1px solid var(--line);border-radius:12px;background:var(--track);font-weight:600;padding:10px 16px;transition:background .18s,transform .16s}
+.studyBtn.strong{background:var(--action);color:#0b2334;box-shadow:0 3px 0 #367caa;border-color:#ffffff40}
+.studyBtn.strong:disabled{background:var(--track);color:var(--muted);box-shadow:none;opacity:.75;border-color:var(--line)}
+.studyBtn.wide{width:100%;margin-top:14px}
+.studyBtn.subtle{background:transparent;border-color:transparent;color:var(--action);padding-inline:10px}
+.studyBtn.labLink{width:100%;text-align:left;background:none;border-width:1px 0 0;border-radius:0;justify-content:flex-start;gap:12px;padding:14px 2px}
+.labLink span{flex:1}.labLink svg:first-child{color:var(--action)}
+.player,.results{max-width:670px;margin:0 auto 26px}
+.playerTop{margin:0 0 12px;gap:14px}
+.playerTop .studyBtn{width:44px;padding:0;flex:none}
+.playerTop b{white-space:nowrap;font-size:13px}
+.trackMeter{height:10px;flex:1;background:var(--track);border-radius:9px;overflow:hidden}
+.trackMeter i{height:100%;display:block;background:var(--green);border-radius:9px;box-shadow:inset 0 2px #ffffff20}
+.playCard,.results{padding:clamp(18px,3vw,36px)}
+.playTheme{color:var(--hue);font-weight:650;font-size:14px}
+.playCard .eyebrow{margin:18px 0 8px}
+.playCard h1,.results h1{font-size:clamp(22px,2.3vw,28px);letter-spacing:-.7px;line-height:1.24;text-wrap:balance}
+.coach,.grade,.simBox,.practiceChart,.factRow{background:#152433;border:1px solid var(--line);border-radius:14px;padding:18px}
+.coach{margin:10px 0;color:#c4dae8;line-height:1.55}
+.exercise{border:0;padding:0;margin:22px 0 18px;min-width:0}
+.exercise button{border:1px solid #40586c;background:#243646;border-radius:12px;min-height:50px;padding:12px 14px;transition:background .15s,transform .16s,border-color .15s;box-shadow:0 2px 0 #102030}
+.exercise button[aria-pressed=true]{border-color:var(--action);background:#203e56;color:#9edaff;box-shadow:0 2px 0 #3687b7}
+.exercise button:disabled{cursor:default}.exercise:disabled button{opacity:1}
+.answers,.pairBoard>div,.sortList{display:grid;gap:11px}
+.answers button,.sortList button{text-align:left;line-height:1.35;font-weight:550}
+.answers span,.sortList span{display:grid;place-items:center;width:27px;height:27px;flex:none;font-size:12px;border:1px solid #4b677c;border-radius:7px;color:var(--muted)}
+.answers [aria-pressed=true] span{background:var(--action);color:var(--bg)}
+.pairBoard{display:grid;grid-template-columns:1fr 1fr;gap:13px}
+.pairBoard>div{grid-template-rows:repeat(3,1fr)}
+.pairBoard button.matched{color:var(--green);border-color:#407461;background:#1e3838;opacity:1}
+.pairHint{margin-top:14px;color:var(--muted);font-size:13px}
+.tileBank{flex-wrap:wrap;margin:16px 0 12px}
+.tileBank button{font-size:13px;min-height:44px}
+.sortList button:disabled{opacity:1;border-style:dashed;background:#192737;color:var(--muted)}
+.sortList svg{margin-left:auto;width:16px}
+.factRow{display:flex;gap:8px;justify-content:space-evenly;text-align:center;margin:0 0 20px}
+.factRow>div{flex:1;min-width:0}.factRow>div+div{border-left:1px solid var(--line)}
+.factRow strong{display:block;font-size:clamp(16px,2vw,21px);margin-top:3px;letter-spacing:-.5px}
+.practiceChart{padding:15px}
+.chartTop{justify-content:space-between;color:var(--muted);font-size:12px}
+.candleLane{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:14px 0;background:repeating-linear-gradient(180deg,#324452 0 1px,transparent 1px 34px)}
+.exercise .sampleCandle{display:grid;gap:5px;background:transparent;border-color:transparent;box-shadow:none;padding:6px;color:var(--muted)}
+.sampleCandle.up{--bar:var(--green)}.sampleCandle.down{--bar:var(--red)}
+.stick{display:block;height:clamp(115px,20vh,185px);position:relative}
+.stick>*{position:absolute;left:50%;transform:translateX(-50%);background:var(--bar);width:2px}
+.stick b{width:min(50%,31px);border-radius:3px}
+#ohlc{text-align:center;min-height:20px;font-variant-numeric:tabular-nums}
+.simBox{margin:0 0 16px}.simBox label{display:block;margin:20px 0 5px;color:var(--muted)}
+.simBox strong{color:var(--text);float:right}
+.simBox input{padding:0;width:100%;accent-color:var(--action);height:38px}
+.simBox .nudgeValue{width:46px;padding:0;font-size:21px;min-height:44px}
+.simBox p{margin:8px 0}
+.simRow,.meterLine{display:grid;grid-template-columns:18px 1fr 54px;align-items:center;gap:10px;min-height:31px;font-size:13px;font-variant-numeric:tabular-nums}
+.meterLine{grid-template-columns:66px 1fr 45px}
+.simRow i,.meterLine i{height:11px;background:var(--track);border-radius:9px;overflow:hidden}
+.simRow b,.meterLine b{display:block;height:100%;background:var(--action);border-radius:9px;width:20%}
+.meterLine .high{background:var(--red)}.simRow small,.meterLine strong{text-align:right}
+.tokens{display:grid;grid-template-columns:repeat(10,1fr);gap:6px;margin:6px 0 18px}
+.tokens b{padding:12px 0;text-align:center;border-radius:8px;color:var(--green);background:#254441}
+.tokens .loss{background:#473441;color:var(--red)}
+.footPlay{margin-top:16px;scroll-margin-bottom:110px}.footPlay .studyBtn,.results .strong{width:100%;min-height:50px;font-size:16px}
+.player>.small{margin-top:16px;text-align:center}
+.grade{scroll-margin-top:150px;line-height:1.55;border-color:#416b61;background:#193635}
+.grade b{color:#79e6ad;font-size:16px;margin-bottom:5px}
+.grade.again{border-color:#81663a;background:#373330}.grade.again b{color:#f3c477}
+.results{text-align:center;overflow:hidden}
+.results .eyebrow{color:var(--action);margin:10px 0}.results p{color:var(--muted);margin:10px 0 18px}.results .subtle{display:inline-flex;margin-top:10px}
+.results .factRow p{margin:0}
+.badgeBurst{position:relative;display:grid;place-items:center;height:156px}
+.badgeBurst span{display:grid;place-items:center;border-radius:50%;width:108px;height:108px;color:#5e3c0f;background:linear-gradient(145deg,#ffea93,#f5b63a);border:5px solid #ffda65;box-shadow:0 6px 0 #9c6527,0 10px 40px #ffc75529}
+.badgeBurst svg{width:54px;height:54px}
+.badgeBurst i{position:absolute;height:10px;width:5px;border-radius:4px;background:var(--c);transform:rotate(var(--a)) translateY(var(--r))}
+.labBack{margin-bottom:8px}
+@media(max-width:1000px){.school{grid-template-columns:1fr}.studySide{gap:12px}}
+@media(max-width:550px){
+ .launch{padding:18px;min-height:168px}.launch>div{max-width:74%}.launch h2{font-size:21px}.launch p{font-size:12px}
+ .flight{opacity:.92}.routeHead{padding:18px 14px 0}.stations{padding:0 8px 14px}
+ .station{gap:12px;padding-right:3px;height:94px}.station .coin{width:52px;height:52px}.station .branch{left:calc(var(--offset) - 12px)}
+ .stText b{font-size:14px}.stText span{font-size:11px}.station>svg:last-child{width:13px}
+ .playerTop{gap:8px}.xp{font-size:12px;padding:6px 9px}.playCard{padding:15px}.playCard h1{font-size:21px}
+ .playCard .eyebrow{margin-top:12px}.exercise{margin:15px 0}
+ .simBox,.practiceChart,.grade,.factRow{padding:12px}.tokens{grid-template-columns:repeat(5,1fr)}
+ .exercise button{font-size:14px;padding:10px}.pairBoard{gap:9px}.playTheme{font-size:13px}
+ .stick{height:114px}.launch .strong{font-size:13px}.exercise .sampleCandle{padding:3px}
+}
+
+
+.tapWave{position:fixed;z-index:9999;pointer-events:none;background:#9bdaff49;width:18px;height:18px;border-radius:50%;margin:-9px;animation:touchWave .36s ease-out both}
+.scanBlock{display:flex;align-items:center;gap:16px;margin:20px 0}
+.orbit{height:50px;width:50px;display:grid;place-items:center;color:var(--action);background:#70caff12;border:1px solid #70caff44;border-radius:50%}
+.orbit svg{width:26px;height:26px}
+.scanBar{height:4px;background:var(--track);border-radius:5px;overflow:hidden;margin:14px 0}
+.scanBar i{display:block;background:linear-gradient(90deg,var(--blue),#76eacb);height:100%;transform-origin:left}
+.scanResult .row{padding:9px 0;border-bottom:1px solid var(--line)}
+@keyframes touchWave{to{transform:scale(3.4);opacity:0}}
+@keyframes scanSpin{from{transform:rotate(-300deg)}to{transform:rotate(0)}}
+@keyframes checkDraw{from{transform:scaleX(0)}}
+@keyframes tokenPop{from{opacity:.2;transform:scale(.75) translateY(8px)}70%{transform:scale(1.05)}to{opacity:1;transform:none}}
+@keyframes gliding{0%,100%{transform:translate(0,var(--drift,0px)) rotate(0)}50%{transform:translate(3px,calc(var(--drift,0px) - 5px)) rotate(-2deg)}}
+@keyframes wakeFlow{to{stroke-dashoffset:-50}}
+@keyframes breathing{0%,100%{transform:scale(.98);opacity:.8}50%{transform:scale(1.08);opacity:.15}}
+@keyframes medalShine{from{transform:rotate(var(--a)) translateY(20px);opacity:0}to{transform:rotate(var(--a)) translateY(var(--r));opacity:1}}
+@keyframes starFlash{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes softSlide{from{opacity:.55;transform:translateX(-7px)}}
+@keyframes tickReady{from{stroke-dashoffset:32}to{stroke-dashoffset:0}}
+@media(prefers-reduced-motion:no-preference){
+ .orbit svg{animation:scanSpin .75s cubic-bezier(.28,.68,.22,1)}
+ .scanBar i{animation:checkDraw .72s cubic-bezier(.21,.7,.3,1)}
+ .scanResult{animation:arrive .25s .48s both}
+ .flight .glide{animation:gliding 4.6s ease-in-out infinite}
+ .flight .wake{animation:wakeFlow 6s linear infinite}
+ .flight .shine{animation:starFlash 2.8s ease infinite}
+ .station.next .coin:before{animation:breathing 3.4s ease-in-out infinite}
+ .station.won .coin path,.grade.yes svg path{stroke-dasharray:32;animation:tickReady .45s ease-out}
+ .studyBtn:active:not(:disabled),.exercise button:active:not(:disabled),.station:active .coin{transform:translateY(2px)}
+ .badgeBurst span{animation:tokenPop .47s cubic-bezier(.18,.78,.32,1) both}
+ .badgeBurst i{animation:medalShine .55s .09s both cubic-bezier(.15,.74,.22,1)}
+ .grade,.coach,.completeHero{animation:arrive .22s ease-out}
+ .exercise:enabled button[aria-pressed=true],.journalEntry:first-of-type{animation:softSlide .15s ease-out}
+ .results .factRow{animation:arrive .32s .12s both}
+ .navitem.active,.tab.active{animation:softSlide .18s ease-out}
+ .switch-list .switch-row{animation:arrive .22s both}
+ .switch-list .switch-row:nth-child(2){animation-delay:45ms}.switch-list .switch-row:nth-child(3){animation-delay:90ms}
+ .switch-row,.profile-avatar,.acctpick,.tab,.summaryTotals summary{transition:color .18s ease,background .18s ease,transform .2s ease}
+ .dates button:active{transform:scale(.93)}
+ .summaryTotals summary:hover{color:var(--action)}
+ .restMotion *{animation-play-state:paused!important}
+}
+@media(hover:hover){
+ .studyBtn:hover:not(:disabled),.exercise button:hover:not(:disabled),.station:hover,.switch-row:hover{border-color:var(--action);background:#70caff12}
+ .studyBtn.strong:hover:not(:disabled){background:#96d9ff}
+ .station:hover .coin{transform:translateY(-3px)}
+ .station:hover .stText b,.acctpick:hover,.refresh:hover{color:var(--action)}
+ .profile-avatar:hover{transform:scale(1.06)}
+}
+@media(prefers-reduced-motion:reduce){.station:hover .coin,.profile-avatar:hover,.accountcard:hover,.btn:active,.traderow:active,.navitem:active,button.iconbtn:active{transform:none!important}}
+body.reduce .station:hover .coin,body.reduce .profile-avatar:hover,body.reduce .accountcard:hover,body.reduce button:active{transform:none!important}
+
+.playCard h1:focus,.results h1:focus,#feedback:focus{outline:none}
+.studySide>.card:first-child .sectionhead{display:flex}
+.station:hover .coin{will-change:auto}
+.grade{scroll-margin-bottom:125px}
+@media(max-width:360px){.station{gap:9px}.station .coin{width:46px;height:46px}.station .branch{left:calc(var(--offset) - 15px)}.station .stText b{font-size:13px}.station .stText span{font-size:10px}.station>svg:last-child{display:none}.launch>div{max-width:85%}.launch h2{font-size:20px}.launch p{max-width:150px}.launch .studyBtn{padding-inline:10px}.simBox .meterLine{grid-template-columns:62px 1fr 35px}.exercise .pairBoard button{padding-inline:4px}}
+
+</style></head><body><div class="layout" id="shell"><aside class="rail" id="rail"></aside><div><header class="top" id="top"></header><main id="main" class="page" tabindex="-1"></main></div><nav class="bottomnav" id="mobile" aria-label="Main navigation"></nav></div><div class="overlay" id="overlay" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" id="dialog"></section></div><div class="sr" role="status" id="announce"></div><script>function guardianState(a){
+ if(a?.passed)return {tone:'neutral',label:'Archived',detail:'Monitoring stopped after firm confirmation.'}
+ if(a?.basis)return {tone:'neutral',label:'Limits unverified',detail:'Method or reset requires confirmation.'}
+ if(a?.missing)return {tone:'neutral',label:'Rules missing',detail:'Confirm your limits before checking allowances.'}
+ if(a?.scenarioID===4)return {tone:'amber',label:'History gap',detail:'Waiting for complete history.'}
+ 
+ if(!a)return {tone:'neutral',label:'No account',detail:'Connect an account to see account health.'};
+ const rules=Array.isArray(a.rules)?a.rules:[],critical=rules.some(r=>r.status==='breached'||r.status==='reached'),caution=rules.some(r=>r.status==='caution');
+ if(a.freshness==='disconnected')return {tone:'red',label:'Reconnect needed',detail:critical?'A last-known limit issue remains unresolved. Fresh account information is unavailable.':'Fresh account information is unavailable.'};
+ if(a.freshness!=='fresh')return {tone:critical?'red':'amber',label:critical?'Last known: critical':'Data delayed',detail:'Sync paused. Last sample '+Math.floor((Date.now()-a.last)/1000)+'s ago at display. Measurements are on hold.'};
+ if(critical)return {tone:'red',label:rules.some(r=>r.status==='breached')?'Limit breached':'Limit reached',detail:'A reported rule requires attention. Review the rule details.'};
+ if(caution)return {tone:'amber',label:'Approaching a limit',detail:'Review remaining allowance before your next decision.'};
+ if(!rules.length||rules.some(r=>r.status!=='within'))return {tone:'neutral',label:'Not fully measured',detail:'One or more rule measurements are unavailable or unconfirmed.'};
+ return {tone:'green',label:'Within monitored limits',detail:'Within the fixed limits in this synthetic snapshot.'};
+}
+function comparableTotals(accounts){
+ const groups={};let excluded=0;
+ for(const a of accounts){if(a.freshness!=='fresh'||!a.currency||!Number.isFinite(a.balance)||!Number.isFinite(a.equity)){excluded++;continue;}
+ const g=groups[a.currency]??={balance:0,equity:0,count:0};g.balance+=Math.round(a.balance*100);g.equity+=Math.round(a.equity*100);g.count++;}
+ return {groups:Object.fromEntries(Object.entries(groups).map(([c,g])=>[c,{balance:g.balance/100,equity:g.equity/100,count:g.count}])),excluded};
+}
+function priorityFor(accounts,selected){
+ if(!accounts.length)return {tone:'neutral',label:'Connect your first account',detail:'Account data will appear here after a successful connection.',action:'accounts'};
+ const order={disconnected:0,critical:1,caution:2,delayed:3,unknown:4,healthy:5};
+ function rank(a){const s=guardianState(a);if(a.freshness==='disconnected')return 'disconnected';if(s.tone==='red')return 'critical';if(a.freshness!=='fresh')return 'delayed';if(s.tone==='amber')return 'caution';if(s.tone==='neutral')return 'unknown';return 'healthy';}
+ const a=[...accounts].sort((x,y)=>order[rank(x)]-order[rank(y)]||(x.id===selected?-1:y.id===selected?1:0))[0];return {...guardianState(a),account:a,action:'guardian'};
+}
+
+const $=s=>document.querySelector(s), esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const icons={home:'<path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/>',accounts:'<rect x="3" y="5" width="18" height="15" rx="3"/><path d="M3 10h18M7 15h4"/>',guardian:'<path d="m12 3-8 3v6c0 5 4 8 8 10 4-2 8-5 8-10V6z"/><path d="m9 12 2 2 4-4"/>',trade:'<path d="M6 3v18m6-18v18m6-18v18"/><rect x="4" y="7" width="4" height="7" rx="1"/><rect x="10" y="11" width="4" height="6" rx="1"/><rect x="16" y="5" width="4" height="7" rx="1"/>',review:'<path d="M3 3v18h18M7 15l5-5 4 3 5-8"/>',bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12h4"/>',chev:'<path d="m8 10 4 4 4-4"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',plus:'<path d="M12 5v14M5 12h14"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/>'};const icon=k=>`<svg viewBox="0 0 24 24" aria-hidden="true">${icons[k]||icons.home}</svg>`;
+let accounts=[],selected=null,page='home',accountFilter='All',view='Cards',activity='Open',resultFilter='All',symbolFilter='All',opener=null,scenario='initial',timer=null;
+const nav=[['home','Home'],['accounts','Accounts'],['trade','Activity'],['discipline','Review']];
+icons.discipline='<rect x="4" y="3" width="16" height="18" rx="3"/><path d="m8 10 2 2 5-5M8 16h8"/>';icons.intelligence='<path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z"/>';icons.more='<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>';
+const current=()=>accounts.find(a=>a.id===selected),money=(x,c='USD',signed=false)=>Number.isFinite(x)?(signed&&x>0?'+':'')+new Intl.NumberFormat('en-US',c?{style:'currency',currency:c}:{minimumFractionDigits:2,maximumFractionDigits:2}).format(x)+(c?'':' (currency unconfirmed)'):'—',color=x=>x>0?'green':x<0?'red':'neutral',pill=(t,c)=>`<span class="pill ${c}"><i class="dot"></i>${esc(t)}</span>`,btn=(label,attr,style='')=>`<button class="btn ${style}" ${attr}>${label}</button>`;
+function freshness(a){return !a?pill('No account','neutral'):pill(a.freshness==='fresh'?'Synced '+a.age:a.freshness==='delayed'?'Delayed · '+a.age:'Reconnect needed',a.freshness==='fresh'?'green':a.freshness==='delayed'?'amber':'red')}
+function amount(a,key,signed=false){return a&&a.freshness!=='disconnected'?money(a[key],a.currency,signed):'—'}
+function heading(title,sub,action=''){return `<div class="heading"><div><p class="eyebrow">Your trading workspace</p><h1>${title}</h1><p class="muted small">${sub}</p></div>${action}</div>`}
+function section(title,sub=''){return `<div class="sectionhead"><h2>${title}</h2>${sub}</div>`}
+const accountLabel=a=>a?`${a.starting>0&&a.currency?money(a.starting,a.currency).replace(/\.00$/,''):'Allocation unconfirmed'} · ${esc(stage(a))}`:'No account';
+const accountIdentity=a=>a?`#${a.number} · ${accountLabel(a)}`:'No account selected';
+function accountPicker(){return accounts.length?accounts.map(a=>{const g=guardianState(a);return `<button class="switch-row ${selected===a.id?'is-selected':''}" data-select="${a.id}" aria-pressed="${selected===a.id}"><div class="switch-top"><span class="switch-id num">#${esc(a.number)}</span>${selected===a.id?pill('Selected','green'):''}</div><div class="switch-name">${accountLabel(a)}</div><div class="small muted">${esc(a.firm)} · ${esc(a.provider)} · ${a.currency}</div><div class="switch-values"><div><span class="small muted">${a.freshness==='fresh'?'Balance':'Last known balance'}</span><b class="num">${amount(a,'balance')}</b></div><div><span class="small muted">Equity</span><b class="num">${amount(a,'equity')}</b></div></div><div class="switch-bottom">${freshness(a)}<span class="risk-inline ${g.tone}">${icon('guardian')}${esc(g.label)}</span></div></button>`}).join(''):'<p class="empty">No connected accounts.</p>'}
+function navButton(id,n){return `<button class="navitem ${page===id||(page==='guardian'&&id==='accounts')?'active':''}" data-page="${id}" ${page===id?'aria-current="page"':''}>${icon(id)}<span>${n}</span></button>`}
+function metric(label,value,detail,tone=''){return `<div class="metric"><div class="small muted">${label}</div><div class="value num ${tone}">${value}</div><p class="small muted">${detail}</p></div>`}
+function compactGuardianButton(a,g){const label=({'Approaching a limit':'Near limit','Within monitored limits':'Within limits','Not fully measured':'Not measured','Data delayed':'Delayed','Reconnect needed':'Reconnect','Limit breached':'Breached','Limit reached':'Limit reached','Last known: critical':'Last known critical'})[g.label]||g.label;return `<button class="risk-inline ${g.tone}" data-guardian="${a.id}" aria-label="#${esc(a.number)} · ${esc(g.label)} — risk details" title="${esc(g.label)}"><span class="guardian-identity">${icon('guardian')}<span class="num">#${esc(a.number)}</span></span><span class="guardian-status">${esc(label)}</span></button>`}
+function accountCard(a){const g=guardianState(a);return `<article class="accountcard ${a.id===selected?'selected':''}"><div class="row"><span class="avatar">${esc(a.firm[0])}</span><div><h3>${accountLabel(a)}</h3><p class="small muted">#${esc(a.number)} · ${esc(a.firm)} · ${a.currency}</p></div></div><div>${freshness(a)}</div><div><p class="small muted">${a.freshness==='fresh'?'Balance':'Last known balance'}</p><div class="value num">${amount(a,'balance')}</div><p class="small muted">Equity <span class="num">${amount(a,'equity')}</span></p></div><p>${pill(g.label,g.tone)}</p><p class="small muted">${esc(a.provider)}</p>${btn(a.id===selected?'Account details':'Open account',`data-guardian="${a.id}"`)}</article>`}
+function rule(a,r){const stale=a.freshness!=='fresh',available=a.freshness!=='disconnected'&&r.remaining!==null&&r.status!=='unknown';const tone=!available?'neutral':r.status==='breached'||r.status==='reached'?'red':stale?'amber':r.status==='caution'?'amber':'green';return `<div class="rule"><div class="row"><h3>${esc(r.name)} allowance</h3>${pill(!available?'Not measured':stale?'Last known':({within:'Within limit',caution:'Close to limit',breached:'Breached',reached:'Reached'}[r.status]||'Unknown'),tone)}</div><div class="value num ${tone}">${!available?'—':r.remaining<0?money(-r.remaining,a.currency)+' past limit':money(r.remaining,a.currency)+' left'}</div>${available?`<div class="bar ${tone}"><i style="width:${Math.max(0,Math.min(100,(1-r.remaining/r.limit)*100))}%"></i></div><p class="small muted">${money(r.limit-r.remaining,a.currency)} used of ${money(r.limit,a.currency)}${stale?' · Last known':''}</p>`:'<p class="small muted">No verified measurement available.</p>'}</div>`}
+function guardianCard(a,full=false){if(!a)return `<section class="card"><div class="empty">Connect an account to view rule information.</div></section>`;const g=guardianState(a);return `<section class="card ${full?'span8':'span5'}">${section('Risk & limits',pill(g.label,g.tone))}<p class="small muted">${esc(g.detail)}</p>${a.passed?'':a.rules.map(r=>rule(a,r)).join('')}${a.limitAlerts===false?'<div class="note"><b>Limit alerts: not available for this account.</b> Check daily loss and drawdown on the dashboard. TaliTrade does not send a warning as these limits approach.</div>':'<div class="note">Alert capability is not confirmed in this account.</div>'}${!full?btn('View risk details '+icon('arrow'),'data-page="guardian"','link'):''}</section>`}
+function totals(rows){let win=rows.filter(t=>t.pnl>0),loss=rows.filter(t=>t.pnl<0);return {n:rows.length,net:rows.reduce((s,t)=>s+t.pnl,0),win:win.length,rate:rows.length?win.length/rows.length*100:null,loss:loss.reduce((s,t)=>s+t.pnl,0)}}
+function openDialog(title,body){if($('#overlay').hidden)opener=document.activeElement;$('#dialog').innerHTML=`<div class="sectionhead"><h2 id="dialogTitle">${esc(title)}</h2><button class="iconbtn" data-close aria-label="Close">${icon('close')}</button></div>${body}`;$('#overlay').hidden=false;$('#shell').inert=true;$('#dialog').scrollTop=0;$('#dialog button').focus()}
+function closeDialog(){if($('#overlay').hidden)return;entryEpoch++;entryConfig=null;if(widgetCallback){delete window[widgetCallback];widgetCallback=null;}$('#overlay').hidden=true;$('#dialog').replaceChildren();$('#shell').inert=false;if(opener?.isConnected)opener.focus();else $('.acctpick')?.focus({preventScroll:true});opener=null}
+document.addEventListener('keydown',e=>{if($('#overlay').hidden)return;if(e.key==='Escape')closeDialog();if(e.key==='Tab'){const f=[...$('#dialog').querySelectorAll('button:not(:disabled),select:not(:disabled),input:not(:disabled),textarea:not(:disabled),[href]')];if(e.shiftKey&&document.activeElement===f[0]){e.preventDefault();f.at(-1).focus()}else if(!e.shiftKey&&document.activeElement===f.at(-1)){e.preventDefault();f[0].focus()}}});
+// Single-account, simulated observations only. No push delivery.
+function assetBreakdown(rows){
+ const groups=[...new Set(rows.map(t=>t.symbol))].map(symbol=>{
+   const trades=rows.filter(t=>t.symbol===symbol)
+   return {symbol,trades,...totals(trades)}
+ }).sort((a,b)=>b.net-a.net)
+ const top=groups[0]
+ if(!top)return ''
+ const best=top.trades.reduce((a,b)=>a.pnl>b.pnl?a:b)
+ return `<details class="insight"><summary><span>${hint('Top asset by net P&L · '+range+'D')}<b>${top.symbol}</b></span><b class="num ${color(top.net)}">${usd(top.net,true)}</b>${icon('chev')}</summary>
+ <div class="insight-body">${row('<b>'+top.win+' wins in '+top.n+' trades</b>',top.rate.toFixed(1)+'% win rate')}<div class="ratio"><i style="width:${top.rate}%"></i></div>${hint('Best close · '+day(best.age))}${tradeRows(current(),[best],'closed')}</div></details>`
+}
+function restLabel(a){
+ if(!a.record[keyFor(a)].until)return 'Take 5 minutes'
+ const seconds=Math.ceil((a.record[keyFor(a)].until-Date.now())/1000)
+ return seconds<=0?'Break complete · Review':'On break · '+Math.floor(seconds/60)+':'+pad(seconds%60)
+}
+function updateTicket(){
+ const form=$('#setup'),ticket=$('#ticket')
+ if(!form||!ticket||!setup)return
+ const f={...setup,...Object.fromEntries(new FormData(form))}
+ const phase=+f.phase,amount=+f.amount
+ const valid=amount>=100&&amount<=1e7
+ const title=setup.idx===0?'Match-Trader':esc(f.firm)
+ const track=phase?Array.from({length:+f.count},(_,j)=>'<i class="'+(phase===j+1?'here':phase>j+1?'done':'')+'">P'+(j+1)+'</i>').join(''):''
+ ticket.innerHTML=`<div class="ticketTop">${logo}<span>Demo · ${setup.idx+1} / 4</span></div><div class="route">${track}<i class="${phase?'':'here'}">Funded</i></div>
+ ${row('<b>'+title+'</b>',setup.idx===0?'Read-only':valid?usd(amount):'—')}
+ ${setup.idx>=2?'<div class="dollars">'+[['Target',phase?f.target:null],['Daily loss',f.daily],['Max loss',f.loss]].filter(x=>x[1]!=null).map(([label,v])=>'<div>'+hint(label)+'<b>'+(+v>0&&+v<=100?usd(amount*v/100):'—')+'</b></div>').join('')+'</div>':''}`
+}
+document.addEventListener('input',e=>{if(e.target.closest('#setup'))updateTicket()})
+let chartObserver
+function revealCharts(selector='.plot svg'){
+ if(reduce||matchMedia('(prefers-reduced-motion: reduce)').matches||typeof IntersectionObserver==='undefined')return
+ chartObserver?.disconnect()
+ chartObserver=new IntersectionObserver(entries=>{
+  for(const entry of entries)if(entry.isIntersecting&&entry.target.isConnected){
+   chartObserver.unobserve(entry.target)
+   if(!reduce&&!document.hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches&&entry.target.animate)
+    entry.target.animate([{clipPath:'inset(0 100% 0 0)'},{clipPath:'inset(0 0 0 0)'}],{duration:360,easing:'cubic-bezier(.22,.61,.36,1)'})
+  }
+ },{threshold:0.1})
+ document.querySelectorAll(selector).forEach(svg=>chartObserver.observe(svg))
+}
+nav.push(['learn','Learn'])
+icons.learn='<path d="M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1zM12 6v14"/>'
+icons.lock='<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>'
+let ended=false, lesson=0
+function lockedPanel(){
+ return '<div class="endPanel">'+icon('lock')+'<h2>Reflect when your day is done</h2><p>Finished for today? You can close your routine even on a rest day. This will leave positions and orders untouched.</p>'+action('I’m done for today','endday','primary')+'</div>'
+}
+function showLock(){
+ const msg=$('#lockNote')
+ msg.hidden=false
+ msg.textContent=completed()<3?'Reflect opens when you finish Prepare, Plan and Learn, then end your session. Rest days count.':'Mark your day complete to open Reflect.'
+ clearTimeout(showLock.timer)
+ 
+}
+const units=[
+ {title:'One decision or three?',theme:'Trade sequencing',label:'Time between entries',min:0,max:10,v:0,unit:'min',
+ concept:'Three positions each stay open for four minutes. Move the entries apart. When positions overlap, their losses may reflect one idea. A fresh entry after a close is different evidence.',
+ calc:v=>[v<=4?'1 group':'3 groups',v<=4?'Exposure overlaps or touches. Count the combined result once.':'Each entry follows the previous exit. The sequence alone cannot tell us intent.',[0,1,2].map(i=>[i*v/24,4/24,'Entry '+(i+1)])],
+ q:'All three open together and close at different times. How many groups does this model see?',choices:['One','Three'],answer:0,why:'The intervals overlap. Grouping reduces false alerts from split orders, though it can also hide independent ideas.'},
+ {title:'What does recovery cost?',theme:'Drawdown',label:'Loss from starting balance',min:0,max:80,v:20,unit:'%',
+ concept:'Start with 100 units. After a loss, recovery is measured against the smaller remaining balance. Compare the two percentages.',
+ calc:v=>[(100*v/(100-v)).toFixed(1)+'% to recover',v+' lost ÷ '+(100-v)+' remaining × 100. This assumes no deposits, withdrawals or fees.',[[0,1,'Start · 100'],[0,1-v/100,'Remaining · '+(100-v)]]],
+ q:'After a 20% decline, what gain would bring 80 units back to 100?',choices:['20%','25%'],answer:1,why:'20 divided by 80 equals 0.25. The denominator changes.'},
+ {title:'Beyond win rate',theme:'Expected value',label:'Share of outcomes that win',min:0,max:100,v:60,unit:'%',
+ concept:'Suppose each win adds 1 unit and each loss costs 2. Vary the win rate to see the average per outcome. These are hypothetical outcomes before costs.',
+ calc:v=>[((v-2*(100-v))/100).toFixed(2)+' units per outcome','('+v+' × 1 − '+(100-v)+' × 2) ÷ 100. Averages do not describe the order of outcomes.',[[0,v/100,'Wins · '+v],[0,1-v/100,'Losses · '+(100-v)]]],
+ q:'At a 60% win rate, what is the average per outcome here?',choices:['+0.20','−0.20'],answer:1,why:'60 gains of 1 minus 40 losses of 2 leaves −20 over 100 outcomes.'}
+]
+function experiment(u){
+ const [result,explain,bars]=u.calc(u.v)
+ return '<h2 class="num">'+result+'</h2>'+bars.map(([start,width,title])=>hint(title)+'<div class="scale"><i style="margin-left:'+100*start+'%;width:'+100*width+'%"></i></div>').join('')+'<p>'+explain+'</p>'
+}
+function originalLabs(){
+ const u=units[lesson]
+ return heading('Learn','Practice with simulations · Independent of your daily check-in',pill(units.filter(x=>x.done).length+' / 3 complete','blue'))+
+ `<div class="grid learnGrid"><section class="card span5">${section('Trading foundations')}${units.map((x,i)=>menu(x.done?'check':'learn',x.title,'0'+(i+1)+' · '+x.theme,'unit:'+i)).join('')}</section>
+ <section class="card span7 lessonLab"><div class="eyebrow">Lesson 0${lesson+1} · ${u.theme}</div><h2>${u.title}</h2><p>${u.concept}</p>
+ <label>${u.label} <b id="reading">${u.v} ${u.unit}</b><input id="dial" type="range" min="${u.min}" max="${u.max}" value="${u.v}"></label>
+ <div id="experiment" aria-live="polite">${experiment(u)}</div>
+ <div class="exam">Fixed example · Compare with your slider</div><h3>${u.q}</h3>${u.choices.map((x,i)=>action(x,'answer:'+i,u.attempt===i?'primary':'')).join(' ')}
+ <div role="status">${u.attempt==null?'':'<p>'+(u.attempt===u.answer?'Correct. ':'Try again. ')+u.why+'</p>'}</div>
+ ${u.done?action(lesson===2?'Back to Review':'Next lesson '+icon('arrow'),lesson===2?'review':'unit:'+(lesson+1)):''}${u.done?action('Take to journal','transfer'):''}</section></div>`
+}
+document.addEventListener('input',e=>{
+ if(e.target.id!=='dial')return
+ const u=units[lesson];u.v=Number(e.target.value)
+ $('#reading').textContent=u.v+' '+u.unit
+ $('#experiment').innerHTML=experiment(u)
+})
+
+// Standalone, in-memory product study. Only synthetic snapshots, no network adapter.
+let entryEpoch=0,entryConfig,widgetCallback,range=30,period=0,chunk=0,weekOffset=0,activeStep=0,promptIndex=0
+let noticesRead=false,paused=false,reduce=matchMedia('(prefers-reduced-motion: reduce)').matches,setup=null,loggedOut=false,calendarOn=true,clock=Date.now()
+let answers=[],notes=[],drafts={},nextId=4
+// Landing mark with its common bar retained. Both outer arms extend 8 units.
+const logo='<svg class="brand-logo" viewBox="0 0 39 36" aria-hidden="true"><path d="M3 7h21v6h-7v18h-6V13H3z" fill="currentColor" stroke="none"/><path d="M16 7h20v6h-8v18h-6V13h-6z" fill="currentColor" stroke="none" opacity=".35"/></svg><span>Tali<span class="brand-blue">Trade</span></span>'
+const portrait='<svg viewBox="0 0 50 50" class="portrait" aria-hidden="true"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#7968c3"/><stop offset="1" stop-color="#ffbc91"/></linearGradient></defs><rect width="50" height="50" fill="url(#sky)"/><circle cx="31" cy="21" r="9" fill="#ffe6aa"/><path d="M0 32L14 17 27 32 42 21 50 26V50H0Z" fill="#52568d"/><path d="M0 36L19 29 34 37 50 28V50H0Z" fill="#243358"/><path d="M0 39H50V50H0Z" fill="#306392"/><path d="M15 42h16v1H15zm6 4h8v1h-8" fill="#ffd5ac"/></svg>'
+icons.sync='<path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6M4 14a8 8 0 0 0 14 4l3-3m0 6v-6h-6"/>'
+icons.exit='<path d="M9 4H4v16h5m6-13 5 5-5 5m5-5H9"/>'
+icons.check='<path d="m5 12 4 4 10-10"/>'
+const usd=(n,sign=false)=>money(n,'USD',sign)
+const stage=a=>a.type==='Funded'?'Funded':a.phase?'Phase '+a.phase+' of '+a.count:'Evaluation'
+const pad=n=>String(n).padStart(2,'0')
+const daysAgo=i=>{let d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()-i);return d}
+const day=i=>daysAgo(i).toLocaleDateString('en-US',{month:'short',day:'numeric'})
+const symbols=['XAUUSD','EURUSD','NAS100','GBPUSD','US30']
+function ledger(id,n){
+ let seed=id*100+39
+ const rand=()=>((seed=seed*16807%2147483647)/2147483647)
+ return Array.from({length:n},(_,i)=>{
+   let k=Math.floor(rand()*5),side=rand()>.5?'Buy':'Sell',entry=[2634,1.083,20205,1.28,42130][k]*(1+(rand()-.5)/50),places=entry>10?2:5
+   let pnl=(rand()>.42?1:-1)*(24+Math.floor(rand()*165)),age=Math.floor(i/3)
+   return {key:i,symbol:symbols[k],side,lots:'0.20',entry:entry.toFixed(places),exit:(entry+pnl*(side==='Buy'?1:-1)/(entry>10?20:20000)).toFixed(places),pnl,age,time:(15-i%3*3)+':'+pad(Math.floor(rand()*60))}
+ })
+}
+function sample(id,firm,starting,phase,target,n,mode){
+ let closed=ledger(id,n),net=totals(closed).net
+ if(mode==='passed'){let extra=starting*target/100-net;closed.forEach((t,i)=>{t.pnl+=Math.floor(extra/n)+(i<extra-Math.floor(extra/n)*n?1:0);t.exit=(+t.entry+t.pnl*(t.side==='Buy'?1:-1)/(t.entry>10?20:20000)).toFixed(t.entry>10?2:5)})}
+ let a={id:'sample'+id,number:'••'+(4216+id*131),type:phase?'Evaluation':'Funded',phase,count:2,firm,provider:'Match-Trader',currency:'USD',starting,target,daily:5,loss:10,closed,balance:starting+totals(closed).net,positions:[],pending:[],samples:[],passed:mode==='passed',limitAlerts:false,freshness:'fresh',age:'just now'}
+ if(mode==='open'){
+  a.positions=[{symbol:'XAUUSD',side:'Buy',lots:'0.20',entry:'2640.25'},{symbol:'NAS100',side:'Sell',lots:'0.50',entry:'20255.50'}]
+  a.pending=[{symbol:'EURUSD',side:'Buy limit',lots:'0.10',entry:'1.07250'}]
+  for(let j=0;j<66;j++)sampleTick(a)
+ }else sampleTick(a)
+ return a
+}
+function sampleTick(a){
+ let x=a.samples.length
+ a.positions.forEach((t,i)=>t.pnl=+(x*(i?-.38:2.34)+Math.sin(x*.38+i)*17+Math.sin(x*1.84+i)*6+Math.cos(x*.13)*11).toFixed(2))
+ const floating=totals(a.positions).net
+ if(a.positions.length)a.samples.push({t:Date.now()-(Math.max(0,65-x)*10000),v:floating,eq:a.balance+floating})
+ a.equity=a.balance+floating;a.today=totals(a.closed.filter(t=>!t.age)).net+floating
+ measure(a);a.last=Date.now()
+}
+function measure(a){
+ if(a.missing||a.scenarioID===4){a.rules=[];return}
+ a.rules=[['Daily loss',a.daily,a.today],['Overall drawdown',a.loss,a.equity-a.starting]].map(([name,pct,delta])=>{
+  const limit=a.starting*pct/100,remaining=limit+Math.min(0,delta)
+  return {name,limit,remaining,status:remaining<=0?'breached':remaining<limit*.25?'caution':'within'}
+ })
+}
+accounts=[sample(1,'FundingPips',50000,1,8,90,'open'),sample(2,'Atlas Markets',25000,0,0,36,'flat'),sample(3,'FundingPips',10000,1,8,60,'passed')]
+selected=accounts[0].id
+const row=(a,b)=>`<div class="row apart">${a}${b}</div>`
+const hint=t=>`<p class="small muted">${t}</p>`
+const action=(text,doit,kind='link')=>btn(text,'data-act="'+doit+'"',kind)
+const tabs=(items,chosen,key)=>'<div class="tabs">'+items.map(([id,label])=>`<button class="tab ${id===chosen?'active':''}" aria-pressed="${id===chosen}" data-${key}="${id}">${label}</button>`).join('')+'</div>'
+function freshness(a){return a.passed?pill('Monitoring stopped','neutral'):paused?pill('Paused','amber'):pill('Snapshot','blue')}
+function status(a){return a.passed?'Archived · monitoring off':(paused?'Paused · ':'Sample · ')+Math.max(0,Math.floor((Date.now()-a.last)/1000))+'s ago'}
+function shell(){
+ const a=current()
+ $('#rail').innerHTML=`<div class="brand">${logo}</div><nav>${nav.map(v=>navButton(...v)).join('')}</nav><div class="railnote"><b>Design preview</b>Simulated accounts<br>Changes reset on reload.<br>${action('Try onboarding','first')}</div>`
+ $('#mobile').innerHTML=nav.map(v=>navButton(...v)).join('')
+ $('#top').innerHTML=`<div class="mobile-brand">${logo}</div><button class="acctpick" data-open="switch" aria-label="Switch account"><div><b>${accountIdentity(a)}</b><small class="muted">${esc(a.firm)} · ${a.provider}</small><small class="${paused?'amber':'blue'}" id="sync">${status(a)}</small></div>${icon('chev')}</button><div class="topright"><button title="Explore simulated data" class="sampletag" data-act="demo">Demo</button><button class="iconbtn refresh" data-act="refresh" aria-label="Check sample totals" title="Check sample totals" ${a.passed||paused?'disabled':''}>${icon('sync')}</button><button class="iconbtn bell" data-open="notifications" aria-label="Notifications">${icon('bell')}${noticesRead?'':'<i class="bell-dot"></i>'}</button><button class="profile-avatar" data-open="profile" aria-label="Your profile">${portrait}</button></div>`
+}
+function chart(series,labels,key,live=false){
+ const w=520,h=140,vals=series.map(s=>s.v),min=Math.min(...vals,0),max=Math.max(...vals,0),delta=max-min||1
+ let x=i=>6+508*i/Math.max(1,series.length-1),y=v=>9+(max-v)/delta*120
+ let d=vals.map((v,i)=>(i?'L':'M')+x(i).toFixed(2)+' '+y(v).toFixed(2)).join(' ')
+ let end=vals.at(-1),tone=end<0?'var(--red)':live?'var(--green)':'var(--action)'
+ return `<div class="plot" data-chart="${key}"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${live?'Combined floating':'Cumulative closed'} P&amp;L, ending ${usd(end)}"><defs><linearGradient id="${key}" x2="0" y2="1"><stop stop-color="${tone}" stop-opacity=".24"/><stop offset="1" stop-color="${tone}" stop-opacity="0"/></linearGradient></defs>${[9,49,89,129].map(n=>`<path d="M6 ${n}H514" stroke="var(--line)" stroke-width="1" stroke-dasharray="3 6"/>`).join('')}<path d="${d} L514 140H6Z" stroke="none" fill="url(#${key})"/><path d="${d}" stroke="${tone}" stroke-width="2.5" vector-effect="non-scaling-stroke"/><circle cx="514" cy="${y(end)}" r="4" fill="${tone}" stroke="none"/></svg><output hidden></output></div><div class="axis">${labels.map(t=>'<span>'+t+'</span>').join('')}</div>`
+}
+let seriesMap={}
+function plChart(a){
+ let points=a.samples.slice(-180);seriesMap.openPL=points
+ const tm=t=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})
+ if(points.length===1)return '<div class="floatrow">'+row('<b>Open P&L</b>',usd(points[0].v,true))+hint('One observation · Waiting for a second sample to show movement.')+'</div>'
+ return `<div class="floatrow">${row('<b>Open P&L</b>',pill(paused?'Paused':'Fixed · 10s steps',paused?'amber':'blue'))}${row('<strong class="num '+color(points.at(-1).v)+'">'+usd(points.at(-1).v,true)+'</strong>',hint(a.positions.length+' positions · Equity '+usd(a.equity)))}${chart(points,[tm(points[0].t),tm(points[Math.floor(points.length/2)].t),tm(points.at(-1).t)],'openPL',true)}${hint('From first sample · Entry coverage unknown')}${action('Inspect P&L and equity','inspect:openPL')}</div>`
+}
+function performance(a){
+ if(a.scenarioID===4)return '<section class="card span6">'+section('Recent performance')+hint('History incomplete. Totals and rankings are hidden until the missing interval is restored.')+'</section>'
+ if(!a.closed.length)return ""
+ let rows=a.closed.filter(t=>t.age<range),m=totals(rows),net=0
+ let series=Array.from({length:range},(_,i)=>{let n=range-1-i;net+=totals(rows.filter(t=>t.age===n)).net;return {label:day(n),v:net}})
+ seriesMap.closedPL=series
+ let best=rows.reduce((s,t)=>Math.max(s,t.pnl),-Infinity)
+ return `<section class="card span6 perf">${section('Recent performance',tabs([[7,'7D'],[30,'30D']],range,'range'))}${hint('Closed P&L · '+accountIdentity(a))}<div class="value num ${color(m.net)}">${usd(m.net,true)}</div>${rows.length?chart(series,[range-1,Math.floor(range*.66),Math.floor(range*.33),0].map(day),'closedPL')+`<div class="tri">${[['Win rate',m.rate.toFixed(1)+'%'],['Closed trades',m.n],['Best trade',usd(best,true)]].map(([k,v])=>'<div>'+hint(k)+'<b class="num">'+v+'</b></div>').join('')}</div>`+assetBreakdown(rows)+action('Inspect daily P&L','inspect:closedPL'):hint('No closes in this period.')}${action('Explore activity '+icon('arrow'),'explore')}</section>`
+}
+function targetReached(a){return a.phase&&a.target>0&&a.balance-a.starting>=a.starting*a.target/100}
+function phasePanel(a){
+ if(a.basis)return '<div class="phase">'+pill('Limits unverified','amber')+hint('Confirm the method and reset. Only fixed drawdown at midnight ET is modeled here.')+action('Review rules','edit')+'</div>'
+ if(a.missing)return '<div class="phase">'+pill('Rules missing','amber')+hint('Keep your account and history. Confirm stage and loss rules to see limits.')+action('Finish rules','edit','primary')+'</div>'
+ if(a.scenarioID===4)return hint('Target progress unavailable while history is incomplete.')
+ if(!a.phase)return hint('Funded account · '+esc(a.firm))+action('Edit account rules','edit')
+ const p=100*(a.balance/a.starting-1),done=a.passed,hit=targetReached(a)&&!paused
+ return `<div class="phase">${row('<b>'+(done?'Phase '+a.phase+' passed':hit?'Target reached · Pending confirmation':'Profit target')+'</b>','<b class="num '+(done?'green':'')+'">'+p.toFixed(2)+'% / '+a.target+'%</b>')}<div class="bar ${done?'green':'blue'}"><i style="width:${Math.min(100,Math.max(0,p/a.target*100))}%"></i></div>${done?hint('The sample firm confirmed your pass. History stays here. Monitoring stopped. Link the new account when you have access.')+action(a.next?'Open next account':'Link '+(a.phase<a.count?'phase '+(a.phase+1):'funded account'),'next','primary'):hit?hint('Check the firm’s decision. A profit target alone doesn’t confirm a pass.')+action('Review rules','edit'):action('Edit phase & rules','edit')}</div>`
+}
+function overview(a){
+ let live=accounts.filter(x=>!x.passed),sum=k=>live.reduce((s,x)=>s+x[k],0)
+ return `<section class="card span7">${section('Account overview',btn('All accounts '+icon('arrow'),'data-page="accounts"','link'))}<div class="overview-risk compact-guardian">${accounts.map(x=>compactGuardianButton(x,guardianState(x))).join('')}</div>${hint('USD · '+live.length+(paused?' paused':' active')+' · Archived phases excluded')}<div class="value num" id="totalBalance">${usd(sum('balance'))}</div><div class="metricgrid">${metric('Equity','<span id="totalEQ">'+usd(sum('equity'))+'</span>','Across active accounts')}${metric('Open P&L','<span id="totalPL">'+usd(sum('equity')-sum('balance'),true)+'</span>','All open positions',color(sum('equity')-sum('balance')))}</div></section><section class="card span5">${section('Selected account',freshness(a))}${hint(esc(a.firm)+' · '+stage(a)+' · '+a.number)}<div class="value num">${usd(a.balance)}</div>${row(hint(a.passed?'Final balance':'Balance'),'<span id="acctEQ" class="small muted">Equity '+usd(a.equity)+'</span>')}${phasePanel(a)}</section>`
+}
+const eventList=[['08:30','USD','Initial jobless claims','High','218K','221K'],['09:45','USD','Services PMI','High','52.3','51.8'],['10:00','USD','Existing home sales','Medium','4.1M','4.0M']]
+function news(){
+ if(newsMode==='empty')return '<section class="card span12">'+section('Market news',action('Show events','calendar'))+hint('Calendar available · No relevant events scheduled for this period. All times ET.')+'</section>'
+ return `<section class="card span12">${section('Market news',action(calendarOn?'Sample calendar · ET':'Restore sample','calendar'))}${calendarOn?eventList.map(([time,c,t,impact],i)=>`<button class="event" data-act="event:${i}"><b class="num">${time}</b><span class="currency">${c}</span><span>${t}</span>${pill(impact,impact==='High'?'red':'amber')}${icon('chev')}</button>`).join(''):hint('Calendar unavailable. We can’t verify upcoming events. Check the source calendar before relying on this view.')}</section>`
+}
+const filtered=a=>a.closed.filter(t=>(!period||t.age<period)&&(symbolFilter==='All'||t.symbol===symbolFilter)&&(resultFilter==='All'||(resultFilter==='Wins'?t.pnl>0:t.pnl<0)))
+function tradeRows(a,rows,kind){
+ return rows.map(t=>`<button class="traderow" data-act="detail:${kind}:${a[kind].indexOf(t)}"><span class="pair">${esc(t.symbol.slice(0,2))}</span><span><b>${t.symbol}</b>${hint(t.side+' · '+t.lots+' lots')}</span><span class="muted small">${kind==='closed'?day(t.age)+' · '+t.time:'Entry '+t.entry}</span><b class="num ${color(t.pnl)}" data-pl="${kind}:${a[kind].indexOf(t)}">${kind==='pending'?'Pending':usd(t.pnl,true)}</b></button>`).join('')
+}
+function activityBlock(a,mini=false){
+ if(!a.positions.length&&!a.closed.length&&!a.pending.length)return '<div class="span12 idle">'+icon('sync')+'<span>No open positions or trade history. Charts appear when observations are available.</span></div>' 
+ const kind={Open:'positions',Pending:'pending',Closed:'closed'}[activity],rows=kind==='closed'?filtered(a):a[kind],fallback=kind==='positions'&&!rows.length&&a.closed.length
+ const pageSize=8,last=Math.max(0,Math.ceil(rows.length/pageSize)-1)
+ chunk=Math.min(chunk,last)
+ const pick=(name,opts,v)=>`<select aria-label="${name}" data-pick="${name}">${opts.map(([k,label])=>`<option value="${k}" ${v===k?'selected':''}>${label}</option>`).join('')}</select>`
+ return `<section class="card ${mini?'span7':'span12'}" id="activity">${section('Trading activity',mini?action('View activity '+icon('arrow'),'activity'):freshness(a))}
+ ${tabs(['Open','Pending','Closed'].map((k,i)=>[k,k+' · '+[a.positions,a.pending,a.closed][i].length]),activity,'activity')}
+ ${!mini&&kind==='closed'?'<div class="filters">'+pick('Period',[[0,'All dates'],[1,'Today'],[7,'Last 7 days'],[14,'Last 14 days'],[30,'Last 30 days']],period)+pick('Symbol',[['All','All symbols'],...symbols.map(s=>[s,s])],symbolFilter)+pick('Result',[['All','All results'],['Wins','Wins'],['Losses','Losses']],resultFilter)+'</div>'+row(hint(rows.length+(a.scenarioID===4?' visible · incomplete history':' matches')),'<b class="num">'+(a.scenarioID===4?'—':usd(totals(rows).net,true))+'</b>'):''}
+ ${kind==='positions'&&rows.length?'<div id="float">'+plChart(a)+'</div>':''}
+ ${rows.length?tradeRows(a,mini?rows.slice(0,3):rows.slice(chunk*pageSize,(chunk+1)*pageSize),kind):'<p class="quiet">'+(kind==='positions'?'No open positions':kind==='pending'?'No pending orders':'No closes in this selection')+'</p>'}
+ ${!mini&&kind==='closed'&&!rows.length&&a.closed.length?action('Clear filters','resetfilter'):''}
+ ${fallback?row('<b>Recently closed</b>',action('All closes','history'))+tradeRows(a,a.closed.slice(0,3),'closed'):''}
+ ${!mini&&rows.length>pageSize?'<div class="pager">'+btn('Previous','data-chunk="'+(chunk-1)+'" '+(!chunk?'disabled':''))+hint((chunk*pageSize+1)+'–'+Math.min((chunk+1)*pageSize,rows.length)+' of '+rows.length)+btn('Next','data-chunk="'+(chunk+1)+'" '+(chunk===last?'disabled':''))+'</div>':''}
+ </section>`
+}
+const steps=['Prepare','Plan','Learn','Reflect']
+const tips=['What would a good decision look like today?','What did you notice before acting or staying out?','Which rule helped you slow down?','What would make tomorrow easier?','What did you learn by staying out?']
+const completed=()=>answers.filter(Boolean).length
+const score=n=>n===1?(session===2?completed():sessions[2]?.answers.filter(Boolean).length??3):!n?(session===0?completed():sessions[0]?.answers.filter(Boolean).length||0):accounts[0].id!=='sample1'?0:n%9===0?0:[3,6].includes(n%7)?2:4
+function calendar(){
+ const mobile=matchMedia('(max-width:759px)').matches,len=mobile?(weekOffset===4?2:7):30
+ const back=mobile?weekOffset*7:0,ages=Array.from({length:len},(_,i)=>len-1+back-i)
+ let start=(daysAgo(ages[0]).getDay()+6)%7
+ return `<div class="cal">${row('<b>'+day(ages[0])+' – '+day(back)+'</b>',mobile?'<div>'+btn('‹','aria-label="Earlier week" data-week="1" '+(weekOffset===4?'disabled':''),'link')+btn('›','aria-label="Later week" data-week="-1" '+(!weekOffset?'disabled':''),'link')+'</div>':hint(ages.filter(i=>score(i)===4).length+' complete days'))}
+ <div class="dates" ${len===2?'style="grid-template-columns:repeat(2,1fr)"':''}>${(mobile?ages.map(i=>daysAgo(i).toLocaleDateString('en-US',{weekday:'short'})):['Mon','Tue','Wed','Thu','Fri','Sat','Sun']).map(t=>'<small>'+t+'</small>').join('')}
+ ${mobile?'':'<span></span>'.repeat(start)}${ages.map(i=>`<button aria-label="${day(i)}, ${score(i)} of 4" class="d${score(i)} ${!i?'today':''}" data-day="${i}">${daysAgo(i).getDate()}<i></i></button>`).join('')}</div>
+ <div class="legend">${['Complete','Partial','No entry'].map((l,i)=>'<span><i class="d'+[4,2,0][i]+'"></i>'+l+'</span>').join('')}</div></div>`
+}
+function discipline(){
+ return `<section class="card span6 disc">${section('Discipline',pill(completed()+' / 4 · '+(session?'session':'today'),'gold'))}${row('<h3>'+(completed()===4?'Routine complete':'Up next · '+steps[completed()])+'</h3>',btn('Open Review '+icon('arrow'),'data-page="discipline"','link'))}<div class="segments">${steps.map((s,i)=>'<i class="'+(answers[i]?'fill':'')+'"></i>').join('')}</div>${calendar()}</section>`
+}
+function review(){
+ let k=activeStep
+ const questions=['How are you arriving today?','What kind of day are you planning?','What counts as following a rest-day plan?','How closely did you follow your plan?']
+ const options=[['Calm','Focused','Tired','Distracted'],['Trading','Observation','No trade','Rest'],['Trade to keep a streak','Respect the planned break','Chase a missed setup'],['Yes','Partly','No','Not applicable']]
+ const value=drafts[k]??answers[k]
+ const body=k===3&&!ended?lockedPanel():k===4?`<div class="completeHero">${icon('check')}<h1>Day complete</h1>${hint('Your four check-ins are saved in this preview.')}</div>`: `<div class="eyebrow gold">${steps[k]} · ${k+1} of 4</div><h2>${questions[k]}</h2><div class="choices">${options[k].map((v,i)=>`<button class="btn ${value===v?'chosen':''}" data-option="${i}" ${k===2&&answers[2]?"disabled":""} aria-pressed="${value===v}">${v}</button>`).join('')}</div>
+ ${[1,3].includes(k)?`<label class="muted small">${k===1?'One intention':'One takeaway'} · optional<textarea id="thought" maxlength="240" placeholder="${k===1?'What matters most today?':'What will you carry forward?'}">${esc(drafts['text'+k]??notes[k]??'')}</textarea></label>`:''}
+ ${k===2&&answers[2]?hint((answers[2]===options[2][1]?'Correct. ':'A planned break is the answer. ')+'Showing up counts even if the answer was wrong.'):''}
+ ${btn(k===2&&answers[2]?'Continue':k===3?'Finish reflection':'Save & continue '+icon('arrow'),'data-act="save" '+(!value?'disabled':''),'primary')}`
+ return heading('Review',(session?sessionNames[session]:day(0))+' · One step at a time.')+dayControls()+`<div class="grid"><section class="card span7 focus">${steps.map((s,i)=>`<button data-step="${i}" class="step ${answers[i]?'done':''} ${i===k?'now':''}" ${i===3&&!ended?'aria-label="Reflect, locked"':i>completed()||session===2&&i<3?'disabled':''}>${i===3&&!ended?icon('lock'):answers[i]?'✓ ':''}${s}</button>`).join('')}<div role="status" id="lockNote" hidden></div><div class="focusBody">${body}${k===2?action('Open learning path','learnpath'):""}</div>${answers.map((v,i)=>`<button class="saved" ${session===2?'disabled':''} data-step="${i}"><b class="green">✓ ${steps[i]}</b><span>${esc(v)}</span>${icon('chev')}</button>`).join('')}</section>
+ <section class="card span5">${section('Your rhythm',pill(completed()+' / 4','gold'))}${calendar()}</section>
+ <section id="journal" class="card span6">${section('Journal','<div>'+action('Previous','prevprompt')+action('New prompt','prompt')+'</div>')}<h2>${tips[promptIndex]}</h2><textarea id="note" aria-label="Journal draft" maxlength="600" placeholder="Write a few words…">${esc(drafts.note||'')}</textarea>${row(action('Save entry','note','primary'),hint('Preview only · clears on reload'))}${(notes.journal||[]).map(n=>'<div class="journalEntry">'+hint(esc(n.q))+'<p>'+esc(n.text)+'</p></div>').join('')}</section>${performance(current())}</div>`
+}
+function accountPage(){
+ return heading('Accounts','Switch workspaces or update your evaluation rules.',action(icon('plus')+' Add account','add','primary'))+`<div class="grid">${overview(current())}<section class="card span12">${section('Account directory',tabs(['All','Funded','Evaluation'].map(k=>[k,k]),accountFilter,'filter'))}<div class="accountgrid">${accounts.filter(a=>accountFilter==='All'||a.type===accountFilter).map(a=>accountCard(a).replace('Account details','View details').replace('data-guardian','data-select')).join('')}</div></section></div>`
+}
+function homePage(a){
+ const empty=!a.closed.length&&!a.positions.length&&!a.pending.length
+ const content=empty?activityBlock(a,true)+discipline().replace('span6','span7')+guardianCard(a):activityBlock(a,true)+guardianCard(a)+discipline()+performance(a)
+ return heading('Home', 'Your trading day · Offline sample',action(icon('plus')+' Add account','add'))+`<div class="grid">${nudge(a)}${daySummary(a)}${content}${news()}</div>`
+}
+function render(keep=false){
+ const y=scrollY,a=current(),last=document.activeElement
+ const attr=['range','filter','week','activity','act'].find(k=>last?.dataset?.[k]!==undefined)
+ const restore=attr&&last.dataset[attr]!=='save'?'[data-'+attr+'="'+last.dataset[attr]+'"]':null
+ const kept=keep?[...document.querySelectorAll('#main details[open]')].map(v=>v.className):[]
+ seriesMap={};shell()
+ if(page==='welcome'){
+  $('#top').innerHTML='<div class="brand" style="padding:0">'+logo+'</div>'+action('Exit first visit','return')
+  $('#main').innerHTML=firstVisit();scrollTo(0,0);return
+ }
+ $('#main').innerHTML=page==='learn'?classroom():page==='home'?homePage(a):page==='accounts'?accountPage():page==='discipline'?review():page==='guardian'?heading('Risk center',esc(accountIdentity(a)),action('Edit account rules','edit'))+'<div class="grid">'+overview(a)+guardianCard(a)+activityBlock(a,true)+'</div>':heading('Activity',accountIdentity(a),action('Switch account','switch'))+'<div class="grid">'+activityBlock(a)+performance(a)+guardianCard(a,true).replace('span8',a.closed.length?'span6':'span12')+'</div>'
+ document.querySelectorAll('#main details').forEach(v=>{if(kept.includes(v.className))v.open=true})
+ if(!keep)revealCharts();enterPage(keep)
+ if(!keep)$('#main').focus({preventScroll:true})
+ else if($('#overlay').hidden){
+  let el=restore&&document.querySelector(restore)
+  if(el?.disabled)el=null
+  if(!el)el=page==='discipline'?$('.focusBody h2,.focusBody h1'):$('#main')
+  if(el){if(!el.matches('button,select,textarea,input'))el.tabIndex=-1;el.focus({preventScroll:true})}
+ }
+ scrollTo(0,keep?y:0)
+}
+const menu=(ic,title,subtitle,cmd)=>`<button class="menurow" data-act="${cmd}">${icon(ic)}<span><b>${title}</b>${hint(subtitle)}</span>${icon('chev')}</button>`
+function profile(){
+ openDialog('Your profile',`<div class="profile-preview"><div class="profile-avatar">${portrait}</div><div><h2>Alex Morgan</h2>${hint('Telegram · Sample profile')}</div></div>`+
+ menu('accounts','Switch account','Choose a connected workspace','switch')+menu('plus','Link an account','Try the guided setup','add')+menu('guardian','Phase & limits',stage(current())+' · '+current().number,'edit')+menu('discipline','Daily review',completed()+' of 4 complete','review')+menu('bell','Private check-ins','Behavior and delivery','controls')+menu('settings','Workspace settings','Sync, calendar and motion','settings')+menu('exit','Sign out of preview','No effect on your Telegram session','leave'))
+}
+function settings(){
+ openDialog('Workspace settings',menu('sync',paused?'Resume sample feed':'Pause sample feed','Fixed samples · No live updates','pause')+menu('bell',calendarOn?'Simulate unavailable news':'Restore sample calendar','Compare missing and populated feeds','calendar')+menu('bell',newsMode==='empty'?'Show calendar events':'Try an empty calendar','Available feed with no relevant events','newsmode:'+(newsMode==='empty'?'events':'empty'))+menu('settings',reduce?'Allow motion':'Reduce motion','Your device preference always takes priority','motion')+hint('This offline review stores changes in memory until reload. Never enter a real key or personal information.'))
+}
+function demo(){
+ openDialog('Explore the preview',hint('All data and updates are simulated. No account changes leave this page.')+menu('guardian','Three quick losses','Compare six Guardian examples','guarddemo')+menu('accounts','Returning · missing rules','Recover without relinking','missing')+menu('plus','First visit','Try onboarding with a sample key','first')+accounts.slice(0,3).map((a,i)=>menu(['trade','review','guardian'][i],(accounts[0].id==='sample1'?['Open positions','No positions','Phase passed'][i]:stage(a)),(accounts[0].id==='sample1'?['Combined floating P&L · 90 closes','Recent closes replace the empty table','See how phase handoff works'][i]:a.number),'sample:'+i)).join('')+menu('settings','Sample settings','Pause sync or hide the news feed','settings'))
+}
+function startSetup(mode){
+ const a=current(),edit=mode==='edit',next=mode==='next',funded=next&&a.phase>=a.count
+ if(edit&&a.passed){openDialog('Completed phase',hint('Historical rules are locked for this sample. The firm confirmed completion.')+action(a.next?'Open next account':'Link next account','next','primary'));return}
+ setup={mode,basis:edit?(a.basis||0):0,idx:edit?1:0,firm:edit||next?a.firm:'FundingPips',amount:edit||next?a.starting:50000,phase:funded?0:next?a.phase+1:edit?a.phase:1,count:edit||next?a.count:2,target:next?5:edit?a.target:8,daily:edit||next?a.daily:5,loss:edit||next?a.loss:10}
+ showSetup()
+}
+function showSetup(){
+ const f=setup,i=f.idx
+ const field=(name,label,min,max,step=1)=>`<label>${label}<input type="number" name="${name}" value="${f[name]}" required min="${min}" max="${max}" step="${step}"></label>`
+ const pick=(name,label,list)=>`<label>${label}<select name="${name}">${list.map(([v,t])=>`<option value="${v}" ${v===f[name]?'selected':''}>${t}</option>`).join('')}</select></label>`
+ const funded=!f.phase
+ const title=['Link your account','Where are you now?','Set your limits','Review account'][i]
+ const body=[`<div class="samplePanel">${icon('guardian')}<h2>Connect with Match-Trader</h2>${hint('Use a sample read-only connection to explore setup. No trades can be placed.')}<label>API key · Demo only<input readonly value="DEMO •••• •••• 0421"></label>${hint('Real API keys are disabled in this preview.')}</div>`,
+ `<div class="fields">${pick('firm','Prop firm',['FundingPips','Atlas Markets','Summit Trading'].map(t=>[t,t]))}${field('amount','Starting balance · USD',100,10000000,0.01)}${pick('phase','Current stage',[[1,'Phase 1'],[2,'Phase 2'],[3,'Phase 3'],[0,'Funded']])}${pick('count','Total phases',[[1,'One'],[2,'Two'],[3,'Three']])}</div>`,
+ `<div class="fields">${funded?'':field('target','Profit target (%)',0.1,100,0.1)}${field('daily','Daily loss (%)',0.1,100,0.1)}${field('loss','Max loss (%)',0.1,100,0.1)}</div><p class="note">Sample basis · Fixed starting balance, daily reset at 00:00 ET. Review setup to accept this example. Choose the basis to use in this demo.</p><label>Drawdown and daily reset<select name="basis"><option value="0">Fixed · midnight ET</option><option value="1" ${f.basis===1?'selected':''}>Trailing or different reset</option><option value="2" ${f.basis===2?'selected':''}>I need to check</option></select></label>`,
+ `<h2>${esc(f.firm)} · ${money(f.amount)}</h2>${hint(funded?'Funded':'Phase '+f.phase+' of '+f.count)}${[['Target',funded?null:f.target],['Daily loss',f.daily],['Max loss',f.loss]].filter(x=>x[1]).map(([k,v])=>'<div class="summaryline">'+row(k,'<b>'+v+'% · '+money(f.amount*v/100)+'</b>')+'</div>').join('')}${hint(f.basis?'Limits stay unmeasured until you confirm a supported method and reset.':'Fixed starting balance · resets at midnight ET')}${hint('Saved for this demo until reload. No broker will be contacted.')}`][i]
+ openDialog(title,`<form id="setup"><div id="ticket"></div><div class="segments">${[0,1,2,3].map(n=>'<i class="'+(n<=i?'fill':'')+'"></i>').join('')}</div>${body}<p class="red" role="alert" id="error"></p><div class="row apart">${i>(f.mode==='edit'?1:0)?'<button type="button" class="btn link" data-act="back">Back</button>':'<span></span>'}<button type="submit" class="btn primary">${['Use sample key','Continue','Review setup',f.mode==='edit'?'Save rules':'Link sample account'][i]} ${icon('arrow')}</button></div></form>`)
+ updateTicket();$('#dialog').scrollTop=0
+}
+document.addEventListener('submit',e=>{
+ if(e.target.id!=='setup')return;e.preventDefault()
+ for(const [k,v] of new FormData(e.target))setup[k]=k==='firm'?v:Number(v)
+ let f=setup
+ if(f.mode==='next'&&f.idx===1){
+ const a=current()
+ if(f.firm!==a.firm||f.count!==a.count||f.phase!==(a.phase<a.count?a.phase+1:0)){$('#error').textContent='Check the confirmed path. Use the same firm, phase count and next stage.';return}
+ }
+ if(f.idx===1&&f.phase&&f.target<=0)f.target=8
+ if(f.idx===1&&f.phase>f.count){$('#error').textContent='Choose a phase within the evaluation.';return}
+ if(f.idx===2&&f.daily>f.loss){$('#error').textContent='Daily loss cannot exceed maximum loss.';return}
+ if(f.idx<3){f.idx++;showSetup();return}
+ let a=current()
+ if(f.mode!=='edit'){
+  let b=sample(nextId++,f.firm,f.amount,f.phase,f.target,0,'flat')
+  if(f.mode==='next'){if(!a.passed||a.next)return go(a.next||a.id,'home');a.next=b.id}
+  if(f.mode==='first'){track='path';savedRuns={};round=null;cleared.clear();earned.clear();weak.clear();bestRun=0;units.forEach(u=>{u.done=false;delete u.attempt});tips.length=5;reminder='';accounts=[];sessions={};session=promptIndex=0;ended=false;answers=[];drafts={};notes=[];activeStep=0}
+  accounts.push(b);a=b
+ }
+ Object.assign(a,{missing:!!f.basis,basis:f.basis,starting:f.amount,firm:f.firm,phase:f.phase,count:f.count,target:f.phase?f.target:0,daily:f.daily,loss:f.loss,type:f.phase?'Evaluation':'Funded'})
+ a.balance=a.starting+totals(a.closed).net;a.samples.forEach(point=>point.eq=a.balance+point.v);a.equity=a.balance+totals(a.positions).net;measure(a);if(paused)a.freshness='delayed';setup=null;go(a.id,'home')
+})
+function go(id,dest){
+ if(id)selected=id
+ page=dest;activity='Open';chunk=period=0;symbolFilter=resultFilter='All';accountFilter='All';weekOffset=0;closeDialog();render()
+}
+function command(v){
+ let [key,idx,num]=v.split(':'),a=current()
+ switch(key){
+ case 'unit':track='lab';lesson=Number(idx);go(null,'learn');if(innerWidth<760)$('.lessonLab').scrollIntoView({block:'start'});break
+ case 'answer':{
+  const u=units[lesson];u.attempt=Number(idx);if(u.attempt===u.answer)u.done=true
+  render(true);$('[data-act="answer:'+idx+'"]').focus({preventScroll:true});break}
+ case 'cases':chooseCase();break
+ case 'case':replay(+idx);break
+ case 'evidence':evidence(a);break
+ case 'controls':controls();break
+ case 'mute':mute=!mute;noticesRead=true;render(true);controls();break
+ case 'restorecase':a.record[keyFor(a)].dismiss=false;render(true);break
+ case 'dismiss':case 'same':case 'undo':{
+  let r=a.record[keyFor(a)];if(key==='dismiss')r.dismiss=true;else r.same=key==='same'
+  noticesRead=true;closeDialog();render(true);$('.checkin h2').tabIndex=-1;$('.checkin h2').focus({preventScroll:true});break}
+ case 'reflectcue':sendToJournal(keyFor(a)===0&&!a.record[0].same?'What did you check before each re-entry on '+a.number+'?':'What was the plan for this setup on '+a.number+'?');break
+ case 'transfer':sendToJournal(['What would make several entries one setup?','Which balance did you use to measure recovery?','How can a high win rate still leave a loss?'][lesson]);break
+ case 'sessions':sessionPanel();break
+ case 'session':chooseSession(+idx);break
+ case 'remind':case 'clearremind':reminder=key==='remind'?$('#reminder').value:'';closeDialog();render(true);break
+ case 'reopen':ended=false;drafts[3]=answers[3]??drafts[3];answers.length=3;activeStep=3;render(true);break
+ case 'confirmend':if(completed()>=3){ended=true;activeStep=3;closeDialog();render(true)}break
+ case 'missing':{
+ let x=accounts.find(x=>x.missingSample)
+ if(!x){x=sample(nextId++,'Summit Trading',50000,1,8,90,'flat');x.closed=ledger(1,90);x.balance=x.starting+totals(x.closed).net;sampleTick(x);x.missingSample=true;accounts.push(x)}
+ x.missing=true;x.basis=0;x.rules=[];if(paused)x.freshness='delayed';go(x.id,'home');break}
+ case 'explore':go(a.id,'trade');activity='Closed';period=range;render();$('[data-pick=Period]').focus({preventScroll:true});break
+ case 'inspect':chartRead(idx);break
+ case 'prevprompt':changePrompt(promptIndex-1);render(true);break
+ case 'resetfilter':period=chunk=0;symbolFilter=resultFilter='All';render(true);break
+ case 'endday':if(completed()>=3)openDialog('Finish this session?',hint(sessionNames[session]+' · '+answers[1])+hint('Open Reflect now. You can reopen the day later. Positions and orders stay untouched.')+action('Open Reflect','confirmend','primary')+btn('Keep going','data-close','link'));break
+ case 'guarddemo':replay(0);break
+ case 'rest':{
+ let r=a.record[keyFor(a)];if(r.until&&r.until<=Date.now()){command('reflectcue');break}
+ r.until??=Date.now()+300000;$('#rest').textContent=restLabel(a);break}
+
+
+ case 'profile':profile();break
+ case 'switch':openDialog('Switch account','<div class="switch-list">'+accountPicker()+'</div>'+action('Link another account','add'));break
+ case 'demo':demo();break
+ case 'sample':go(accounts[idx].id,'home');break
+ case 'notifications':noticesRead=true;$('.bell-dot')?.remove();openDialog('Notifications',(streak(a)?menu('guardian','Three quick losses · Demo','Inspect entries and exits','evidence'):'')+(accounts[2]?.passed?menu('guardian','Phase 1 passed','Sample firm confirmation · '+accounts[2].number,'sample:2'):'')+menu('discipline',completed()===4?'Routine complete':'Next up · '+steps[completed()],'Daily check-in','review')+(calendarOn?menu('bell','Economic calendar','Three sample events today','event:0'):'')+hint('In-app examples only. API limit alerts are unavailable.'));break
+ case 'settings':settings();break
+ case 'pause':paused=!paused;accounts.forEach(x=>{if(!x.passed){x.freshness=paused?'delayed':'fresh';}});render(true);settings();break
+ case 'motion':reduce=!reduce;document.body.classList.toggle('reduce',reduce);settings();break
+ case 'newsmode':newsMode=idx;calendarOn=idx==='events';render(true);settings();break
+ case 'calendar':calendarOn=!calendarOn;newsMode=calendarOn?'events':'down';render(true);if(!$('#overlay').hidden)settings();break
+ case 'leave':closeDialog();$('#shell').hidden=true;$('#shell').style.display='none';$('#announce').innerHTML='';openDialog('Preview ended',hint('Your real Telegram session is unchanged.')+action('Restart sample','restart','primary'));$('#dialog [data-close]').remove();$('[data-act=restart]').focus();loggedOut=true;break
+ case 'restart':location.reload();break
+ case 'add':case 'edit':startSetup($('.welcome')?'first':key);break
+ case 'return':go(accounts[0].id,'home');break
+ case 'first':go(null,'welcome');break
+ case 'back':for(const [k,v] of new FormData($('#setup')))if(v!=='')setup[k]=k==='firm'?v:Number(v);setup.idx--;showSetup();break
+ case 'next':if(a.next)go(a.next,'home');else if(a.passed)startSetup('next');break
+ case 'history':case 'activity':{const kind=key==='history'?'Closed':activity;go(a.id,'trade');activity=kind;render();break}
+ case 'learnpath':track='path';go(null,'learn');break
+ case 'review':go(null,'discipline');break
+ case 'event':{let [t,c,n,imp,forecast,prev]=eventList[idx];openDialog(n,pill(imp+' impact',imp==='High'?'red':'amber')+'<p class="note">'+c+' · '+t+' ET · Sample release</p>'+row('Forecast',forecast)+row('Previous',prev)+hint('Illustrative calendar only. Check your firm’s news rules.'));break}
+ case 'detail':{let t=a[idx][num];openDialog(t.symbol+' · '+t.side,hint(accountIdentity(a))+'<div class="metricgrid">'+metric('Size',t.lots,'Lots')+metric('Entry',t.entry,idx==='pending'?'Order price':'Price')+(t.exit?metric('Exit',t.exit,day(t.age)+' · '+t.time):'')+(idx==='pending'?'':metric(idx==='closed'?'Net P&L':'Open P&L',usd(t.pnl,true),'At selection',color(t.pnl)))+'</div>');break}
+ case 'refresh':auditSnapshot(a);break
+ case 'save':{
+  const k=activeStep
+  if(k===3&&!ended)return
+  if(k!==2||!answers[2])answers[k]=drafts[k]??answers[k]
+  notes[k]=drafts['text'+k]??notes[k]??''
+  if(k===1&&answers[1]==='Rest'&&!drafts.note&&!notes.journal?.length)changePrompt(4)
+  if(k===2&&!drafts.checked){drafts.checked=true;render(true);break}
+  activeStep=completed();render(true);break}
+ case 'note':if(!drafts.note?.trim()){$('#note').focus();break}
+ ;(notes.journal??=[]).unshift({q:tips[promptIndex],text:drafts.note});drafts.note='';changePrompt(promptIndex+1);render(true);break
+ case 'prompt':changePrompt(promptIndex+1);render(true);break
+
+ }
+}
+document.addEventListener('keydown',e=>{if(loggedOut&&e.key==='Escape')e.stopImmediatePropagation()},true)
+document.addEventListener('click',e=>{
+ let b=e.target.closest('button')
+ if(!b){if(e.target===$('#overlay')&&!loggedOut)closeDialog();return}
+ let d=b.dataset
+ if(d.study)return interact(d.study)
+ if('close'in d)return closeDialog()
+ if(d.act||d.open)return command(d.act||d.open)
+ if(d.page){if(d.page==='learn')track='path';return go(null,d.page)}
+ if(d.select||d.guardian)return go(d.select||d.guardian,d.guardian||b.closest('.accountcard')?'guardian':'home')
+ if(d.range){range=+d.range;render(true);revealCharts('.perf .plot svg');return}
+ if(d.activity){activity=d.activity;period=chunk=0;symbolFilter=resultFilter='All'}
+ if(d.filter)accountFilter=d.filter
+ if(d.week)weekOffset+=+d.week
+ if(d.day){let n=+d.day;if(!n)return chooseSession(0)
+ return openDialog(day(n)+' · Routine',(n===1?action('Open late review','session:2'):'')+hint(score(n)+' of 4 completed')+steps.map((s,i)=>'<div class="summaryline">'+row(s,i<score(n)?pill('Complete','green'):'—')+'</div>').join(''))}
+ if(d.chunk){chunk=+d.chunk;render(true);$('#activity').scrollIntoView({block:'start'});const first=$('#activity .traderow');if(first)first.focus({preventScroll:true});return}
+ if(d.step==='3'&&!ended){showLock();return}
+ if(d.step)activeStep=+d.step
+ if(d.option){
+  if(activeStep===2&&answers[2])return
+  drafts[activeStep]=b.textContent;document.querySelectorAll('[data-option]').forEach(el=>{el.classList.toggle('chosen',el===b);el.setAttribute('aria-pressed',el===b)});$('[data-act="save"]').disabled=false;return
+ }
+ render(true)
+})
+document.addEventListener('input',e=>{if(e.target.id==='thought')drafts['text'+activeStep]=e.target.value;if(e.target.id==='note')drafts.note=e.target.value})
+document.addEventListener('change',e=>{
+ let k=e.target.dataset.pick;if(!k)return
+ if(k==='Period')period=+e.target.value
+ if(k==='Symbol')symbolFilter=e.target.value
+ if(k==='Result')resultFilter=e.target.value
+ chunk=0;render(true);$('[data-pick="'+k+'"]').focus({preventScroll:true})
+})
+document.addEventListener('pointermove',e=>{
+ let p=e.target.closest('.plot');if(!p)return
+ const r=p.getBoundingClientRect(),s=seriesMap[p.dataset.chart],n=Math.max(0,Math.min(1,(e.clientX-r.x)/r.width)),item=s[Math.round(n*(s.length-1))],out=p.querySelector('output')
+ out.textContent=(item.label||new Date(item.t).toLocaleTimeString())+' · '+usd(item.v,true);out.style.left=Math.max(0,Math.min(r.width-160,r.width*n-80))+'px';out.hidden=false
+})
+matchMedia('(max-width:759px)').addEventListener('change',()=>{if($('.cal')&&!loggedOut){weekOffset=0;$('.cal').outerHTML=calendar()}})
+setInterval(()=>{if(document.hidden||loggedOut)return;if($('#rest'))$('#rest').textContent=restLabel(current());if($('#sync'))$('#sync').textContent=status(current())},1000)
+// Six deterministic teaching cases. No delivery, trading, persistence or background service.
+const cases=[
+ ['Re-entry after losses','Three separate positions · 1 min and 2 min waits'],
+ ['Planned basket','Three positions opened together'],
+ ['Partial exits','One position closed in three pieces'],
+ ['Usual rapid pace','Same sequence · 18 prior waits, 90 sec median'],
+ ['History gap','A close may be missing'],
+ ['Another position open','Separate EURUSD exposure remains']]
+const sessionNames=['Today','Overnight · 22:00–02:00','Late review · Yesterday']
+let session=0,sessions={},reminder='',mute=false,newsMode='events'
+const keyFor=(a)=>a.scenarioID
+function replay(i){
+ let old=accounts.find(x=>x.replay)
+ let a=sample(old?old.serial:nextId++,'Practice',10000,1,8,3,'flat')
+ a.serial=old?.serial??nextId-1
+ a.replay=true;a.scenarioID=i;a.record=old?.record??{}
+ a.record[i]??={}
+ a.closed.forEach((t,j)=>Object.assign(t,{position:i===2?'A':['C','B','A'][j],pnl:[-75,-45,-60][j],opened:[1,2].includes(i)?'10:00':['10:11','10:04','10:00'][j],time:['10:14','10:09','10:03'][j],symbol:'XAUUSD',side:'Buy',entry:'2640.00',exit:['2636.25','2637.75','2637.00'][j]}))
+ if(i===4)a.closed.splice(1,1)
+ if(i===5)a.positions.push({symbol:'EURUSD',side:'Buy',lots:'0.10',entry:'1.08240'})
+ a.balance=a.starting-180;sampleTick(a)
+ if(i===4){a.rules=[];a.today=null}
+ if(i===5)a.samples[0].t=a.last
+ if(paused)a.freshness='delayed'
+ if(old)accounts[accounts.indexOf(old)]=a;else accounts.push(a)
+ noticesRead=i!==0||mute||!!a.record[i].dismiss||!!a.record[i].same
+ go(a.id,'home')
+}
+function chooseCase(){
+ openDialog('Compare entries',hint('Switch the Practice replay. Each case is a separate example. Times shown in ET.')+cases.map(([t,s],i)=>menu('trade',t,s,'case:'+i)).join(''))
+}
+function groupRows(a){
+ const mins=s=>Number(s.slice(0,2))*60+Number(s.slice(3))
+ const groups=[]
+ for(const t of a.closed.slice().reverse().sort((a,b)=>mins(a.opened)-mins(b.opened))){
+  const g=groups.at(-1),start=mins(t.opened),end=mins(t.time)
+  if(g&&(start<=g.end||start-g.start<=1||g.ids.has(t.position))){
+   g.ids.add(t.position);g.end=Math.max(g.end,end);g.net+=t.pnl
+  }else groups.push({start,end,ids:new Set([t.position]),net:t.pnl})
+ }
+ return groups
+}
+function decision(a){
+ const i=keyFor(a),r=a.record[i],g=groupRows(a),waits=g.slice(1).map((x,k)=>x.start-g[k].end),span=g.at(-1).end-g[0].end
+ if(paused||i===4)return ['Check paused',paused?'Sync paused. This snapshot cannot confirm a new sequence.':'History incomplete. One interval is missing. The last two visible closes cannot establish a sequence.']
+ if(a.positions.length)return ['Check held','A EURUSD position is still open. This model needs a flat account, even when that position looks unrelated.']
+ if(g.length===1)return [i===2?'One position · three exits':'Three entries · one group',i===2?'All three fills belong to position A. Their combined result counts once.':'All entries opened at 10:00. Grouped exposure counts once, even with three closing times.']
+ if(r.same)return ['Correction saved','You marked these as one setup. The three fills and their results stay in Activity.']
+ if(mute||r.dismiss)return ['Check-in muted',mute?'Behavioral check-ins are off in this preview.':'Dismissed for this sequence. You can still review the evidence.']
+ if(i===3)return ['Usual pace · quiet review','1 and 2 min waits are close to this sample’s 90 sec median across 18 waits. No proactive prompt for this sample pace.']
+ if(g.length===3&&g.every(x=>x.net<0)&&span<=15)return ['Three losses in '+span+' minutes',usd(totals(a.closed).net,true)+' on '+a.number+'. You re-entered '+waits[0]+' and '+waits[1]+' minutes after a loss. Would a pause help?',true]
+ return ['No check-in','This sequence falls outside the example rule.']
+}
+function streak(a){return a.replay&&decision(a)[2]}
+function nudge(a){
+ if(!a.replay)return ''
+ const [title,copy,show]=decision(a),r=a.record[keyFor(a)]
+ return '<section class="card span12 checkin '+(show?'warm':'')+'">'+row(pill('Guardian · '+a.number,show?'amber':'blue'),action('Compare cases','cases'))+
+ '<div class="guardianStory"><div><h2>'+title+'</h2><p>'+copy+'</p></div>'+miniTimeline(a)+'</div><div class="tools">'+(show?action('<span id="rest">'+restLabel(a)+'</span>','rest','primary'):'')+action('See evidence','evidence')+(r.same?action('Undo correction','undo'):r.dismiss?action('Restore example','restorecase'):show?action('These were one setup','same'):'')+'</div><div class="tools minor">'+action('Take to Review','reflectcue')+action('Alert settings','controls')+(show?action('Dismiss','dismiss'):'')+'</div>'+hint('Private simulation · No messages or order controls.')+'</section>'
+}
+function miniTimeline(a){
+ const bars=a.closed.slice().reverse().map(t=>{
+  const x=+t.opened.slice(-2),end=+t.time.slice(-2)
+  return '<div class="band"><b>'+t.position+'</b><div><i style="left:'+100*x/15+'%;width:'+100*(end-x)/15+'%"></i></div><span>'+usd(t.pnl).replace('.00','')+'</span></div>'
+ })
+ if(keyFor(a)===4)bars.splice(1,0,'<div class="band unknown"><b>?</b><div></div><span>Gap</span></div>')
+ return '<div class="miniTime" role="img" aria-label="Entry to close intervals, in Eastern time. Select See evidence for all observed times."><div class="timeHead"><span>10:00</span><span>10:05</span><span>10:10</span><span>10:15 ET</span></div>'+bars.join('')+'</div>'
+}
+function evidence(a){
+ const g=groupRows(a)
+ openDialog('Entry timeline',hint('Practice '+a.number+' · ET · '+(keyFor(a)===4?'Incomplete':g.length+' timing group'+(g.length===1?'':'s')))+
+ a.closed.slice().reverse().map(t=>{let m=+t.opened.slice(-2),end=+t.time.slice(-2)
+ return '<div class="run">'+row('<b>'+t.position+' · '+t.symbol+'</b>','<b class="num red">'+usd(t.pnl)+'</b>')+'<div class="scale"><i style="margin-left:'+100*m/15+'%;width:'+100*(end-m)/15+'%"></i></div>'+hint(t.opened+' → '+t.time)+'</div>'}).join('')+
+ hint(decision(a)[1])+hint('We group overlapping exposure and starts within one minute of the first entry. Timing can’t tell us your plan.')+
+ '<div class="tools">'+(streak(a)?action('These were one setup','same','primary'):'')+action('Review trades','history')+action('Take to Review','reflectcue')+'</div>')
+}
+function controls(){
+ openDialog('Private check-ins',menu('bell',mute?'Turn check-ins on':'Mute check-ins','Behavior only · All demo accounts · Until reload','mute')+hint('One card per sequence. Dismiss it to silence just that sequence. Marking a setup changes this example only.')+hint('Telegram delivery is off. Broker limit alerts are unavailable and separate from these settings.'))
+}
+function sessionPanel(){
+ openDialog('Trading day',hint('Choose a separate sample day in New York time. Each keeps its own drafts. Overnight belongs to the opening date.')+
+ sessionNames.map((s,i)=>menu(i===session?'check':'discipline',s,i===2?'Earlier steps saved · Reflect only':i===1?'Spans midnight':'Regular session','session:'+i)).join('')+
+ '<label>Optional reminder · ET<input type="time" id="reminder" value="'+reminder+'"></label>'+hint('Preference preview only. No reminders will be sent.')+action('Save preference','remind','primary')+action('Clear','clearremind'))
+}
+function chooseSession(i){
+ sessions[session]={answers,notes,drafts,activeStep,ended,promptIndex}
+ session=i
+ const state=sessions[i]??{answers:i===2?['Focused','Observation','Respect the planned break']:[],notes:[],drafts:{},activeStep:i===2?3:0,ended:false,promptIndex:0}
+ ;({answers,notes,drafts,activeStep,ended,promptIndex}=state)
+ go(null,'discipline')
+}
+function changePrompt(i){
+ drafts['prompt'+promptIndex]=drafts.note||''
+ promptIndex=(i+tips.length)%tips.length;drafts.note=drafts['prompt'+promptIndex]||''
+}
+function sendToJournal(t){
+ let i=tips.indexOf(t);if(i<0)i=tips.push(t)-1
+ changePrompt(i);go(null,'discipline');$('#note').focus();$('#journal').scrollIntoView({block:'center'})
+}
+function dayControls(){
+ return '<div class="daybar">'+action(sessionNames[session]+' · ET '+icon('chev'),'sessions')+hint(reminder?'Reminder preview · '+reminder+' ET':'Session options')+(ended?action('Reopen day','reopen'):'')+'</div>'
+}
+function daySummary(a){
+ const live=accounts.filter(x=>!x.passed),sum=k=>live.reduce((s,x)=>s+x[k],0)
+ return '<section class="card span12 dayhead">'+row('<b>'+esc(a.firm)+' · '+a.number+'</b>',freshness(a))+(paused&&!a.passed?hint('Sync paused · Last known values. New checks are on hold.'):'')+
+ '<div class="figures">'+[['Equity',usd(a.equity)],['Balance',usd(a.balance)],['Open P&L',usd(totals(a.positions).net,true)]].map(([k,v])=>'<div>'+hint(k)+'<b class="num">'+v+'</b></div>').join('')+'</div>'+phasePanel(a)+
+ '<details class="summaryTotals"><summary>All active accounts · '+live.length+' · USD</summary>'+hint('Archived phases excluded'+(paused?' · Last known values':''))+row('Balance',usd(sum('balance')))+row('Equity','<span id="totalEQ">'+usd(sum('equity'))+'</span>')+row('Floating P&L','<span id="totalPL">'+usd(sum('equity')-sum('balance'),true)+'</span>')+btn('View accounts','data-page="accounts"','link')+'</details></section>'
+}
+function chartRead(id){
+ const s=seriesMap[id],i=s.length-1
+ openDialog('Inspect samples',hint(id==='openPL'?'Combined floating P&L · device time':'Cumulative closed P&L · '+range+'D')+'<h2 id="readingText" aria-live="polite"></h2><label>Sample<input type="range" min="0" max="'+i+'" value="'+i+'" id="sampleDial" data-key="'+id+'"></label>')
+ $('#sampleDial').dispatchEvent(new Event('input',{bubbles:true}))
+}
+document.addEventListener('input',e=>{
+ if(e.target.id!=='sampleDial')return
+ const p=seriesMap[e.target.dataset.key][+e.target.value]
+ $('#readingText').textContent=(p.label||new Date(p.t).toLocaleTimeString())+' · '+usd(p.v,true)+(p.eq?' · Equity '+usd(p.eq):'')
+})
+
+const choose=(q,choices,answer,why,visual)=>({kind:'choice',q,choices,answer,why,visual})
+const dial=(q,label,min,max,step,init,answer,unit,why,model)=>({kind:'dial',q,label,min,max,step,init,answer,unit,why,model})
+const sortTiles=(q,items,order,why)=>({kind:'order',q,items,order,why})
+const pickMany=(q,choices,answer,why)=>({kind:'multi',q,choices,answer,why})
+const match=(q,pairs,why)=>({kind:'pair',q,pairs,why})
+const tapChart=(q,answer,why,shape)=>({kind:'chart',q,answer,why,shape})
+const course=[
+ {title:'Read the candles',tag:'Price action',glyph:'bars',color:'#70caff',tip:'A candle shows the open, high, low and close for one interval. The body spans open to close. The wick reaches the extremes.',journal:'What can a candle tell you without predicting the next one?',steps:[
+ tapChart('Tap the candle with the highest high.',2,'The high sits at the top of the wick. Candle C reached 112, even though D closed higher.',0),
+ choose('A candle opens at 104 and closes at 101. Which way did price move?',['Up 3','Down 3','Down 5'],1,'The close minus the open is 101 − 104 = −3. The wick shows the full range.','candle'),
+ match('Match each price to its name.',[['First price','Open'],['Highest price','High'],['Last price','Close']],'The low is the lowest traded price. Each candle starts a new interval.'),
+ tapChart('Which candle has the largest body?',3,'D moved from 102 to 110. Its body spans 8 points. The tallest wick alone can’t tell you that.',1)
+ ]},
+ {title:'One setup or three?',tag:'Guardian',glyph:'stack',color:'#6fdfc0',tip:'Replay three four-minute positions. In this example, positions that overlap or touch count as one group. Timing alone cannot tell us the trader’s intent.',journal:'What would make several entries one setup?',lab:0,steps:[
+ choose('Three positions open together and close at different times. How many groups?',['One','Two','Three'],0,'All three positions overlap. Their net results belong to one exposure group in this model.','basket'),
+ dial('Find the shortest whole-minute gap that creates three separate groups.','Entry spacing',0,8,1,1,5,' min','Each position lasts four minutes. At four minutes the edges touch. At five, each new entry follows a close.','space'),
+ pickMany('Which two records support a separate re-entry?',['A new position ID','A partial exit on the same ID','A new open after the prior close','A second closing fill'],[0,2],'A new ID and a non-overlapping interval support separate exposure. A fill alone is weak evidence.'),
+ choose('The trader says all three entries were planned together. What should Guardian do?',['Delete two trades','Mark one setup and keep all fills','Label the trader impulsive'],1,'Keep all financial records. Respect the correction and avoid claiming to know the trader’s motive.','sequential')
+ ]},
+ {title:'Build a risk budget',tag:'Position size',glyph:'shield',color:'#b6a5e9',tip:'In this simulation, one unit changes by $1 per point. Planned loss = units × stop distance. Actual fills may differ. The numbers are practice inputs.',journal:'Which assumption in a loss estimate would you verify first?',steps:[
+ choose('A sample plan allows 1% of $5,000. What is its loss budget?',['$5','$50','$500'],1,'One percent is 0.01. Multiply $5,000 by 0.01 to get $50.','budget'),
+ dial('Use exactly $50 of planned risk with a 10-point stop. Each unit is $1 per point.','Units',1,10,1,2,5,' units','5 units × 10 points × $1 = $50 before costs or slippage.','size'),
+ sortTiles('Build the calculation in order. Start from the loss budget.',['Read the unit count','Set the loss budget','Divide by loss per unit'],[1,2,0],'Budget ÷ estimated loss per unit gives the unit count. Round down to a permitted size if needed.'),
+ choose('The stop distance doubles. With the same budget and point value, what happens to the size?',['It doubles','It stays the same','It halves'],2,'Each unit now carries twice the planned loss. Half as many units fit the same budget.','size')
+ ]},
+ {title:'Climb back to even',tag:'Drawdown',glyph:'recovery',color:'#f1bb6c',tip:'A decline changes the starting point for recovery. Divide what was lost by what remains. Assume no cash flows or fees.',journal:'Which balance did you use to measure recovery?',lab:1,steps:[
+ choose('100 units fall by 20%. What remains?',['80','90','120'],0,'The loss is 20 units. The new base is 80.','draw'),
+ dial('Grow the remaining 80 units back to exactly 100.','Gain on 80',0,50,5,10,25,'%','20 units ÷ 80 remaining = 25%. A 20% gain only brings you to 96.','recover'),
+ match('Match each decline to its required gain.',[['Down 20%','Up 25%'],['Down 50%','Up 100%'],['Down 75%','Up 300%']],'Use decline ÷ remaining balance. Going from 25 to 100 takes 75 more units, or three times 25.'),
+ choose('100 falls to 90. A 10% gain follows. Where do you end?',['100','101','99'],2,'90 × 1.10 = 99. Equal percentages apply to different balances.','draw2')
+ ]},
+ {title:'See past win rate',tag:'Expectancy',glyph:'balance',color:'#76c5fb',tip:'In this exercise, average outcome is the probability-weighted gain minus the probability-weighted loss and costs. A single session can differ from the average.',journal:'How can a high win rate still leave a loss?',lab:2,steps:[
+ choose('Six wins of 1 unit and four losses of 2 units. What is the total?',['+2','−2','+6'],1,'Six units gained minus eight lost leaves −2 across ten outcomes.','wins'),
+ dial('Move the win rate to the first whole percent with a positive average. Wins pay 1. Losses cost 2.','Win rate',50,80,1,60,67,'%','At 66%, the average is −0.02. At 67% it becomes +0.01, before costs.','ev'),
+ choose('A sample earns 0.15 units per outcome before costs. Costs average 0.20. What remains?',['−0.05','+0.05','+0.35'],0,'0.15 − 0.20 = −0.05. Compare results on the same cost basis.','fees'),
+ pickMany('Which two changes improve the average if everything else stays fixed?',['Higher fees','Smaller average loss','Lower average win','Lower fees'],[1,3],'A smaller loss reduces the negative contribution. Lower costs leave more of each outcome.')
+ ]},
+ {title:'Close the session',tag:'Trading discipline',glyph:'flag',color:'#77dca4',tip:'A useful review separates verified facts, interpretation and the next question. A planned rest day is a valid session.',journal:'Which part of the plan did you follow today?',steps:[
+ choose('The balance reached its target. The firm hasn’t confirmed a pass. Which status belongs here?',['Phase passed','Account failed','Awaiting confirmation'],2,'A target is one condition. Only reliable confirmation should archive the phase.','target'),
+ pickMany('History has a gap. Which two actions protect the review?',['Label the gap','Count missing fills as zero','Hide incomplete rankings','Infer the trader’s motive'],[0,2],'A visible gap explains why a ranking or behavioral check is unavailable.'),
+ sortTiles('It’s a rest day. You already finished Prepare, Plan and Learn. Put the next actions in order.',['Save one takeaway','Confirm the end of the session','Open Reflect'],[1,2,0],'Confirming the end of the day makes room to reflect. A trade is never required.'),
+ choose('You see three losses and two quick re-entries. Choose the most useful prompt.',['Why did you lose control?','What did you check before re-entering?','How fast can you win it back?'],1,'The timing is visible. The reason is personal. Ask a question the trader can answer.','sequential')
+ ]}
+]
+const quizSet=[
+ tapChart('Which minute traded at the lowest price?',1,'Candle B reached 99. The bottom of its wick marks the lowest traded price in this set.',1),
+ dial('Three positions last four minutes each. Find the widest whole-minute spacing that still keeps them in one group.','Entry spacing',0,8,1,6,4,' min','Four minutes makes each entry touch the previous exit. With five minutes between starts, the positions no longer touch.','space'),
+ choose('A practice setup risks $8 per unit. With a $50 budget, how many whole units fit?',['5','6','7'],1,'6 units use $48. A seventh would bring the estimate to $56, over the sample budget.'),
+ match('Match the remaining balance to the gain needed to reach 100.',[['40 left','Gain 150%'],['50 left','Gain 100%'],['80 left','Gain 25%']],'Divide the gap by what remains. For example, 60 ÷ 40 = 1.5, or 150%.'),
+ choose('Four wins of 3 and six losses of 1. What is the average per outcome before costs?',['−0.60','+6.00','+0.60'],2,'12 gained minus 6 lost leaves 6 over ten outcomes. The average is +0.60.'),
+ pickMany('Two exits share an ID and the next interval is missing. What can you defend?',['Keep both recorded fills','Treat the gap as a win','Send a loss streak alert','Wait for complete history'],[0,3],'Keep each record, group related fills, and wait for the missing evidence before making a behavioral claim.')
+]
+course.push({title:'The closing bell',tag:'Mixed checkpoint',glyph:'cup',color:'#f5c842',tip:'One challenge from each skill. Missed questions return after the round. Take as much time as you need.',journal:'Which skill would you like to practice again?',steps:quizSet})
+const glyphs={
+ bars:'M5 4v16M12 2v18M19 5v16M3 8h4v6H3zM10 6h4v10h-4zM17 9h4v8h-4z',
+ stack:'M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4',
+ shield:'M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 6-6',
+ recovery:'M3 7l6 10L21 5m-7 0h7v7',
+ balance:'M12 3v17m-5 1h10M3 6h18M6 6l-4 8h8L6 6m12 0-4 8h8l-4-8',
+ flag:'M5 21V3q4-2 8 0t7 0v10q-3 2-7 0t-8 0',
+ cup:'M6 3h12v6a6 6 0 0 1-12 0zM6 5H2q0 7 5 7m11-7h4q0 7-5 7m-5 3v5m-5 1h10',
+ bolt:'M14 2L4 14h7l-1 8 10-13h-7z',
+ repeat:'M3 11a9 9 0 1 1 3 8M3 4v7h7',
+ play:'M7 4l12 8-12 8z',
+ spark:'M12 2l2.7 7.2L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.8z'
+}
+const sig=k=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+(glyphs[k]||glyphs.spark)+'"/></svg>'
+
+let track='path',round=null,cleared=new Set(),earned=new Set(),savedRuns={},weak=new Set(),bestRun=0
+const nextSkill=()=>course.findIndex((x,i)=>!cleared.has(i))
+const pathIndex=()=>nextSkill()<0?course.length-1:nextSkill()
+const xp=()=>earned.size*5
+const goal=()=>Math.min(20,xp())
+const stepId=(i,j)=>i+'-'+j
+const getQuestion=key=>{const [i,j]=key.split('-').map(Number);return course[i].steps[j]}
+function resetExercise(){
+ const q=getQuestion(round.queue[0])
+ Object.assign(round,{sel:null,val:q.init,list:[],paired:[],picked:[null,null],info:'',graded:false,correct:false,award:0,showTip:false})
+}
+function startRound(i){
+ if(i===6&&nextSkill()>=0&&nextSkill()<6){openDialog('The closing bell',hint('Finish the six skill lessons to unlock your final checkpoint.')+buttons('Continue your path','start:'+pathIndex(),'strong'));return}
+ closeDialog()
+ if(savedRuns[i])round=savedRuns[i]
+ else{
+ const keys=i===7?(weak.size?[...weak]:['0-0','1-1','3-2','5-3']):course[i].steps.map((_,j)=>stepId(i,j))
+ round={i,queue:keys.slice(),total:keys.length,solved:new Set(),chain:0,best:0,miss:0,points:0,done:false}
+ savedRuns[i]=round;resetExercise()
+ }
+ track='round'
+ showStudy(true)
+}
+function canGrade(q,r){
+ return q.kind==='pair'?r.paired.length===3:q.kind==='order'?r.list.length===3:q.kind==='multi'?r.list.length===q.answer.length:q.kind==='dial'?true:r.sel!==null
+}
+function grade(){
+ let r=round,id=r.queue[0],q=getQuestion(id)
+ if(r.graded||!canGrade(q,r))return
+ const correct=q.kind==='dial'?r.val===q.answer:q.kind==='order'?r.list.join()===q.order.join():q.kind==='multi'?[...r.list].sort().join()===q.answer.join():q.kind==='pair'?true:r.sel===q.answer
+ r.graded=true;r.correct=correct
+ if(correct){
+  r.solved.add(id);weak.delete(id)
+  if(!earned.has(id)&&r.i!==7){earned.add(id);r.points+=5;r.award=5}
+  r.chain++;r.best=Math.max(r.best,r.chain);bestRun=Math.max(r.best,r.best)
+ }else{weak.add(id);r.miss++;r.chain=0}
+ showStudy(false,'feedback')
+}
+function advance(){
+ const r=round
+ if(!r.graded)return
+ const id=r.queue.shift()
+ if(!r.correct)r.queue.push(id)
+ if(!r.queue.length){
+  r.done=true;delete savedRuns[r.i];if(r.i!==7)cleared.add(r.i)
+  track='result'
+ }else resetExercise()
+ showStudy(true)
+}
+function interact(v){
+ const [cmd,a,b]=v.split(':'),i=+a,j=+b,r=round
+ if(cmd==='start')return startRound(i)
+ if(cmd==='exit'){track='path';return showStudy(true)}
+ if(cmd==='lab'){track='lab';lesson=i;return showStudy(true)}
+ if(cmd==='journal')return sendToJournal(course[r.i]?.journal||'What will you look for in the next practice round?')
+ if(!r||track!=='round')return
+ if(cmd==='advance')return advance()
+ if(r.graded&&cmd!=='tip')return
+ if(cmd==='grade')return grade()
+ const q=getQuestion(r.queue[0])
+ if(cmd==='tip')r.showTip=!r.showTip
+ if(cmd==='pick'){
+  if(q.kind==='multi'){
+   if(r.list.includes(i))r.list=r.list.filter(x=>x!==i)
+   else if(r.list.length<q.answer.length)r.list.push(i)
+   else{r.list.shift();r.list.push(i)}
+  }else r.sel=i
+ }
+ if(cmd==='tile'&&!r.list.includes(i))r.list.push(i)
+ if(cmd==='remove')r.list.splice(i,1)
+ if(cmd==='pair'&&!r.paired.includes(j)){
+  r.picked[i]=r.picked[i]===j?null:j
+  if(!r.picked.includes(null)){
+   if(r.picked[0]===r.picked[1]){r.paired.push(j);r.info=r.paired.length===3?'All three match. Check your answer.':'That’s a match. Find the next pair.'}
+   else {r.info='Those two go with different partners. Try another pair.';r.chain=0}
+   r.picked=[null,null]
+  }
+ }
+ if(cmd==='less'||cmd==='more'){r.val=Math.max(q.min,Math.min(q.max,r.val+(cmd==='less'?-q.step:q.step)));updateDial(q,r.val);return}
+ showStudy(false,v)
+}
+function updateDial(q,v){
+ round.val=v;$('#exerciseDial').value=v;$('#dialValue').textContent=v+q.unit;$('#liveExample').innerHTML=model(q,v)
+}
+document.addEventListener('input',e=>{if(e.target.id==='exerciseDial')updateDial(getQuestion(round.queue[0]),Number(e.target.value))})
+function showStudy(top=false,focus=''){
+ const main=$('#main')
+ const prev=$('.trackMeter i')?.style.width
+ main.innerHTML=classroom()
+ const meter=$('.trackMeter i')
+ if(meter&&prev&&prev!==meter.style.width&&motionOK())meter.animate?.([{width:prev},{width:meter.style.width}],{duration:300,easing:'ease-out'})
+ if(top){scrollTo(0,0);(main.querySelector('h1')||main).focus({preventScroll:true});announceStudy()}
+ else if(focus==='feedback'){
+  $('#feedback').focus({preventScroll:true});$('.footPlay').scrollIntoView({block:'nearest',behavior:motionOK()?'smooth':'auto'})
+ }else{
+  let target=main.querySelector('[data-study="'+focus+'"]')
+  if(!target||target.disabled)target=main.querySelector('[data-study="grade"]:enabled,.exercise button:not(:disabled)')
+  target?.focus({preventScroll:true})
+ }
+}
+function announceStudy(){
+ if(!motionOK())return
+ const node=$('.playCard,.results,.launch')
+ node?.animate?.([{opacity:.45,transform:'translateY(8px)'},{opacity:1,transform:'none'}],{duration:240,easing:'ease-out'})
+}
+function classroom(){
+ if(track==='round')return challenge()
+ if(track==='result')return resultScreen()
+ if(track==='lab')return '<div class="labBack">'+buttons('← Learning path','exit','subtle')+'</div>'+originalLabs()
+ return journey()
+}
+document.addEventListener('keydown',e=>{
+ if(page!=='learn'||track!=='round'||!$('#overlay').hidden||e.ctrlKey||e.altKey||e.metaKey||e.repeat||e.target.matches('input,textarea,select'))return
+ if(e.key==='Escape'){e.preventDefault();interact('exit')}
+ if(/^[1-5]$/.test(e.key)){$('[data-study="pick:'+(+e.key-1)+'"]')?.click()}
+})
+
+const buttons=(label,id,cl='')=>'<button type="button" class="studyBtn '+cl+'" data-study="'+id+'">'+label+'</button>'
+function flight(){
+ return `<svg class="flight" viewBox="0 0 240 142" aria-hidden="true">
+ <g stroke="none"><path d="M0 124l39-26 18 7 57-39 38 24 33-15 55 27v40H0z" fill="#264459"/><path d="M0 139l54-19 22 6 49-31 30 11 37-17 48 31v22H0z" fill="#315970"/><path d="M0 141l39-8 24 4 36-10 29 3 38-15 32 7 42-18v38H0z" fill="#183146"/></g>
+ <path d="M1 112Q78 118 85 78C92 47 53 52 64 79C77 109 115 73 151 58" stroke="#70caff" stroke-width="1.8" stroke-dasharray="4 6" class="wake"/>
+ <g class="glide" stroke="none"><path d="M89 45L212 15 148 64z" fill="#bce7ff"/><path d="M148 64L212 15 126 56l3 30z" fill="#3987be"/><path d="M129 86l27-17-16-9z" fill="#275978"/><path d="M140 60L212 15 175 86z" fill="#70caff"/></g>
+ <path class="shine" d="M55 17v14m-7-7h14m144 44v10m-5-5h10M118 19v7m-3.5-3.5h7" stroke="#ffe08d" stroke-width="2.3"/></svg>`
+}
+function journey(){
+ const i=pathIndex(),u=course[i],saved=savedRuns[i],done=cleared.size===course.length
+ const hero='<div class="launch"><div><div class="eyebrow">'+(done?'Course complete':saved?'Continue lesson':'Next lesson · '+(i+1)+' / 7')+'</div><h2>'+u.title+'</h2><p>'+(done?'Revisit any skill.':u.steps.length+' challenges · '+(i===6?'Mixed practice':'About 2 min'))+'</p>'+buttons((saved?'Resume':done?'Replay checkpoint':'Start lesson')+icon('arrow'),'start:'+i,'strong')+'</div>'+flight()+'</div>'
+ const path=course.map((unit,k)=>{
+  const won=cleared.has(k),current=k===i&&!done,disabled=k===6&&!done&&i<6
+  const shift=[0,24,42,22,0,18,38][k],next=[24,42,22,0,18,38,38][k],diff=next-shift
+  return '<button data-study="start:'+k+'" style="--offset:'+shift+'px;--hue:'+unit.color+'" class="station '+(current?'next ':'')+(won?'won ':'')+(disabled?'future':'')+'" '+(current?'aria-current="step"':'')+'>'+
+   (k<6?'<svg class="branch" viewBox="0 0 100 94" preserveAspectRatio="none" aria-hidden="true"><path d="M50 0 C50 58 '+(50+diff)+' 36 '+(50+diff)+' 94"/></svg>':'')+
+   '<span class="coin">'+(disabled?icon('lock'):won?icon('check'):sig(unit.glyph))+'</span>'+
+   '<span class="stText"><span>'+(won?'Completed':disabled?'Unlock after six lessons':savedRuns[k]?'Resume · '+savedRuns[k].solved.size+' / '+unit.steps.length:unit.tag)+'</span><b>'+unit.title+'</b></span>'+icon('chev')+'</button>'
+ }).join('')
+ return heading('Learn','Trading foundations · Practice at your pace',pointsPill())+
+ '<div class="school"><div class="trail card">'+hero+'<div class="routeHead">'+section('Your path',pill(cleared.size+' / 7 complete','blue'))+'</div><div class="stations">'+path+'</div></div>'+
+ '<aside class="studySide"><section class="card">'+section('Session goal',sig('bolt'))+
+ '<div class="goalLine"><div style="--pct:'+goal()*5+'%" class="scoreArc"><b>'+goal()+'</b></div><div><h3>'+(goal()===20?'Goal reached':'Earn 20 XP')+'</h3>'+hint('5 XP for each new challenge mastered. Replays are free practice.')+'</div></div>'+
+ '<div class="medals">'+[['bars','First lesson',cleared.size>=1],['bolt','3 in a row',bestRun>=3],['cup','Final bell',cleared.has(6)]].map(([g,t,b])=>'<div class="'+(b?'earned':'')+'"><span>'+sig(g)+'</span>'+t+'</div>').join('')+'</div></section>'+
+ '<section class="card">'+section('Practice',pill(weak.size+' to revisit',weak.size?'gold':'neutral'))+hint(weak.size?'Missed questions come back here.':'Try a short mix of questions from the course.')+
+ buttons(sig('repeat')+(savedRuns[7]?'Resume practice':weak.size?'Practice mistakes':'Quick mix'),'start:7','wide')+'</section>'+
+ '<section class="card">'+section('Open labs')+units.map((x,i)=>buttons(sig(['stack','recovery','balance'][i])+'<span>'+x.title+'</span>'+icon('chev'),'lab:'+i,'labLink')).join('')+'</section>'+
+ hint('Offline practice · Progress resets when you reload. No live accounts or trades.')+'</aside></div>'
+}
+function pointsPill(){return '<span class="xp">'+sig('bolt')+'<b>'+xp()+' XP</b></span>'}
+function resultScreen(){
+ const r=round,final=r.i===6,practice=r.i===7,unit=course[r.i]
+ const sparks=Array.from({length:14},(_,i)=>'<i style="--a:'+i*360/14+'deg;--r:'+(i%2?95:75)+'px;--c:'+['#70caff','#f5c842','#67dba9'][i%3]+'"></i>').join('')
+ return '<section class="card results"><div class="badgeBurst">'+sparks+'<span>'+sig(final?'cup':unit?.glyph||'spark')+'</span></div><div class="eyebrow">'+(unit?.title||'Practice mix')+'</div><h1 tabindex="-1">'+(final?'Foundations complete':practice?'Practice complete':'Lesson complete')+'</h1>'+
+ '<p>'+(r.miss?'You came back and solved every missed question.':r.best===r.total?'A clean round. Every answer on the first try.':'You solved every challenge.')+'</p><div class="factRow">'+[['Solved',r.total+' / '+r.total],['Best run',r.best],['XP gained','+'+r.points]].map(([k,v])=>'<div>'+hint(k)+'<strong>'+v+'</strong></div>').join('')+'</div>'+
+ (nextSkill()>=0?buttons('Next · '+course[nextSkill()].title+icon('arrow'),'start:'+nextSkill(),'strong'):'')+
+ buttons('Back to path','exit','wide')+buttons('Replay','start:'+r.i,'subtle')+buttons('Take to journal','journal','subtle')+'</section>'
+}
+
+const candles=[
+ [[100,105,98,104],[104,108,102,103],[103,112,101,105],[105,111,104,109],[109,110,104,106]],
+ [[105,109,100,103],[103,107,99,105],[105,112,101,102],[102,111,101,110],[110,111,103,106]]]
+function chartOptions(q){
+ return '<div class="practiceChart"><div class="chartTop">Practice chart <span>OHLC · 1 min</span></div><div class="candleLane">'+candles[q.shape].map(([o,h,l,c],i)=>{
+ const up=c>o
+ return '<button class="sampleCandle '+(up?'up':'down')+'" data-study="pick:'+i+'" aria-pressed="'+(round.sel===i)+'" aria-label="Candle '+'ABCDE'[i]+', open '+o+', high '+h+', low '+l+', close '+c+'"><span class="stick"><i style="top:'+(113-h)*6+'%;height:'+(h-l)*6+'%"></i><b style="top:'+(113-Math.max(c,o))*6+'%;height:'+Math.abs(c-o)*6+'%"></b></span><strong>'+'ABCDE'[i]+'</strong></button>'
+ }).join('')+'</div><p id="ohlc" class="small muted" aria-live="polite">'+(round.sel===null?'Select a candle to see its prices.':['Open','High','Low','Close'].map((k,j)=>k+' '+candles[q.shape][round.sel][j]).join(' · '))+'</p></div>'
+}
+const barLine=(name,pct,value,cls='')=>'<div class="meterLine"><span>'+name+'</span><i><b class="'+cls+'" style="width:'+Math.max(0,Math.min(100,pct))+'%"></b></i><strong>'+value+'</strong></div>'
+function model(q,v){
+ if(q.model==='space')return '<div class="simRows">'+[0,1,2].map(i=>'<div class="simRow"><span>'+'ABC'[i]+'</span><i><b style="margin-left:'+i*v*5+'%"></b></i><small>'+i*v+'–'+(i*v+4)+'m</small></div>').join('')+'</div><p>'+(v<=4?'Overlapping or touching · 1 group':'Separate intervals · 3 groups')+'</p>'
+ if(q.model==='size')return barLine('Planned',v*10,'$'+v*10,v>5?'high':'')+barLine('Budget',50,'$50')
+ if(q.model==='recover')return barLine('After gain',(80+.8*v)/1.2,+(80+.8*v).toFixed(1))+barLine('Goal',100/1.2,100)
+ const ev=(v-2*(100-v))/100
+ return barLine('Wins',v,v+'%')+barLine('Losses',100-v,100-v+'%','high')+'<p>Average · <b>'+(ev>0?'+':'')+ev.toFixed(2)+' units</b></p>'
+}
+function illustration(id){
+ if(!id)return ''
+ if(id==='wins')return '<div class="tokens" aria-label="Six gains of one and four losses of two">'+Array.from({length:10},(_,i)=>'<b class="'+(i<6?'gain':'loss')+'">'+(i<6?'+1':'−2')+'</b>').join('')+'</div>'
+ if(id==='basket'||id==='sequential')return '<div class="simBox">'+model({model:'space'},id==='basket'?0:5).split('<p>')[0]+'</div>'
+ const data={candle:[['Open',104],['Low',99],['Close',101]],budget:[['Balance','$5,000'],['Budget','1%']],size:[['Old stop','10 pts'],['New stop','20 pts']],draw:[['Start',100],['Move','−20%']],draw2:[['Start',100],['Low',90],['Move','+10%']],fees:[['Gross','+0.15'],['Cost','0.20']],target:[['Target','8%'],['Return','8%'],['Firm','Pending']]}[id]
+ return '<div class="factRow">'+data.map(([k,v])=>'<div>'+hint(k)+'<strong>'+v+'</strong></div>').join('')+'</div>'
+}
+function exercise(q){
+ const r=round
+ if(q.kind==='chart')return chartOptions(q)
+ if(q.kind==='dial')return '<div class="simBox"><div id="liveExample">'+model(q,r.val)+'</div><label for="exerciseDial">'+q.label+'<strong id="dialValue">'+r.val+q.unit+'</strong></label><input id="exerciseDial" type="range" min="'+q.min+'" max="'+q.max+'" step="'+q.step+'" value="'+r.val+'"><div class="row apart">'+buttons('−','less','nudgeValue')+hint('Slide or tap + / −')+buttons('+','more','nudgeValue')+'</div></div>'
+ if(q.kind==='order')return '<div class="sortList">'+[0,1,2].map((_,i)=>'<button data-study="remove:'+i+'" '+(r.list[i]==null?'disabled':'')+'><span>'+(i+1)+'</span>'+(r.list[i]==null?'Pick a step':q.items[r.list[i]]+icon('close'))+'</button>').join('')+'</div><div class="tileBank">'+q.items.map((s,i)=>'<button data-study="tile:'+i+'" '+(r.list.includes(i)?'disabled':'')+'>'+s+'</button>').join('')+'</div>'+hint('Tap to place a step. Tap a placed step to remove it.')
+ if(q.kind==='pair')return '<div class="pairBoard">'+[0,1].map(side=>'<div>'+ (side?[2,0,1]:[0,1,2]).map(i=>'<button data-study="pair:'+side+':'+i+'" class="'+(r.paired.includes(i)?'matched':'')+'" aria-pressed="'+(r.picked[side]===i)+'" '+(r.paired.includes(i)?'disabled':'')+'>'+q.pairs[i][side]+(r.paired.includes(i)?' ✓':'')+'</button>').join('')+'</div>').join('')+'</div><p role="status" class="pairHint">'+(r.info||'Pick one tile from each column.')+'</p>'
+ return illustration(q.visual)+'<div class="answers">'+q.choices.map((c,i)=>'<button data-study="pick:'+i+'" aria-pressed="'+(q.kind==='choice'?r.sel===i:r.list.includes(i))+'"><span>'+(q.kind==='choice'?String.fromCharCode(65+i):r.list.includes(i)?'✓':'+')+'</span>'+c+'</button>').join('')+'</div>'
+}
+function challenge(){
+ const r=round,key=r.queue[0],q=getQuestion(key),unit=course[+key.split('-')[0]]
+ const title=r.i===7?'Practice mix':unit.title,done=r.solved.size
+ const kind={pair:'Match the pairs',multi:'Select two',choice:'Choose one',chart:'Read the chart',dial:'Try the simulator',order:'Put in order'}[q.kind]
+ return '<div class="player"><div class="playerTop">'+buttons(icon('close')+'<span class="sr">Save and exit lesson</span>','exit','subtle')+'<div class="trackMeter" aria-label="'+done+' of '+r.total+' solved"><i style="width:'+100*done/r.total+'%"></i></div><b>'+done+' / '+r.total+'</b>'+pointsPill()+'</div>'+
+ '<section class="card playCard" style="--hue:'+unit.color+'"><div class="row apart"><span class="playTheme">'+sig(unit.glyph)+title+'</span>'+buttons(r.showTip?'Hide hint':'Hint','tip','subtle')+'</div>'+
+ (r.showTip?'<p class="coach">'+unit.tip+'</p>':'')+'<div class="eyebrow">'+kind+(r.miss&&weak.has(key)?' · Retry':'')+'</div><h1 tabindex="-1">'+q.q+'</h1>'+
+ '<fieldset class="exercise" '+(r.graded?'disabled':'')+' aria-label="Challenge">'+exercise(q)+'</fieldset>'+
+ (r.graded?'<div id="feedback" tabindex="-1" role="status" class="grade '+(r.correct?'yes':'again')+'"><b>'+(r.correct?icon('check')+' Got it'+(r.award?' · +5 XP':'')+(r.chain>=2?' · '+r.chain+' in a row':''):sig('repeat')+' Let’s revisit this')+'</b><p>'+q.why+'</p></div>':'')+
+ '<div class="footPlay">'+(r.graded?buttons((!r.correct&&r.queue.length===1?'Try again':r.correct&&r.queue.length===1?'See results':'Continue')+icon('arrow'),'advance','strong'):'<button class="studyBtn strong" data-study="grade" '+(canGrade(q,r)?'':'disabled')+'>Check answer</button>')+'</div></section>'+hint('Practice only · '+(r.i===7?'Review without additional XP.':'Missed questions return at the end.'))+'</div>'
+}
+
+function motionOK(){return !reduce&&!document.hidden&&!matchMedia('(prefers-reduced-motion: reduce)').matches}
+let motionFrame=0
+function enterPage(keep){
+ if(keep||!motionOK())return
+ const nodes=document.querySelectorAll('#main>.heading,#main>.grid>.card,#main .trail,#main .studySide>.card,#main .player,#main>.results')
+ let n=0
+ nodes.forEach(node=>{
+  if(node.getBoundingClientRect().top>innerHeight)return
+  node.animate?.([{opacity:.55,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:280,delay:Math.min(5,n++)*38,fill:'backwards',easing:'cubic-bezier(.21,.73,.24,1)'})
+ })
+}
+document.addEventListener('pointerdown',e=>{
+ if(!motionOK()||!e.target.closest('button:not(:disabled),summary'))return
+ const ripple=document.createElement('span')
+ ripple.className='tapWave'
+ ripple.style.left=e.clientX+'px';ripple.style.top=e.clientY+'px'
+ document.body.appendChild(ripple)
+ setTimeout(()=>ripple.remove(),400)
+},{passive:true})
+document.addEventListener('toggle',e=>{
+ if(!motionOK()||!e.target.open||!e.target.matches('details.summaryTotals'))return
+ for(const n of e.target.querySelectorAll('.row'))n.animate?.([{opacity:.3,transform:'translateY(-3px)'},{opacity:1,transform:'none'}],{duration:180,easing:'ease-out'})
+},true)
+function auditSnapshot(a){
+ const floating=totals(a.positions).net,delta=Math.abs(a.balance+floating-a.equity)
+ const partial=a.scenarioID===4
+ const valid=[floating,a.balance,a.equity].every(Number.isFinite)&&delta<.005
+ const copy=partial?'History incomplete. Behavioral checks are paused.':valid?'The sample balance and floating P&L add up to equity.':'These values don’t reconcile. Check the sample.'
+ openDialog('Offline snapshot','<div class="scanBlock"><div class="orbit">'+icon('sync')+'</div><div><b>'+a.number+' · Local check</b>'+hint('Reading this tab’s sample only')+'</div></div><div class="scanBar"><i></i></div><div class="scanResult" role="status">'+row('Balance',usd(a.balance))+row('Open P&L',usd(floating,true))+row('Equity',usd(a.equity))+'<p class="note">'+copy+'</p></div>'+hint('No live sync. This check leaves the numbers and their age unchanged.')+action('Sample settings','settings'))
+}
+function scrollFlight(){
+ if(motionFrame)return
+ motionFrame=requestAnimationFrame(()=>{
+  motionFrame=0
+  const fly=$('.flight')
+  if(!fly||!motionOK())return
+  const y=fly.getBoundingClientRect().top
+  if(y< -200||y>innerHeight)return
+  fly.style.setProperty('--drift',Math.min(13,Math.max(-6,(180-y)*.07))+'px')
+ })
+}
+window.addEventListener('scroll',scrollFlight,{passive:true})
+document.addEventListener('visibilitychange',()=>document.body.classList.toggle('restMotion',document.hidden))
+
+render()
+
+function firstVisit(){
+return '<div class="welcome card"><div class="brand">'+logo+'</div>'+pill('First visit · Demo','blue')+'<h1>Welcome, Alex</h1><p class="muted">Bring your evaluation and its rules together. Connect a sample account or start your daily routine without one.</p>'+action('Link my first account '+icon('arrow'),'add','primary')+action('Start with Review','review')+action('Back to sample accounts','return')+'</div>'
+}
+
+</script></body></html>
