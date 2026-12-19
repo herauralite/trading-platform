@@ -140,12 +140,16 @@
     if(!me?.user||!String(me.user.telegram_user_id??me.user.telegramUserId??me.user.id??''))throw Object.assign(Error('Session not accepted'),{status:401});
     const optional=async path=>{try{return await request(path)}catch(e){if(e.status===401)throw e;return null}};
     const listing=await optional(BASE+'?view=cards'),profiles=await optional('/account-setup/profiles');
+    const prefs=workspacePrefs(await optional('/account-workspace/state'));
     const cards=(Array.isArray(listing?.connections)?listing.connections:[]).map(x=>x.card).filter(c=>Number.isSafeInteger(c?.id)&&c.id>0&&c.account_key==='mtapi:'+c.id);
     const profileMap=new Map((Array.isArray(profiles?.profiles)?profiles.profiles:[]).map(p=>[p.connection_id,p.profile]));
     const legacy=(Array.isArray(me.accounts)?me.accounts:[]).filter(a=>(a.connector_type??a.connectorType)==='fundingpips_extension');
     const news=await optional('/extension/news');
     const status=legacy.length?await optional('/extension/status'):null;
-    const prioritized=[...cards].sort((a,b)=>Number(b.account_key===selected)-Number(a.account_key===selected));
+    // Load the account on screen first, then the remembered one, then other visible accounts. Archived
+    // accounts still load (their risk notices stay visible) but never displace a visible one.
+    const want=selected||prefs.selected,hidden=new Set(prefs.archived);
+    const prioritized=[...cards].sort((a,b)=>Number(b.account_key===want)-Number(a.account_key===want)||Number(hidden.has(a.account_key))-Number(hidden.has(b.account_key)));
     const loaded=new Map();
     for(const card of prioritized.filter(c=>c.status==='active').slice(0,Math.max(1,Math.min(6,limit)))){
       const s=await optional(BASE+'/'+card.id+'/snapshot?guardian=true&tz='+encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'));
@@ -156,7 +160,7 @@
     for(const a of legacy){const id=String(a.account_id??a.accountId);const report=Object.hasOwn(status?.accounts||{},id)?status.accounts[id]:Object.hasOwn(status?.stale_accounts||{},id)?status.stale_accounts[id]:null;const mapped=fromLegacy(a,report,now());if(mapped)accounts.push(mapped)}
     const newsReady=news?.available===true&&recent(news.fetched_at,now(),3600000)&&Array.isArray(news.events);
     const events=newsReady?news.events.slice(0,10).map(e=>({name:text(e.title),time:text(e.time_et),currency:text(e.currency),impact:text(e.impact),state:'Reported calendar event'})):[];
-    return {accounts,apiListingAvailable:Array.isArray(listing?.connections),user:{name:text(me.user.first_name??me.user.firstName,'Trader')},news:{available:newsReady,events,source:text(news?.source,'Calendar'),validUntil:newsReady?Date.parse(news.fetched_at)+3600000:0},partial:!Array.isArray(listing?.connections)||cards.filter(c=>c.status==='active').length>loaded.size||[...loaded.values()].some(x=>!x.s)||!!legacy.length&&!status};
+    return {accounts,prefs,apiListingAvailable:Array.isArray(listing?.connections),user:{name:text(me.user.first_name??me.user.firstName,'Trader')},news:{available:newsReady,events,source:text(news?.source,'Calendar'),validUntil:newsReady?Date.parse(news.fetched_at)+3600000:0},partial:!Array.isArray(listing?.connections)||cards.filter(c=>c.status==='active').length>loaded.size||[...loaded.values()].some(x=>!x.s)||!!legacy.length&&!status};
   }
   function performanceCloses(account,days,now=Date.now()){
     if(![0,7,14,30].includes(days)||!account?.currency||account.connectionStatus!=='active'||
@@ -226,5 +230,22 @@
     }
     return alerts.sort((a,b)=>b.at-a.at);
   }
-  global.TaliRevisionData=Object.freeze({guardianReplay,performanceCloses,reviewCloses,readWorkspace,fromApi,fromLegacy,rules,number,staleAccount,reconcileAccounts});
+  // Archive and remembered selection, as the server reports them for the signed-in owner.
+  // Unavailable is not "nothing archived": the caller keeps what it last knew.
+  const ACCOUNT_KEY=/^(?:mtapi:[1-9]\d{0,17}|legacy:[A-Za-z0-9_-]{1,64})$/;
+  function workspacePrefs(raw){
+    if(!raw||!Array.isArray(raw.archived))return {available:false,archived:[],selected:null};
+    return {available:true,archived:raw.archived.filter(k=>typeof k==='string'&&ACCOUNT_KEY.test(k)),selected:typeof raw.selected==='string'&&ACCOUNT_KEY.test(raw.selected)?raw.selected:null};
+  }
+  // Which account to show. An explicit, still-visible selection always stays (freshness changes never
+  // move it). Otherwise the owner's remembered account, otherwise a working login before one that
+  // needs reconnecting, otherwise the first visible account.
+  function chooseSelection(current,remembered,visible){
+    const has=id=>id&&visible.some(a=>a.id===id);
+    if(has(current))return current;
+    if(has(remembered))return remembered;
+    const usable=a=>a.connectionStatus==='active'||(!a.connectionStatus&&a.freshness!=='disconnected');
+    return (visible.find(a=>usable(a)&&a.freshness==='fresh')||visible.find(usable)||visible[0])?.id??null;
+  }
+  global.TaliRevisionData=Object.freeze({workspacePrefs,chooseSelection,guardianReplay,performanceCloses,reviewCloses,readWorkspace,fromApi,fromLegacy,rules,number,staleAccount,reconcileAccounts});
 })(globalThis);

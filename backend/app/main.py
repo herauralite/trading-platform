@@ -97,6 +97,8 @@ from app.services.matchtrader_api import config as mt_api_config, routes as mt_a
 from app.services.matchtrader_api.store import SqlStore as MtApiStore
 from app.services.account_setup import config as setup_config, routes as setup_routes
 from app.services.account_setup.store import SetupStore
+from app.services.account_workspace_prefs import routes as workspace_prefs_routes
+from app.services.account_workspace_prefs.store import WorkspacePrefsStore
 from app.core.ingest_auth import Principal
 from app.core import execution_gate
 from app.core import http_security
@@ -1474,6 +1476,7 @@ async def _run_schema_steps(step):
         await step("mt_api_schema", MtApiStore().ensure_schema)
     if setup_config.enabled():
         await step("account_setup_schema", SetupStore().ensure_schema)
+    await step("account_workspace_prefs_schema", WorkspacePrefsStore().ensure_schema)
     await step("backfill_legacy_prop_accounts", backfill_legacy_prop_accounts_to_trading_accounts)
     await step("ensure_waitlist_table", ensure_waitlist_table)
     await step("ensure_demo_scores_table", ensure_demo_scores_table)
@@ -1597,6 +1600,7 @@ from app.routers import ingest
 app.include_router(ingest.router)
 app.include_router(mt_api_routes.router)
 app.include_router(setup_routes.router)
+app.include_router(workspace_prefs_routes.router)
 from app.routers import discipline as discipline_routes
 app.include_router(discipline_routes.router)
 from app.core.database import engine
