@@ -1,9 +1,9 @@
 # TaliTrade — Product roadmap and release objectives
 
 **Canonical shared plan for the owner, Claude Code, ChatGPT Work, Codex, and other engineering sessions.**
-Last baseline review: 2026-12-04 (UTC). This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
+Latest checkpoint · December 18, 2026 Pacific. See the [launch register](docs/LAUNCH_CHECKPOINT.md) for evidence through #262 and owners of open checks. Earlier dated snapshots remain historical. This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
 
-**Release decision: NO-GO for production Discipline and public launch. GO for scoped stabilization and isolated local QA.**
+**Revision 2.1 is live for the founder through #262. Public launch, global Discipline and production personalization remain on hold.** Continue scoped stabilization and isolated QA. Keep the existing founder gate unchanged.
 **Public launch target: January 1, 2027.** It is a target, not permission to bypass a release gate.
 
 ## 1. Mission and product direction
@@ -20,7 +20,7 @@ The product is software, not a bank, brokerage, custodian or execution service. 
 
 Success means users can understand account status and limitations, complete a useful daily routine without needing to trade, and trust that data and permissions are correct. Measure completion, reliability, retention, support issues and accessibility in beta; establish targets from evidence rather than inventing adoption numbers.
 
-## 2. Current technical baseline
+## 2. Technical baseline and historical snapshots
 
 - Repository: `herauralite/trading-platform`. Main is the production source; check actual aliases and deployed SHAs.
 - Frontend: Vercel, https://www.talitrade.com/app; public landing at https://www.talitrade.com.
@@ -76,13 +76,13 @@ Vercel production READY on the main SHA above at baseline; Railway API and Postg
 - Hosted staging is deferred pending actual budget/allowance verification and explicit approval. If approved, use separate API/database/frontend and restricted ingress, separate secrets and test bot, no production data or authentication bypasses. A protected frontend preview alone is not an isolated staging system.
 - Exit: reviewed, reproducible isolated QA and evidence; no path for synthetic users or secrets into production; tests distinguish fixture, real local backend, staging, and live production.
 
-### Milestone C — Discipline Phase 1 owner-only private beta (blocked)
+### Milestone C — Discipline Phase 1 acceptance (blocked)
 - Preserve Phase 1 scope: morning preparation, personal plan or observation/no-trade/rest day, existing Challenges learning, evening reflection, private self-reported calendar and Pace/turtle routine cue. No account or actual trade is required; no new XP currency or reward for an incorrect answer; learning participation counts independently of score.
-- Keep draft #186 unmerged and production `TALITRADE_DISCIPLINE` unset until mandatory gates pass and owner explicitly authorizes the gated production release. Do not start Phase 2.
+- Keep #186 unmerged and preserve the existing founder gate. Do not enable global Discipline or expand the audience.
 - Preserve session-only authorization, per-user/account ownership, 404 for disabled/non-allowlisted access, extension-token refusal, no personal details in logs, concurrency/idempotency, date-bound drafts, day-zone formatting and yesterday-only late reflection for a started day with actual timestamp. Do not backfill preparation/plans/learning.
 - Three additive Discipline tables initialize safely even while off. Verify schema, persistence, rollback compatibility, access denial and no regressions in Guardian/Challenges. Keep stored data during flag rollback.
 - Local evidence from Claude includes real FastAPI and PostgreSQL with verified TLS, synthetic owner/control identities, persistence after reload, late reflection, network retry with exactly one revision, ten concurrent correct quiz submissions with one 20-XP award, and 7/7 local-only Chromium extension runtime checks. These are not production passes. Refresh evidence after synchronization.
-- After separate approval and mandatory stabilization: synchronize with main, review, exact-head CI, merge with flag off, verify production readiness/schema and ordinary-user denial, then allowlist only the verified owner Telegram ID. Test full daily loop and control account; roll back by unsetting flag if needed. Never guess an ID or set the flag to all.
+- The original #186 rollout plan assumed a disabled founder gate. Reconcile it with current main before considering a separate approved release. Require stabilization, independent review, exact-head CI, default-off checks for new functionality, verified owner-only access, ordinary-user denial, a complete routine and tested rollback. Never infer identity or set the flag to all.
 - Exit: owner completes real routine, no user-access leakage, no duplicate XP, honest status, persisted state, and documented feedback/rollback results.
 
 ### Milestone D — Closed beta and TaliTrade 1.0
@@ -103,7 +103,7 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 | --- | --- | --- | --- |
 | P0 | Historical Neon credentials | **INCONCLUSIVE**: two historical exposed values; production migrated to Railway. No historical authentication was attempted and revocation not proven. Obtain dated provider reset/deletion evidence covering both values; no secret disclosure, no unauthorized testing, no silent waiver. | Owner + Work / Neon |
 | P0 | QA isolation (#192) | Launcher-owned provision, OID-bound startup and cleanup verified against a fresh scratch database. Exact-head source review found no blocker in the documented boundary. The pinned CA and dedicated scratch path are trust anchors. Abrupt termination can leave an orphan. Owner approval open. | Codex + owner |
-| P1 | API TLS hardening | Last public report: apex A+, www A+/A, API B for TLS 1.0/1.1 support; chains passed. Verify current settings and overrides, propose minimum TLS 1.2 with TLS 1.3 retained, obtain approval for changes and retest protocols/readiness. Do not weaken TLS. | Work + owner Cloudflare access |
+| P1 | API TLS hardening | December 18 single-network checks passed TLS 1.2/1.3 and API rejection of TLS 1.0/1.1. Recheck across independent networks on the final candidate. | Work + owner |
 | P1 | Safari certificate warning / reputation | Cause unconfirmed; do not infer categorization is the cause. Capture affected hostname, issuer, dates, error and network without bypassing warning. Check authoritative reputation/category and request accurate SaaS/IT categorization only if warranted and authorized. | Owner device + Work / provider |
 | P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. Local real-API acceptance of #190/#191/#193/#194 passed 2026-12-04 and found the #196 defects below. | Work + designated test session |
 | P1 | Guardian reliability and financial integrity (#196/#199/#202) | Outage deadline, account switching, both partial breach directions and unsupported availability corrected. Integrated Chromium passed 14/14 at `4b5903181f04c305e620833c2d01f4461e3df84b`. Production acceptance and owner integration approvals remain open. | Codex + owner |
@@ -112,8 +112,8 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 | P1 | Extension v1.2 | 7/7 local Chromium QA-copy checks reported; production build against actual authorized demo broker session remains open. | Claude + owner |
 | P1 | XP replay | Real local PostgreSQL concurrency passed; designated production test identity and explicit write authorization required. | Work + owner |
 | P1 | Edge identity | Two genuinely independent egress networks, no shared bucket, approved defensive header rejection tests; redact identifiers and secrets. | Work + owner cellular/second network |
-| P1 | Railway billing/runtime | Previously reported $5.49 invoice status unresolved; detailed runtime logs inaccessible from connected log query. Obtain redacted billing/runtime evidence or authorized access. No payments without explicit approval. | Work + owner |
-| P1 | Discipline release | Same-tab and delayed-response privacy fixes passed exact-head CI and scoped independent review. #186 remains unmerged and the flag stays unset pending separate owner approval and the gated rollout. | Codex + owner |
+| P1 | Railway billing/runtime | December 18 invoice review found all displayed invoices paid. Verify runtime errors and obtain dated physical recovery coverage. See the [checkpoint](docs/LAUNCH_CHECKPOINT.md). | Work + owner |
+| P1 | Discipline release | Keep #186 held. Preserve single-founder restrictions. Verify signed-in control denial, routine persistence, XP idempotency and rollback before any audience change. | Claude + Work + owner |
 | P2 | UX completeness | Live analytics filters/history pagination/journal/settings, error/empty states, browser request trace, keyboard/accessibility (including bottom-nav labels / Narrator), mobile/tablet. | Claude + Work / test accounts |
 | P2 | Hosted staging | Optional until explicitly required and approved; no paid provisioning. Estimate from provider allowances and usage, not assumptions. | Work + owner budget |
 
@@ -125,6 +125,8 @@ Keep the older historical risk assessment distinct from the current release gate
 | --- | --- |
 | Owner | Product direction, budget, provider sign-in, test identities, legal/launch decisions, production changes and release approvals. |
 | Codex (temporary combined lead) | Local engineering, QA, GitHub coordination, roadmap evidence, historical-review follow-up, and authorized operational and production verification. |
+| Claude | Engineering, security fixes, isolated integration tests and migration evidence. |
+| Grok | Telegram and launch copy, support scenarios and channel readiness. Keep drafts private until authorized. |
 | Separate reviewer | Read-only review against exact candidate SHAs, distinct from Codex author tests. |
 | ChatGPT project / other assistants | Product strategy, roadmap maintenance, independent checks and handoffs. Do not imply access to other sessions or claim autonomous background work. |
 
@@ -149,6 +151,10 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
+
+### 2026-12-18, founder release through #262
+
+- [Launch checkpoint](docs/LAUNCH_CHECKPOINT.md) records the shipped founder changes, live sync probe, recovery evidence and remaining release gates. Independent review and CI passed for #262. Production loss-to-device timing remains unverified.
 
 ### 2026-12-05, cloud-based roadmap continuation
 
