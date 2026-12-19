@@ -79,6 +79,16 @@ def account_key(connection_id: int) -> str:
     return f"mtapi:{int(connection_id)}"
 
 
+def review_fill(connection_id: int, row) -> dict:
+    """Exact, owner-scoped evidence shared by the trade ledger and alert reviews."""
+    return {
+        "entry_key": f"{account_key(connection_id)}:{row['uid']}", "position_id": row["position_id"],
+        "symbol": row["symbol"], "side": row["side"], "volume": _money(row["volume"]),
+        "open_time": _iso(row["open_time"]), "close_time": _iso(row["close_time"]),
+        "net_profit": _money(row["net_profit"]),
+    }
+
+
 def encode_cursor(close_time: datetime, uid: str) -> str:
     raw = json.dumps([close_time.astimezone(timezone.utc).isoformat(), uid]).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
@@ -462,12 +472,10 @@ class ReadModels:
         page, more = rows[:limit], len(rows) > limit
         return {
             "trades": [{
-                "entry_key": f"{account_key(connection_id)}:{r['uid']}", "uid": r["uid"], "position_id": r["position_id"],
-                "symbol": r["symbol"], "alias": r["alias"], "side": r["side"], "volume": _money(r["volume"]),
+                **review_fill(connection_id, r), "uid": r["uid"], "alias": r["alias"],
                 "open_price": _money(r["open_price"]), "close_price": _money(r["close_price"]),
-                "open_time": _iso(r["open_time"]), "close_time": _iso(r["close_time"]),
                 "profit": _money(r["profit"]), "commission": _money(r["commission"]), "swap": _money(r["swap"]),
-                "net_profit": _money(r["net_profit"]), "close_reason": r["close_reason"],
+                "close_reason": r["close_reason"],
             } for r in page],
             "next_cursor": encode_cursor(page[-1]["close_time"], page[-1]["uid"]) if more and page else None,
             "has_more": more,

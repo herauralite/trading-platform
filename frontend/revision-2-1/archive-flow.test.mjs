@@ -500,14 +500,14 @@ test('Guardian link rechecks live session, replays verified closes and clears de
  const b=backend(),request=b.fetch
  const time=seconds=>new Date(Date.now()-seconds*1000).toISOString()
  const trades=[180,120,60].map((s,i)=>({entry_key:'mtapi:7:'+i,position_id:String(i+1),symbol:'INDEX',side:'BUY',volume:'1',open_time:time(s+20),close_time:time(s),net_profit:'-1'}))
- let delayed=false
+ let delayed=false,total=-3
  b.fetch=async(url,opts)=>{
   const reply=await request(url,opts)
   if(!new URL(url).pathname.includes('/connections/7/'))return reply
   const obj=await reply.json()
   if(obj.history){
    obj.history.closed_entry_count=3
-   obj.history.period_stats.net_profit=-3
+   obj.history.period_stats.net_profit=total
    if(delayed)obj.freshness.positions={...obj.freshness.positions,is_stale:true}
   }else obj.trades=trades
   return {...reply,json:async()=>obj}
@@ -519,6 +519,28 @@ test('Guardian link rechecks live session, replays verified closes and clears de
   await until(()=>w.eval('!workspaceBusy'))
   assert.match(main(w),/INDEX/)
   assert.equal(qa(w,'.guardianReplay li').length,3)
+  const chart=q(w,'.grChart')
+  assert.match(chart.getAttribute('aria-label'),/Cumulative net/)
+  assert.deepEqual(qa(w,'.grAxis b').map(x=>x.textContent),['-$1.00','-$2.00','-$3.00'])
+  assert.match(q(w,'.grPrompt').textContent,/40s/)
+  const details=q(w,'.guardianReplay details')
+  assert.equal(details.open,false)
+  click(w,'.guardianReplay summary')
+  assert.equal(details.open,true)
+  assert.match(details.textContent,/1 lot closed/)
+  q(w,'.guardianReplay summary').focus()
+  await refresh(w)
+  assert.equal(q(w,'.guardianReplay details').open,true)
+  assert.equal(w.document.activeElement,q(w,'.guardianReplay summary'))
+  // Half cents must round only after the original decimals have been accumulated.
+  total='-0.095'
+  trades.forEach((t,k)=>t.net_profit=['-0.01','-0.075','-0.01'][k])
+  await refresh(w)
+  assert.deepEqual(qa(w,'.grAxis b').map(x=>x.textContent),['-$0.01','-$0.09','-$0.10'])
+  assert.equal(q(w,'.grValues strong').textContent,'-$0.10')
+  trades[2].close_time=time(40)
+  await refresh(w)
+  assert.equal(q(w,'.guardianReplay details').open,false)
   assert.equal(b.writes.length,0)
   delayed=true
   await refresh(w)
@@ -529,5 +551,189 @@ test('Guardian link rechecks live session, replays verified closes and clears de
   await until(()=>w.eval("page==='guardianReview'&&!workspaceBusy"))
   assert.equal(w.location.hash,'')
   assert.ok(b.calls.every(c=>c.method==='GET'))
+ }finally{w.close()}
+})
+
+// Both logins have the same instrument and exit times. Each also has a later
+// qualifying streak. The sign-in default and newest streak are both wrong.
+const ref='r'.repeat(24), exactPath='/founder-beta#guardian-review='+ref
+function alertWorkspace(){
+ const b=backend(), base=b.fetch
+ b.selected['900000001']='mtapi:9'
+ const now=Date.now(),stamp=age=>new Date(now-age*1000).toISOString()
+ const ledger=id=>[910,900,840,780,180,120,60].map((age,i)=>({
+   entry_key:'mtapi:'+id+':'+i,position_id:String(Math.max(i,1)),symbol:'INDEX',side:'BUY',volume:'1',
+   open_time:stamp(i<2?930:age+20),close_time:stamp(age),net_profit:id==='9'?'-5':i>3?'-2':'-1'
+  }))
+ const [a,c,d,e]=ledger('7')
+ b.target={account:'mtapi:7',legs:[[a,c],[d],[e]],expires:stamp(-3600)}
+ b.lookups=[]
+ b.fetch=async(url,opts={})=>{
+  if(new URL(url).pathname==='/guardian/review'){
+   b.lookups.push({url,opts})
+   if(b.block)await b.block
+   return {ok:!b.rejected,status:b.rejected||200,json:async()=>structuredClone(b.target)}
+  }
+  const response=await base(url,opts)
+  const id=/\/connections\/(7|9)\//.exec(url)?.[1]
+  if(!id)return response
+  const obj=await response.json()
+  const trades=ledger(id)
+  if(b.correction)trades[0].net_profit='-91'
+  if(obj.history){
+   obj.history.closed_entry_count=b.large?1001:trades.length
+   obj.history.period_stats.net_profit=(id==='9'?-35:-10)-(b.correction?90:0)
+   if(b.stale)obj.freshness.closed_positions.is_stale=true
+  }else obj.trades=trades
+  return {...response,json:async()=>obj}
+ }
+ return b
+}
+
+test('Telegram opens only the original account and grouped exits, preserves preference and follows explicit switches',async()=>{
+ const b=alertWorkspace(),w=await boot(b,{path:exactPath})
+ try{
+  assert.equal(w.location.hash,'')
+  assert.equal(b.lookups.length,2)
+  const {url,opts}=b.lookups[0]
+  assert.equal(url,'https://api.talitrade.com/guardian/review')
+  assert.equal(opts.method,'POST')
+  assert.equal(opts.cache,'no-store')
+  assert.equal(opts.redirect,'error')
+  assert.deepEqual(JSON.parse(opts.body),{ref})
+  assert.equal(opts.headers.Authorization,'Bearer '+OWNER)
+  assert.equal(selected(w),'mtapi:7')
+  assert.match(main(w),/1234/)
+  assert.doesNotMatch(main(w),/5678|Choose the account|Earlier sequences/)
+  assert.equal(qa(w,'.grCase').length,1)
+  assert.equal(q(w,'.grValues strong').textContent,'-$4.00')
+  click(w,'.grSummary')
+  await refresh(w)
+  assert.ok(q(w,'.guardianReplay details').open)
+  click(w,'#main [data-open="switch"]')
+  click(w,'#dialog [data-select="mtapi:7"]')
+  assert.equal(q(w,'.grValues strong').textContent,'-$4.00')
+  click(w,'#main [data-open="switch"]')
+  click(w,'#dialog [data-select="mtapi:9"]')
+  await until(()=>w.eval('!workspaceBusy'))
+  assert.equal(selected(w),'mtapi:9')
+  assert.match(main(w),/5678/)
+  assert.doesNotMatch(main(w),/1234/)
+  assert.equal(b.lookups.length,3)
+  assert.equal(b.writes.length,0)
+ }finally{w.close()}
+})
+
+test('Unresolved, archived, mismatched, expired and incomplete links never select a substitute',async()=>{
+ const b=alertWorkspace()
+ b.rejected=404
+ const w=await boot(b,{path:exactPath})
+ try{
+  const hidden=()=>{assert.equal(q(w,'.guardianReplay'),null);assert.doesNotMatch(main(w),/INDEX|Earlier sequences/)}
+  hidden()
+  b.rejected=0
+  const original=structuredClone(b.target)
+  for(const changed of [{account:'mtapi:9'},{expires:new Date(0).toISOString()},{legs:[[],[],[]]},
+    {legs:[[original.legs[0][0]],...original.legs.slice(1)]},{legs:[...original.legs].reverse()}]){
+   b.target={...original,...changed}
+   await refresh(w)
+   hidden()
+  }
+  b.target=original
+  b.archived['900000001'].add('mtapi:7')
+  await refresh(w);hidden()
+  b.archived['900000001'].clear()
+  await refresh(w)
+  assert.equal(qa(w,'.grCase').length,1)
+  b.correction=true
+  await refresh(w);hidden()
+  b.correction=false
+  b.stale=true
+  await refresh(w);hidden()
+  b.stale=false
+  b.rejected=404
+  await refresh(w);hidden()
+  assert.equal(b.writes.length,0)
+ }finally{w.close()}
+})
+
+test('An older response cannot take over after navigation or a session change',async()=>{
+ for(const action of ['done','logout']){
+  const b=alertWorkspace(),w=await boot(b,{path:exactPath})
+  let release
+  try{
+   b.block=new Promise(resolve=>release=resolve)
+   w.eval('refreshWorkspace()')
+   await until(()=>b.lookups.length===3)
+   if(action==='done')click(w,'#main [data-page="home"]')
+   else {
+    w.localStorage.removeItem('tali_session_token_v1')
+    w.dispatchEvent(new w.StorageEvent('storage',{key:'tali_session_token_v1'}))
+   }
+   release()
+   await until(()=>w.eval('!workspaceBusy'))
+   assert.equal(q(w,'.guardianReplay'),null)
+   assert.doesNotMatch(main(w),/Trade review/)
+   if(action==='logout')assert.doesNotMatch(main(w),/1234|5678/)
+   assert.equal(b.writes.length,0)
+  }finally{release?.();w.close()}
+ }
+})
+
+test('An unlinked test never implies a real trigger, even with one account',async()=>{
+ const b=alertWorkspace()
+ delete b.cards['900000001'][9]
+ delete b.cards['900000001'][3]
+ const w=await boot(b,{path:'/founder-beta#guardian-review'})
+ try{
+  assert.match(main(w),/No trade is linked/)
+  assert.equal(q(w,'.guardianReplay'),null)
+  assert.equal(b.lookups.length,0)
+ }finally{w.close()}
+})
+
+test('A second link while the profile is open never falls back to a newer sequence',async()=>{
+ for(const hash of ['guardian-review='+'x'.repeat(24),'guardian-review=malformed']){
+  const b=alertWorkspace()
+  delete b.cards['900000001'][9]
+  delete b.cards['900000001'][3]
+  const w=await boot(b,{path:exactPath})
+  try{
+   assert.equal(q(w,'.grValues strong').textContent,'-$4.00')
+   click(w,'[data-open="profile"]')
+   b.rejected=404
+   w.location.hash=hash
+   await until(()=>w.location.hash===''&&!w.eval('workspaceBusy'))
+   if(!q(w,'#overlay').hidden)click(w,'#dialog [data-close]')
+   assert.equal(q(w,'.guardianReplay'),null)
+   assert.match(main(w),/review is unavailable/)
+   assert.equal(b.writes.length,0)
+  }finally{w.close()}
+ }
+})
+
+test('A large ledger uses only verified alert evidence, without populating aggregate charts',async()=>{
+ const b=alertWorkspace()
+ b.large=true
+ const w=await boot(b,{path:exactPath})
+ try{
+  assert.equal(q(w,'.grValues strong').textContent,'-$4.00')
+  assert.equal(w.eval('current().closed'),null)
+  assert.equal(w.eval('current().net'),null)
+  b.stale=true
+  await refresh(w)
+  assert.equal(q(w,'.guardianReplay'),null)
+ }finally{w.close()}
+})
+
+test('A withdrawn review is removed even behind an open dialog',async()=>{
+ const b=alertWorkspace(),w=await boot(b,{path:exactPath})
+ try{
+  click(w,'[data-open="profile"]')
+  b.rejected=404
+  await refresh(w)
+  assert.equal(q(w,'.guardianReplay'),null)
+  click(w,'#dialog [data-close]')
+  assert.match(main(w),/review is unavailable/)
  }finally{w.close()}
 })

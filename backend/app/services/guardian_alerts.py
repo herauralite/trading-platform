@@ -60,7 +60,7 @@ async def setup(conn):
         ADD COLUMN IF NOT EXISTS profit_ms INTEGER"""))
 
 
-def detect(rows, now, since):
+def detect(rows, now, since, *, sequences=None):
     """Mirror #253 per symbol. Require the latest completed interval to be the trigger."""
     groups = defaultdict(list)
     identities, exits = {}, set()
@@ -80,30 +80,33 @@ def detect(rows, now, since):
             signature = (sym, start, row["side"])
             if identities.setdefault(pid, signature) != signature:
                 return []
-            groups[sym].append((start, end, net))
+            groups[sym].append((start, end, net, row))
         results = []
         for sym, fills in groups.items():
             intervals = []
-            for start, end, net in sorted(fills):
+            for start, end, net, row in sorted(fills):
                 if intervals and start <= intervals[-1][1]:
                     last = intervals[-1]
                     last[1] = max(last[1], end)
                     last[2] += net
+                    last[3].append(row)
                 else:
-                    intervals.append([start, end, net])
+                    intervals.append([start, end, net, [row]])
             streak, warned, trigger = [], False, None
-            for start, end, net in intervals:
+            for start, end, net, members in intervals:
                 trigger = None
                 if net >= 0 or start < since:
                     streak, warned = [], False
                     continue
-                if streak and start - streak[-1] > timedelta(seconds=90):
+                if streak and start - streak[-1][0] > timedelta(seconds=90):
                     streak, warned = [], False
-                streak = (streak + [end])[-3:]
-                if not warned and len(streak) == 3 and end - streak[0] <= timedelta(minutes=10):
+                streak = (streak + [(end, members)])[-3:]
+                if not warned and len(streak) == 3 and end - streak[0][0] <= timedelta(minutes=10):
                     warned, trigger = True, end
             if trigger and now - trigger <= MAX_AGE:
                 results.append((sym, trigger))
+                if sequences is not None:
+                    sequences[sym, trigger] = [members for _, members in streak]
         return results
 
 
@@ -232,13 +235,13 @@ _SCOPE = """
 """
 
 
-async def _signals(conn, scope):
+async def _signals(conn, scope, *, sequences=None):
     rows = (await conn.execute(text("""
-        SELECT position_id,symbol,side,volume,open_time,close_time,net_profit
+        SELECT uid,position_id,symbol,side,volume,open_time,close_time,net_profit
         FROM mtapi_closed_positions WHERE connection_id=:id
         AND close_time>=now()-interval '30 days' LIMIT 101
     """), {"id": scope["id"]})).mappings().all()
-    return detect(rows, scope["observed"], scope["since"])
+    return detect(rows, scope["observed"], scope["since"], sequences=sequences)
 
 
 async def check():
@@ -271,7 +274,8 @@ async def notify(uid, scope, symbol, end):
     async with bot.engine.connect() as conn:
         await conn.execution_options(isolation_level="REPEATABLE READ")
         # Reconciliation can revise earlier fills after the initial scan.
-        if (symbol, end) not in await _signals(conn, scope):
+        sequences = {}
+        if (symbol, end) not in await _signals(conn, scope, sequences=sequences):
             return
         claimed = await conn.scalar(text("""
           INSERT INTO telegram_alert_receipts(user_id,event_key)
@@ -302,7 +306,7 @@ async def notify(uid, scope, symbol, end):
                      "https://www.talitrade.com/founder-beta\n/guardian_off to stop")
     ms = await _send(uid, message, markup=markup) if markup else await _send(uid, message)
     if token:
-        guardian_review.schedule(params, token)
+        guardian_review.schedule({**params, "legs": sequences[symbol, end]}, token)
     async with bot.engine.begin() as conn:
         await conn.execute(text("""UPDATE telegram_guardian_pilot SET last_alert_ms=:ms,
           last_close_ms=CAST(extract(epoch FROM clock_timestamp()-CAST(:end AS timestamptz))*1000 AS integer)

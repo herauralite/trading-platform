@@ -33,7 +33,7 @@
   function trades(items,kind){
     if(!Array.isArray(items))return null;
     // A gross profit is not interchangeable with net P&L, even for a single position.
-    return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),netDecimal:kind==='closed'?String(t.net_profit):null,openTime:t.open_time,positionId:String((kind==='closed'?t.position_id:t.id)??'').trim(),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
+    return items.map(t=>({entryKey:t.entry_key,symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),netDecimal:kind==='closed'?String(t.net_profit):null,openTime:t.open_time,positionId:String((kind==='closed'?t.position_id:t.id)??'').trim(),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
       pnl:kind==='pending'?null:number(t.net_profit),closeTime:kind==='closed'?t.close_time:null,day:kind==='closed'?text(t.close_time).slice(0,10):''}));
   }
   // The aggregate and the fills come from separate reads. Compare their
@@ -83,6 +83,11 @@
       validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd):summaryUntil,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
       positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
+      // Above the lifetime page cap only a resolved alert can supply bounded
+      // evidence. Never project those rows into the rest of the workspace.
+      alertHistoryUntil:fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&
+        Number.isSafeInteger(s.history.closed_entry_count)&&s.history.closed_entry_count>1000?
+        Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
       closed:available?trades(closed.trades,'closed'):null};
   }
   function fromLegacy(a,report,now){
@@ -183,7 +188,11 @@
   }
   // Historical only. Count distinct, flat-to-flat intervals per instrument.
   // A split exit or any overlapping position extends an interval, never a streak.
-  function guardianReplay(account,days,now=Date.now()){
+  function guardianReplay(account,days,now=Date.now(),target=null){
+    if(target && (target.account!==account?.id || !(Date.parse(target.expires)>now)))return null;
+    if(target&&account.alertHistoryUntil>now){
+      account={...account,historyUntil:account.alertHistoryUntil,closed:trades(target.legs.flat(),'closed')};
+    }
     const ledger=reviewCloses(account,days,now);
     if(!ledger||!Array.isArray(account.positions)||!(account.positionsUntil>now))return null;
     const bySymbol=new Map(),identities=new Map(),alerts=[];
@@ -197,7 +206,8 @@
       if(previous&&(previous.symbol!==t.symbol||previous.start!==start||previous.side!==t.side))return null;
       identities.set(id,{symbol:t.symbol,start,side:t.side});
       if(!bySymbol.has(t.symbol))bySymbol.set(t.symbol,[]);
-      bySymbol.get(t.symbol).push({start,end,side:t.side,lots:t.lots,decimal:t.netDecimal});
+      bySymbol.get(t.symbol).push({start,end,entryKey:t.entryKey,side:t.side,lots:t.lots,decimal:t.netDecimal,
+        positionId:id,openTime:t.openTime,closeTime:t.closeTime});
     }
     for(const [symbol,fills] of bySymbol){
       const intervals=[];
@@ -210,6 +220,9 @@
         }
       }
       let streak=[],warned=false;
+      // Net decimals are validated above to at most 64 fractional digits.
+      // Keep the exact signed units through the final exit, including partial fills.
+      const exact=new Map();
       for(const interval of intervals){
         if(interval.end===Infinity)break;
         // Align the original broker decimals before adding. A flat split exit
@@ -218,12 +231,30 @@
         const scale=Math.max(...parts.map(([,fraction=''])=>fraction.length));
         const units=parts.reduce((sum,[whole,fraction=''])=>sum+BigInt(whole+fraction.padEnd(scale,'0')),0n);
         interval.pnl=Number(String(units)+'e-'+scale);
+        exact.set(interval,units*10n**BigInt(64-scale));
         if(units>=0n||interval.start<now-days*86400000){streak=[];warned=false;continue}
         if(streak.length&&interval.start-streak.at(-1).end>90000){streak=[];warned=false}
         streak.push(interval);
         if(streak.length>3)streak.shift();
-        if(!warned&&streak.length===3&&interval.end-streak[0].end<=600000){
-          alerts.push({symbol,at:interval.end,intervals:streak.slice()});
+        if((target||!warned)&&streak.length===3&&interval.end-streak[0].end<=600000){
+          // An alert may start after opt-in halfway through a historical streak.
+          // Require the complete set of fills in each of its three intervals.
+          if(target&&!streak.every((leg,k)=>{
+            const evidence=new Map(target.legs[k].map(row=>[row.entry_key,row]));
+            return evidence.size===leg.fills.length&&leg.fills.every(fill=>{
+              const row=evidence.get(fill.entryKey);
+              return row&&row.symbol===symbol&&row.side===fill.side&&row.position_id===fill.positionId&&
+                row.open_time===fill.openTime&&row.close_time===fill.closeTime&&
+                row.volume===fill.lots&&row.net_profit===fill.decimal;
+            });
+          }))continue;
+          let total=0n;
+          const legs=streak.map(leg=>{
+            const value=exact.get(leg);
+            total+=value;
+            return {...leg,net:String(value)+'e-64',cumulative:String(total)+'e-64'};
+          });
+          alerts.push({symbol,at:interval.end,intervals:legs});
           warned=true;
         }
       }

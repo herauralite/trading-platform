@@ -172,7 +172,9 @@ with sync_playwright() as pw:
    p.get_by_text('1 of 3 finished positive').wait_for()
    p.locator('.guardianReplay').wait_for()
    assert p.locator('.guardianReplay li').count()==3
-   assert '40.0s after exit' in p.inner_text('.guardianReplay')
+   assert 'Fastest re-entry · 40s' in p.inner_text('.grPrompt')
+   p.locator('.guardianReplay summary').first.press('Enter')
+   assert p.inner_text('.guardianReplay').count('Re-entry after 40s')==2
    assert 'No alerts sent' in p.inner_text('.guardianReplay')
    p.locator('[data-closepoint]').first.click()
    assert '5.00' in p.inner_text('#lensTrade')

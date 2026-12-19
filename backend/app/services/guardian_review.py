@@ -1,5 +1,6 @@
 """Optional private Guardian pause. No broker reads, trading actions or routine writes."""
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ import httpx
 from sqlalchemy import text
 
 from app.services import community_bot as bot, guardian_alerts as alerts
+from app.services.matchtrader_api.read_models import account_key, review_fill
 
 FLAG = "TALITRADE_GUARDIAN_REVIEW_ENABLED"
 REVIEW = "https://www.talitrade.com/founder-beta#guardian-review"
@@ -32,6 +34,12 @@ async def setup(conn):
         connection_id BIGINT NOT NULL, generation TEXT NOT NULL, consent TIMESTAMPTZ NOT NULL,
         offered TIMESTAMPTZ NOT NULL DEFAULT now(), due TIMESTAMPTZ, finished BOOLEAN NOT NULL DEFAULT FALSE,
         PRIMARY KEY(user_id, event_key))"""))
+    await conn.execute(text("""ALTER TABLE telegram_guardian_reviews
+        ADD COLUMN IF NOT EXISTS review_ref TEXT,
+        ADD COLUMN IF NOT EXISTS trigger_at TIMESTAMPTZ,
+        ADD COLUMN IF NOT EXISTS evidence_tag TEXT"""))
+    await conn.execute(text("""CREATE UNIQUE INDEX IF NOT EXISTS guardian_review_ref
+        ON telegram_guardian_reviews(review_ref) WHERE review_ref IS NOT NULL"""))
     await conn.execute(text("""CREATE INDEX IF NOT EXISTS guardian_due
         ON telegram_guardian_reviews(user_id, due) WHERE NOT finished AND due IS NOT NULL"""))
 
@@ -78,17 +86,72 @@ async def rehearse(uid, number):
             "text": "Guardian · Cooldown test only\nNo trade triggered this. Tap Pause 5 min within three minutes."}
 
 
+def evidence_tag(legs):
+    """Bind every original fill and its interval without copying a ledger into the bot table."""
+    fields = ("uid", "position_id", "symbol", "side", "open_time", "close_time", "volume", "net_profit")
+    values = [[[str(fill[k]) for k in fields] for fill in leg] for leg in legs]
+    return hashlib.sha256(json.dumps(values, separators=(",", ":")).encode()).hexdigest()
+
+
 async def remember(conn, params, token):
     # Only after the alert has been accepted. Bind the offer to the claimed receipt,
     # the subscription at the time of the warning and the same connection generation.
     await conn.execute(text("""INSERT INTO telegram_guardian_reviews
-        (user_id,event_key,token,connection_id,generation,consent)
-        SELECT :u,:key,:token,:id,:gen,:enabled FROM telegram_alert_receipts
+        (user_id,event_key,token,connection_id,generation,consent,review_ref,trigger_at,evidence_tag)
+        SELECT :u,:key,:token,:id,:gen,:enabled,:ref,:end,:tag FROM telegram_alert_receipts
         WHERE user_id=:u AND event_key=:key ON CONFLICT DO NOTHING"""),
-        {**params, "gen": str(params["gen"]), "token": token})
+        {**params, "gen": str(params["gen"]), "token": token,
+         "ref": secrets.token_urlsafe(18), "tag": evidence_tag(params["legs"])})
 
 
 _pending = {}
+
+
+async def resolve(uid, ref):
+    """Read an issued review through its original owner, consent and live connection."""
+    if not live() or uid != alerts.owner() or not isinstance(ref, str) or not re.fullmatch(r"[\w-]{24}", ref, re.ASCII):
+        return None
+    async with bot.engine.connect() as conn:
+        await conn.execution_options(isolation_level="REPEATABLE READ")
+        row = (await conn.execute(text("""
+            SELECT r.connection_id, r.trigger_at, r.evidence_tag,
+                   greatest(r.consent,c.created_at) AS since,
+                   r.offered + interval '24 hours' AS expires
+            FROM telegram_guardian_reviews r
+            JOIN telegram_guardian_pilot p ON p.user_id=r.user_id AND p.enabled_since=r.consent
+            JOIN mtapi_connections c ON c.user_id=r.user_id AND c.id=r.connection_id
+            WHERE r.user_id=:u AND r.review_ref=:ref AND r.finished AND r.event_key LIKE 'guardian:%'
+              AND r.offered > now()-interval '24 hours' AND r.trigger_at IS NOT NULL
+              AND c.generation::text=r.generation AND c.status='active' AND c.disconnected_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM account_workspace_archive a WHERE a.user_id=c.user_id
+                  AND a.provider='matchtrader_api' AND a.platform_host=c.platform_host
+                  AND a.external_login=c.external_login AND a.archived_at>=c.created_at)
+        """), {"u": uid, "ref": ref})).mappings().first()
+        if not row:
+            return None
+        # Replay at the alert boundary. A later streak cannot replace this one.
+        end, cid = row["trigger_at"], row["connection_id"]
+        fills = (await conn.execute(text("""
+            SELECT uid,position_id,symbol,side,volume,open_time,close_time,net_profit
+            FROM mtapi_closed_positions WHERE connection_id=:id
+              AND close_time BETWEEN CAST(:at AS timestamptz)-interval '30 days' AND :at
+            LIMIT 101
+        """), {"id": cid, "at": end})).mappings().all()
+        sequences = {}
+        alerts.detect(fills, end, row["since"], sequences=sequences)
+        for (symbol, at), legs in sequences.items():
+            if at == end and evidence_tag(legs) == row["evidence_tag"]:
+                # A later import may show that the instrument was never flat at
+                # the last exit. This invalidates the sequence even if every
+                # original fill is still present.
+                if await conn.scalar(text("""
+                    SELECT 1 FROM mtapi_closed_positions WHERE connection_id=:id
+                        AND symbol=:symbol AND open_time<=:at AND close_time>:at LIMIT 1
+                """), {"id": cid, "symbol": symbol, "at": end}):
+                    return None
+                return {"account": account_key(cid), "expires": row["expires"].isoformat(),
+                        "legs": [[review_fill(cid, fill) for fill in leg] for leg in legs]}
+    return None
 
 
 async def _register(params, token):
@@ -164,7 +227,7 @@ async def _claim(uid, token=None, action="expire"):
 async def _authorized(uid, token, action):
     # Recheck after claim commit. Do not hold any locks across Telegram I/O.
     async with bot.engine.connect() as conn:
-        return await conn.scalar(text("""SELECT r.event_key FROM telegram_guardian_reviews r
+        return (await conn.execute(text("""SELECT r.event_key,r.review_ref FROM telegram_guardian_reviews r
             JOIN telegram_guardian_pilot p ON p.user_id=r.user_id AND p.enabled_since=r.consent
             JOIN mtapi_connections c ON c.id=r.connection_id AND c.user_id=r.user_id
             WHERE r.token=:token AND r.user_id=:u AND r.generation=c.generation::text
@@ -176,7 +239,7 @@ async def _authorized(uid, token, action):
                          AND NOT a.finished AND a.due>now() AND a.token<>r.token
                          AND (a.event_key LIKE 'test:%') = (r.event_key LIKE 'test:%')
                          AND :expired)))"""),
-            dict(u=uid,token=token,pause=action=="pause",expired=action=="expire"))
+            dict(u=uid,token=token,pause=action=="pause",expired=action=="expire"))).first()
 
 
 async def _message(uid, token, action):
@@ -188,15 +251,26 @@ async def _message(uid, token, action):
     else:
         body = {"expire": "Five minutes are up.", "end": "Break ended.",
                 "review": "Ready to look back?"}[action]
-        body += " Open Review and check the selected account. What changed between entries?"
-        markup = json.dumps({"inline_keyboard": [[{"text": "Review trades", "url": REVIEW}]]})
+        body += " What changed between entries?"
     async with httpx.AsyncClient(timeout=3) as client:
-        key = await _authorized(uid, token, action)
-        if not key or (not live() and not key.startswith('test:')):
+        receipt = await _authorized(uid, token, action)
+        if not receipt or (not live() and not receipt.event_key.startswith("test:")):
             return False
-        if key.startswith('test:'):
+        test = receipt.event_key.startswith("test:")
+        if action != "pause":
+            # A pre-upgrade live offer has no verified binding. Never guess a trade.
+            if not test and not receipt.review_ref:
+                body += " The original sequence is unavailable for this older alert."
+                markup = None
+            else:
+                url = REVIEW if test else f"{REVIEW}={receipt.review_ref}"
+                markup = json.dumps({"inline_keyboard": [[{"text": "Review trades", "url": url}]]})
+        if test:
             body = "Guardian · Cooldown test only\n" + body
-        await bot.api(client, "sendMessage", data={"chat_id": uid, "text": body, "reply_markup": markup})
+        data = {"chat_id": uid, "text": body}
+        if markup:
+            data["reply_markup"] = markup
+        await bot.api(client, "sendMessage", data=data)
     return True
 
 
