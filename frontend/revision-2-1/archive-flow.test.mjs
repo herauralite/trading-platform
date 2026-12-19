@@ -500,14 +500,14 @@ test('Guardian link rechecks live session, replays verified closes and clears de
  const b=backend(),request=b.fetch
  const time=seconds=>new Date(Date.now()-seconds*1000).toISOString()
  const trades=[180,120,60].map((s,i)=>({entry_key:'mtapi:7:'+i,position_id:String(i+1),symbol:'INDEX',side:'BUY',volume:'1',open_time:time(s+20),close_time:time(s),net_profit:'-1'}))
- let delayed=false
+ let delayed=false,total=-3
  b.fetch=async(url,opts)=>{
   const reply=await request(url,opts)
   if(!new URL(url).pathname.includes('/connections/7/'))return reply
   const obj=await reply.json()
   if(obj.history){
    obj.history.closed_entry_count=3
-   obj.history.period_stats.net_profit=-3
+   obj.history.period_stats.net_profit=total
    if(delayed)obj.freshness.positions={...obj.freshness.positions,is_stale:true}
   }else obj.trades=trades
   return {...reply,json:async()=>obj}
@@ -528,8 +528,19 @@ test('Guardian link rechecks live session, replays verified closes and clears de
   click(w,'.guardianReplay summary')
   assert.equal(details.open,true)
   assert.match(details.textContent,/1 lot closed/)
-  click(w,'.guardianReplay summary')
-  assert.equal(details.open,false)
+  q(w,'.guardianReplay summary').focus()
+  await refresh(w)
+  assert.equal(q(w,'.guardianReplay details').open,true)
+  assert.equal(w.document.activeElement,q(w,'.guardianReplay summary'))
+  // Half cents must round only after the original decimals have been accumulated.
+  total='-0.095'
+  trades.forEach((t,k)=>t.net_profit=['-0.01','-0.075','-0.01'][k])
+  await refresh(w)
+  assert.deepEqual(qa(w,'.grAxis b').map(x=>x.textContent),['-$0.01','-$0.09','-$0.10'])
+  assert.equal(q(w,'.grValues strong').textContent,'-$0.10')
+  trades[2].close_time=time(40)
+  await refresh(w)
+  assert.equal(q(w,'.guardianReplay details').open,false)
   assert.equal(b.writes.length,0)
   delayed=true
   await refresh(w)

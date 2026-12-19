@@ -1060,10 +1060,10 @@ function guardianReplayCard(a,days=lens.days){
    return '<article class="grCase"><div class="grTitle"><h3>'+esc(symbol)+'</h3><time>'+esc(stamp)+' · '+full(at).slice(11,19)+' UTC</time></div>'+
      '<div class="grValues"><strong>'+amount(sum)+'</strong><span class="small muted">Cumulative P&amp;L</span></div>'+chart+'<div class="grAxis">'+axis+'</div>'+
      '<div class="grPrompt">'+icon('guardian')+'<p>Fastest re-entry · <b>'+esc(gap(fastest))+'</b><br><span class="small muted">What changed before you went back in?</span></p></div>'+
-     '<details><summary class="grSummary">Entry and exit details</summary><ol class="grList">'+lines+'</ol><p class="grDetail">Three losses on one instrument within 10 minutes. Both re-entries were within 90 seconds. Overlapping positions and partial exits count together.</p></details></article>';
+     '<details data-review-key="'+esc(JSON.stringify([symbol,at]))+'"><summary class="grSummary">Entry and exit details</summary><ol class="grList">'+lines+'</ol><p class="grDetail">Three losses on one instrument within 10 minutes. Both re-entries were within 90 seconds. Overlapping positions and partial exits count together.</p></details></article>';
  }
  const more=matches.length-1;
- return '<div class="guardianReplay">'+renderMatch(matches[0])+(more?'<details class="grMore"><summary class="grSummary">Earlier sequences ('+more+')</summary>'+matches.slice(1).map(renderMatch).join('')+'</details>':'')+
+ return '<div class="guardianReplay" data-review-account="'+esc(a.id)+'" data-days="'+days+'">'+renderMatch(matches[0])+(more?'<details class="grMore" data-review-key="more"><summary class="grSummary">Earlier sequences ('+more+')</summary>'+matches.slice(1).map(renderMatch).join('')+'</details>':'')+
   '<p class="grDetail">Replay only · No alerts sent by this view. Imports may have gaps.</p></div>';
 }
 
@@ -2813,6 +2813,9 @@ function renderSync(){
   syncBehindDialog=!$('#overlay').hidden;
   if(syncBehindDialog)return;
   const active=document.activeElement,visual=$('.tv-account');
+  const replay=$('.guardianReplay');
+  const openReviews=new Set([...(replay?.querySelectorAll('details[open]')||[])].map(d=>d.dataset.reviewKey));
+  const focusReview=active?.closest('.guardianReplay details')?.dataset.reviewKey;
   const wallet=active?.closest('.walletCard')&&active.dataset.wallet;
   const keepChart=visual?.dataset.account===selected&&visual?.dataset.scope;
   const expanded=keepChart&&[...visual.querySelectorAll('.tv-panel details')].map(d=>d.open);
@@ -2822,6 +2825,19 @@ function renderSync(){
   let selection=null;try{if(typeof active?.selectionStart==='number')selection=[active.selectionStart,active.selectionEnd]}catch(_){}
   render(true);
   if(wallet)[...document.querySelectorAll('.walletMore')].find(b=>b.dataset.wallet===wallet)?.focus({preventScroll:true});
+  const nextReplay=$('.guardianReplay');
+  if(replay&&nextReplay&&nextReplay.dataset.reviewAccount===replay.dataset.reviewAccount&&nextReplay.dataset.days===replay.dataset.days){
+    nextReplay.querySelectorAll('.step').forEach(el=>el.style.animation='none');
+    for(const d of nextReplay.querySelectorAll('details[data-review-key]')){
+      const key=d.dataset.reviewKey;
+      if(openReviews.has(key)||key===focusReview){
+        const earlier=d.parentElement.closest('.grMore');
+        if(earlier)earlier.open=true;
+        d.open=openReviews.has(key);
+        if(key===focusReview)d.querySelector('summary').focus({preventScroll:true});
+      }
+    }
+  }
   const refreshed=$('.tv-account');
   if(keepChart&&refreshed?.dataset.scope===keepChart&&refreshed.dataset.account===visual.dataset.account){
     refreshed.querySelectorAll('.tv-panel details').forEach((d,i)=>d.open=!!expanded[i]);
