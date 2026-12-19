@@ -663,6 +663,121 @@ body.reduce *,body.reduce *::before,body.reduce *::after{animation-duration:.001
 .arrival label:has(:focus-visible){outline:2px solid var(--action);outline-offset:2px}
 .openPerformance{margin:16px 0}.openPerformance .proGraph{margin-block:16px}.activityFlag{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px}
 @media(max-width:420px){.pillarform .arrival label{font-size:12px}.historyArea .tabs .tab{padding-inline:7px}}
+</style><style id="founder-home">
+.homeHeading{display:flex;align-items:center;justify-content:space-between;margin:0 0 16px;gap:12px}
+.homeHeading h1{font-size:26px}
+.homeHeading .btn{background:#70caff10;color:var(--action);padding:9px 14px;border-color:#70caff30}
+.otherLimits{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.otherLimits .overview-risk.compact-guardian{margin:0;flex:1 0 min(100%,180px);grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),180px))}
+.homeRight .rule .row{gap:6px}
+.homeRight .rule .pill{white-space:normal}
+.homeRight .morningRoutine .sectionhead{flex-wrap:wrap}
+.homeLeft .studyReturn .flight{width:41%}
+.homeColumns .homeLeft:only-child{grid-area:auto}
+.founderHome .homeColumns:not(:has(.homeLeft>.card)){display:block}
+.founderHome .homeColumns:not(:has(.homeLeft>.card)) .homeRight{display:grid}
+@media(max-width:960px){.founderHome .homeColumns:not(:has(.homeLeft>.card)){display:grid}}
+/* Existing workspace tokens and navigation. Keep last-known, scoped and aggregate values distinct. */
+.founderHome{--home-gap:clamp(14px,1.4vw,22px);gap:var(--home-gap);align-items:start}
+.founderHome .card{overflow-wrap:anywhere}
+.founderHome .horizon{background:#192e46;isolation:isolate;position:relative;overflow:hidden;padding:0;box-shadow:0 12px 32px #0b14231f}
+.horizon .skyArt{position:absolute;z-index:-1;top:0;right:0;stroke:none;width:min(80%,740px);height:calc(100% - 42px);pointer-events:none}
+.horizonInfo{padding:23px 26px 16px;max-width:57%;background:linear-gradient(90deg,#192e46 36%,#192e46b8 70%,transparent)}
+.horizonInfo .row{flex-wrap:wrap;gap:7px 12px}
+.horizonInfo h2{font-weight:600;font-size:18px;letter-spacing:-.35px;line-height:1.3}
+.horizonInfo .small{margin-top:4px;color:#bfd4e7}
+.horizonInfo .pill{background:#12263e}
+.horizonInfo .balanceLabel{margin-top:18px;font-size:13px}
+.horizonInfo .mainAmount{font-size:clamp(32px,3.2vw,44px);letter-spacing:-1.4px;font-weight:650;line-height:1.17}
+.horizon .snapshotLine{display:grid;align-items:start;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:16px;padding:15px 26px;background:#13263cf2;border-top:1px solid #c2e5ff1f}
+.horizon .metric{background:none;padding:0;border-radius:0}
+.horizon .metric+.metric{padding-left:18px;border-left:1px solid #ffffff20}
+.horizon .metric p:empty{display:none}
+.horizon .metric .value{margin:3px 0;font-size:clamp(18px,1.55vw,23px)}
+.horizon .snapshotLine .btn{align-self:center}
+.homeColumns{display:grid;grid-template-columns:minmax(0,1.52fr) minmax(0,1fr);align-items:start;gap:var(--home-gap);grid-template-areas:"performance safety"}
+.homeLeft,.homeRight{display:grid;min-width:0;gap:var(--home-gap);grid-template-columns:minmax(0,1fr)}
+.homeLeft{grid-area:performance}.homeRight{grid-area:safety}
+.homeColumns>div>.card{grid-column:1}
+.homeColumns .sectionhead{margin-bottom:10px}
+.homeColumns .rule{border-radius:0;background:none;border-top:1px solid var(--line);padding:13px 0 2px;margin-top:10px}
+.homeColumns .rule h3{font-weight:500}
+.homeColumns .rule .value{font-size:21px;margin-block:6px}
+.homeColumns .rule .bar{height:6px;margin-block:8px}
+.homeColumns .rule .bar i{min-height:6px}
+.homeColumns .note{background:#142436;margin-bottom:4px}
+.homeColumns .phaseProgress{padding-top:7px}
+.homeColumns .refinedPerformance .row{flex-wrap:wrap;gap:4px 14px}
+.homeColumns .refinedPerformance .sectionhead .row{gap:2px}
+.homeColumns .refinedPerformance .value{font-size:28px;margin:3px 0}
+.homeColumns [data-days]{min-width:44px;min-height:40px;padding:6px 11px}
+.homeColumns [data-days][aria-pressed=true]{color:var(--action);background:#70caff14;border-color:#70caff40}
+.homeColumns .tv-account .tv-plot{max-height:268px}
+.homeColumns .tv-account .tv-trend path:last-of-type{vector-effect:non-scaling-stroke}
+.homeColumns .refinedPerformance .btn.link+.btn.link{margin-left:6px}
+.morningSteps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;position:relative;margin:18px 0 10px;isolation:isolate}
+.morningSteps:before{content:"";height:1px;background:#43576c;position:absolute;top:16px;left:12%;right:12%;z-index:-1}
+.morningStep{display:grid;justify-items:center;align-content:start;gap:7px;padding:0;color:var(--muted);font-size:12px}
+.morningStep span{display:grid;place-items:center;border:1px solid #41586c;width:33px;height:33px;border-radius:50%;background:var(--card);font-size:13px;font-weight:600}
+.morningStep.next{color:var(--gold)}.morningStep.done{color:var(--green)}
+.morningStep:is(.next,.done) span{border-color:currentColor}
+.morningStep.next span{background:#393725;box-shadow:0 0 0 4px #f5c8420d}
+.morningStep:hover span{border-color:var(--action)}
+.morningRoutine .row{flex-wrap:wrap;gap:4px}
+.founderHome .studyReturn{display:grid;position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(115deg,#1c3147,#244969);gap:7px;justify-items:start}
+.studyReturn .flight{width:42%;max-width:182px;z-index:-1}
+.studyReturn h2{max-width:72%;text-wrap:balance}
+.studyReturn .btn{background:#82d2ff;color:#10243a;margin-top:7px;border:0}
+.founderHome .portfolioGroup{display:grid;gap:var(--home-gap);grid-template-columns:repeat(2,minmax(0,1fr))}
+.founderHome .portfolioGroup>.card{grid-column:auto}
+.founderHome .portfolioGroup:has(>.card:only-child){grid-template-columns:1fr}
+.founderHome .overview-risk.compact-guardian button{padding:9px 11px;gap:4px}
+.founderHome .compact-guardian :is(.guardian-status,.guardian-identity){font-size:12px}
+.founderHome .walletGrid{gap:14px}
+.founderHome .btn.link:hover{color:#b3e7ff}
+.founderHome>.card:has(.tabs[aria-label="Activity type"]){grid-column:1/-1}
+@media(min-width:760px){
+ .layout:has(.founderHome) .top{background:#192736}
+ .layout:has(.founderHome) .rail{background:#192736}
+ .layout:has(.founderHome) .navitem.active{background:#243e54;color:#90d8ff}
+ .layout:has(.founderHome) .acctpick>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 14px}
+ .layout:has(.founderHome) .acctpick small:last-child{grid-area:1/2/3/3;font-size:12px}
+}
+@media(max-width:1120px){
+ .homeColumns{grid-template-columns:minmax(0,1.24fr) minmax(0,1fr)}
+ .founderHome .portfolioGroup{grid-template-columns:1fr}
+ .horizon .skyArt{width:100%}
+ .horizonInfo{background:linear-gradient(90deg,#192e46 15%,#192e46cc 75%,transparent)}
+}
+@media(max-width:960px){
+ .homeColumns{grid-template-columns:minmax(0,1fr);grid-template-areas:"safety" "performance"}
+ .homeColumns .homeRight,.homeColumns .homeLeft{display:contents}
+ .homeColumns>div>.card{grid-column:1/-1}
+ .homeColumns .homeRight>.card:first-child{grid-row:1}
+ .homeColumns .homeLeft>.card:first-child{grid-row:2}
+ .horizon .snapshotLine{grid-template-columns:repeat(3,minmax(0,1fr));padding:14px 18px}
+ .horizon .snapshotLine .btn{display:none}
+ .horizonInfo{padding:20px 18px 16px;max-width:66%}
+}
+@media(max-width:620px){
+ .horizon .skyArt{height:190px;width:88%;opacity:.9}
+ .horizonInfo{max-width:none;min-height:190px;padding:18px;background:linear-gradient(90deg,#172c45 0%,#172c45c7 52%,#172c4500 100%),linear-gradient(0deg,#192e46,transparent 46%)}
+ .horizonInfo h2{font-size:16px;max-width:82%;text-shadow:0 1px 4px #0c1b2b}
+ .horizonInfo .small{max-width:76%;color:#e5f3ff;text-shadow:0 1px 5px #10263a}
+ .horizonInfo .balanceLabel{margin-top:22px;color:#cee0f1}
+ .horizon .snapshotLine{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 6px;padding:14px 16px}
+ .horizon .metric+.metric{padding:0;border:0}
+ .horizon .metric:nth-child(3){grid-column:1/-1;display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px}
+ .horizon .metric:nth-child(3) .value{font-size:14px}
+ .horizon .metric:nth-child(3) .small{font-size:11px}
+ .founderHome .metricgrid{grid-template-columns:1fr}
+ .homeColumns .tv-account .tv-choice span{padding:12px 4px}
+}
+@media(prefers-reduced-motion:no-preference){
+ body:not(.reduce) .skyArt.arriving .daySun{animation:homeSun 3s cubic-bezier(.21,.66,.21,1) both}
+ .morningStep span{transition:border-color .2s ease}
+}
+@keyframes homeSun{from{transform:translateY(19px)}to{transform:translateY(0)}}
 </style></head><body><div class="layout" id="shell"><aside class="rail" id="rail"></aside><div><header class="top" id="top"></header><main id="main" class="page" tabindex="-1"></main></div><nav class="bottomnav" id="mobile" aria-label="Main navigation"></nav></div><div class="overlay" id="overlay" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" id="dialog"></section></div><div class="sr" role="status" id="announce"></div><script>
 /* TaliTrade adaptive workspace — isolated design implementation. No network or execution. */
 // Display-only state mapping: authoritative statuses, never infer risk from a balance or missing field.
@@ -1375,16 +1490,92 @@ function homeBalances(a){
   </div>
  </section>`;
 }
+// The skyline is decoration only. It never represents market hours or live risk.
+const homeSkyline=(()=>{
+ const towers=(far)=>{
+  const heights=far?[24,30,49,34,19,53,65,46,53,36,61,87,55,41,65,86,72,68,45,72,98,67,54,78,60,74,52,41,32,50,49,59,72,50,86,44,81,41,59,68,99,55,93,63]:[21,37,29,46,31,44,52,37,64,47,64,48,57,32,52,39,34,28,33,28,30,41,55,35,48,59,47,60,43,70];
+  const pitch=far?15:22;
+  return heights.map((h,i)=>{
+   const x=i*pitch,y=177-h;
+   return '<path d="M'+x+' 177V'+y+'h'+(pitch-2)+'v'+h+'z"/>'+
+    (far?'':'<rect x="'+(x+2)+'" y="'+(y+4)+'" width="16" height="'+(h-4)+'" fill="url(#ttWindows)"/>')
+  }).join('')
+ };
+ return `<svg class="skyArt" viewBox="0 0 650 218" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" focusable="false">
+  <defs>
+   <linearGradient id="ttDusk" x2="0" y2="1"><stop stop-color="#193957"/><stop offset=".32" stop-color="#546d9d"/><stop offset=".58" stop-color="#da8c88"/><stop offset=".78" stop-color="#ffd198"/><stop offset="1" stop-color="#273f62"/></linearGradient>
+   <radialGradient id="ttGlow"><stop stop-color="#ffda93" stop-opacity=".88"/><stop offset="1" stop-color="#ffac6e" stop-opacity="0"/></radialGradient>
+   <linearGradient id="ttBay" x2="0" y2="1"><stop stop-color="#485587"/><stop offset="1" stop-color="#12263e"/></linearGradient>
+   <pattern id="ttWindows" width="13" height="13" patternUnits="userSpaceOnUse"><path fill="#ffca8899" d="M1 2h2v1H1zM6 2h1v1H6zM1 6h2v1H1zM9 9h2v1H9z"/></pattern>
+   <linearGradient id="ttFog"><stop stop-color="#192e46"/><stop offset=".42" stop-color="#192e46" stop-opacity=".8"/><stop offset=".82" stop-color="#192e46" stop-opacity="0"/></linearGradient>
+  </defs>
+  <path fill="url(#ttDusk)" d="M0 0h650v218H0z"/>
+  <g class="daySun"><circle cx="478" cy="118" r="131" fill="url(#ttGlow)"/><circle cx="478" cy="118" r="37" fill="#fff0bd"/></g>
+  <g fill="#fff4ec" opacity=".25"><path d="M320 70l86-6 26 2 47 5zM486 49l28-2 15-3 50 5zM420 115l40-2 25 3zM523 92l48-6 54 4z"/></g>
+  <path stroke="#f9e8c6" stroke-width="1.6" d="M291 41h1m86-14h.5m33 24h1m135-29h1m56 35h1M341 70h1"/>
+  <g fill="#545074" opacity=".6">${towers(true)}</g>
+  <path fill="#2b3857" d="M340 177V76h6V63h4V52h3V42h2V24h1v18h2v10h3v11h4v13h6v101zM378 177V93l20-12v96zM584 177V69l10-15V30h2v24l10 15v108z"/>
+  <path fill="url(#ttWindows)" d="M344 82h22v94h-22zM587 77h16v100h-16z"/>
+  <g fill="#192e47">${towers(false)}</g>
+  <path fill="url(#ttBay)" d="M0 176h650v42H0z"/>
+  <path stroke="#f8bd89" opacity=".66" stroke-width="1.5" d="M448 177h73m-54 4h39m-53 2h33m13 2h12m-46 1h29m-39 2h24m4 3h12m-26 3h25m-21 3h9m-21 4h10m10 4h6"/>
+  <g stroke="#13263b" stroke-width="2"><path d="M240 136Q334 187 423 129Q545 196 650 121M260 164H650" stroke-width="4"/><path d="M418 180V127h10v53M418 134h10M432 136v28m15-21v21m16-15v15m19-10v10m109-11v11m15-17v17m16-25v25m14-34v34"/></g>
+  <path fill="url(#ttFog)" d="M0 0h650v218H0z"/>
+ </svg>`
+})();
+function accountHorizon(a){
+ if(!a)return '';
+ const fresh=a.freshness==='fresh',connected=a.freshness!=='disconnected';
+ const delta=fresh&&Number.isFinite(a.equity)&&Number.isFinite(a.balance)?a.equity-a.balance:null;
+ const balance=connected&&Number.isFinite(a.balance);
+ const label=balance?(fresh?'Balance':'Last-known balance'):'Balance unavailable';
+ return `<section class="card horizon span12" aria-label="Selected account">
+  ${homeSkyline}
+  <div class="horizonInfo">
+   <div class="row"><h2>${esc(a.name)} · #${esc(a.number)}</h2>${freshness(a)}</div>
+   <div class="small muted">${accountLabel(a)} · ${esc(a.currency||'Currency unconfirmed')}</div>
+   <div class="balanceLabel muted">${label}</div>
+   <div class="num mainAmount">${amount(a,'balance')}</div>
+  </div>
+  <div class="snapshotLine">
+   ${metric(fresh?'Equity':'Last-known equity',amount(a,'equity'),'')}
+   ${metric('Today’s P&L',fresh?amount(a,'today',true):'—','',fresh?color(a.today):'neutral')}
+   ${metric('Equity − balance',money(delta,a.currency,true),'Not realized P&L',delta==null?'neutral':color(delta))}
+   ${btn('Switch account '+icon('chev'),'data-open="switch"','link')}
+  </div>
+ </section>`;
+}
+function homePractice(){
+ if(!routineState)return routineSummary();
+ const count=progress(),next=nextStep();
+ const steps=routineSteps.map(([id,name],i)=>{
+  const done=!!routineState.activities?.[id];
+  return `<button class="morningStep ${done?'done':id===next?'next':''}" data-home-step="${id}" aria-label="${name} · ${done?'complete':id===next?'next':'open'}"><span>${done?'✓':i+1}</span>${name}</button>`
+ }).join('');
+ return `<section class="card morningRoutine disc">${section('Daily routine',pill(count+' / 4 · today','gold'))}
+  <div class="morningSteps">${steps}</div>
+  <div class="row apart"><span class="small muted">Rest days count too.</span>${btn('Open Review '+icon('arrow'),'data-page="discipline"','link')}</div>
+ </section>`;
+}
+
 function refinedHome(){
  const a=current(),perf=recentPerformance(a);
  // One reconnect prompt per login on Home: this notice. Cards and the urgent notice defer to it.
  const reauth=accounts.filter(x=>x.connectionStatus==='needs_reauth').sort((x,y)=>Number(y.id===selected)-Number(x.id===selected));
  const notice=reauth.length?
   '<section class="card reconnectNotice"><div><span class="eyebrow blue">Reconnect needed</span><h2>'+(reauth.length===1?esc(reauth[0].firm)+' · '+esc(reauth[0].number):reauth.length+' logins need a new key')+'</h2><p class="muted">Replace the key for '+(reauth.length===1?'this login':'each login')+'. For a different login or phase, add a separate account. Not using it any more? Archive it from Manage account.</p></div>'+reauth.map(x=>(reauth.length>1?'<p class="small muted">'+esc(x.firm)+' · '+esc(x.number)+'</p>':'')+setupActions(x)+manageLink(x)).join('')+'</section>':'';
- const daily=routineSummary();
- return heading('Home','Your accounts and daily routine',btn(icon('plus')+' Add account','data-open="add"','link'))+notice+
- '<div class="grid">'+priority()+homeBalances(a)+(perf?daily+perf:daily.replace('span6','span12'))+
- guardianCard(a)+activityBlock(a,true)+school.suggest()+newsPanel()+'<section class="card span12">'+section('Your accounts')+accountList(accounts)+'</section></div>'
+ const daily=homePractice(),coaching=school.suggest();
+ const lesson=coaching||school.homeLesson();
+ const calendar=routineState?'<section class="card">'+section('Routine history',btn('Open journal','data-journal','link'))+calendarPanel()+'</section>':'';
+ const others=accounts.filter(other=>other.id!==a?.id&&guardianState(other).tone!=='green');
+ const attention=others.length?'<div class="span12 otherLimits"><span class="small muted">Other accounts</span><div class="overview-risk compact-guardian">'+others.map(other=>compactGuardianButton(other,guardianState(other))).join('')+'</div></div>':'';
+ const summary=accounts.length>1?portfolio():'';
+ return '<div class="homeHeading"><h1>Home</h1>'+btn(icon('plus')+' Add account','data-open="add"','link')+'</div>'+notice+
+  '<div class="grid founderHome">'+priority()+attention+accountHorizon(a)+
+  '<div class="span12 homeColumns"><div class="homeRight">'+guardianCard(a)+daily+'</div><div class="homeLeft">'+perf+lesson+'</div></div>'+
+  activityBlock(a,true)+newsPanel()+
+  (summary||calendar?'<div class="span12 portfolioGroup">'+summary+calendar+'</div>':'')+
+  '<section class="card span12">'+section('Your accounts',btn('All accounts '+icon('arrow'),'data-page="accounts"','link'))+accountList(accounts)+'</section></div>'
 }
 
 function home(){
@@ -1411,6 +1602,7 @@ function render(keep=false){
  if(lens&&(lens.id!==selected||page!=='discipline'))lens=null;
  const input=$('#lensAsk input'),focus=input&&document.activeElement===input?[input.selectionStart,input.selectionEnd]:null;
  const plot=$('.lensPlot'),offset=plot?.scrollLeft;
+ const arriving=page==='home'&&(!keep||!$('#main .horizon'));
  let y=scrollY;shell();
  if(keep&&page==='learn'&&workspaceAccepted&&$('#main .school,#main .player,#main .results'))return;
  if(archiveUndo&&archiveUndo.page!==page)archiveUndo=null;
@@ -1423,6 +1615,7 @@ function render(keep=false){
    chooseStep(activeRoutine||(nextStep()==='done'?'reflect':nextStep()));
   }
  }
+ if(arriving)$('#main .skyArt')?.classList.add('arriving');
  const next=$('#lensAsk input');
  if(next&&focus){next.focus({preventScroll:true});next.setSelectionRange(...focus)}
  const chart=$('.lensPlot');if(chart)chart.scrollLeft=offset??chart.scrollWidth;
@@ -1442,6 +1635,15 @@ document.addEventListener('click',e=>{let b=e.target.closest('button');if($('#li
  if('motion'in d){
   const on=document.body.classList.toggle('reduce');
   b.setAttribute('aria-pressed',String(on));b.classList.toggle('chosen',on);return
+ }
+ if(d.homeStep&&page==='home'&&founderPilot&&workspaceAccepted&&routineState&&routineSteps.some(([id])=>id===d.homeStep)){
+  activeRoutine=d.homeStep;page='discipline';render();
+  $('#routine-'+activeRoutine)?.scrollIntoView({block:'center'});
+  $('#main [data-step][aria-pressed="true"]')?.focus({preventScroll:true});
+  void loadReview({lesson:true});return
+ }
+ if(d.homeLesson&&page==='home'&&founderPilot&&workspaceAccepted&&/^([0-9]|1[0-3])$/.test(d.homeLesson)){
+  page='learn';render();school.handle(b);return
  }
  if(d.dateRead){openDay(d.dateRead);return}
  if(d.week){weekBack=Math.max(0,weekBack+Number(d.week));render(true);return}
@@ -1926,6 +2128,13 @@ function flight(){
  <g class="glide" stroke="none"><path d="M89 45L212 15 148 64z" fill="#bce7ff"/><path d="M148 64L212 15 126 56l3 30z" fill="#3987be"/><path d="M129 86l27-17-16-9z" fill="#275978"/><path d="M140 60L212 15 175 86z" fill="#70caff"/></g>
  <path class="shine" d="M55 17v14m-7-7h14m144 44v10m-5-5h10M118 19v7m-3.5-3.5h7" stroke="#ffe08d" stroke-width="2.3"/></svg>`
 }
+function homeLesson(){
+ if(!allowed())return '';
+ const base=chapter*7,done=nextIn(chapter)<0,i=done?base+6:nextIn(chapter),unit=course[i];
+ return '<section class="card studyReturn"><span class="eyebrow blue">Learn · Practice</span><h2>'+esc(unit.title)+'</h2>'+
+  '<span class="small muted">'+unit.steps.length+' challenges</span>'+
+  btn((savedRuns[i]?'Resume lesson':done?'Review chapter':'Start lesson')+icon('arrow'),'data-home-lesson="'+i+'" data-study="start:'+i+'"')+flight()+'</section>'
+}
 function journey(){
  const base=chapter*7,done=nextIn(chapter)<0,i=done?base+6:nextIn(chapter),u=course[i],saved=savedRuns[i]
  const hero='<div class="launch"><div><div class="eyebrow">'+(done?'Chapter complete':saved?'Continue lesson':'Next lesson · '+(i-base+1)+' / 7')+'</div><h2>'+u.title+'</h2><p>'+(done?'Revisit any skill.':u.steps.length+' challenges · '+(i%7===6?'Mixed practice':'About 2 min'))+'</p>'+buttons((saved?'Resume':done?'Replay checkpoint':'Start lesson')+icon('arrow'),'start:'+i,'strong')+'</div>'+flight()+'</div>'
@@ -2060,7 +2269,7 @@ function handle(b){
  closeDialog();track='path';render();
  if(key==='focusTopic'&&cleared.has(focusedSkill))startRound(focusedSkill)
 }
-return {curve:(data,c,i)=>sparkData(data,c==='USD'?'$':' '+c,'home',true,i),openCurve:(data,c)=>sparkData(data,c==='USD'?'$':' '+c,'openPL'),view:()=>allowed()?classroom():'',suggest:()=>allowed()?coachBlock(true):'',handle,reset:resetPractice,enterPage};
+return {curve:(data,c,i)=>sparkData(data,c==='USD'?'$':' '+c,'home',true,i),openCurve:(data,c)=>sparkData(data,c==='USD'?'$':' '+c,'openPL'),homeLesson,view:()=>allowed()?classroom():'',suggest:()=>allowed()?coachBlock(true):'',handle,reset:resetPractice,enterPage};
 })();
 let journalCue='';
 window.matchMedia?.('(max-width:759px)').addEventListener?.('change',()=>{

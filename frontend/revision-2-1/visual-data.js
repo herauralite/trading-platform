@@ -14,15 +14,17 @@
   const svg=(title,body,h=170)=>'<svg class="tv-plot" viewBox="0 0 360 '+h+'" role="img" aria-label="'+esc(title)+'">'+body+'</svg>';
   const hint=p=>'<title>'+esc(p.label+' · '+amount(p.value))+'</title>';
   const day=p=>p.label.length>10?p.label.slice(11,16):p.label.slice(5).replace('-','/');
-  function series(points,trend){
+  function series(points,trend,scope){
     const lo=Math.min(0,...points.map(p=>p.value)),hi=Math.max(0,...points.map(p=>p.value));
     const y=v=>hi===lo?75:12+126*(hi-v)/(hi-lo);
-    const dx=298/points.length,x=i=>54+dx*(i+.5);
+    const dx=298/points.length,x=i=>trend&&points.length>1?58+290*i/(points.length-1):54+dx*(i+.5);
     let body=[...new Set([hi,0,lo])].map(n=>line(54,y(n),352,y(n),n===0?muted:'var(--line)')+txt(50,y(n)+4,compact.format(n/100),'end',10)).join('');
     if(trend){
       const d=points.map((p,i)=>(i?'L':'M')+x(i)+' '+y(p.value)).join(' ');
-      body+='<path d="'+d+' L'+x(points.length-1)+' '+y(0)+' L'+x(0)+' '+y(0)+' Z" fill="'+blue+'" opacity=".14"/>'+
-        '<path d="'+d+'" fill="none" stroke="'+blue+'" stroke-linejoin="round" stroke-width="2.4"/>';
+      const fade='netFade-'+scope;
+      body+='<defs><linearGradient id="'+fade+'" x1="0" y1="0" x2="0" y2="1"><stop stop-color="'+blue+'" stop-opacity=".32"/><stop offset="1" stop-color="'+blue+'" stop-opacity=".025"/></linearGradient></defs>'+
+        '<path d="'+d+' L'+x(points.length-1)+' '+y(0)+' L'+x(0)+' '+y(0)+' Z" fill="url(#'+fade+')"/>'+
+        '<path d="'+d+'" fill="none" stroke="'+blue+'" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2" vector-effect="non-scaling-stroke"/>';
     }
     points.forEach((p,i)=>{
       const w=Math.min(50,dx*.74);
@@ -109,7 +111,7 @@
     }
     const totals=(dates.length===1?values(times):dates).map(p=>({label:p.label,value:running+=p.value}));
     const views={
-      trend:['Trend','Cumulative realized P&L',totals,()=>series(totals,true)],
+      trend:['Trend','Cumulative realized P&L',totals,()=>series(totals,true,scope)],
       daily:['Daily','Realized P&L by day',dates,()=>series(dates,false)],
       assets:['Assets','Realized P&L by asset'+(grouped.length>6?' · 6 largest moves':''),grouped,()=>bars(grouped)],
       outcomes:['Outcomes','Closed entries',outcomes,()=>donut(outcomes,rows.length)]
