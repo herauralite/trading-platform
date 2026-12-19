@@ -1347,7 +1347,7 @@ def test_guardian_fast_positions(ctx, monkeypatch):
         result = await tick()
         assert result["summary"] == result["positions"] == result["closed_positions"] == "ok",result
         delay = (await q(ctx,"SELECT extract(epoch FROM next_live_sync_at-now()) FROM mtapi_connections"))[0][0]
-        assert 3 < delay <= 6
+        assert 3 < delay <= 4.4
         await g.check()
         assert len(sent)==1 and "timing test" in sent[0]
         ctx.broker.accounts[TOKEN_A]["positions"] = [position(pid,netProfit=1,trailingDistance=5)]
@@ -1385,3 +1385,49 @@ def test_guardian_fast_positions(ctx, monkeypatch):
         await g.check()
         assert len(sent)==2
     run_db(ctx,scenario)
+
+
+def test_guardian_immediate_close(ctx, monkeypatch):
+    """A scheduled reduction must import the close and warn without waiting for personalization."""
+    from app.services import guardian_alerts as g, community_bot
+    monkeypatch.setenv(g.discipline.ENV_FLAG, ALICE)
+    sent = []
+
+    async def send(uid, message):
+        assert uid == ALICE
+        sent.append(message)
+        return 50
+
+    monkeypatch.setattr(g, "_send", send)
+
+    async def scenario():
+        monkeypatch.setattr(community_bot, "engine", ctx.db)
+        await community_bot.setup()
+        async with ctx.db.begin() as conn:
+            await conn.execute(text("DELETE FROM telegram_guardian_pilot WHERE user_id=:u"), {"u": ALICE})
+        cid = (await connect(ctx)).json()["connection"]["id"]
+        await g.command(ALICE, "/guardian_on", 1)
+        assert "4.4s open" in await g.command(ALICE, "/guardian_fast", 2)
+        async with ctx.db.begin() as conn:
+            await conn.execute(text("UPDATE telegram_guardian_pilot SET enabled_since=now()-interval '1 hour' WHERE user_id=:u"), {"u": ALICE})
+            await conn.execute(text("UPDATE mtapi_connections SET created_at=now()-interval '1 hour' WHERE id=:i"), {"i": cid})
+
+        async def tick():
+            return await sync_engine.sync_connection(ctx.store, cid, client_factory=ctx.factory,
+                                                     live=True, history=False, schedule=True)
+
+        broker = ctx.broker.accounts[TOKEN_A]
+        stamp = time.time_ns() // 1_000_000
+        broker["closed"] = [closed(f"loss{i}", f"L{i}", stamp - (2-i)*90000, net="-1") for i in range(2)]
+        broker["positions"] = [position("L2", netProfit=-1, openTime=stamp-60000)]
+        await tick()
+        await g.check()
+        assert not sent
+        broker["positions"] = []
+        broker["closed"].append(closed("loss2", "L2", time.time_ns() // 1_000_000, net="-1", openTime=stamp-60000))
+        assert (await tick())["closed_positions"] == "ok"
+        await g.check()
+        await g.check()
+        assert len(sent) == 1 and "Three separate losing intervals" in sent[0]
+
+    run_db(ctx, scenario)

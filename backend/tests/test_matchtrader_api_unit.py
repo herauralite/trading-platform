@@ -525,3 +525,34 @@ def test_fast_monitor_catchup_with_live_chart(monkeypatch):
             except ratelimit.BudgetExhausted:
                 pass
     assert served >= 15
+
+
+def test_guardian_open_cadence_respects_rolling_budget(monkeypatch):
+    """Open pilot polling plus regular account, fallback, chart and reduction reads."""
+    monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
+    clock = 0
+    budget = ratelimit.AccountRateBudget(clock=lambda: clock)
+    for tenth in range(6000):
+        clock = tenth / 10
+        if tenth % 44 == 0:
+            budget.set_fast_monitor(True)
+            budget.reserve("/v1/positions")
+            if tenth % (44 * 7) == 0:
+                budget.reserve("/v1/account-summary")
+                budget.reserve("/v1/pending-orders")
+                budget.reserve("/v1/closed-positions")
+        if tenth % 1200 == 120:
+            budget.reserve("/v1/ledgers")
+            budget.reserve("/v1/closed-positions")
+        if tenth % 200 == 70:
+            budget.reserve("/v1/closed-positions")
+        if tenth % 150 == 0:
+            try:
+                budget.reserve("/v1/quotes", live=True)
+            except ratelimit.BudgetExhausted:
+                pass  # charts may yield to sync
+    assert len(budget._calls["/v1/positions"]) <= 14
+    assert len(budget._calls["*"]) <= 30
+    budget.penalize("/v1/positions", 10)
+    with pytest.raises(ratelimit.BudgetExhausted):
+        budget.reserve("/v1/positions")

@@ -275,8 +275,6 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 ):
                     wanted = [("positions", client.positions)]
                 fetched_at = {name: now_utc() for name, _ in wanted}
-                live_interval = next_equity_poll_delay(opened.get("daily_rules"), fetched_at["positions"],
-                                                      6.0 if fast else config.live_interval_seconds() + live_jitter)
                 answers = await asyncio.gather(*(call() for _, call in wanted), return_exceptions=True)
                 values: dict[str, Any] = {}
                 for (name, _), answer in zip(wanted, answers):
@@ -293,6 +291,13 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                     verdict = _request_verdict(into)
                     await finish_open_request(verdict["state"], verdict["detail"], verdict["resources"])
                     raise _Stop()
+                # Only accelerate after a confirmed open position. Flat or failed
+                # reads retain the pilot cadence. Never postpone a reset sample.
+                interval = config.live_interval_seconds() + live_jitter
+                if fast:
+                    interval = 4.4 if values.get("positions") else 6.0
+                live_interval = next_equity_poll_delay(
+                    opened.get("daily_rules"), fetched_at["positions"], interval)
                 if fast and live and final and "positions" in values:
                     current = {str(p.id):p.volume for p in values["positions"]}
                     reduced = any(k not in current or (v is not None and current[k] < v)
