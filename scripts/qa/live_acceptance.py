@@ -6,10 +6,10 @@ Reads the launcher run's sessions file named by QA_SESSIONS (qa/.local/run-*/ses
 talks only to the loopback API in that file, and prints PASS/FAIL lines. Never prints tokens.
 
 Modes
-* full (default): every check, including Discipline. Needs a backend that serves Discipline (the #186 branch);
-  against one that does not, it stops with an explanation instead of reporting a partial result.
-* core: explicitly excludes the Discipline checks (backends without Discipline, such as main while #186 stays
-  unmerged). Each excluded check is listed as SKIP and the summary counts them; nothing is silently dropped.
+* Use full mode (default) on current main. It runs all 19 checks, including Discipline.
+  Investigate a failed Discipline check on main before claiming acceptance.
+* Use core only on backends known to lack Discipline. It runs six checks and reports
+  the 13 excluded Discipline checks as skipped.
 
 Run it on a freshly created QA database for the XP checks (each identity can answer today's daily question once).
 
@@ -238,7 +238,7 @@ def main(argv=None):
     global S, API
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--mode", choices=("full", "core"), default="full",
-                    help="full: every check (needs a Discipline backend). core: explicitly excludes the Discipline checks.")
+                    help="Use full (default) on main. Use core only for backends known to lack Discipline.")
     args = ap.parse_args(argv)
     S = load_sessions(os.environ.get("QA_SESSIONS"))
     API = loopback_origin(S.get("api"))
@@ -256,8 +256,8 @@ def discipline():
     # Access and rollout.
     s, today, h = call("GET", "/discipline/today?tz=America/Los_Angeles", role="owner")
     if s == 404 or not isinstance(today, dict) or "date" not in today:
-        raise Refused(f"mode full needs a backend that serves Discipline (owner GET /discipline/today -> {s}); "
-                      "use --mode core to run the checks that apply without it")
+        raise Refused(f"Full acceptance requires Discipline (owner GET /discipline/today returned {s}). "
+                      "Investigate on main. Use --mode core only on backends known to lack Discipline.")
     check("owner: 200, private no-store", s == 200 and h.get("cache-control") == "private, no-store", (s, h.get("cache-control")))
     for role in ("ordinary", "new"):
         g = call("GET", "/discipline/today", role=role)[0]

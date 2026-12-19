@@ -54,10 +54,11 @@ account is used.
    ```
    python backend/scripts/qa_live_stack.py --pg-data <scratch-cluster-directory> --database postgresql+asyncpg://postgres@127.0.0.1:55433/<new_qa_database> --tz America/Los_Angeles
    ```
-   Add `--app-dir <other checkout>/backend` to run another branch's backend (for example the Discipline
-   branch). Each start uses a new random `SECRET_KEY`, seeds the QA identities and writes their session
+   Add `--app-dir <other checkout>/backend` to run another branch's backend.
+   Each start uses a new random `SECRET_KEY`, seeds the QA identities and writes their session
    tokens to a private `qa/.local/run-*/sessions.json` (gitignored). Set `QA_SESSIONS` to the file path reported
-   by the launcher, exactly as printed (absolute; QA scripts refuse any other spelling of it), before starting the page and all QA scripts. The launcher owns and removes the run directory
+   by the launcher. Use the exact absolute path before starting the page or QA scripts.
+   The launcher owns and removes the run directory
    on normal termination or Ctrl+C. Close all QA browsers before stopping the launcher. A forced termination can
    leave artifacts behind. Remove only the inactive run after verifying its processes have stopped.
 2. Start the page:
@@ -71,9 +72,17 @@ account is used.
    marks every page.
 
 ## Automated checks (run after steps 1-2)
+
+Use full mode on current `main`. The local launcher enables Discipline for the synthetic owner
+and returning identities only. Full mode runs all 19 checks, including access denial for the
+ordinary and new users. A failure on `main` requires investigation. Production rollout is separate.
+
+Only for an older backend known to lack Discipline, choose `--mode core` instead. It runs six
+checks and reports the other 13 as skipped. Choose one mode per fresh disposable database
+because the XP checks consume the synthetic identities' daily attempts.
+
 ```
-python scripts/qa/live_acceptance.py               # 19 API checks (needs a Discipline backend); fresh QA database for the XP part
-python scripts/qa/live_acceptance.py --mode core   # backends without Discipline (main): 6 checks, the 13 Discipline checks listed as SKIP
+python scripts/qa/live_acceptance.py --mode full
 node scripts/qa/a11y_check.mjs                    # accessibility tree, keyboard, focus (owner); add "ordinary" to check another identity
 node scripts/qa/build_qa_extension.mjs           # LOCAL QA copy of extension v1.2 -> qa/.local/run-*/extension-qa
 node scripts/qa/extension_runtime_check.mjs      # 7 checks; needs the API from step 1
