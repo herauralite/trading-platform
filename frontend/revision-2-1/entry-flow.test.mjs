@@ -39,10 +39,12 @@ function api(){
  }
  return a
 }
-async function boot(a,{token=null,url='https://www.talitrade.com/app',callback=false,fixture=html}={}){
+async function boot(a,{token=null,url='https://www.talitrade.com/app',callback=false,fixture=html,sdk=null,returnUntil=null}={}){
  const dom=new JSDOM(fixture,{url,runScripts:'dangerously',pretendToBeVisual:true,resources:{interceptors:[resources]},beforeParse(w){
   w.fetch=a.fetch;w.scrollTo=()=>{};w.HTMLElement.prototype.scrollIntoView=()=>{};
   if(token)w.localStorage.setItem('tali_session_token_v1',token)
+  if(sdk)w.Telegram={WebApp:{initData:sdk}}
+  if(returnUntil)w.sessionStorage.setItem("tali_guardian_review_until",returnUntil)
   if(callback){w.sessionStorage.setItem('tali_revision_oidc_state','fixture-state');w.sessionStorage.setItem('tali_revision_oidc_nonce','fixture-nonce')}
  }})
  await new Promise(r=>dom.window.addEventListener('load',r))
@@ -939,4 +941,35 @@ test('First visit Review restores the checked mood and moves keyboard focus into
   button.click()
   assert.equal(w.document.activeElement.id,'journal')
  }finally{w.close()}
+})
+
+test('founder Telegram SDK preserves only exact review intent through sanitization',async()=>{
+ for(const hash of ['#guardian-review','#guardian-review=','#guardian-review&login=7']){
+  const a=miniApi(),w=await boot(a,{url:'https://www.talitrade.com/founder-beta'+hash,sdk:launchData(900000001)})
+  try{
+   await until(()=>w.eval('workspaceAccepted'))
+   assert.equal(w.eval('page'),hash==='#guardian-review'?'guardianReview':'home')
+   assert.ok(noLaunchLeak(w,a))
+  }finally{w.close()}
+ }
+})
+test('sign-in detour keeps only short-lived review intent until one founder return',async()=>{
+ const url='https://www.talitrade.com/founder-beta',key='tali_guardian_review_until'
+ const first=await boot(api(),{url:url+'#guardian-review'})
+ let untilMs
+ try{
+  const link=q(first,'#dialog a[href="/app"]')
+  link.addEventListener('click',e=>e.preventDefault())
+  link.click()
+  untilMs=first.sessionStorage.getItem(key)
+  assert.match(untilMs,/^\d+$/)
+ }finally{first.close()}
+ for(const expires of [untilMs,'1']){
+  const w=await boot(miniApi({me:{[session]:'900000001'}}),{url,token:session,returnUntil:expires})
+  try{
+   await until(()=>w.eval('workspaceAccepted'))
+   assert.equal(w.eval('page'),expires===untilMs?'guardianReview':'home')
+   assert.equal(w.sessionStorage.getItem(key),null)
+  }finally{w.close()}
+ }
 })

@@ -22,3 +22,26 @@ Startup adds nullable fast_since, probe_at, probe_ms and profit_ms columns to th
 
 Fast polling pauses during queued backfill or reconciliation and resumes after recovery. While the fast monitor is active, background market reads may use the live chart global share, retaining endpoint ceilings, the reserved sync share and retry gates. This temporary allowance expires without fresh worker activity.
 During catch-up, market calls temporarily yield above 40% of the account budget so background reads can progress under the 50% ceiling. Quote updates may be delayed.
+
+## Optional Telegram pause and trade review
+
+This candidate defaults off. The live founder pilot remains independent. Only after independent review, green CI, private acceptance and scoped founder authorization may the operator set TALITRADE_GUARDIAN_REVIEW_ENABLED=true on the bot backend. This also requires the existing single-founder allowlist, enabled sync worker and private Guardian opt-in. Do not enable general Discipline or cross-account personalization for this flow.
+
+An eligible loss warning offers **Pause 5 min** or **Review**. The pause is voluntary. It cannot change a broker order or silence urgent warnings. The first tap starts a five-minute reminder, which can end early. The independent scheduler checks every five seconds and skips expiries over two minutes late. The bot offers a link to the authenticated workspace after expiry, early ending or direct review. With multiple accounts the trader must select a login. The link opens a 30-day replay for that account. It does not identify a particular event, create a journal entry, change saved selection or award XP.
+
+An opaque action token is registered asynchronously only after Telegram accepts the alert. There is no added broker call or prerequisite lookup on the immediate path. Very early taps can ask the user to try again. Registration failure leaves the immediate warning and ordinary workspace link available. The callback accepts only the private founder on the signed webhook, with the same active login generation and opt-in. A pause can start within three minutes of registration and a direct review within fifteen. A repeat callback cannot restart a timer. Opt-out, relinking and an inactive connection invalidate pending actions. Already dispatched messages cannot be recalled. The optional table telegram_guardian_reviews stores event references, consent and timer state. Each hour the worker removes offers older than one day. Claims precede sends to avoid duplicate delivery after an ambiguous timeout.
+
+### Acceptance and rollback
+
+- Verify Telegram actually delivers callback_query updates in the isolated bot environment. The existing webhook registration leaves allowed_updates unchanged. See [Telegram Bot API](https://core.telegram.org/bots/api#setwebhook). Do not overwrite a shared subscription during QA.
+- Use simulated closes and a private test recipient. Test instant delivery with review storage delayed, repeated taps, restart, opt-out, revoked sessions and reconnect. Verify the resulting link after Telegram sign-in, account selection and stale data. Check the masked suffix against the alert before reviewing. Never place an order for QA.
+- Roll back by disabling the review switch and restarting the service. Keep the additive table. Recheck immediate warnings, opted-out users and the ordinary founder link. Disablement does not delete any broker history. Keep disabled until acceptance and release approval.
+
+After review, CI and founder approval, use TALITRADE_GUARDIAN_REVIEW_ENABLED=rehearsal
+for the private phone test. Real loss alerts retain their original format in this mode.
+Verify the full phone flow before switching to true. The opted-in founder sends
+`/guardian_review_test` in the signed private bot chat. It checks webhook metadata
+without changing subscriptions and binds a labeled test to one active connection.
+The test uses its own timer, shares the real callback and expiry worker, and opens
+the usual authenticated account chooser. It creates no alert receipt, order or
+trade. This tests buttons and delivery after a tap, not detection or loss latency.
