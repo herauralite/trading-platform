@@ -291,7 +291,7 @@ async def notify(uid, scope, symbol, end):
     suffix = scope["suffix"] if re.fullmatch(r"[0-9]{4}", scope["suffix"]) else "••••"
     from app.services import guardian_review
     token, markup = None, None
-    if guardian_review.enabled():
+    if guardian_review.live():
         try:
             token, markup = guardian_review.offer()
         except Exception as exc:

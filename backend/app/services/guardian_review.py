@@ -18,8 +18,12 @@ log = logging.getLogger(__name__)
 
 
 def enabled():
-    return (os.getenv(FLAG, "").lower() == "true" and alerts.config.worker_enabled()
+    return (os.getenv(FLAG, "").lower() in ("true", "rehearsal") and alerts.config.worker_enabled()
             and bool(alerts.owner()))
+
+
+def live():
+    return enabled() and os.getenv(FLAG, "").lower() == "true"
 
 
 async def setup(conn):
@@ -41,6 +45,37 @@ def keyboard(token, actions):
 def offer():
     token = secrets.token_urlsafe(18)
     return token, keyboard(token, [("Pause 5 min", "pause"), ("Review", "review")])
+
+
+async def rehearse(uid, number):
+    """Private, user-requested timer rehearsal. Never create trades or alert receipts."""
+    if not enabled() or uid != alerts.owner() or type(number) is not int or number <= 0:
+        return {"ok": True}
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            info = await bot.api(client, "getWebhookInfo")
+        updates = info.get("allowed_updates")
+        if not info.get("url") or (updates and "callback_query" not in updates):
+            raise ValueError("Button updates unavailable")
+    except Exception:
+        return {"method": "sendMessage", "chat_id": uid,
+                "text": "Guardian test unavailable. Could not verify Telegram buttons."}
+
+    token, markup = offer()
+    async with bot.engine.begin() as conn:
+        inserted = await conn.scalar(text("""
+            INSERT INTO telegram_guardian_reviews
+                (user_id,event_key,token,connection_id,generation,consent)
+            SELECT p.user_id,:key,:token,c.id,c.generation::text,p.enabled_since
+            FROM telegram_guardian_pilot p JOIN mtapi_connections c ON c.user_id=p.user_id
+            WHERE p.user_id=:u AND p.enabled_since IS NOT NULL AND p.last_command<:n
+              AND c.status='active' AND c.disconnected_at IS NULL
+            ORDER BY c.id LIMIT 1 ON CONFLICT DO NOTHING RETURNING 1
+        """), dict(u=uid, n=number, key=f"test:{number}", token=token))
+    if not inserted:
+        return {"ok": True}
+    return {"method": "sendMessage", "chat_id": uid, "reply_markup": json.loads(markup),
+            "text": "Guardian · Cooldown test only\nNo trade triggered this. Tap Pause 5 min within three minutes."}
 
 
 async def remember(conn, params, token):
@@ -88,13 +123,14 @@ async def _claim(uid, token=None, action="expire"):
             WHERE user_id=:u FOR UPDATE"""), {"u": uid})
         if not consent:
             return None
-        args = dict(u=uid, consent=consent, token=token)
+        args = dict(u=uid, consent=consent, token=token, live=live())
         if action == "pause":
             change = "due=now()+interval '5 minutes'"
             condition = """r.token=:token AND r.due IS NULL AND r.offered>now()-interval '3 minutes'
                 AND NOT EXISTS (SELECT 1 FROM telegram_guardian_reviews a
                     JOIN mtapi_connections b ON b.id=a.connection_id AND b.user_id=a.user_id
                     WHERE a.user_id=:u AND a.consent=:consent AND NOT a.finished AND a.due IS NOT NULL
+                      AND (a.event_key LIKE 'test:%') = (r.event_key LIKE 'test:%')
                       AND b.generation::text=a.generation AND b.status='active' AND b.disconnected_at IS NULL
                       AND a.due>now()-interval '2 minutes')"""
         elif action == "review":
@@ -108,15 +144,17 @@ async def _claim(uid, token=None, action="expire"):
             condition = """r.token=(SELECT a.token FROM telegram_guardian_reviews a
                 JOIN mtapi_connections b ON b.id=a.connection_id AND b.user_id=a.user_id
                 WHERE a.user_id=:u AND a.consent=:consent AND NOT a.finished
+                  AND (:live OR a.event_key LIKE 'test:%')
                   AND a.due<=now() AND a.due>now()-interval '2 minutes'
                   AND b.generation::text=a.generation AND b.status='active' AND b.disconnected_at IS NULL
-                ORDER BY a.due LIMIT 1)"""
+                ORDER BY (a.event_key LIKE 'test:%'), a.due, a.token LIMIT 1)"""
         else:
             return None
         # Connection replacement and opt-out invalidate old buttons, even after restart.
         row = (await conn.execute(text(f"""UPDATE telegram_guardian_reviews r SET {change}
             FROM mtapi_connections c
             WHERE r.user_id=:u AND r.consent=:consent AND NOT r.finished
+              AND (:live OR r.event_key LIKE 'test:%')
               AND c.user_id=r.user_id AND c.id=r.connection_id AND c.generation::text=r.generation
               AND c.status='active' AND c.disconnected_at IS NULL AND {condition}
             RETURNING r.token"""), args)).first()
@@ -126,7 +164,7 @@ async def _claim(uid, token=None, action="expire"):
 async def _authorized(uid, token, action):
     # Recheck after claim commit. Do not hold any locks across Telegram I/O.
     async with bot.engine.connect() as conn:
-        return await conn.scalar(text("""SELECT 1 FROM telegram_guardian_reviews r
+        return await conn.scalar(text("""SELECT r.event_key FROM telegram_guardian_reviews r
             JOIN telegram_guardian_pilot p ON p.user_id=r.user_id AND p.enabled_since=r.consent
             JOIN mtapi_connections c ON c.id=r.connection_id AND c.user_id=r.user_id
             WHERE r.token=:token AND r.user_id=:u AND r.generation=c.generation::text
@@ -136,6 +174,7 @@ async def _authorized(uid, token, action):
                        SELECT 1 FROM telegram_guardian_reviews a
                        WHERE a.user_id=r.user_id AND a.consent=r.consent
                          AND NOT a.finished AND a.due>now() AND a.token<>r.token
+                         AND (a.event_key LIKE 'test:%') = (r.event_key LIKE 'test:%')
                          AND :expired)))"""),
             dict(u=uid,token=token,pause=action=="pause",expired=action=="expire"))
 
@@ -152,8 +191,11 @@ async def _message(uid, token, action):
         body += " Open Review and check the selected account. What changed between entries?"
         markup = json.dumps({"inline_keyboard": [[{"text": "Review trades", "url": REVIEW}]]})
     async with httpx.AsyncClient(timeout=3) as client:
-        if not await _authorized(uid, token, action):
+        key = await _authorized(uid, token, action)
+        if not key or (not live() and not key.startswith('test:')):
             return False
+        if key.startswith('test:'):
+            body = "Guardian · Cooldown test only\n" + body
         await bot.api(client, "sendMessage", data={"chat_id": uid, "text": body, "reply_markup": markup})
     return True
 

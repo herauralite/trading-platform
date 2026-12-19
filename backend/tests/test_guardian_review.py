@@ -148,3 +148,72 @@ def test_private_guardian_flow(env,monkeypatch,case):
             assert len(sent)==3
         assert buttons(sent[-1])[0]["url"]=="https://www.talitrade.com/founder-beta#guardian-review"
     run(db,scenario)
+
+
+def test_rehearsal_private_isolated_timer(env, monkeypatch):
+    db, sent = env
+    uid = str(uuid.uuid4().int % 100000000 + 100000000)
+    monkeypatch.setenv(g.discipline.ENV_FLAG, uid)
+    monkeypatch.setenv("TALITRADE_MT_API_ENABLED", "true")
+    monkeypatch.setenv("TALITRADE_MT_API_WORKER_ENABLED", "true")
+    monkeypatch.setenv(review.FLAG, "true")
+    updates = ["message"]
+    calls = []
+
+    async def api(client, method, *, data=None):
+        calls.append(method)
+        if method == "getWebhookInfo":
+            return {"url": "https://example.invalid/telegram/webhook", "allowed_updates": updates}
+        assert method == "sendMessage" and data["chat_id"] == uid
+        sent.append(data)
+
+    monkeypatch.setattr(bot, "api", api)
+
+    async def scenario():
+        chat = {"id": int(uid), "type": "private"}
+        body = {"message": {"message_id": 2, "from": {"id": int(uid)}, "chat": chat,
+                            "text": "/guardian_review_test"}}
+        assert (await tap(body, False)).status_code == 403
+        chat["type"] = "group"
+        assert (await tap(body)).json() == {"ok": True}
+        chat["type"] = "private"
+        assert await review.rehearse("99", 2) == {"ok": True}
+        monkeypatch.setenv(review.FLAG, "false")
+        assert (await tap(body)).json() == {"ok": True}
+        monkeypatch.setenv(review.FLAG, "true")
+        assert not calls
+        monkeypatch.setenv(review.FLAG, "rehearsal")
+        assert review.enabled() and not review.live()
+        assert "unavailable" in (await tap(body)).json()["text"]
+        updates.append("callback_query")
+        assert (await tap(body)).json() == {"ok": True}
+        await g.command(uid, "/guardian_on", 1)
+        now = datetime.now(timezone.utc)
+        await _connect(db, uid, uid+".example.test", "8765", now-timedelta(hours=1))
+        reply = (await tap(body)).json()
+        assert reply["chat_id"] == uid and "test only" in reply["text"]
+        assert (await tap(body)).json() == {"ok": True}
+        pause = reply["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+        await tap(update(uid, pause))
+        assert len(sent) == 1 and "test only" in sent[0]["text"]
+        async with db.begin() as c:
+            assert not await c.scalar(text("SELECT 1 FROM telegram_alert_receipts WHERE user_id=:u"), {"u":uid})
+            await c.execute(text("""INSERT INTO telegram_guardian_reviews
+                (user_id,event_key,token,connection_id,generation,consent)
+                SELECT user_id,'real',:token,connection_id,generation,consent
+                FROM telegram_guardian_reviews WHERE user_id=:u"""), {"u":uid,"token":uid})
+        assert not await review._claim(uid, uid, "pause")
+        monkeypatch.setenv(review.FLAG, "true")
+        assert await review._claim(uid, uid, "pause") == uid
+        async with db.begin() as c:
+            await c.execute(text("""UPDATE telegram_guardian_reviews SET due=now()-interval '1 second'
+                WHERE user_id=:u"""), {"u":uid})
+        await review.expire()
+        await review.expire()
+        await review.expire()
+        assert len(sent) == 3 and "test only" not in sent[1]["text"]
+        assert "test only" in sent[2]["text"]
+        assert buttons(sent[1])[0]["url"] == review.REVIEW
+        await g.command(uid, "/guardian_off", 3)
+        assert await review.rehearse(uid, 4) == {"ok": True}
+    run(db, scenario)

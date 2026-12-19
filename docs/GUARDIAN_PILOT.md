@@ -36,3 +36,12 @@ An opaque action token is registered asynchronously only after Telegram accepts 
 - Verify Telegram actually delivers callback_query updates in the isolated bot environment. The existing webhook registration leaves allowed_updates unchanged. See [Telegram Bot API](https://core.telegram.org/bots/api#setwebhook). Do not overwrite a shared subscription during QA.
 - Use simulated closes and a private test recipient. Test instant delivery with review storage delayed, repeated taps, restart, opt-out, revoked sessions and reconnect. Verify the resulting link after Telegram sign-in, account selection and stale data. Check the masked suffix against the alert before reviewing. Never place an order for QA.
 - Roll back by disabling the review switch and restarting the service. Keep the additive table. Recheck immediate warnings, opted-out users and the ordinary founder link. Disablement does not delete any broker history. Keep disabled until acceptance and release approval.
+
+After review, CI and founder approval, use TALITRADE_GUARDIAN_REVIEW_ENABLED=rehearsal
+for the private phone test. Real loss alerts retain their original format in this mode.
+Verify the full phone flow before switching to true. The opted-in founder sends
+`/guardian_review_test` in the signed private bot chat. It checks webhook metadata
+without changing subscriptions and binds a labeled test to one active connection.
+The test uses its own timer, shares the real callback and expiry worker, and opens
+the usual authenticated account chooser. It creates no alert receipt, order or
+trade. This tests buttons and delivery after a tap, not detection or loss latency.
