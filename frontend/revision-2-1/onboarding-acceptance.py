@@ -102,17 +102,20 @@ with sync_playwright() as pw:
    actions=p.locator('.walletCard [data-wallet="mtapi:8"]').first
    remove=p.locator('#dialog [data-remove-login="mtapi:8"]')
    actions.click()
+   p.locator('#dialog [data-manage="mtapi:8"]').click()
    remove.click()
    assert '…5678' in p.inner_text('#dialog') and 'history stays stored' in p.inner_text('#dialog')
    p.get_by_text('Cancel',exact=True).click()
    assert 'deletes' not in state
    actions.click()
+   p.locator('#dialog [data-manage="mtapi:8"]').click()
    remove.click()
    p.click('[data-confirm-remove]')
    p.get_by_text('Removal not confirmed.',exact=False).wait_for()
    assert state['added']
    p.locator('#dialog [data-close]').first.click()
    actions.click()
+   p.locator('#dialog [data-manage="mtapi:8"]').click()
    remove.click()
    p.click('[data-confirm-remove]')
    actions.wait_for(state='detached')
