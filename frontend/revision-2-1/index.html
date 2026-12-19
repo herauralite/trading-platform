@@ -663,7 +663,30 @@ body.reduce *,body.reduce *::before,body.reduce *::after{animation-duration:.001
 .arrival label:has(:focus-visible){outline:2px solid var(--action);outline-offset:2px}
 .openPerformance{margin:16px 0}.openPerformance .proGraph{margin-block:16px}.activityFlag{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px}
 @media(max-width:420px){.pillarform .arrival label{font-size:12px}.historyArea .tabs .tab{padding-inline:7px}}
-</style></head><body><div class="layout" id="shell"><aside class="rail" id="rail"></aside><div><header class="top" id="top"></header><main id="main" class="page" tabindex="-1"></main></div><nav class="bottomnav" id="mobile" aria-label="Main navigation"></nav></div><div class="overlay" id="overlay" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" id="dialog"></section></div><div class="sr" role="status" id="announce"></div><script>
+</style><style id="founderAccountLayout">
+.riskPanel,#linkRules,.accountBrief{container-type:inline-size;min-width:0;overflow-wrap:anywhere}
+.riskPanel :is(.row,.sectionhead),#linkRules :is(.linkLine,.linkFoot,.linkFoot .row,.limitLine){flex-wrap:wrap;gap:8px}
+.riskPanel :is(.pill,.value,.num),#linkRules :is(.chip,.btn,.linkLine b,.dollars b){white-space:normal;overflow-wrap:anywhere;max-width:100%}
+#linkRules :is(label,fieldset,.linkGrid,.quickRules,.presetCard,.dollars>div,select,input){min-width:0;max-width:100%}
+#linkRules .tapRules{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+#linkRules .tapRules .chip{flex:1 0 auto;min-height:42px}
+#linkRules .chip{transition:background .18s,border-color .18s,transform .18s}
+#linkRules .chip[aria-pressed=true]{background:rgba(42,171,238,.16);border-color:var(--action);color:var(--text)}
+#linkRules .chip:active{transform:scale(.97)}
+#linkRules .sourceLine{display:block;margin-top:6px;color:var(--muted)}
+.accountBrief summary{cursor:pointer;color:var(--action);font-weight:650}
+.accountBrief .briefRows{display:grid;gap:10px;padding-top:12px}
+.accountBrief .briefRows div{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;border-top:1px solid var(--line);padding-top:10px}
+@container (max-width:410px){
+ .riskPanel .sectionhead,.riskPanel .rule .row,.riskPanel .phaseProgress .row,#linkRules .linkLine{display:flex;flex-direction:column;align-items:flex-start}
+ .riskPanel .rule .value{font-size:clamp(18px,7cqi,25px)}
+ #linkRules :is(.linkGrid,.advGrid,.models,.dollars){grid-template-columns:minmax(0,1fr)}
+ #linkRules .linkFoot>.row{width:100%;justify-content:space-between}
+ #linkRules .linkLine b{text-align:left}
+}
+@media(prefers-reduced-motion:reduce){#linkRules .chip{transition:none;transform:none}}
+</style>
+</head><body><div class="layout" id="shell"><aside class="rail" id="rail"></aside><div><header class="top" id="top"></header><main id="main" class="page" tabindex="-1"></main></div><nav class="bottomnav" id="mobile" aria-label="Main navigation"></nav></div><div class="overlay" id="overlay" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" id="dialog"></section></div><div class="sr" role="status" id="announce"></div><script>
 /* TaliTrade adaptive workspace — isolated design implementation. No network or execution. */
 // Display-only state mapping: authoritative statuses, never infer risk from a balance or missing field.
 function guardianState(a){
@@ -740,7 +763,7 @@ function setupActions(a){
   if(!founderPilot||!a||!/^mtapi:[1-9]\d*$/.test(a.id))return '';
   if(a.connectionStatus==='needs_reauth')return btn('Reconnect Match-Trader','data-link-id="'+a.id+'"','primary');
   if(a.connectionStatus!=='active')return '';
-  if(a.setupStatus==='saved'&&a.setupDetail==='unverified')return '<p class="setupNote">'+pill('Limits unverified','amber')+'<span class="small muted">Limit protection unavailable</span></p>'+btn('Add limit details','data-profile-id="'+a.id+'"');
+  if(a.setupStatus==='saved'&&a.setupDetail==='unverified')return '<p class="setupNote">'+pill('Monitoring off','amber')+'<span class="small muted">Limit protection unavailable</span></p>'+btn('Add limit details','data-profile-id="'+a.id+'"');
   if(a.setupStatus==='saved')return btn('Review rules','data-profile-id="'+a.id+'"','link');
   // Until the trader confirms their firm's rules, the card says plainly that limits are not checked.
   return '<p class="setupNote">'+pill(a.setupStatus==='in_progress'?'Setup in progress':'Rules not set','amber')+'<span class="small muted">Limit protection unavailable</span></p>'+
@@ -841,7 +864,7 @@ function phaseProgress(a){
  '<progress aria-label="Profit target progress" max="100" value="'+progress+'"></progress><p class="small muted">'+
  (t.reached?'Target reached. Your firm still needs to confirm the phase result.':money(t.remaining,a.currency)+' remaining · Closed results only')+'</p></div>';
 }
-function guardianCard(a,full=false){if(!a)return `<section class="card"><div class="empty">Connect an account to view rule information.</div></section>`;const g=guardianState(a);return `<section class="card ${full?'span8':'span5'}">${section('Risk & limits',pill(g.label,g.tone))}<p class="small muted">${esc(g.detail)}</p>${phaseProgress(a)}${a.rules.map(r=>rule(a,r)).join('')}${a.limitAlerts===false?'<div class="note"><b>Limit alerts: not available for this account.</b> Check daily loss and drawdown on the dashboard. TaliTrade does not send a warning as these limits approach.</div>':'<div class="note">Alert capability is not confirmed in this account.</div>'}${!full?btn('View risk details '+icon('arrow'),'data-page="guardian"','link'):''}</section>`}
+function guardianCard(a,full=false){if(!a)return `<section class="card"><div class="empty">Connect an account to view rule information.</div></section>`;const g=guardianState(a);return `<section class="card riskPanel ${full?'span8':'span5'}">${section('Risk & limits',pill(g.label,g.tone))}<p class="small muted">${esc(g.detail)}</p>${phaseProgress(a)}${a.rules.map(r=>rule(a,r)).join('')}${a.limitAlerts===false?'<div class="note"><b>Limit alerts: not available for this account.</b> Check daily loss and drawdown on the dashboard. TaliTrade does not send a warning as these limits approach.</div>':'<div class="note">Alert capability is not confirmed in this account.</div>'}${!full?btn('View risk details '+icon('arrow'),'data-page="guardian"','link'):''}</section>`}
 // In-memory observations of the selected position set. Never infer pre-session prices.
 let openTrace=null;
 function observePositions(a,now=Date.now()){
@@ -1375,6 +1398,22 @@ function homeBalances(a){
   </div>
  </section>`;
 }
+// All instruments in the selected account. Missing or expired snapshots are never zero.
+function accountBrief(a,now=Date.now()){
+ if(!a||a.connectionStatus!=='active')return '';
+ const fresh=a.freshness==='fresh'&&a.validUntil>now;
+ const row=(name,rows,until)=>{
+  const ready=fresh&&until>now&&Array.isArray(rows);
+  const counts=new Map();
+  if(ready)for(const item of rows)counts.set(item.symbol,(counts.get(item.symbol)||0)+1);
+  const detail=Array.from(counts,([symbol,n])=>esc(symbol)+(n>1?' × '+n:'')).join(' · ');
+  return `<div><span class="muted">${name}</span><b>${ready?detail||'None':'Awaiting sync'}</b></div>`;
+ };
+ return `<details class="card span12 accountBrief"><summary>Exposure check · ${esc(a.number)}</summary>
+  <div class="briefRows">${row('Open positions',a.positions,a.positionsUntil)}${row('Pending orders',a.pending,a.pendingUntil)}</div>
+  <p class="small muted">Check for an existing position or order before another entry.</p>
+  ${btn('Review trading activity '+icon('arrow'),'data-page="trade"','link')}</details>`;
+}
 function refinedHome(){
  const a=current(),perf=recentPerformance(a);
  // One reconnect prompt per login on Home: this notice. Cards and the urgent notice defer to it.
@@ -1383,7 +1422,7 @@ function refinedHome(){
   '<section class="card reconnectNotice"><div><span class="eyebrow blue">Reconnect needed</span><h2>'+(reauth.length===1?esc(reauth[0].firm)+' · '+esc(reauth[0].number):reauth.length+' logins need a new key')+'</h2><p class="muted">Replace the key for '+(reauth.length===1?'this login':'each login')+'. For a different login or phase, add a separate account. Not using it any more? Archive it from Manage account.</p></div>'+reauth.map(x=>(reauth.length>1?'<p class="small muted">'+esc(x.firm)+' · '+esc(x.number)+'</p>':'')+setupActions(x)+manageLink(x)).join('')+'</section>':'';
  const daily=routineSummary();
  return heading('Home','Your accounts and daily routine',btn(icon('plus')+' Add account','data-open="add"','link'))+notice+
- '<div class="grid">'+priority()+homeBalances(a)+(perf?daily+perf:daily.replace('span6','span12'))+
+ '<div class="grid">'+priority()+homeBalances(a)+accountBrief(a)+(perf?daily+perf:daily.replace('span6','span12'))+
  guardianCard(a)+activityBlock(a,true)+school.suggest()+newsPanel()+'<section class="card span12">'+section('Your accounts')+accountList(accounts)+'</section></div>'
 }
 
@@ -2317,10 +2356,17 @@ async function beginProfile(key,linked,reconnected=false){
   }
   runSetupFlow(ctx);
 }
+function ruleEvidence(v,currency){
+  const S=TaliRevisionEntry.setup,pre=S.presetMatches(v,currency),pr=S.presetProgram(v);
+  if(!pre)return '<p class="presetSource small muted">Your own values. Check the agreement for this account.</p>';
+  return '<p class="presetSource small muted">Percentages match FundingPips '+esc(pr.name)+' rules, checked '+esc(pre.version)+
+    '. <a href="'+esc(pr.source)+'" target="_blank" rel="noopener noreferrer">See source ↗</a>'+
+    '<span class="sourceLine">Confirm purchase terms and the reset separately.</span></p>';
+}
 function showSavedSetup(ctx){
   const v=TaliRevisionEntry.setup.values(ctx.profile,ctx.card.currency),unv=TaliRevisionEntry.setup.unverified(v),complete=TaliRevisionEntry.setup.firstStep(v)===2&&!unv.length;
   openDialog('Account rules','<p role="status">'+esc(ctx.lead+(ctx.lead?'Existing setup preserved.':'Your saved rules for this account.'))+'</p>'+
-    verifiedCard(ctx.card,ctx.detected)+summaryMarkup(v,ctx.card.currency,false)+(complete?'<p class="small muted">Saved rules describe your firm’s limits. They do not turn on alerts.</p>':(TaliRevisionEntry.setup.firstStep(v)===2&&unv.length?'<p class="unverifiedNote" role="note"><b>Limits unverified.</b> No room to trade or alerts until you add '+esc(unvText(unv).replace(/^Still missing: /,'').replace(/\.$/,''))+'.</p>':protectionOff))+
+    verifiedCard(ctx.card,ctx.detected)+summaryMarkup(v,ctx.card.currency,false)+ruleEvidence(v,ctx.card.currency)+(complete?'<p class="small muted">Saved rules describe your firm’s limits. They do not turn on alerts.</p>':(TaliRevisionEntry.setup.firstStep(v)===2&&unv.length?'<p class="unverifiedNote" role="note"><b>Monitoring off.</b> No room to trade or alerts until you add '+esc(unvText(unv).replace(/^Still missing: /,'').replace(/\.$/,''))+'.</p>':protectionOff))+
     '<div class="row linkFoot">'+btn(complete?'Edit rules':'Add limit details','data-setup-edit','primary')+btn('View accounts','data-page="accounts"')+reviewLink(accounts.find(a=>a.id===ctx.key))+'</div>');
   const edit=$('#dialog [data-setup-edit]');
   if(edit)edit.onclick=()=>{if(ctx.currentFlow())runSetupFlow(ctx,{edit:true})};
@@ -2338,8 +2384,9 @@ function runSetupFlow(ctx,{edit=false}={}){
   flow.innerHTML='<div id="stepLabel"></div><p id="setupLive" class="srLive" aria-live="polite"></p>'+verifiedCard(card,ctx.detected)+'<div class="linkGrid"><div class="quickRules" id="quickRules"></div>'+
     fields('stage','Current stage',{1:'Phase 1',2:'Phase 2',3:'Phase 3',funded:'Funded'})+
     fields('count','Total evaluation phases',phases)+amount('size','Starting balance · '+card.currency,10000000000)+'</div>'+
-    '<div class="linkGrid"><div class="presetCard" id="presetCard"></div>'+amount('target','Profit target (%)')+amount('daily','Daily loss (%)')+amount('overall','Maximum loss (%)')+
-    '<details class="advancedRules" id="advancedRules"><summary>Advanced details <span class="small muted">(optional)</span></summary><p class="small muted">Skip this if you are not sure. Without it your limits are saved as percentages and marked unverified.</p><p class="small muted advPreset" id="advPreset" hidden></p><div class="advGrid">'+fields('basis','Daily limit basis',S.bases)+
+    '<div class="linkGrid"><div class="presetCard" id="presetCard"></div>'+amount('target','Profit target (%)')+
+    amount('minimum','Minimum gross profit for payout (%) · optional').replace(' required>','>')+amount('daily','Daily loss (%)')+amount('overall','Maximum loss (%)')+
+    '<details class="advancedRules" id="advancedRules"><summary>Advanced details <span class="small muted">(optional)</span></summary><p class="small muted">Skip this if you are not sure. Your percentages can be saved while live monitoring stays off.</p><p class="small muted advPreset" id="advPreset" hidden></p><div class="advGrid">'+fields('basis','Daily limit basis',S.bases)+
     fields('fromRef','Measure daily loss from',{sod_balance:'Opening balance',sod_equity:'Opening equity'})+
     '<label>Daily reset<input name="reset" type="time" required></label><label>Reset time zone<input name="zone" placeholder="America/New_York" maxlength="64" autocomplete="off" required></label><div class="zoneChips" role="group" aria-label="Time zone shortcuts"><button type="button" class="chip" data-zone="UTC">UTC</button>'+(localZone&&localZone!=='UTC'?'<button type="button" class="chip" data-zone="'+esc(localZone)+'">My time zone · '+esc(localZone)+'</button>':'')+fields('mode','Drawdown method',S.modes)+fields('ref','Drawdown reference',S.refs)+'</div></details></div>'+
     '<div id="ruleSummary"></div><p class="small muted" id="setupHint">Use your firm’s exact rules. Saving does not enable alerts.</p>'+
@@ -2362,7 +2409,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     flex2:['2 Step Flex','2','47835196271249-2-Step-Flex'],
     zero:['Zero','','48368490585105-Choose-Your-Account-Type']
   };
-  const clearLimits={target:'',daily:'',overall:'',basis:'',mode:'',ref:'',fromRef:'',reset:'',zone:''};
+  const clearLimits={target:'',minimum:'',daily:'',overall:'',basis:'',mode:'',ref:'',fromRef:'',reset:'',zone:''};
   function quick(){
     const v=collect(),fp=S.presets.fundingpips,pr=S.presetProgram(v),box=flow.querySelector('#quickRules');
     let h='<fieldset><legend>Firm</legend><div class="chips">'+chip('data-firm="fundingpips"',fp.name,v.firm==='fundingpips',hinted==='fundingpips'?' <small>Suggested</small>':'')+chip('data-firm=""','Another firm',!v.firm)+'</div>'+
@@ -2381,10 +2428,23 @@ function runSetupFlow(ctx,{edit=false}={}){
       }
     }
     if(pr){
+      if(v.program==='2step_standard'&&v.stage==='1')h+='<p class="small muted">Earlier 10% target? Choose different rules on the next step.</p>';
       h+='<fieldset><legend>Current stage</legend><div class="chips">'+[['1','Phase 1'],['2','Phase 2'],['funded','Master (funded)']].map(([id,t])=>chip('data-stage="'+id+'"',t,v.stage===id)).join('')+'</div></fieldset>';
       h+='<fieldset><legend>Starting size · '+esc(card.currency)+'</legend><div class="chips">'+pr.sizes.map(n=>chip('data-size="'+n+'"',money0(n),Number(v.size)===n)).join('')+chip('data-size=""','Other',customSize||!!v.size&&!pr.sizes.includes(Number(v.size)))+'</div></fieldset>';
       if(pr.daily.length>1&&v.stage&&v.stage!=='funded')h+='<fieldset><legend>Daily loss limit you chose at checkout</legend><div class="chips">'+pr.daily.map(d=>chip('data-variant="daily_'+d+'"',d+'%',v.variant==='daily_'+d)).join('')+'</div></fieldset>';
       h+='<p class="presetSource small muted"><a href="'+esc(pr.source)+'" target="_blank" rel="noopener noreferrer">FundingPips rules ↗</a> · checked '+esc(new Date(fp.checked+'T12:00:00Z').toLocaleDateString('en-US',{day:'numeric',month:'short',year:'numeric'}))+'.</p>';
+    }
+    if(!pr&&!waitingForModel()){
+      const choices=(label,key,items)=>'<fieldset><legend>'+label+'</legend><div class="chips">'+
+        items.map(([n,t])=>chip('data-pick="'+key+'" data-answer="'+n+'"',t,v[key]===n)).join('')+'</div></fieldset>';
+      if(model!=='zero'){
+        const phases=Array.from({length:model?Number(assisted[model][1]):3},(_,i)=>[String(i+1),'Phase '+(i+1)]);
+        h+=choices('Current stage','stage',[...phases,['funded','Funded']]);
+        if(!model&&v.stage!=='funded')h+=choices('Total evaluation phases','count',[['1','One'],['2','Two'],['3','Three']]);
+      }
+      h+='<fieldset><legend>Starting size · '+esc(card.currency)+'</legend><div class="chips">'+
+        [5000,10000,25000,50000,100000].map(n=>chip('data-size="'+n+'"',money0(n),Number(v.size)===n)).join('')+
+        chip('data-size=""','Other',customSize)+'</div></fieldset>';
     }
     for(const opt of input('stage').options){
       opt.disabled=!!model&&!!opt.value&&opt.value!=='funded'&&Number(opt.value)>Number(assisted[model][1]);
@@ -2398,7 +2458,18 @@ function runSetupFlow(ctx,{edit=false}={}){
     const adv=flow.querySelector('#advPreset');
     if(adv){adv.hidden=!(pr&&!customRules&&v.stage!=='funded');adv.textContent=adv.hidden?'':fp.name+' '+pr.name+' publishes: daily loss measured from the '+S.bases[pr.basis].toLowerCase()+' at the day’s start; maximum loss '+S.modes[pr.mode].toLowerCase()+'. '+fp.resetNote}
     const card2=flow.querySelector('#presetCard');
-    if(pr&&v.stage==='funded'){card2.innerHTML='<p class="missingNote"><b>Master account limits are not taken from a preset.</b> FundingPips does not publish them precisely enough here. Enter them from your dashboard, or finish later. Limit protection stays unavailable until you do.</p>';card2.hidden=false}
+    // A manual profile can use the same shortcuts without inheriting a program label.
+    for(const [key,options] of Object.entries({target:[5,6,8,10,12],minimum:[1,2,3,5],daily:[2,3,4,5],overall:[5,6,8,10,12]})){
+      const field=input(key),label=field.closest('label');
+      let group=label.parentElement.querySelector('[data-options='+key+']');
+      if(!group){
+        group=document.createElement('span');group.className='tapRules';
+        group.setAttribute('role','group');group.setAttribute('aria-label',label.textContent);
+        group.dataset.options=key;field.setAttribute('aria-label',label.textContent);const wrap=document.createElement('div');label.before(wrap);wrap.append(label,group);
+      }
+      group.innerHTML=options.map(n=>chip('data-pick="'+key+'" data-answer="'+n+'"',n+'%',Number(field.value)===n)).join('');
+    }
+    if(pr&&v.stage==='funded'){card2.innerHTML='<p class="missingNote"><b>Master account limits are not taken from a preset.</b> Check your funded agreement. The published minimum request is 1% of starting size before the split. Other payout conditions apply.</p>';card2.hidden=false}
     else if(pr&&!customRules){const w=S.applyPreset(v),stage=v.stage==='funded'?'Master':v.stage?'Phase '+v.stage+' of '+pr.phases:'Choose a phase';card2.innerHTML='<section class="presetRules" aria-label="Published rules"><h3>'+esc(fp.name+' '+pr.name)+'</h3><div class="phaseLine">'+esc(stage)+'</div><div class="limitLine"><span class="muted">Profit target</span><b>'+(w.target?w.target+'%':'—')+'</b></div><div class="limitLine"><span class="muted">Daily loss</span><b>'+(w.daily?w.daily+'%':esc(pr.dailyNote))+'</b></div><div class="limitLine"><span class="muted">Maximum loss</span><b>'+pr.overall+'%</b></div><button class="btn link" type="button" data-custom-rules>My account has different rules</button></section>';card2.hidden=false}
     else card2.innerHTML='',card2.hidden=!card2.innerHTML;
   }
@@ -2407,6 +2478,10 @@ function runSetupFlow(ctx,{edit=false}={}){
     const v={...collect(),...changes};
     if(((('firm'in changes)&&changes.firm!==value('firm'))||('program'in changes&&changes.program!==value('program'))||changes.stage==='funded')&&presetOn()&&value('stage')!=='funded'){
       for(const k of ['target','daily','basis','overall','mode','ref'])v[k]='';
+    }
+    if('stage'in changes&&changes.stage!==value('stage')){
+      Object.assign(v,clearLimits);
+      if(!model&&!S.presetProgram(v)&&changes.stage==='funded')v.count='';
     }
     if('firm'in changes||'program'in changes){
       expanded=false;model='';split='';
@@ -2442,9 +2517,12 @@ function runSetupFlow(ctx,{edit=false}={}){
       panel.hidden=j!==step;
       for(const el of panel.querySelectorAll('label > input,label > select')){
         const covered=presetOn()&&(['stage','count'].includes(el.name)||(value('stage')!=='funded'&&['target','daily','basis','fromRef','overall','mode'].includes(el.name)));
-        const sizeChoice=el.name==='size'&&!!S.presetProgram(collect())&&!customSize&&(!value('size')||S.presetProgram(collect()).sizes.includes(+value('size')));
-        const skip=(!!model&&el.name==='count'&&!!value('count'))||(model==='zero'&&el.name==='stage')||waitingForModel()||sizeChoice||covered||(['count','target'].includes(el.name)&&value('stage')==='funded')||(el.name==='fromRef'&&value('basis')!=='starting');
+        const sizes=S.presetProgram(collect())?.sizes||[5000,10000,25000,50000,100000];
+        const sizeChoice=el.name==='size'&&!customSize&&(!value('size')||sizes.includes(+value('size')));
+        const skip=(!S.presetProgram(collect())&&['stage','count'].includes(el.name))||(el.name==='minimum'&&value('stage')!=='funded')||(!!model&&el.name==='count'&&!!value('count'))||(model==='zero'&&el.name==='stage')||waitingForModel()||sizeChoice||covered||(['count','target'].includes(el.name)&&value('stage')==='funded')||(el.name==='fromRef'&&value('basis')!=='starting');
         el.closest('label').hidden=skip;el.disabled=skip||panel.hidden;
+        const options=panel.querySelector('[data-options='+el.name+']');
+        if(options)options.parentElement.hidden=skip;
       }
     });
     verified.hidden=step!==0;flow.querySelector('#setupHint').hidden=step===2||step===0&&value('firm')==='fundingpips';
@@ -2455,12 +2533,12 @@ function runSetupFlow(ctx,{edit=false}={}){
   }
   function review(){
     const v=collect();
-    const pre=S.presetMatches(v),pr=S.presetProgram(v),unv=S.unverified(v);
+    const pre=S.presetMatches(v,card.currency),unv=S.unverified(v);
     panels[2].innerHTML=summaryMarkup(v,card.currency,true)+
-      (pre?'<p class="presetSource small muted">Percentages match FundingPips '+esc(pr.name)+' rules, checked '+esc(S.presets.fundingpips.checked)+'.</p>':pr?'<p class="presetSource small muted">Your own values. They differ from the published FundingPips '+esc(pr.name)+' rules.</p>':'')+
+      ruleEvidence(v,card.currency)+
       (unv.length?'<p class="unverifiedNote" role="note">'+
         (pre&&unv.length===1&&unv[0]==='reset'?'<b>Daily reset pending</b>Save now. The published reset and dashboard countdown disagree. Until confirmed, daily loss room is hidden and limit alerts stay off.':
-        '<b>Limits unverified</b>You can save now. Guardian can’t show remaining room yet, and limit alerts stay off. '+esc(unvText(unv)))+'</p>':
+        '<b>Monitoring off</b>You can save now. Guardian can’t show remaining room yet, and limit alerts stay off. '+esc(unvText(unv)))+'</p>':
       '<p class="resetBasis"><b>Daily reset basis</b><span>'+esc(v.basis==='starting'
         ?'The daily limit is a share of the starting balance, counted from the '+S.bases[v.fromRef].toLowerCase()+' at each reset, '+v.reset+' '+v.zone.trim()+'.'
         :'The daily limit is measured from the '+S.bases[v.basis].toLowerCase()+' at each reset, '+v.reset+' '+v.zone.trim()+'.')+'</span></p>')+
@@ -2474,14 +2552,23 @@ function runSetupFlow(ctx,{edit=false}={}){
     if(focusTarget===$('#dialogTitle'))focusTarget.tabIndex=-1;
     focusTarget?.focus({preventScroll:true});$('#dialog').scrollTop=0;
   };
-  flow.addEventListener('input',e=>{e.target.removeAttribute?.('aria-invalid');paintTicket(flow,card.currency)});
+  flow.addEventListener('input',e=>{
+    e.target.removeAttribute?.('aria-invalid');
+    for(const b of flow.querySelectorAll('[data-pick]'))b.setAttribute('aria-pressed',String(value(b.dataset.pick)===b.dataset.answer));
+    for(const b of flow.querySelectorAll('[data-size]'))b.setAttribute('aria-pressed',String(b.dataset.size?+b.dataset.size===+value('size'):customSize));
+    paintTicket(flow,card.currency)
+  });
   flow.addEventListener('change',e=>{if(e.target.name==='confirmRules'&&e.target.checked)error.textContent='';paintTicket(flow,card.currency)});
   function suggestedLimits(stage){
+    if(customRules||card.currency!=='USD')return {};
     if(model==='flex1'&&stage==='1')return {target:'12',overall:'12'};
     if(model==='flex2'&&split==='80'&&['1','2'].includes(stage))return {target:stage==='1'?'10':'8',daily:'4',overall:'12'};
     return {};
   }
   flow.onchange=e=>{
+    if(!saving&&e.target.name==='stage'&&!model&&!presetOn()){
+      choose({...clearLimits,...(value('stage')==='funded'?{count:''}:{})});return;
+    }
     if(model&&e.target.name==='stage'&&!saving){
       const stage=value('stage');
       choose({...clearLimits,...suggestedLimits(stage)});
@@ -2495,6 +2582,14 @@ function runSetupFlow(ctx,{edit=false}={}){
     const b=e.target.closest('[data-edit-step]');if(b){move(Number(b.dataset.editStep));return}
     const c=e.target.closest('.chip,[data-custom-rules]');if(!c)return;
     const d=c.dataset;
+    if('pick'in d){
+      const key=d.pick,el=input(key);
+      if(el.value!==d.answer){
+        el.value=d.answer;el.dispatchEvent(new Event('input',{bubbles:true}));
+        el.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+      flow.querySelector('[data-pick="'+key+'"][data-answer="'+d.answer+'"]')?.focus();return;
+    }
     if('firm'in d){if(d.firm===value('firm'))return;choose({firm:d.firm})}
     else if('split'in d){
       if(split===d.split)return;
@@ -2513,8 +2608,14 @@ function runSetupFlow(ctx,{edit=false}={}){
         quick();update();paintTicket(flow,card.currency);
       }else choose({program:d.program});
     }
-    else if('stage'in d)choose({stage:d.stage});
-    else if('variant'in d)choose({variant:d.variant});
+    else if('stage'in d){
+      if(d.stage===value('stage'))return;
+      choose({stage:d.stage});
+    }
+    else if('variant'in d){
+      if(customRules)setValues({daily:d.variant.slice(6)});
+      choose({variant:d.variant});
+    }
     else if('size'in d){customSize=!d.size;if(d.size)choose({size:d.size});else{input('size').value='';quick();update();input('size').focus();return}}
     else if('zone'in d){input('zone').value=d.zone;input('zone').removeAttribute('aria-invalid');paintTicket(flow,card.currency)}
     else if('customRules'in d){customRules=true;quick();update();flow.querySelector('.linkGrid:not([hidden]) label:not([hidden]) :is(input,select):enabled')?.focus()}
@@ -2560,7 +2661,15 @@ function runSetupFlow(ctx,{edit=false}={}){
   flow.onsubmit=async e=>{
     e.preventDefault();
     if(!currentFlow()||saving||!flow.isConnected)return;
-    const v=collect(),missing=S.missing(v);
+    const v=collect();
+    if(step===0&&model&&v.stage!=='funded'&&Number(v.size)>0&&![5000,10000,25000,50000,100000].includes(Number(v.size))&&!customRules){
+      customRules=true;setValues(clearLimits);quick();update();
+    }
+    if(step===0&&S.presetProgram(v)&&!customRules&&v.stage!=='funded'&&Number(v.size)>0&&
+       (card.currency!=='USD'||!S.presetProgram(v).sizes.includes(Number(v.size)))){
+      customRules=true;setValues(clearLimits);quick();update();
+    }
+    const missing=S.missing(collect());
     for(const el of flow.querySelectorAll('[aria-invalid]'))el.removeAttribute('aria-invalid');
     for(const k of missing[step]||[])input(k)?.setAttribute('aria-invalid','true');
     if(needsSplit(v)){
@@ -2569,13 +2678,14 @@ function runSetupFlow(ctx,{edit=false}={}){
     }
     if(waitingForModel()){error.textContent='Choose your account type or select Other account type.';flow.querySelector('[data-program]').focus();return}
     if(step===0){
-      if(v.stage&&v.stage!=='funded'&&v.count&&Number(v.stage)>Number(v.count)){error.textContent='Choose a phase within your evaluation.';input('stage').focus();return}
+      if(v.stage&&v.stage!=='funded'&&v.count&&Number(v.stage)>Number(v.count)){error.textContent='Choose a phase within your evaluation.';(flow.querySelector('[data-pick="stage"]')||input('stage')).focus();return}
       const open=S.presetQuestions(v);
       if(open.length&&!customRules){error.textContent=open.includes('variant')?'Choose the daily loss limit you picked at checkout, or Finish later.':'Choose your phase and starting size, or Finish later.';(flow.querySelector('#quickRules [aria-pressed=false]')||flow.querySelector('#quickRules button'))?.focus();return}
       if(missing[0].length){error.textContent='Complete the highlighted details, or choose Finish later.';(input(missing[0][0]).closest('label')?.hidden?flow.querySelector('#quickRules button'):input(missing[0][0])).focus();return}
       return move(1);
     }
     if(step===1){
+      if(missing[1].includes('minimum')){error.textContent='Choose a payout minimum up to 100% or leave it blank.';input('minimum').focus();return}
       if(missing[1].includes('zone')||missing[1].includes('reset')){const k=missing[1].includes('zone')?'zone':'reset';input(k).closest('details').open=true;error.textContent=k==='zone'?'Enter a valid time zone such as America/New_York, or leave it empty.':'Enter the reset as a time, or leave it empty.';input(k).focus();return}
       if(missing[1].length){error.textContent='Enter the profit target, daily loss and maximum loss, or choose Finish later. Nothing is assumed for you.';const k=missing[1][0],el=input(k);(el.closest('label')?.hidden?flow.querySelector('[data-custom-rules]')||el:el).focus();return}
       return move(2);
@@ -2853,6 +2963,9 @@ setInterval(()=>{
       changed=true;
       if(a.id===selected)openTrace=null;
       a={...a,positions:null,positionsUntil:0};
+    }
+    if(a.pending&&a.pendingUntil&&a.pendingUntil<=Date.now()){
+      changed=true;a={...a,pending:null,pendingUntil:0};
     }
     if(a.closed&&!(a.historyUntil>Date.now())){
       changed=true;
