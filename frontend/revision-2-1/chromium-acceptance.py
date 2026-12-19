@@ -4,6 +4,7 @@ import pathlib
 import time
 from datetime import datetime, timedelta, timezone
 from playwright.sync_api import sync_playwright
+from guardian_review_browser import check_review_links
 
 ROOT = pathlib.Path(__file__).resolve().parent
 SITE = "https://www.talitrade.com"
@@ -158,6 +159,7 @@ def main():
         assert not errors,errors
         print("PASS built founder beta denies non-owner and clears revoked owner access")
         context.close()
+        check_review_links(browser)
         browser.close()
 if __name__=="__main__":
     main()

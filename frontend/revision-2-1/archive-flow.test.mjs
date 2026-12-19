@@ -561,7 +561,12 @@ function alertWorkspace(){
  const b=backend(), base=b.fetch
  b.selected['900000001']='mtapi:9'
  const now=Date.now(),stamp=age=>new Date(now-age*1000).toISOString()
- b.target={account:'mtapi:7',legs:[['mtapi:7:0','mtapi:7:1'],['mtapi:7:2'],['mtapi:7:3']],expires:stamp(-3600)}
+ const ledger=id=>[910,900,840,780,180,120,60].map((age,i)=>({
+   entry_key:'mtapi:'+id+':'+i,position_id:String(Math.max(i,1)),symbol:'INDEX',side:'BUY',volume:'1',
+   open_time:stamp(i<2?930:age+20),close_time:stamp(age),net_profit:id==='9'?'-5':i>3?'-2':'-1'
+  }))
+ const [a,c,d,e]=ledger('7')
+ b.target={account:'mtapi:7',legs:[[a,c],[d],[e]],expires:stamp(-3600)}
  b.lookups=[]
  b.fetch=async(url,opts={})=>{
   if(new URL(url).pathname==='/guardian/review'){
@@ -573,13 +578,11 @@ function alertWorkspace(){
   const id=/\/connections\/(7|9)\//.exec(url)?.[1]
   if(!id)return response
   const obj=await response.json()
-  const trades=[910,900,840,780,180,120,60].map((age,i)=>({
-   entry_key:'mtapi:'+id+':'+i,position_id:String(Math.max(i,1)),symbol:'INDEX',side:'BUY',volume:'1',
-   open_time:stamp(i<2?930:age+20),close_time:stamp(age),net_profit:id==='9'?'-5':i>3?'-2':'-1'
-  }))
+  const trades=ledger(id)
+  if(b.correction)trades[0].net_profit='-91'
   if(obj.history){
-   obj.history.closed_entry_count=trades.length
-   obj.history.period_stats.net_profit=id==='9'?-35:-10
+   obj.history.closed_entry_count=b.large?1001:trades.length
+   obj.history.period_stats.net_profit=(id==='9'?-35:-10)-(b.correction?90:0)
    if(b.stale)obj.freshness.closed_positions.is_stale=true
   }else obj.trades=trades
   return {...response,json:async()=>obj}
@@ -591,7 +594,7 @@ test('Telegram opens only the original account and grouped exits, preserves pref
  const b=alertWorkspace(),w=await boot(b,{path:exactPath})
  try{
   assert.equal(w.location.hash,'')
-  assert.equal(b.lookups.length,1)
+  assert.equal(b.lookups.length,2)
   const {url,opts}=b.lookups[0]
   assert.equal(url,'https://api.talitrade.com/guardian/review')
   assert.equal(opts.method,'POST')
@@ -608,12 +611,15 @@ test('Telegram opens only the original account and grouped exits, preserves pref
   await refresh(w)
   assert.ok(q(w,'.guardianReplay details').open)
   click(w,'#main [data-open="switch"]')
+  click(w,'#dialog [data-select="mtapi:7"]')
+  assert.equal(q(w,'.grValues strong').textContent,'-$4.00')
+  click(w,'#main [data-open="switch"]')
   click(w,'#dialog [data-select="mtapi:9"]')
   await until(()=>w.eval('!workspaceBusy'))
   assert.equal(selected(w),'mtapi:9')
   assert.match(main(w),/5678/)
   assert.doesNotMatch(main(w),/1234/)
-  assert.equal(b.lookups.length,2)
+  assert.equal(b.lookups.length,3)
   assert.equal(b.writes.length,0)
  }finally{w.close()}
 })
@@ -628,7 +634,7 @@ test('Unresolved, archived, mismatched, expired and incomplete links never selec
   b.rejected=0
   const original=structuredClone(b.target)
   for(const changed of [{account:'mtapi:9'},{expires:new Date(0).toISOString()},{legs:[[],[],[]]},
-    {legs:[['mtapi:7:0'],['mtapi:7:2'],['mtapi:7:3']]},{legs:[...original.legs].reverse()}]){
+    {legs:[[original.legs[0][0]],...original.legs.slice(1)]},{legs:[...original.legs].reverse()}]){
    b.target={...original,...changed}
    await refresh(w)
    hidden()
@@ -639,6 +645,9 @@ test('Unresolved, archived, mismatched, expired and incomplete links never selec
   b.archived['900000001'].clear()
   await refresh(w)
   assert.equal(qa(w,'.grCase').length,1)
+  b.correction=true
+  await refresh(w);hidden()
+  b.correction=false
   b.stale=true
   await refresh(w);hidden()
   b.stale=false
@@ -655,7 +664,7 @@ test('An older response cannot take over after navigation or a session change',a
   try{
    b.block=new Promise(resolve=>release=resolve)
    w.eval('refreshWorkspace()')
-   await until(()=>b.lookups.length===2)
+   await until(()=>b.lookups.length===3)
    if(action==='done')click(w,'#main [data-page="home"]')
    else {
     w.localStorage.removeItem('tali_session_token_v1')
@@ -669,4 +678,62 @@ test('An older response cannot take over after navigation or a session change',a
    assert.equal(b.writes.length,0)
   }finally{release?.();w.close()}
  }
+})
+
+test('An unlinked test never implies a real trigger, even with one account',async()=>{
+ const b=alertWorkspace()
+ delete b.cards['900000001'][9]
+ delete b.cards['900000001'][3]
+ const w=await boot(b,{path:'/founder-beta#guardian-review'})
+ try{
+  assert.match(main(w),/No trade is linked/)
+  assert.equal(q(w,'.guardianReplay'),null)
+  assert.equal(b.lookups.length,0)
+ }finally{w.close()}
+})
+
+test('A second link while the profile is open never falls back to a newer sequence',async()=>{
+ for(const hash of ['guardian-review='+'x'.repeat(24),'guardian-review=malformed']){
+  const b=alertWorkspace()
+  delete b.cards['900000001'][9]
+  delete b.cards['900000001'][3]
+  const w=await boot(b,{path:exactPath})
+  try{
+   assert.equal(q(w,'.grValues strong').textContent,'-$4.00')
+   click(w,'[data-open="profile"]')
+   b.rejected=404
+   w.location.hash=hash
+   await until(()=>w.location.hash===''&&!w.eval('workspaceBusy'))
+   if(!q(w,'#overlay').hidden)click(w,'#dialog [data-close]')
+   assert.equal(q(w,'.guardianReplay'),null)
+   assert.match(main(w),/review is unavailable/)
+   assert.equal(b.writes.length,0)
+  }finally{w.close()}
+ }
+})
+
+test('A large ledger uses only verified alert evidence, without populating aggregate charts',async()=>{
+ const b=alertWorkspace()
+ b.large=true
+ const w=await boot(b,{path:exactPath})
+ try{
+  assert.equal(q(w,'.grValues strong').textContent,'-$4.00')
+  assert.equal(w.eval('current().closed'),null)
+  assert.equal(w.eval('current().net'),null)
+  b.stale=true
+  await refresh(w)
+  assert.equal(q(w,'.guardianReplay'),null)
+ }finally{w.close()}
+})
+
+test('A withdrawn review is removed even behind an open dialog',async()=>{
+ const b=alertWorkspace(),w=await boot(b,{path:exactPath})
+ try{
+  click(w,'[data-open="profile"]')
+  b.rejected=404
+  await refresh(w)
+  assert.equal(q(w,'.guardianReplay'),null)
+  click(w,'#dialog [data-close]')
+  assert.match(main(w),/review is unavailable/)
+ }finally{w.close()}
 })

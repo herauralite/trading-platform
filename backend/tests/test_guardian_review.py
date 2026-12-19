@@ -157,7 +157,8 @@ def test_private_guardian_flow(env,monkeypatch,case):
         await WorkspacePrefsStore(lambda: db).ensure_schema()
         result = await review.resolve(uid, ref)
         assert result["account"] == f"mtapi:{cid}"
-        assert result["legs"] == [[f"mtapi:{cid}:{n}"] for n in range(3)]
+        assert [[f["entry_key"] for f in leg] for leg in result["legs"]] == [[f"mtapi:{cid}:{n}"] for n in range(3)]
+        assert all(leg[0]["net_profit"] == "-2" and leg[0]["symbol"] == "INDEX" for leg in result["legs"])
         if case == "timer":
             await check_resolution(db, uid, ref, cid, result)
     run(db,scenario)
@@ -226,7 +227,8 @@ def test_rehearsal_private_isolated_timer(env, monkeypatch):
         await review.expire()
         assert len(sent) == 3 and "test only" not in sent[1]["text"]
         assert "test only" in sent[2]["text"]
-        assert buttons(sent[1])[0]["url"] == review.REVIEW
+        assert "reply_markup" not in sent[1] and "older alert" in sent[1]["text"]
+        assert buttons(sent[2])[0]["url"] == review.REVIEW
         await g.command(uid, "/guardian_off", 3)
         assert await review.rehearse(uid, 4) == {"ok": True}
     run(db, scenario)
@@ -266,6 +268,8 @@ async def check_resolution(db, uid, ref, cid, expected):
     assert await review.resolve(uid, ref) is None
     await change("DELETE FROM account_workspace_archive WHERE user_id=:u")
     for sql, undo in [
+        ("UPDATE mtapi_closed_positions SET open_time=close_time-interval '45 seconds' WHERE connection_id=:id AND uid='later'",
+         "UPDATE mtapi_closed_positions SET open_time=close_time-interval '20 seconds' WHERE connection_id=:id AND uid='later'"),
         ("UPDATE mtapi_closed_positions SET net_profit=-4 WHERE connection_id=:id AND uid='1'",
          "UPDATE mtapi_closed_positions SET net_profit=-2 WHERE connection_id=:id AND uid='1'"),
         ("UPDATE mtapi_connections SET generation=generation+1 WHERE id=:id",

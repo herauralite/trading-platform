@@ -12,6 +12,7 @@ import httpx
 from sqlalchemy import text
 
 from app.services import community_bot as bot, guardian_alerts as alerts
+from app.services.matchtrader_api.read_models import account_key, review_fill
 
 FLAG = "TALITRADE_GUARDIAN_REVIEW_ENABLED"
 REVIEW = "https://www.talitrade.com/founder-beta#guardian-review"
@@ -138,11 +139,18 @@ async def resolve(uid, ref):
         """), {"id": cid, "at": end})).mappings().all()
         sequences = {}
         alerts.detect(fills, end, row["since"], sequences=sequences)
-        for (_, at), legs in sequences.items():
+        for (symbol, at), legs in sequences.items():
             if at == end and evidence_tag(legs) == row["evidence_tag"]:
-                account = f"mtapi:{cid}"
-                return {"account": account, "expires": row["expires"].isoformat(),
-                        "legs": [[f"{account}:{fill['uid']}" for fill in leg] for leg in legs]}
+                # A later import may show that the instrument was never flat at
+                # the last exit. This invalidates the sequence even if every
+                # original fill is still present.
+                if await conn.scalar(text("""
+                    SELECT 1 FROM mtapi_closed_positions WHERE connection_id=:id
+                        AND symbol=:symbol AND open_time<=:at AND close_time>:at LIMIT 1
+                """), {"id": cid, "symbol": symbol, "at": end}):
+                    return None
+                return {"account": account_key(cid), "expires": row["expires"].isoformat(),
+                        "legs": [[review_fill(cid, fill) for fill in leg] for leg in legs]}
     return None
 
 
@@ -250,12 +258,19 @@ async def _message(uid, token, action):
             return False
         test = receipt.event_key.startswith("test:")
         if action != "pause":
-            # Rehearsals and previously issued offers have no associated sequence.
-            url = REVIEW if test or not receipt.review_ref else f"{REVIEW}={receipt.review_ref}"
-            markup = json.dumps({"inline_keyboard": [[{"text": "Review trades", "url": url}]]})
+            # A pre-upgrade live offer has no verified binding. Never guess a trade.
+            if not test and not receipt.review_ref:
+                body += " The original sequence is unavailable for this older alert."
+                markup = None
+            else:
+                url = REVIEW if test else f"{REVIEW}={receipt.review_ref}"
+                markup = json.dumps({"inline_keyboard": [[{"text": "Review trades", "url": url}]]})
         if test:
             body = "Guardian · Cooldown test only\n" + body
-        await bot.api(client, "sendMessage", data={"chat_id": uid, "text": body, "reply_markup": markup})
+        data = {"chat_id": uid, "text": body}
+        if markup:
+            data["reply_markup"] = markup
+        await bot.api(client, "sendMessage", data=data)
     return True
 
 

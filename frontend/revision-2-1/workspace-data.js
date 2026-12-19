@@ -83,6 +83,11 @@
       validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd):summaryUntil,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
       positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
+      // Above the lifetime page cap only a resolved alert can supply bounded
+      // evidence. Never project those rows into the rest of the workspace.
+      alertHistoryUntil:fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&
+        Number.isSafeInteger(s.history.closed_entry_count)&&s.history.closed_entry_count>1000?
+        Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
       closed:available?trades(closed.trades,'closed'):null};
   }
   function fromLegacy(a,report,now){
@@ -185,6 +190,9 @@
   // A split exit or any overlapping position extends an interval, never a streak.
   function guardianReplay(account,days,now=Date.now(),target=null){
     if(target && (target.account!==account?.id || !(Date.parse(target.expires)>now)))return null;
+    if(target&&account.alertHistoryUntil>now){
+      account={...account,historyUntil:account.alertHistoryUntil,closed:trades(target.legs.flat(),'closed')};
+    }
     const ledger=reviewCloses(account,days,now);
     if(!ledger||!Array.isArray(account.positions)||!(account.positionsUntil>now))return null;
     const bySymbol=new Map(),identities=new Map(),alerts=[];
@@ -198,7 +206,8 @@
       if(previous&&(previous.symbol!==t.symbol||previous.start!==start||previous.side!==t.side))return null;
       identities.set(id,{symbol:t.symbol,start,side:t.side});
       if(!bySymbol.has(t.symbol))bySymbol.set(t.symbol,[]);
-      bySymbol.get(t.symbol).push({start,end,entryKey:t.entryKey,side:t.side,lots:t.lots,decimal:t.netDecimal});
+      bySymbol.get(t.symbol).push({start,end,entryKey:t.entryKey,side:t.side,lots:t.lots,decimal:t.netDecimal,
+        positionId:id,openTime:t.openTime,closeTime:t.closeTime});
     }
     for(const [symbol,fills] of bySymbol){
       const intervals=[];
@@ -231,8 +240,13 @@
           // An alert may start after opt-in halfway through a historical streak.
           // Require the complete set of fills in each of its three intervals.
           if(target&&!streak.every((leg,k)=>{
-            const keys=new Set(target.legs[k]);
-            return keys.size===leg.fills.length&&leg.fills.every(fill=>keys.has(fill.entryKey));
+            const evidence=new Map(target.legs[k].map(row=>[row.entry_key,row]));
+            return evidence.size===leg.fills.length&&leg.fills.every(fill=>{
+              const row=evidence.get(fill.entryKey);
+              return row&&row.symbol===symbol&&row.side===fill.side&&row.position_id===fill.positionId&&
+                row.open_time===fill.openTime&&row.close_time===fill.closeTime&&
+                row.volume===fill.lots&&row.net_profit===fill.decimal;
+            });
           }))continue;
           let total=0n;
           const legs=streak.map(leg=>{

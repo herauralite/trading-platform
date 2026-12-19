@@ -1019,15 +1019,16 @@ function extraPlanFields(){
 }
 // Ephemeral display state only. Clear on account/session changes.
 let lens=null;
-let reviewChoice=null,linkedReview=null;
+let reviewChoice=null,linkedReview=null,pendingReview=null;
 function validTarget(target){
  if(!/^mtapi:[1-9]\d{0,17}$/.test(target?.account)||!(Date.parse(target.expires)>Date.now()))return false;
  const legs=target.legs;
  if(!Array.isArray(legs)||legs.length!==3||!legs.every(leg=>Array.isArray(leg)&&leg.length>0&&leg.length<=100))return false;
- const keys=legs.flat();
- return keys.length===new Set(keys).size&&keys.every(key=>typeof key==='string'&&key.startsWith(target.account+':'));
+ const keys=legs.flat().map(fill=>fill?.entry_key);
+ return keys.length<=100&&keys.length===new Set(keys).size&&keys.every(key=>typeof key==='string'&&key.startsWith(target.account+':'));
 }
 function guardianReviewPage(){
+ if(pendingReview)return workspaceLoading();
  if(!founderPilot||!workspaceAccepted||!acceptedToken||storedToken()!==acceptedToken)return workspaceLoading();
  const a=current();
  const wrap=body=>'<div class="grShell"><div class="grHead"><h1>Trade review</h1>'+btn('Done','data-page="home"','link')+'</div><section class="card">'+body+'</section></div>';
@@ -1035,8 +1036,8 @@ function guardianReviewPage(){
    return wrap('<h2>This review is unavailable</h2><p class="small muted">The link may have expired or the original account is unavailable.</p>'+btn('Retry','data-reset','link'));
  }
  if(!a)return wrap('<p>'+(confirmedEmpty||archivedAccounts.length?'No visible account to review.':'Account list unavailable. Try again shortly.')+'</p>'+btn('View accounts','data-page="accounts"','link'));
- if(accounts.length+archivedAccounts.length>1&&reviewChoice!==a.id){
-   return wrap('<h2>Choose the account to review</h2><p class="small muted">Select a login to see its last 30 days.</p><div class="grAccounts">'+
+ if(reviewChoice!==a.id){
+   return wrap('<h2>Choose the account to review</h2><p class="small muted">No trade is linked to this message. Choose a login to browse its last 30 days.</p><div class="grAccounts">'+
     accounts.map(item=>btn(icon('accounts')+'<b>'+esc(item.firm)+'</b><span>'+esc(item.number)+'</span>'+icon('arrow'),'data-select="'+esc(item.id)+'"')).join('')+'</div>');
  }
  const choose=accounts.length>1?btn('Switch account','data-open="switch"','link'):'';
@@ -1512,7 +1513,9 @@ function closeDialog(){if($('#overlay').hidden)return;
 function switchContext(id){
  if(id!==selected){openTrace=null;journalCue='';school.reset();weekBack=0;activeRoutine='';historyPage=historyPeriod=0;symbolFilter=resultFilter='All';activityLimit=12;historyDays=30;selected=id;if(page==='learn')$('#main').replaceChildren()}
 }
-function select(id,destination){if(!accounts.some(a=>a.id===id))return;linkedReview=null;pendingReview=null;switchContext(id);if(page==='guardianReview'&&!destination)reviewChoice=id;else rememberSelection(id);symbolFilter='All';resultFilter='All';activity='Open';if(destination)page=destination;closeDialog();render();$('#announce').textContent='Selected '+accountIdentity(current());refreshWorkspace()}
+function select(id,destination){if(!accounts.some(a=>a.id===id))return;
+ if(!destination&&page==='guardianReview'&&linkedReview&&id===selected){closeDialog();return}
+ linkedReview=null;pendingReview=null;switchContext(id);if(page==='guardianReview'&&!destination)reviewChoice=id;else rememberSelection(id);symbolFilter='All';resultFilter='All';activity='Open';if(destination)page=destination;closeDialog();render();$('#announce').textContent='Selected '+accountIdentity(current());refreshWorkspace()}
 function open(name){const a=current();if(name==='performance-evidence'){performanceEvidence();return}if(name==='more'){moreMenu();return}if(name==='discipline'){closeDialog();page=name;render();return}if(name==='switch')openDialog('Switch account',`<p class="small muted">Choose by trading account number, allocation and stage.</p><div class="switch-list">${accountPicker()}</div>`+btn('Manage accounts','data-page="accounts"')+(founderPilot&&current()?btn('Manage this account','data-manage="'+esc(current().id)+'"','link'):'')+(founderPilot&&archivedAccounts.length?btn('Archived · '+archivedAccounts.length,'data-page="accounts" data-show-archived','link'):''));else if(name==='notifications'){noticeTab='All';openDialog('Notifications',notificationContent())}else if(name==='profile')profileDialog();else if(name==='add')discoveryDialog();else if(name==='settings')workspaceSettings();
  else if(name==='checkins'){noticeTab='Account alerts';openDialog('Private check-ins',notificationContent())};}
 function reset(){closeDialog();refreshWorkspace()}
@@ -1558,7 +1561,6 @@ let verifiedLaunchSession=null;
 // account selector or authorization. Only the authenticated API can resolve it.
 const reviewReturnKey='tali_guardian_review_until';
 const exactReview=/^#guardian-review=([A-Za-z0-9_-]{24})$/;
-let pendingReview=null;
 function captureReview(){
   const hash=location.hash;
   const match=exactReview.exec(hash);
@@ -2908,15 +2910,20 @@ async function refreshWorkspace(){
     if(founderPilot){await verifyFounder(token);if(mine!==workspaceGeneration||storedToken()!==token)return;}
     const prefsAt=prefsEpoch,selectionAt=selectionSeq;
     const launch=pendingReview, link=launch||(page==='guardianReview'?linkedReview:null);
-    let target=null;
-    if(link?.ref){
+    const lookup=async()=>{
       try{
         const result=await request('/guardian/review',link.ref);
-        if(validTarget(result))target=result;
+        if(validTarget(result))return result;
       }catch(error){if(error.status===401)throw error}
-      if(mine!==workspaceGeneration||token!==storedToken())return;
-    }
-    const next=await TaliRevisionData.readWorkspace(request,{selected:target?.account||selected});
+      return null;
+    };
+    // Prioritize the linked account in bounded history reads, then verify again
+    // against the latest consent, connection generation and ledger versions.
+    const hint=link?.ref?(link.target||await lookup()):null;
+    if(mine!==workspaceGeneration||token!==storedToken())return;
+    const next=await TaliRevisionData.readWorkspace(request,{selected:hint?.account||selected});
+    if(mine!==workspaceGeneration||token!==storedToken())return;
+    const target=hint&&await lookup();
     if(mine!==workspaceGeneration)return;
     if(storedToken()!==token){invalidateWorkspace(storedToken());return;}
     const initial=!workspaceAccepted;
@@ -2938,14 +2945,15 @@ async function refreshWorkspace(){
     if(!$('#overlay').hidden&&['Switch account','Notifications','Private check-ins'].includes($('#dialogTitle')?.textContent))closeDialog();
     // Never persist an alert selection. A manual switch or navigation while
     // resolving wins over the old request, including a later background poll.
-    if(launch&&launch===pendingReview&&$('#overlay').hidden){
+    if(launch&&launch===pendingReview){
       pendingReview=null;reviewChoice=null;page='guardianReview';
-      linkedReview=launch.ref?launch:null;
+      linkedReview=launch.ref||launch.invalid?launch:null;
     }
     if(link&&linkedReview===link&&page==='guardianReview'){
-      const account=target&&prefsCurrent&&next.apiListingAvailable&&
+      const account=target&&target.account===hint?.account&&prefsCurrent&&next.apiListingAvailable&&
         accounts.find(a=>a.id===target.account&&a.connectionStatus==='active');
       link.target=account?target:null;
+      if(!account||!$('#overlay').hidden)$('#main .guardianReplay')?.remove();
       reviewChoice=account?account.id:null;
       if(account&&account.id!==selected)switchContext(account.id);
     }
@@ -2964,11 +2972,13 @@ async function refreshWorkspace(){
 window.addEventListener('storage',e=>{if(e.key==='tali_session_token_v1'||e.key===null){if(telegramLaunch.recognized&&!acceptedToken)return;invalidateWorkspace(storedToken());refreshWorkspace()}});
 window.addEventListener('hashchange',()=>{
   if(!founderPilot||!canonicalEntry()||!location.hash)return;
+  const fromAlert=location.hash.startsWith('#guardian-review');
+  if(!fromAlert)return;
   captureReview();
-  if(!pendingReview)return;
+  if(!pendingReview)pendingReview={invalid:true};
   workspaceGeneration++;workspaceController?.abort();workspaceBusy=false;
   if(workspaceAccepted&&page==='guardianReview'){
-    linkedReview=null;reviewChoice=null;
+    linkedReview=pendingReview.ref||pendingReview.invalid?pendingReview:null;reviewChoice=null;
     $('#main').innerHTML=workspaceLoading();
   }
   void refreshWorkspace();
@@ -2987,6 +2997,10 @@ setInterval(()=>{
       if(a.id===selected)openTrace=null;
       a={...a,positions:null,positionsUntil:0};
     }
+    if(a.alertHistoryUntil&&a.alertHistoryUntil<=Date.now()){
+      changed=true;
+      a={...a,alertHistoryUntil:0};
+    }
     if(a.closed&&!(a.historyUntil>Date.now())){
       changed=true;
       return {...a,closed:null,net:null,historyUntil:0};
@@ -3002,6 +3016,8 @@ setInterval(()=>{
   if($('.reviewGraphic')&&!TaliRevisionData.performanceCloses(current(),30))$('.reviewGraphic').remove();
   if(lens&&$('#lensAsk')&&!lensData())changed=true;
   if(linkedReview?.target&&!(Date.parse(linkedReview.target.expires)>Date.now())){linkedReview.target=null;changed=true}
+  if(page==='guardianReview'&&linkedReview&&(!linkedReview.target||
+      !((current()?.historyUntil||current()?.alertHistoryUntil)>Date.now())))$('#main .guardianReplay')?.remove();
   if($('.guardianReplay')&&!(current()?.positionsUntil>Date.now())){
     const notice=document.createElement('p');
     notice.className='small muted';
