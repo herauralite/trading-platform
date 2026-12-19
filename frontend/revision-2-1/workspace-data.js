@@ -67,7 +67,10 @@
     const stage=profile?.status==='saved'?(profile.type==='master'?'Funded':profile.type==='evaluation'?'Evaluation':null):null;
     const size=profile?.status==='saved'&&profile.size?.currency===cur?number(profile.size.amount):null;
     const p=s?.guardian_progress,day=p?.daily_pnl;
-    const validDay=fresh&&p?.connection_id===card.id&&p.currency===cur&&p.server_time===s.server_time&&recent(p.server_time,now)&&Date.parse(day?.day_end)>now&&day.status==='verified';
+    const dayEnd=fresh&&p?.connection_id===card.id&&p.currency===cur&&p.server_time===s.server_time&&recent(p.server_time,now)?Date.parse(day?.day_end):NaN;
+    const validDay=dayEnd>now&&day.status==='verified';
+    // Retire the snapshot at the provider's reset even if the next poll is late.
+    const summaryUntil=fresh?Math.min(Date.parse(s.summary.fetched_at),Date.parse(s.freshness.summary.last_success_at))+60000:0;
     const target=validDay&&stage==='Evaluation'&&Array.isArray(p.rows)?p.rows.find(r=>r.id==='phase_target'):null;
     const phaseTarget=target?.measurable===true&&target.stale===false&&
       ['in_progress','reached','below_start'].includes(target.status)&&!target.unconfirmed_reason&&
@@ -77,7 +80,7 @@
     return {id:card.account_key,connectionStatus:card.status,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
       phaseTarget,starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
       setupDetail:profile?.status==='saved'?measuredRules(profile.firmRules):null,setupStatus:profile?.status==='saved'?'saved':profile?.status==='in_progress'?'in_progress':'none',limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
-      validUntil:fresh?Math.min(Date.parse(s.summary.fetched_at),Date.parse(s.freshness.summary.last_success_at))+60000:0,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd):summaryUntil,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
       positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
       closed:available?trades(closed.trades,'closed'):null};

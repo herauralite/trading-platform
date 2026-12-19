@@ -284,3 +284,18 @@ test('account cards show daily use only for fresh, measured limits',()=>{
  }
  assert.match(ctx.walletLimit({...a,rules:[{...daily,status:'breached',remaining:-100}]}),/Over limit/)
 })
+
+test('daily limit display expires exactly at provider reset, before the next poll',()=>{
+ const cutoff=now+1000
+ const sample=structuredClone(snap)
+ sample.guardian_progress.daily_pnl.day_end=new Date(cutoff).toISOString()
+ const a=D.fromApi(card,profile,sample,closed,now)
+ a.setupDetail='complete'
+ assert.equal(a.validUntil,cutoff)
+ const ctx=vm.createContext({esc:String,Date:{now:()=>cutoff-1}})
+ vm.runInContext(html.slice(html.indexOf('function walletLimit('),html.indexOf('function accountCard(')),ctx)
+ assert.match(ctx.walletLimit(a),/95\.0%/)
+ ctx.Date.now=()=>cutoff
+ assert.equal(ctx.walletLimit(a),'')
+ assert.equal(D.fromApi(card,profile,sample,closed,cutoff).rules[0].status,'unknown')
+})
