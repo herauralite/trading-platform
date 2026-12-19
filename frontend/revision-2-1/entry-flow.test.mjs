@@ -973,3 +973,32 @@ test('sign-in detour keeps only short-lived review intent until one founder retu
   }finally{w.close()}
  }
 })
+
+test('Exact Telegram review survives a single same-tab sign-in without copying launch data or account details',async()=>{
+ const url='https://www.talitrade.com/founder-beta',ref='z'.repeat(24),key='tali_guardian_review_until'
+ const first=await boot(api(),{url:url+'#guardian-review='+ref})
+ let saved
+ try{
+  const link=q(first,'#dialog a[href="/app"]')
+  assert.equal(first.location.hash,'')
+  link.addEventListener('click',e=>e.preventDefault())
+  link.click()
+  saved=first.sessionStorage.getItem(key)
+  assert.equal(saved.split('.')[1],ref)
+ }finally{first.close()}
+ for(const value of [saved,'1000000000000.'+ref,saved+'&account=9']){
+  const a=miniApi({me:{[session]:'900000001'}}),fetch=a.fetch,lookups=[]
+  a.fetch=async(u,o)=>{
+   if(u.endsWith('/guardian/review')){lookups.push(JSON.parse(o.body));return {ok:false,status:404}}
+   return fetch(u,o)
+  }
+  const w=await boot(a,{url,token:session,returnUntil:value})
+  try{
+   await until(()=>w.eval('workspaceAccepted'))
+   assert.deepEqual(lookups,value===saved?[{ref}]:[])
+   assert.equal(w.sessionStorage.getItem(key),null)
+   assert.equal(w.location.hash,'')
+   if(value===saved)assert.match(q(w,'#main').textContent,/review is unavailable/)
+  }finally{w.close()}
+ }
+})

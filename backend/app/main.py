@@ -1921,6 +1921,15 @@ async def get_me(session_user_id: str = Depends(get_required_telegram_user_id)):
     return {"user": user, "accounts": accounts}
 
 
+@app.post("/guardian/review")
+async def guardian_review_target(body: dict, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    """Read only. Keep the opaque review reference out of paths and access logs."""
+    from app.services import guardian_review
+    result = await guardian_review.resolve(principal.user_id, body.get("ref")) if set(body) == {"ref"} else None
+    return JSONResponse(result or {"detail": "Review unavailable"}, status_code=200 if result else 404,
+                        headers={"Cache-Control": "private, no-store"})
+
+
 @app.post("/auth/extension-token")
 async def create_extension_token(principal: Principal = Depends(ingest_auth.require_session_principal)):
     """Mint a revocable, ingest-only credential for the browser extension. The token is shown once."""

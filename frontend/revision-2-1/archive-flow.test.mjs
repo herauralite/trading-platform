@@ -553,3 +553,120 @@ test('Guardian link rechecks live session, replays verified closes and clears de
   assert.ok(b.calls.every(c=>c.method==='GET'))
  }finally{w.close()}
 })
+
+// Both logins have the same instrument and exit times. Each also has a later
+// qualifying streak. The sign-in default and newest streak are both wrong.
+const ref='r'.repeat(24), exactPath='/founder-beta#guardian-review='+ref
+function alertWorkspace(){
+ const b=backend(), base=b.fetch
+ b.selected['900000001']='mtapi:9'
+ const now=Date.now(),stamp=age=>new Date(now-age*1000).toISOString()
+ b.target={account:'mtapi:7',legs:[['mtapi:7:0','mtapi:7:1'],['mtapi:7:2'],['mtapi:7:3']],expires:stamp(-3600)}
+ b.lookups=[]
+ b.fetch=async(url,opts={})=>{
+  if(new URL(url).pathname==='/guardian/review'){
+   b.lookups.push({url,opts})
+   if(b.block)await b.block
+   return {ok:!b.rejected,status:b.rejected||200,json:async()=>structuredClone(b.target)}
+  }
+  const response=await base(url,opts)
+  const id=/\/connections\/(7|9)\//.exec(url)?.[1]
+  if(!id)return response
+  const obj=await response.json()
+  const trades=[910,900,840,780,180,120,60].map((age,i)=>({
+   entry_key:'mtapi:'+id+':'+i,position_id:String(Math.max(i,1)),symbol:'INDEX',side:'BUY',volume:'1',
+   open_time:stamp(i<2?930:age+20),close_time:stamp(age),net_profit:id==='9'?'-5':i>3?'-2':'-1'
+  }))
+  if(obj.history){
+   obj.history.closed_entry_count=trades.length
+   obj.history.period_stats.net_profit=id==='9'?-35:-10
+   if(b.stale)obj.freshness.closed_positions.is_stale=true
+  }else obj.trades=trades
+  return {...response,json:async()=>obj}
+ }
+ return b
+}
+
+test('Telegram opens only the original account and grouped exits, preserves preference and follows explicit switches',async()=>{
+ const b=alertWorkspace(),w=await boot(b,{path:exactPath})
+ try{
+  assert.equal(w.location.hash,'')
+  assert.equal(b.lookups.length,1)
+  const {url,opts}=b.lookups[0]
+  assert.equal(url,'https://api.talitrade.com/guardian/review')
+  assert.equal(opts.method,'POST')
+  assert.equal(opts.cache,'no-store')
+  assert.equal(opts.redirect,'error')
+  assert.deepEqual(JSON.parse(opts.body),{ref})
+  assert.equal(opts.headers.Authorization,'Bearer '+OWNER)
+  assert.equal(selected(w),'mtapi:7')
+  assert.match(main(w),/1234/)
+  assert.doesNotMatch(main(w),/5678|Choose the account|Earlier sequences/)
+  assert.equal(qa(w,'.grCase').length,1)
+  assert.equal(q(w,'.grValues strong').textContent,'-$4.00')
+  click(w,'.grSummary')
+  await refresh(w)
+  assert.ok(q(w,'.guardianReplay details').open)
+  click(w,'#main [data-open="switch"]')
+  click(w,'#dialog [data-select="mtapi:9"]')
+  await until(()=>w.eval('!workspaceBusy'))
+  assert.equal(selected(w),'mtapi:9')
+  assert.match(main(w),/5678/)
+  assert.doesNotMatch(main(w),/1234/)
+  assert.equal(b.lookups.length,2)
+  assert.equal(b.writes.length,0)
+ }finally{w.close()}
+})
+
+test('Unresolved, archived, mismatched, expired and incomplete links never select a substitute',async()=>{
+ const b=alertWorkspace()
+ b.rejected=404
+ const w=await boot(b,{path:exactPath})
+ try{
+  const hidden=()=>{assert.equal(q(w,'.guardianReplay'),null);assert.doesNotMatch(main(w),/INDEX|Earlier sequences/)}
+  hidden()
+  b.rejected=0
+  const original=structuredClone(b.target)
+  for(const changed of [{account:'mtapi:9'},{expires:new Date(0).toISOString()},{legs:[[],[],[]]},
+    {legs:[['mtapi:7:0'],['mtapi:7:2'],['mtapi:7:3']]},{legs:[...original.legs].reverse()}]){
+   b.target={...original,...changed}
+   await refresh(w)
+   hidden()
+  }
+  b.target=original
+  b.archived['900000001'].add('mtapi:7')
+  await refresh(w);hidden()
+  b.archived['900000001'].clear()
+  await refresh(w)
+  assert.equal(qa(w,'.grCase').length,1)
+  b.stale=true
+  await refresh(w);hidden()
+  b.stale=false
+  b.rejected=404
+  await refresh(w);hidden()
+  assert.equal(b.writes.length,0)
+ }finally{w.close()}
+})
+
+test('An older response cannot take over after navigation or a session change',async()=>{
+ for(const action of ['done','logout']){
+  const b=alertWorkspace(),w=await boot(b,{path:exactPath})
+  let release
+  try{
+   b.block=new Promise(resolve=>release=resolve)
+   w.eval('refreshWorkspace()')
+   await until(()=>b.lookups.length===2)
+   if(action==='done')click(w,'#main [data-page="home"]')
+   else {
+    w.localStorage.removeItem('tali_session_token_v1')
+    w.dispatchEvent(new w.StorageEvent('storage',{key:'tali_session_token_v1'}))
+   }
+   release()
+   await until(()=>w.eval('!workspaceBusy'))
+   assert.equal(q(w,'.guardianReplay'),null)
+   assert.doesNotMatch(main(w),/Trade review/)
+   if(action==='logout')assert.doesNotMatch(main(w),/1234|5678/)
+   assert.equal(b.writes.length,0)
+  }finally{release?.();w.close()}
+ }
+})

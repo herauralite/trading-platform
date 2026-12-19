@@ -33,7 +33,7 @@
   function trades(items,kind){
     if(!Array.isArray(items))return null;
     // A gross profit is not interchangeable with net P&L, even for a single position.
-    return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),netDecimal:kind==='closed'?String(t.net_profit):null,openTime:t.open_time,positionId:String((kind==='closed'?t.position_id:t.id)??'').trim(),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
+    return items.map(t=>({entryKey:t.entry_key,symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),netDecimal:kind==='closed'?String(t.net_profit):null,openTime:t.open_time,positionId:String((kind==='closed'?t.position_id:t.id)??'').trim(),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
       pnl:kind==='pending'?null:number(t.net_profit),closeTime:kind==='closed'?t.close_time:null,day:kind==='closed'?text(t.close_time).slice(0,10):''}));
   }
   // The aggregate and the fills come from separate reads. Compare their
@@ -183,7 +183,8 @@
   }
   // Historical only. Count distinct, flat-to-flat intervals per instrument.
   // A split exit or any overlapping position extends an interval, never a streak.
-  function guardianReplay(account,days,now=Date.now()){
+  function guardianReplay(account,days,now=Date.now(),target=null){
+    if(target && (target.account!==account?.id || !(Date.parse(target.expires)>now)))return null;
     const ledger=reviewCloses(account,days,now);
     if(!ledger||!Array.isArray(account.positions)||!(account.positionsUntil>now))return null;
     const bySymbol=new Map(),identities=new Map(),alerts=[];
@@ -197,7 +198,7 @@
       if(previous&&(previous.symbol!==t.symbol||previous.start!==start||previous.side!==t.side))return null;
       identities.set(id,{symbol:t.symbol,start,side:t.side});
       if(!bySymbol.has(t.symbol))bySymbol.set(t.symbol,[]);
-      bySymbol.get(t.symbol).push({start,end,side:t.side,lots:t.lots,decimal:t.netDecimal});
+      bySymbol.get(t.symbol).push({start,end,entryKey:t.entryKey,side:t.side,lots:t.lots,decimal:t.netDecimal});
     }
     for(const [symbol,fills] of bySymbol){
       const intervals=[];
@@ -226,7 +227,13 @@
         if(streak.length&&interval.start-streak.at(-1).end>90000){streak=[];warned=false}
         streak.push(interval);
         if(streak.length>3)streak.shift();
-        if(!warned&&streak.length===3&&interval.end-streak[0].end<=600000){
+        if((target||!warned)&&streak.length===3&&interval.end-streak[0].end<=600000){
+          // An alert may start after opt-in halfway through a historical streak.
+          // Require the complete set of fills in each of its three intervals.
+          if(target&&!streak.every((leg,k)=>{
+            const keys=new Set(target.legs[k]);
+            return keys.size===leg.fills.length&&leg.fills.every(fill=>keys.has(fill.entryKey));
+          }))continue;
           let total=0n;
           const legs=streak.map(leg=>{
             const value=exact.get(leg);
