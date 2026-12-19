@@ -8,6 +8,14 @@ Last baseline review: 2026-12-04 (UTC). This is a living document, not a guarant
 
 ## 1. Mission and product direction
 
+### Design baseline · 2026-12-19
+
+Use [TaliTrade Home Performance](https://github.com/herauralite/trading-platform/blob/2c5d5ec294cf67a5a67f70b384eb12adf3ac97fa/docs/previews/TaliTrade-Home-Performance.html) as the founder-approved visual and interaction reference for future UI work. Download the HTML and open it locally. The snapshot on `codex/home-performance-baseline` uses simulated data and resets on reload.
+
+Preserve the time-of-day skyline, daily routine, Guardian and stop preview, interactive Learn and retry flow, Accounts and Activity layouts, and direct chart inspection. Compare future changes against this snapshot on desktop and mobile. Earlier previews remain available for historical comparison. All existing release gates remain in effect.
+
+### Product mission
+
 TaliTrade is a daily companion for prop-firm traders: account aggregation and monitoring, risk awareness, analytics, education and behavioral discipline. The goal is to help traders stay funded, build consistent habits and improve through reflection and evidence. We aim to become a trusted industry-standard trading companion, not to promise profits or replace a trader's judgment.
 
 The product is software, not a bank, brokerage, custodian or execution service. Current scope is read-only monitoring and educational/productivity tools. Keep trading execution disabled. Explain provider limitations and estimates honestly; never imply a notification or protection capability that does not exist.
