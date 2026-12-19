@@ -1038,27 +1038,27 @@ function guardianReplayCard(a,days=lens.days){
  if(!matches)return '<p class="small muted">Review needs fresh positions and complete trade history.</p>';
  if(!matches.length)return '<p class="small muted">No matching sequence in these imports.</p>';
  const full=ms=>new Date(ms).toISOString().replace('T',' ').slice(0,23).replace(/\.000$/,'');
- const amount=x=>esc(money(x,a.currency,true));
+ // Intl accepts decimal strings. Reserve floating point for chart coordinates.
+ const fmt=new Intl.NumberFormat('en-US',a.currency?{style:'currency',currency:a.currency}:{minimumFractionDigits:2,maximumFractionDigits:2});
+ const amount=x=>esc(fmt.format(x))+(a.currency?'':' (currency unconfirmed)');
  const gap=ms=>ms<10?'<0.01s':(ms/1000).toFixed(2).replace(/\.?0+$/,'')+'s';
  function renderMatch({symbol,at,intervals}){
-   const sum=intervals.reduce((v,i)=>v+i.pnl,0);
+   const sum=Number(intervals.at(-1).cumulative);
    if(!Number.isFinite(sum)||sum>=0)return '<p>Sequence total unavailable.</p>';
    const gaps=intervals.slice(1).map((i,j)=>i.start-intervals[j].end);
    const fastest=Math.min(...gaps);
    const stamp=new Date(at).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});
    const lines=intervals.map((i,k)=>{
      const time=full(i.start)+' – '+full(i.end).slice(full(i.start).slice(0,10)===full(i.end).slice(0,10)?11:0);
-     return '<li><div class="grPoint"><b>'+(k?'Re-entry after '+esc(gap(gaps[k-1])):'First entry')+'</b><b>'+amount(i.pnl)+'</b></div><div class="grWhen">'+esc(time)+' UTC</div><div class="grWhen">'+i.fills.map(f=>esc(f.side)+' · '+esc(f.lots)+' '+(Number(f.lots)===1?'lot':'lots')+' closed').join(' / ')+'</div></li>';
+     return '<li><div class="grPoint"><b>'+(k?'Re-entry after '+esc(gap(gaps[k-1])):'First entry')+'</b><b>'+amount(i.net)+'</b></div><div class="grWhen">'+esc(time)+' UTC</div><div class="grWhen">'+i.fills.map(f=>esc(f.side)+' · '+esc(f.lots)+' '+(Number(f.lots)===1?'lot':'lots')+' closed').join(' / ')+'</div></li>';
    }).join('');
    const x=[50,150,250];
-   let running=0;
-   const y=intervals.map(i=>8+68*((running+=i.pnl)/sum));
+   const y=intervals.map(i=>8+68*(Number(i.cumulative)/sum));
    const path='M0 8 '+x.map((v,k)=>'H'+v+'V'+y[k]).join(' ')+' H300';
    const chart='<div class="grPlot"><svg class="grChart" role="img" aria-label="Cumulative net result after each losing interval, equally spaced" viewBox="0 0 300 84" preserveAspectRatio="none"><path class="guide" d="M0 8H300 M0 42H300 M0 76H300"/><path class="step" d="'+path+'"/></svg>'+x.map((v,k)=>'<i style="left:'+v/3+'%;top:'+y[k]*100/84+'%"></i>').join('')+'</div>';
-   let net=0;
-   const axis=intervals.map((i,k)=>'<span>Exit '+(k+1)+'<b>'+amount(net+=i.pnl)+'</b></span>').join('');
+   const axis=intervals.map((i,k)=>'<span>Exit '+(k+1)+'<b>'+amount(i.cumulative)+'</b></span>').join('');
    return '<article class="grCase"><div class="grTitle"><h3>'+esc(symbol)+'</h3><time>'+esc(stamp)+' · '+full(at).slice(11,19)+' UTC</time></div>'+
-     '<div class="grValues"><strong>'+amount(sum)+'</strong><span class="small muted">Cumulative P&amp;L</span></div>'+chart+'<div class="grAxis">'+axis+'</div>'+
+     '<div class="grValues"><strong>'+amount(intervals.at(-1).cumulative)+'</strong><span class="small muted">Cumulative P&amp;L</span></div>'+chart+'<div class="grAxis">'+axis+'</div>'+
      '<div class="grPrompt">'+icon('guardian')+'<p>Fastest re-entry · <b>'+esc(gap(fastest))+'</b><br><span class="small muted">What changed before you went back in?</span></p></div>'+
      '<details data-review-key="'+esc(JSON.stringify([symbol,at]))+'"><summary class="grSummary">Entry and exit details</summary><ol class="grList">'+lines+'</ol><p class="grDetail">Three losses on one instrument within 10 minutes. Both re-entries were within 90 seconds. Overlapping positions and partial exits count together.</p></details></article>';
  }
@@ -2832,7 +2832,7 @@ function renderSync(){
       const key=d.dataset.reviewKey;
       if(openReviews.has(key)||key===focusReview){
         const earlier=d.parentElement.closest('.grMore');
-        if(earlier)earlier.open=true;
+        if(earlier&&key===focusReview)earlier.open=true;
         d.open=openReviews.has(key);
         if(key===focusReview)d.querySelector('summary').focus({preventScroll:true});
       }

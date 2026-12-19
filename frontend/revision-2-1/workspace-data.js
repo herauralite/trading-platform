@@ -210,6 +210,9 @@
         }
       }
       let streak=[],warned=false;
+      // Net decimals are validated above to at most 64 fractional digits.
+      // Keep the exact signed units through the final exit, including partial fills.
+      const exact=new Map();
       for(const interval of intervals){
         if(interval.end===Infinity)break;
         // Align the original broker decimals before adding. A flat split exit
@@ -218,12 +221,19 @@
         const scale=Math.max(...parts.map(([,fraction=''])=>fraction.length));
         const units=parts.reduce((sum,[whole,fraction=''])=>sum+BigInt(whole+fraction.padEnd(scale,'0')),0n);
         interval.pnl=Number(String(units)+'e-'+scale);
+        exact.set(interval,units*10n**BigInt(64-scale));
         if(units>=0n||interval.start<now-days*86400000){streak=[];warned=false;continue}
         if(streak.length&&interval.start-streak.at(-1).end>90000){streak=[];warned=false}
         streak.push(interval);
         if(streak.length>3)streak.shift();
         if(!warned&&streak.length===3&&interval.end-streak[0].end<=600000){
-          alerts.push({symbol,at:interval.end,intervals:streak.slice()});
+          let total=0n;
+          const legs=streak.map(leg=>{
+            const value=exact.get(leg);
+            total+=value;
+            return {...leg,net:String(value)+'e-64',cumulative:String(total)+'e-64'};
+          });
+          alerts.push({symbol,at:interval.end,intervals:legs});
           warned=true;
         }
       }
