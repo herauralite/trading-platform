@@ -19,6 +19,54 @@
 .overview-risk.compact-guardian svg{width:13px;height:13px;flex:none}
 .overview-risk.compact-guardian .guardian-status{font-size:10px;line-height:1.25;overflow-wrap:anywhere;max-width:100%}
 .overview-risk.compact-guardian button:focus-visible{outline:2px solid var(--action);outline-offset:2px}
+/* The same review works from the bot or from the account history. */
+.grHead,.grContext,.grTitle,.grSummary,.grValues,.grPoint,.grPrompt{display:flex;align-items:center;gap:12px}
+.grHead,.grContext,.grTitle,.grSummary,.grValues{justify-content:space-between;flex-wrap:wrap}
+.grHead{margin:4px 0 16px}
+.grHead h1{margin:0}
+.grContext{padding-bottom:14px;gap:6px}
+.grContext b,.grTitle h3,.grValues b{overflow-wrap:anywhere}
+.grContext .link,.grHead .link{min-height:44px}
+.grAccounts{display:grid;gap:8px;margin:16px 0 0}
+.grAccounts button{display:flex;align-items:center;gap:12px;text-align:left;background:var(--raised);border:1px solid var(--line);border-radius:12px;min-height:64px;padding:12px 16px;color:var(--text)}
+.grAccounts button:hover{border-color:var(--action)}
+.grAccounts b{flex:1;overflow-wrap:anywhere}
+.grAccounts svg,.grPrompt svg{color:var(--action);width:20px;height:20px;flex:none}
+.grShell{max-width:820px;margin:auto}
+.grShell .card{padding:clamp(16px,3vw,28px)}
+.guardianReplay{font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere}
+.grCase{border-top:1px solid var(--line);padding-top:18px}
+.grTitle h3{margin:0;font-size:18px}
+.grTitle time,.grPoint time,.grDetail,.grAxis,.grWhen{color:var(--muted);font-size:12px}
+.grValues{align-items:flex-end;margin:12px 0 14px;gap:6px}
+.grValues strong{color:var(--red);font-size:clamp(23px,4vw,30px);letter-spacing:-.035em;line-height:1.2}
+.grChart{display:block;width:100%;height:84px;overflow:visible}
+.grChart .step{stroke:var(--red);stroke-width:2;fill:none;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.grChart .guide{stroke:var(--line);stroke-dasharray:3 4;vector-effect:non-scaling-stroke}
+.grAxis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));text-align:center;margin:6px 0 16px}
+.grAxis b{color:var(--text);display:block;font-size:14px}
+.grPrompt{background:color-mix(in srgb,var(--blue) 8%,var(--card));border-radius:10px;padding:14px;font-weight:500}
+.grPrompt p{margin:0}
+.grSummary{cursor:pointer;min-height:48px;gap:6px;font-weight:600;color:var(--action);list-style:none}
+.grSummary::-webkit-details-marker{display:none}
+.grSummary:after{content:'+';font-size:18px}
+details[open]>.grSummary:after{content:'−'}
+.grSummary:focus-visible{outline:2px solid var(--action);outline-offset:2px;border-radius:4px}
+.grDetail{margin:0 0 12px}
+.grList{list-style:none;padding:0;margin:0}
+.grList li{border-top:1px solid var(--line);padding:12px 0}
+.grPoint{justify-content:space-between;flex-wrap:wrap;gap:4px}
+.grWhen{margin-top:4px}
+.grMore{border-top:1px solid var(--line);margin-top:8px}
+@media(min-width:760px){.grChart{height:113px}.grAccounts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:no-preference){.grChart .step{animation:grReveal .42s ease-out both}@keyframes grReveal{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}}
+.grPlot{position:relative;margin-top:16px}
+.grPlot i{position:absolute;transform:translate(-50%,-50%);width:9px;height:9px;border-radius:50%;background:var(--card);border:2px solid var(--red);pointer-events:none}
+.grAxis span{font-size:12px}
+.grValues .small{text-align:end}
+.grShell .grDetail:last-child{margin-bottom:0}
+@media(max-width:759px){body:has(.grShell) #top .acctpick{display:none}.grHead{margin:0 0 10px}.grHead h1{font-size:24px}}
+.grSR{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 </style>
 <style id="founder-onboarding-review">
 .linkSteps{display:grid;gap:8px;margin:2px 0 16px}.linkSteps progress{width:100%;height:5px;accent-color:var(--action)}
@@ -974,32 +1022,50 @@ let reviewChoice=null;
 function guardianReviewPage(){
  if(!founderPilot||!workspaceAccepted||!acceptedToken||storedToken()!==acceptedToken)return workspaceLoading();
  const a=current();
- const title=heading('Trade review','Last 30 days · Imported closes',btn('Done','data-page="home"','link'));
- if(!a)return title+'<section class="card"><p>'+(confirmedEmpty||archivedAccounts.length?'No visible account to review.':'Account list unavailable. Try again shortly.')+'</p>'+btn('View accounts','data-page="accounts"','link')+'</section>';
+ const wrap=body=>'<div class="grShell"><div class="grHead"><h1>Trade review</h1>'+btn('Done','data-page="home"','link')+'</div><section class="card">'+body+'</section></div>';
+ if(!a)return wrap('<p>'+(confirmedEmpty||archivedAccounts.length?'No visible account to review.':'Account list unavailable. Try again shortly.')+'</p>'+btn('View accounts','data-page="accounts"','link'));
  if(accounts.length+archivedAccounts.length>1&&reviewChoice!==a.id){
-   return title+'<section class="card"><h2>Choose the account to review</h2><p class="small muted">Check the account number in your alert.</p><div class="switch-list">'+
-    accounts.map(item=>btn(esc(item.firm)+' · '+esc(item.number),'data-select="'+esc(item.id)+'"')).join('')+'</div></section>';
+   return wrap('<h2>Choose the account to review</h2><p class="small muted">Select a login to see its last 30 days.</p><div class="grAccounts">'+
+    accounts.map(item=>btn(icon('accounts')+'<b>'+esc(item.firm)+'</b><span>'+esc(item.number)+'</span>'+icon('arrow'),'data-select="'+esc(item.id)+'"')).join('')+'</div>');
  }
  const choose=accounts.length>1?btn('Switch account','data-open="switch"','link'):'';
- return title+'<section class="card"><div class="lensRow"><h2>'+esc(a.firm)+' · '+esc(a.number)+'</h2>'+choose+
-  '</div><p class="small muted">Showing your selected account. Check it matches your alert before reviewing.</p>'+
-  (a.connectionStatus==='active'?guardianReplayCard(a,30):'<p>Review unavailable for this account.</p>')+'</section>';
+ return wrap('<div class="grContext"><div><b>'+esc(a.firm)+' · '+esc(a.number)+'</b><p class="small muted"><span class="grSR">Your selected account · </span>30 days · '+(a.freshness==='fresh'?'Synced '+esc(a.age):'Last known')+'</p></div>'+choose+'</div>'+
+  (a.connectionStatus==='active'?guardianReplayCard(a,30):'<p>Review unavailable for this account.</p>'));
 }
 function guardianReplayCard(a,days=lens.days){
  const matches=TaliRevisionData.guardianReplay?.(a,days);
- if(!matches)return '<p class="small muted">Guardian replay needs fresh positions and complete entry details.</p>';
- const time=ms=>new Date(ms).toISOString().slice(0,19).replace('T',' ');
- const rule='<p class="small muted">Replay only · Three losing intervals ending within 10 minutes on one instrument, both re-entries within 90 seconds. Overlaps and partial exits count together. Imports may have gaps. No alerts sent.</p>';
- const cards=matches.map(({symbol,at,intervals})=>{
+ if(!matches)return '<p class="small muted">Review needs fresh positions and complete trade history.</p>';
+ if(!matches.length)return '<p class="small muted">No matching sequence in these imports.</p>';
+ const full=ms=>new Date(ms).toISOString().replace('T',' ').slice(0,23).replace(/\.000$/,'');
+ const amount=x=>esc(money(x,a.currency,true));
+ const gap=ms=>ms<10?'<0.01s':(ms/1000).toFixed(2).replace(/\.?0+$/,'')+'s';
+ function renderMatch({symbol,at,intervals}){
    const sum=intervals.reduce((v,i)=>v+i.pnl,0);
+   if(!Number.isFinite(sum)||sum>=0)return '<p>Sequence total unavailable.</p>';
+   const gaps=intervals.slice(1).map((i,j)=>i.start-intervals[j].end);
+   const fastest=Math.min(...gaps);
+   const stamp=new Date(at).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});
    const lines=intervals.map((i,k)=>{
-     const gap=k?' · '+((i.start-intervals[k-1].end)/1000).toFixed(1)+'s after exit':'';
-     return '<li>'+esc(time(i.start))+' → '+esc(time(i.end))+' UTC'+gap+'<br>'+i.fills.map(f=>esc(f.side)+' · '+esc(f.lots)+' lots closed').join(' / ')+' · '+money(i.pnl,a.currency,true)+'</li>';
+     const time=full(i.start)+' – '+full(i.end).slice(full(i.start).slice(0,10)===full(i.end).slice(0,10)?11:0);
+     return '<li><div class="grPoint"><b>'+(k?'Re-entry after '+esc(gap(gaps[k-1])):'First entry')+'</b><b>'+amount(i.pnl)+'</b></div><div class="grWhen">'+esc(time)+' UTC</div><div class="grWhen">'+i.fills.map(f=>esc(f.side)+' · '+esc(f.lots)+' '+(Number(f.lots)===1?'lot':'lots')+' closed').join(' / ')+'</div></li>';
    }).join('');
-   return '<article><h3>'+esc(symbol)+' · '+time(at)+' UTC</h3><p>'+money(sum,a.currency,true)+' across three intervals. Pause and check the next setup against your plan?</p><ol>'+lines+'</ol></article>';
- }).join('');
- return '<div class="guardianReplay"><div class="eyebrow blue">Guardian · Check-in replay</div>'+rule+(cards||'<p>No matching sequence in these imports.</p>')+'</div>';
+   const x=[50,150,250];
+   let running=0;
+   const y=intervals.map(i=>8+68*((running+=i.pnl)/sum));
+   const path='M0 8 '+x.map((v,k)=>'H'+v+'V'+y[k]).join(' ')+' H300';
+   const chart='<div class="grPlot"><svg class="grChart" role="img" aria-label="Cumulative net result after each losing interval, equally spaced" viewBox="0 0 300 84" preserveAspectRatio="none"><path class="guide" d="M0 8H300 M0 42H300 M0 76H300"/><path class="step" d="'+path+'"/></svg>'+x.map((v,k)=>'<i style="left:'+v/3+'%;top:'+y[k]*100/84+'%"></i>').join('')+'</div>';
+   let net=0;
+   const axis=intervals.map((i,k)=>'<span>Exit '+(k+1)+'<b>'+amount(net+=i.pnl)+'</b></span>').join('');
+   return '<article class="grCase"><div class="grTitle"><h3>'+esc(symbol)+'</h3><time>'+esc(stamp)+' · '+full(at).slice(11,19)+' UTC</time></div>'+
+     '<div class="grValues"><strong>'+amount(sum)+'</strong><span class="small muted">Cumulative P&amp;L</span></div>'+chart+'<div class="grAxis">'+axis+'</div>'+
+     '<div class="grPrompt">'+icon('guardian')+'<p>Fastest re-entry · <b>'+esc(gap(fastest))+'</b><br><span class="small muted">What changed before you went back in?</span></p></div>'+
+     '<details><summary class="grSummary">Entry and exit details</summary><ol class="grList">'+lines+'</ol><p class="grDetail">Three losses on one instrument within 10 minutes. Both re-entries were within 90 seconds. Overlapping positions and partial exits count together.</p></details></article>';
+ }
+ const more=matches.length-1;
+ return '<div class="guardianReplay">'+renderMatch(matches[0])+(more?'<details class="grMore"><summary class="grSummary">Earlier sequences ('+more+')</summary>'+matches.slice(1).map(renderMatch).join('')+'</details>':'')+
+  '<p class="grDetail">Replay from imported history. Gaps are possible.</p></div>';
 }
+
 // Disconnect deletes the saved key. Before, it was rendered (and accepted) only on the Accounts page,
 // so it never appeared on Home, in the switcher or in account details (where Telegram opens).
 const canRemove=a=>founderPilot&&workspaceAccepted&&!!a&&/^mtapi:[1-9]\d*$/.test(a.id);
@@ -2868,7 +2934,12 @@ setInterval(()=>{
   if(performanceCard&&!TaliRevisionData.performanceCloses(current(),historyDays))performanceCard.remove();
   if($('.reviewGraphic')&&!TaliRevisionData.performanceCloses(current(),30))$('.reviewGraphic').remove();
   if(lens&&$('#lensAsk')&&!lensData())changed=true;
-  if($('.guardianReplay')&&!(current()?.positionsUntil>Date.now()))$('.guardianReplay').remove();
+  if($('.guardianReplay')&&!(current()?.positionsUntil>Date.now())){
+    const notice=document.createElement('p');
+    notice.className='small muted';
+    notice.textContent='Review needs fresh positions. Refresh to check again.';
+    $('.guardianReplay').replaceWith(notice);
+  }
 
   if(changed){
     if($('#connectAccountForm')||$('#linkRules'))render(true);
