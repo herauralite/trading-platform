@@ -1,9 +1,9 @@
 # TaliTrade — Product roadmap and release objectives
 
 **Canonical shared plan for the owner, Claude Code, ChatGPT Work, Codex, and other engineering sessions.**
-Latest checkpoint · December 18, 2026 Pacific. See the [launch register](docs/LAUNCH_CHECKPOINT.md) for evidence through #262 and owners of open checks. Earlier dated snapshots remain historical. This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
+Latest checkpoint · December 18, 2026 Pacific. See the [launch register](docs/LAUNCH_CHECKPOINT.md) for evidence through #264 and owners of open checks. Earlier dated snapshots remain historical. This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
 
-**Revision 2.1 is live for the founder through #262. Public launch, global Discipline and production personalization remain on hold.** Continue scoped stabilization and isolated QA. Keep the existing founder gate unchanged.
+**Revision 2.1 is live for the founder through #264. Public launch, global Discipline and production personalization remain on hold.** Continue scoped stabilization and isolated QA. Keep the existing founder gate unchanged.
 **Public launch target: January 1, 2027.** It is a target, not permission to bypass a release gate.
 
 ## 1. Mission and product direction
@@ -151,6 +151,11 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
+
+### 2026-12-18, private Guardian phone rehearsal
+
+- [Week of December 14](docs/LAUNCH_WEEK_2026_12_18.md) reconciles the release gates, backup inventory and 15 merged changes. [#264](https://github.com/herauralite/trading-platform/pull/264) shipped to the founder on `c682e3c`. Private rehearsal started. Wait for a single phone reminder and authenticated account review before activating real alert buttons.
+- [#265](https://github.com/herauralite/trading-platform/pull/265) is a separate design draft. Keep personalization disabled and Match-Trader read-only.
 
 ### 2026-12-18, founder release through #262
 

@@ -4,6 +4,8 @@
 
 Codex reconciled repository history with the December 17 recovery record and December 18 launch, device and release reports. These are dated observations. Recheck the actual head, aliases, effective access and health on every candidate. The [release matrix](RELEASE_VERIFICATION.md) and [roadmap](../ROADMAP.md) govern promotion.
 
+See the [December 14–18 review](LAUNCH_WEEK_2026_12_18.md) for the #264 founder pilot, remaining launch decisions and updated recovery evidence.
+
 ## Evidence that changes the earlier baseline
 
 | Scope | Verified result | Remaining limit |
@@ -20,9 +22,9 @@ Codex reconciled repository history with the December 17 recovery record and Dec
 | Owner | Next action and evidence needed |
 | --- | --- |
 | Claude + Codex · Guardian | Keep immediate alerts independent of personalization. Simulate a delayed history read, partial exits, mirrored positions, repeat delivery, stale data and revoked consent. Verify one eligible notification and silence for ineligible cases. Separately observe a naturally occurring authorized event from close through import, decision, Telegram acceptance and device receipt. Never create a trade for testing. |
-| Claude + Codex · Discipline | Exercise the voluntary five-minute pause and one authenticated review per event in isolated QA. Test duplicate taps, restart, cancellation, account switch, disconnect, expired session and opt-out before the timer expires. Check owner isolation, no duplicate XP and no broker action. Leave #186 on hold. No global flag changes. |
+| Claude + Codex · Discipline | Isolated pause, duplicate tap, restart, cancellation, account switch, disconnect and opt-out tests passed. Confirm one phone reminder and the selected account after sign-in. The deep link opens an account review and does not identify an exact event. Check owner isolation, no duplicate XP and no broker action. Leave #186 on hold. No global flag changes. |
 | Codex · Intelligence | Keep analysis internal and offline. Verify ownership, per-login consent and withdrawal, comparable instruments, complete history and independent decision counts. Show uncertainty with sparse data. Require Phase 1 acceptance and separate approval before production personalization. |
-| Claude + independent reviewer · QA | Reconcile #238 with the launcher and session-file changes. Recheck clean start, stale process, interruption and cleanup on disposable TLS PostgreSQL. Review the integrated candidate, run all hosted checks and resolve blocking threads. Record skipped coverage. |
+| Claude + independent reviewer · QA | The #238 launcher draft passed hosted checks and a local TLS rehearsal. Confirm the integrated head and resolve review feedback before considering a separate merge. |
 | Codex + founder · devices | On desktop, tablet and mobile test Telegram cold start, reload, logout, account switching, browser fallback, signed-in control denial and revoked keys. Validate rule confirmation, reset boundaries, missing limits, stale data, correct history after reconnect, keyboard and screen reader use. Exercise extension v1.2 on an approved demo session. |
 | Codex + founder · recovery | Run S1–S5 on an authorized disposable tab. Interrupt only that tab for 30 seconds, verify truthful stale state and fresh recovery within about 20 seconds without reload, switch accounts and check duplicates. Record prior deployments and rehearse rollback against additive schema in isolation. |
 
