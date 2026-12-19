@@ -144,7 +144,7 @@ async def command(uid, name, number):
         _samples.clear()
         if not fast:
             return "Regular sync restored. Open profit reminders off. Loss check-ins remain enabled."
-        return ("Guardian fast mode on · 6s position target. One reminder per position at first observed "
+        return ("Guardian fast mode on · 4.4s open / 6s flat position target. One reminder per position at first observed "
                 "positive net P&L. No orders changed. /guardian_slow for regular sync.")
     if name in ("/guardian_on", "/guardian_off", "/stop"):
         enabled = name == "/guardian_on"
@@ -178,7 +178,7 @@ async def command(uid, name, number):
             return "pending" if state[key] is None else str(state[key]) + " ms"
         cadence = (f"History target {config.history_interval_seconds()}s · positions {config.live_interval_seconds()}s")
         if state["fast_since"]:
-            cadence = ("Fast · 6s position target · close on reduction + ~30s fallback\n"
+            cadence = ("Fast · 4.4s open / 6s flat position target · close on reduction + ~30s fallback\n"
                        f"{gap_summary()}\n"
                        f"Probe request to Telegram · {timing('probe_ms')}\n"
                        f"Last positive sample to Telegram · {timing('profit_ms')}")
