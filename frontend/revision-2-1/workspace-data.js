@@ -81,6 +81,7 @@
       phaseTarget,starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
       setupDetail:profile?.status==='saved'?measuredRules(profile.firmRules):null,setupStatus:profile?.status==='saved'?'saved':profile?.status==='in_progress'?'in_progress':'none',limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
       validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd):summaryUntil,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      pendingUntil:fresh&&resources(s,'pending_orders',now)?Date.parse(s.freshness.pending_orders.last_success_at)+60000:0,
       positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
       closed:available?trades(closed.trades,'closed'):null};

@@ -73,7 +73,7 @@
   // ── Account setup (founder onboarding). Everything here is the trader's own entry; nothing is
   // inferred or defaulted from a firm. The broker supplies only identity, currency, account kind and
   // balances (shown as verified); starting size, stage, targets and limits are always asked.
-  const SETUP_FIELDS=['stage','count','size','target','daily','basis','fromRef','reset','zone','overall','mode','ref','firm','program','variant'];
+  const SETUP_FIELDS=['stage','count','size','target','minimum','daily','basis','fromRef','reset','zone','overall','mode','ref','firm','program','variant'];
   const SETUP_BASES={starting:'Starting balance',sod_balance:'Opening balance',sod_equity:'Opening equity',sod_higher:'Higher opening balance or equity'};
   const SETUP_MODES={static:'Fixed · starting balance',trailing:'Trailing · high water mark'};
   const SETUP_REFS={balance:'Balance',equity:'Equity',lower:'Lower of balance and equity'};
@@ -83,12 +83,13 @@
     v.stage=p.type==='master'?'funded':p.type==='evaluation'?(e.currentPhase?String(e.currentPhase):e.phaseCount===1?'1':''):'';
     v.count=e.phaseCount?String(e.phaseCount):'';
     v.size=p.size?.currency===currency&&Number(p.size.amount)>0?String(p.size.amount):'';
+    v.minimum=p.master?.firmMin?.base==='starting'?pctOf(p.master.firmMin):'';
     v.target=pctOf(e.phaseTarget);v.daily=pctOf(r.dailyLoss);
     v.basis=Object.hasOwn(SETUP_BASES,r.dailyLoss?.base)?r.dailyLoss.base:'';
     v.fromRef=['sod_balance','sod_equity'].includes(r.dailyFrom)?r.dailyFrom:'';
     v.reset=typeof r.dailyReset==='string'?r.dailyReset:'';v.zone=typeof r.dailyResetZone==='string'?r.dailyResetZone:'';
     v.overall=pctOf(r.overall);v.mode=Object.hasOwn(SETUP_MODES,r.overallMode)?r.overallMode:'';v.ref=Object.hasOwn(SETUP_REFS,r.overallRef)?r.overallRef:'';
-    const pre=p.preset&&presetProgram(p.preset)?p.preset:null;
+    const pre=p.preset&&presetProgram(p.preset)&&p.preset.version===FIRM_PRESETS[p.preset.firm].checked?p.preset:null;
     v.firm=pre?pre.firm:'';v.program=pre?pre.program:'';v.variant=pre&&typeof pre.variant==='string'?pre.variant:'';
     const typed=draft&&typeof draft==='object'?draft:p.status==='in_progress'&&p.draft&&typeof p.draft==='object'?p.draft:null;
     if(typed)for(const k of SETUP_FIELDS)if(typeof typed[k]==='string'&&typed[k].length<=64)v[k]=typed[k];
@@ -98,11 +99,12 @@
   const validPct=x=>Number(x)>0&&Number(x)<=100;
   function setupMissing(v){
     const funded=v.stage==='funded',out=[[],[]];
-    if(!v.stage)out[0].push('stage');
-    if(!funded&&!v.count)out[0].push('count');
+    if(!['1','2','3','funded'].includes(v.stage))out[0].push('stage');
+    if(!funded&&!['1','2','3'].includes(v.count))out[0].push('count');
     if(!funded&&v.stage&&v.count&&Number(v.stage)>Number(v.count))out[0].push('stage');
-    if(!(Number(v.size)>0))out[0].push('size');
+    if(!(Number(v.size)>0&&Number(v.size)<=1e10))out[0].push('size');
     if(!funded&&!validPct(v.target))out[1].push('target');
+    if(funded&&v.minimum&&!validPct(v.minimum))out[1].push('minimum');
     if(!validPct(v.daily))out[1].push('daily');
     if(!validPct(v.overall))out[1].push('overall');
     // Optional details: only an answer that is present but unusable blocks saving.
@@ -136,13 +138,17 @@
       done:{...(keep.done||{}),basics:true,firm:true},draft:keep.draft||{}};
     if(!keep.resume)delete profile.resume;
     // Provenance only when the confirmed values are exactly the published ones; edited values are the trader's own.
-    const pre=presetMatches(v);
+    const pre=presetMatches(v,currency);
     if(pre)profile.preset=pre;else delete profile.preset;
     // Optional details are written only when answered; a cleared answer is removed, never kept stale.
     const fr=profile.firmRules;
     for(const [k,x] of [['dailyReset',v.reset],['dailyResetZone',zone],['overallMode',v.mode],['overallRef',v.ref]])if(x)fr[k]=x;else delete fr[k];
     if(!fr.dailyLoss.base)delete fr.dailyLoss.base;if(!fr.overall.base)delete fr.overall.base;
     if(v.basis==='starting'&&v.fromRef)fr.dailyFrom=v.fromRef;else delete fr.dailyFrom;
+    if(funded&&v.minimum)profile.master={...keep.master,firmMin:pct('minimum','starting')};
+    else if(funded&&keep.master?.firmMin?.unit==='percent'&&keep.master.firmMin.base==='starting'){
+      profile.master={...keep.master};delete profile.master.firmMin;
+    }
     if(!funded){profile.evaluation={...(keep.evaluation||{}),phaseCount:Number(v.count),currentPhase:Number(v.stage),phaseTarget:pct('target','starting')};profile.done.phase=true}
     return profile;
   }
@@ -152,6 +158,7 @@
     const overallBase=v.mode==='static'?'starting':'';
     const account=[['Stage',!v.stage?'Not set':funded?'Funded':'Phase '+v.stage+(v.count?' of '+v.count:'')],['Starting balance',size>0?money(size,currency):'Not set']];
     if(!funded)account.push(['Profit target',pct('target','starting')]);
+    if(funded&&v.minimum)account.push(['Minimum gross profit',pct('minimum','starting')]);
     const limits=[['Daily loss',pct('daily',v.basis)],['Daily basis',set(SETUP_BASES[v.basis])]];
     if(v.basis==='starting')limits.push(['Measure from',set(SETUP_BASES[v.fromRef])]);
     limits.push(['Daily reset',v.reset&&v.zone?v.reset+' · '+v.zone.trim():'Not set'],['Maximum loss',pct('overall',overallBase)],['Drawdown',v.mode?SETUP_MODES[v.mode]+(v.ref?' · '+SETUP_REFS[v.ref]:''):'Not set']);
@@ -174,7 +181,7 @@
   // not stated precisely enough there, so they stay with the trader. Nothing here is inferred from
   // the broker connection, the balance or the trading history.
   const FIRM_PRESETS=Object.freeze({
-    fundingpips:Object.freeze({name:'FundingPips',checked:'2026-12-18',
+    fundingpips:Object.freeze({name:'FundingPips',checked:'2026-12-19',
       programs:Object.freeze({
         '2step_standard':Object.freeze({name:'2 Step Standard',phases:2,targets:{1:'8',2:'5'},daily:['3','5'],dailyNote:'3% or 5%, chosen at checkout',basis:'sod_higher',overall:'10',mode:'static',
           sizes:[5000,10000,25000,50000,100000],source:'https://help.fundingpips.com/hc/en-us/articles/34501809112081'}),
@@ -209,7 +216,7 @@
     if(v.stage==='funded'||!v.stage)return out;
     out.target=pr.targets[v.stage]||'';
     const daily=pr.daily.length===1?pr.daily[0]:pr.daily.includes(String(v.variant).replace('daily_',''))?String(v.variant).replace('daily_',''):'';
-    Object.assign(out,{daily,basis:pr.basis,overall:pr.overall,mode:pr.mode,ref:v.ref||'lower'});
+    Object.assign(out,{daily,basis:pr.basis,overall:pr.overall,mode:pr.mode,ref:'lower'});
     if(out.basis!=='starting')out.fromRef='';
     return out;
   }
@@ -220,10 +227,12 @@
     if(v.stage&&v.stage!=='funded'&&pr.daily.length>1&&!pr.daily.includes(String(v.variant).replace('daily_','')))q.push('variant');
     return q;
   }
-  function presetMatches(v){
-    const pr=presetProgram(v);if(!pr||v.stage==='funded'||!v.stage)return null;
+  function presetMatches(v,currency='USD'){
+    const pr=presetProgram(v);
+    if(!pr||currency!=='USD'||!pr.sizes.includes(Number(v.size))||!['1','2'].includes(v.stage))return null;
+    if(pr.daily.length>1?!pr.daily.some(n=>v.variant==='daily_'+n):!!v.variant)return null;
     const want=applyPreset(v);
-    if(!['count','target','daily','basis','overall','mode'].every(k=>String(v[k])===String(want[k])))return null;
+    if(!['count','target','daily','basis','overall','mode','ref'].every(k=>String(v[k])===String(want[k])))return null;
     return {firm:v.firm,program:v.program,version:FIRM_PRESETS[v.firm].checked,...(pr.daily.length>1?{variant:'daily_'+v.daily}:{})};
   }
   const setup=Object.freeze({advanced:ADVANCED,unverified:setupUnverified,presets:FIRM_PRESETS,firmHint,firmSuggestion,applyPreset,presetQuestions,presetMatches,presetProgram,fields:SETUP_FIELDS,bases:SETUP_BASES,modes:SETUP_MODES,refs:SETUP_REFS,values:setupValues,missing:setupMissing,firstStep:setupFirstStep,draft:setupDraft,profile:setupProfile,rows:setupRows,verified:verifiedFacts});

@@ -495,7 +495,7 @@ async function openSetup(opts={}){
 test('published presets are sourced, dated and keep Standard and Pro apart',()=>{
  const ctx={};new Function('globalThis',fs.readFileSync(new URL('./entry-data.js',import.meta.url),'utf8'))(ctx);const S=ctx.TaliRevisionEntry.setup
  const fp=S.presets.fundingpips,st=fp.programs['2step_standard'],pro=fp.programs['2step_pro']
- assert.equal(fp.checked,'2026-12-18');assert.match(st.source,/^https:\/\/help\.fundingpips\.com\//);assert.match(pro.source,/^https:\/\/help\.fundingpips\.com\//);assert.notEqual(st.source,pro.source)
+ assert.equal(fp.checked,'2026-12-19');assert.match(st.source,/^https:\/\/help\.fundingpips\.com\//);assert.match(pro.source,/^https:\/\/help\.fundingpips\.com\//);assert.notEqual(st.source,pro.source)
  assert.deepEqual([st.targets,st.daily,st.overall,st.mode,st.basis],[{1:'8',2:'5'},['3','5'],'10','static','sod_higher'])
  assert.deepEqual([pro.targets,pro.daily,pro.overall,pro.mode,pro.basis],[{1:'6',2:'6'},['3'],'6','static','sod_higher'])
  const base={stage:'1',size:'100000',firm:'fundingpips',program:'2step_pro',reset:'',zone:'',ref:''}
@@ -503,11 +503,11 @@ test('published presets are sourced, dated and keep Standard and Pro apart',()=>
  const s1=S.applyPreset({...base,program:'2step_standard'});assert.equal(s1.daily,'','Standard daily depends on the checkout choice');assert.deepEqual(S.presetQuestions({...base,program:'2step_standard'}),['variant'])
  assert.equal(S.applyPreset({...base,program:'2step_standard',variant:'daily_5',stage:'2'}).target,'5')
  const funded=S.applyPreset({...base,stage:'funded'});assert.equal(funded.daily,undefined);assert.equal(funded.overall,undefined)
- assert.equal(S.presetMatches({...p,reset:'17:00',zone:'UTC',ref:'equity'}).program,'2step_pro')
+ assert.equal(S.presetMatches({...p,reset:'17:00',zone:'UTC',ref:'equity'}),null)
  assert.equal(S.presetMatches({...p,daily:'4'}),null,'edited values are the trader’s own')
  assert.equal(S.firmHint({broker_name:'Funding Pips Ltd'},{}),'fundingpips');assert.equal(S.firmHint({broker_name:'Other'},{platform_host:'mtr.example'}),'')
- const saved=S.profile({...p,reset:'17:00',zone:'UTC',ref:'equity'},'USD',null)
- assert.deepEqual(saved.preset,{firm:'fundingpips',program:'2step_pro',version:'2026-12-18'});assert.equal(saved.size.amount,'100000')
+ const saved=S.profile({...p,reset:'17:00',zone:'UTC',ref:'lower'},'USD',null)
+ assert.deepEqual(saved.preset,{firm:'fundingpips',program:'2step_pro',version:'2026-12-19'});assert.equal(saved.size.amount,'100000')
  const back=S.values(saved,'USD');assert.equal(back.program,'2step_pro');assert.equal(back.firm,'fundingpips')
 })
 test('FundingPips Pro: suggested firm, three taps, only missing essentials, explicit confirmation, one save',async()=>{
@@ -527,20 +527,20 @@ test('FundingPips Pro: suggested firm, three taps, only missing essentials, expl
   assert.match(card,/Phase 1 of 2.*Profit target6%.*Daily loss3%.*Maximum loss6%/s)
   for(const jargon of [/Higher opening/i,/Fixed/i,/reset/i,/time zone/i])assert.doesNotMatch(card,jargon,'upfront card has phase and three percentages only')
   assert.match(q(w,'#advPreset').textContent,/higher opening balance or equity.*fixed · starting balance.*lower of balance and equity.*reset unconfirmed/s,'formula and reset wording live in Advanced')
-  const f=q(w,'#linkRules');f.elements.reset.value='20:00';tap(w,'[data-zone="UTC"]');f.elements.ref.value='equity'
+  const f=q(w,'#linkRules');f.elements.reset.value='20:00';tap(w,'[data-zone="UTC"]');f.elements.ref.value='lower'
   f.requestSubmit();await until(()=>title(w)==='Review account')
   const text=q(w,'#ruleSummary').textContent
   assert.equal(q(w,'#ruleSummary details.summaryDetail').open,false,'measurement rows are collapsed on review')
-  for(const want of ['Phase 1 of 2','$100,000.00','6% · $6,000.00','3%','Higher opening balance or equity','20:00 · UTC','Fixed · starting balance · Equity'])assert.ok(text.includes(want),want)
-  assert.match(q(w,'#ruleSummary .presetSource').textContent,/Percentages match FundingPips 2 Step Pro rules, checked 2026-12-18/)
+  for(const want of ['Phase 1 of 2','$100,000.00','6% · $6,000.00','3%','Higher opening balance or equity','20:00 · UTC','Fixed · starting balance · Lower of balance and equity'])assert.ok(text.includes(want),want)
+  assert.match(q(w,'#ruleSummary .presetSource').textContent,/Percentages match FundingPips 2 Step Pro rules, checked 2026-12-19/)
   f.requestSubmit();await pause(20);assert.equal(puts.length,0,'nothing saved before the trader confirms')
   f.elements.confirmRules.checked=true;f.requestSubmit();f.requestSubmit();await until(()=>puts.length===1&&q(w,'#overlay').hidden);await pause(30)
   assert.equal(puts.length,1)
   const p=puts[0].profile
-  assert.deepEqual(p.preset,{firm:'fundingpips',program:'2step_pro',version:'2026-12-18'})
+  assert.deepEqual(p.preset,{firm:'fundingpips',program:'2step_pro',version:'2026-12-19'})
   assert.deepEqual([p.type,p.size,p.evaluation.phaseCount,p.evaluation.currentPhase,p.evaluation.phaseTarget.value],['evaluation',{amount:'100000',currency:'USD'},2,1,'6'])
   assert.deepEqual(p.firmRules.dailyLoss,{unit:'percent',value:'3',base:'sod_higher'})
-  assert.deepEqual([p.firmRules.overall.value,p.firmRules.overallMode,p.firmRules.overallRef,p.firmRules.dailyReset,p.firmRules.dailyResetZone],['6','static','equity','20:00','UTC'])
+  assert.deepEqual([p.firmRules.overall.value,p.firmRules.overallMode,p.firmRules.overallRef,p.firmRules.dailyReset,p.firmRules.dailyResetZone],['6','static','lower','20:00','UTC'])
  }finally{w.close()}
 })
 test('FundingPips Standard asks for the checkout daily limit and keeps Phase 2 target separate',async()=>{
@@ -551,9 +551,9 @@ test('FundingPips Standard asks for the checkout daily limit and keeps Phase 2 t
   assert.equal(title(w),'Where are you now?');assert.match(q(w,'#linkRules [role=alert]').textContent,/daily loss limit you picked at checkout/)
   tap(w,'[data-variant="daily_5"]');q(w,'#linkRules').requestSubmit();await until(()=>title(w)==='Set your limits')
   assert.match(q(w,'.presetRules').textContent,/5%.*5%.*10%/s)
-  const f=q(w,'#linkRules');f.elements.reset.value='00:00';f.elements.zone.value='Europe/Athens';f.elements.ref.value='balance'
+  const f=q(w,'#linkRules');f.elements.reset.value='00:00';f.elements.zone.value='Europe/Athens';f.elements.ref.value='lower'
   f.requestSubmit();await until(()=>title(w)==='Review account');f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
-  assert.deepEqual(puts[0].profile.preset,{firm:'fundingpips',program:'2step_standard',version:'2026-12-18',variant:'daily_5'})
+  assert.deepEqual(puts[0].profile.preset,{firm:'fundingpips',program:'2step_standard',version:'2026-12-19',variant:'daily_5'})
   assert.equal(puts[0].profile.evaluation.phaseTarget.value,'5');assert.equal(puts[0].profile.firmRules.overall.value,'10')
  }finally{w.close()}
 })
@@ -617,7 +617,7 @@ test('a novice can save only phase, target, daily loss and maximum loss: saved a
   assert.equal(q(w,'#advancedRules').open,false)
   f.elements.target.value='8';f.elements.daily.value='5';f.elements.overall.value='10'
   f.requestSubmit();await until(()=>title(w)==='Review account')
-  assert.match(q(w,'.unverifiedNote').textContent,/Limits unverified.*alerts stay off/s)
+  assert.match(q(w,'.unverifiedNote').textContent,/Monitoring off.*alerts stay off/s)
   assert.equal(q(w,'#ruleSummary .protectionOff'),null,'one status line, not stacked disclaimers');assert.equal(q(w,'#setupHint').hidden,true)
   assert.equal(q(w,'.resetBasis'),null)
   f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
@@ -634,13 +634,13 @@ test('published Pro rules with no advanced details: provenance kept, still unver
   q(w,'#linkRules').requestSubmit();await until(()=>title(w)==='Review account')
   assert.match(q(w,'.unverifiedNote').textContent,/Daily reset pending.*daily loss room.*alerts stay off/s)
   const f=q(w,'#linkRules');f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
-  const p=puts[0].profile;assert.deepEqual(p.preset,{firm:'fundingpips',program:'2step_pro',version:'2026-12-18'})
+  const p=puts[0].profile;assert.deepEqual(p.preset,{firm:'fundingpips',program:'2step_pro',version:'2026-12-19'})
   assert.deepEqual(p.firmRules,{dailyLoss:{unit:'percent',value:'3',base:'sod_higher'},overall:{unit:'percent',value:'6',base:'starting'},overallMode:'static',overallRef:'lower'})
   const ctx={};new Function('globalThis',fs.readFileSync(new URL('./workspace-data.js',import.meta.url),'utf8'))(ctx)
   const card={id:7,account_key:'mtapi:7',masked_login:'…1234',currency:'USD',status:'active',broker_name:'FundingPips'}
   assert.equal(ctx.TaliRevisionData.fromApi(card,p,null,null).setupDetail,'unverified')
   w.eval('accounts=accounts.map(a=>({...a,setupStatus:"saved",setupDetail:"unverified"}));page="accounts";render()')
-  assert.match(q(w,'.accountcard').textContent,/Limits unverified.*Limit protection unavailable.*Add limit details/s)
+  assert.match(q(w,'.accountcard').textContent,/Monitoring off.*Limit protection unavailable.*Add limit details/s)
  }finally{w.close()}
 })
 test('invalid optional details are refused, valid ones make the setup measurable',async()=>{
@@ -972,4 +972,43 @@ test('sign-in detour keeps only short-lived review intent until one founder retu
    assert.equal(w.sessionStorage.getItem(key),null)
   }finally{w.close()}
  }
+})
+
+test('preset evidence is scoped to the current edition, variant, measurement and size',()=>{
+ const ctx={};new Function('globalThis',fs.readFileSync(new URL('./entry-data.js',import.meta.url),'utf8'))(ctx)
+ const S=ctx.TaliRevisionEntry.setup
+ const v=S.applyPreset({firm:'fundingpips',program:'2step_standard',size:'50000',stage:'2',variant:'daily_3',zone:'',reset:''})
+ assert.equal(S.presetMatches(v,'USD').variant,'daily_3')
+ for(const changes of [{variant:'3'},{variant:'daily_5'},{stage:'3'},{ref:'balance'},{size:'200000'},{basis:'starting'},{mode:'trailing'}])
+  assert.equal(S.presetMatches({...v,...changes},'USD'),null)
+ assert.equal(S.profile(v,'EUR').preset,undefined)
+ const saved=S.profile(v,'USD');saved.preset.version='2025-01-01'
+ const restored=S.values(saved,'USD')
+ assert.equal(restored.program,'');assert.equal(restored.daily,'3');assert.equal(S.presetMatches(restored),null)
+})
+test('funded setup can be completed by tapping with a separate gross minimum',async()=>{
+ const {w,puts}=await openSetup()
+ try{
+  tap(w,'[data-firm=""]')
+  const pick=(k,n)=>tap(w,'[data-pick="'+k+'"][data-answer="'+n+'"]')
+  pick('stage','funded');tap(w,'[data-size="25000"]')
+  const f=q(w,'#linkRules');f.requestSubmit();await until(()=>title(w)==='Set your limits')
+  pick('minimum',1);pick('daily',3);pick('overall',6)
+  f.requestSubmit();await until(()=>title(w)==='Review account')
+  assert.match(q(w,'#ruleSummary').textContent,/Minimum gross profit.*250\.00/)
+  f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
+  assert.deepEqual(puts[0].profile.master.firmMin,{unit:'percent',value:'1',base:'starting'})
+  assert.equal(puts[0].profile.preset,undefined)
+ }finally{w.close()}
+})
+test('exposure check groups all live symbols and distinguishes empty orders from stale data',async()=>{
+ const {w}=await openSetup()
+ try{
+  const brief=w.eval('accountBrief')
+  const a={connectionStatus:'active',number:'masked',freshness:'fresh',validUntil:12,positionsUntil:9,pendingUntil:11,positions:[{symbol:'A'},{symbol:'A'},{symbol:'<B>'}],pending:[]}
+  assert.match(brief(a,8),/A × 2 · &lt;B&gt;.*Pending orders.*None/s)
+  assert.match(brief(a,9),/Awaiting sync.*Pending orders.*None/s)
+  assert.equal(brief(a,11).match(/Awaiting sync/g).length,2)
+  assert.equal(brief({...a,connectionStatus:'needs_reauth'},8),'')
+ }finally{w.close()}
 })
