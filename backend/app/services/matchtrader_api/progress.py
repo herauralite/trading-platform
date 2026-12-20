@@ -887,8 +887,14 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
         row["counted_from"] = "sod_higher"
         if not f.firm_reset_enabled:
             return unavailable(row, "This daily limit is in a limited pilot and isn't turned on for this account.", None, label="Not available yet")
-        return daily_loss_higher(f, fr, size, row, cash)
     fd = f.firm_day
+    # Freshness alone cannot tell whether a balance belongs to the new trading day.
+    if fd is not None and (f.summary_at is None or f.summary_at < fd["start"]):
+        row.update(day_start=iso(fd["start"]), alert_eligible=False)
+        return unavailable(row, "Waiting for the first balance update since today's reset.", None,
+                           status="pending", label="Waiting for data")
+    if base == "sod_higher":
+        return daily_loss_higher(f, fr, size, row, cash)
     if f.balance is None or f.floating is None or fd is None:
         return unavailable(row, "Waiting for the balance and open P&L from your broker.", None, status="pending", label="Waiting for data")
     row["day_start"] = iso(fd["start"])
@@ -1008,7 +1014,7 @@ def reset_uncertain(f: Facts, fr: dict) -> bool:
         return False
     if (fr.get("dailyReset"), fr.get("dailyResetZone")) not in FUNDINGPIPS_RESET_CANDIDATES:
         return False
-    cut = f.summary_at or f.now
+    cut = f.now
     return len({last_reset(cut, zone(z), h)[0] for h, z in FUNDINGPIPS_RESET_CANDIDATES}) > 1
 
 
@@ -1026,7 +1032,7 @@ def reset_conflict(f: Facts, fr: dict) -> str | None:
     if not re.search(r"funding\s*pips", f.broker_name or "", re.I) or not fr.get("dailyReset"):
         return None
     tz = zone(fr.get("dailyResetZone")) or timezone.utc
-    cut = f.summary_at or f.now
+    cut = f.now
     if any(cut.astimezone(ZoneInfo(z)).dst() for z in ("Europe/Athens", "America/New_York")):
         # Summer was never observed, and the help page it would otherwise rest on is the source the winter
         # dashboard contradicts: unconfirmed until someone reads the countdown after the March switches.
