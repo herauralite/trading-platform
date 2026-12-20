@@ -162,6 +162,13 @@ class Resume(_Doc):
     step: str = Field(max_length=32, pattern=r"^[A-Za-z]+$")
 
 
+class ProgramChoice(_Doc):
+    """Trader-selected program. Never a source of verified limits or broker permissions."""
+    firm: Literal["pipster", "e8"]
+    program: Literal["pip1", "pip2", "pipInstant", "pipEntry", "e8Pro", "e8One4", "e8One6", "e8Classic", "e8NoDaily"]
+    edition: Literal["standard", "addon"] | None = None
+
+
 class Profile(_Doc):
     schema_version: Literal[1] = 1
     status: Literal["new", "in_progress", "saved"] = "new"
@@ -173,9 +180,33 @@ class Profile(_Doc):
     firmRules: FirmRules | None = None
     personal: Personal | None = None
     preset: Preset | None = None
+    programChoice: ProgramChoice | None = None
     done: dict[Literal["basics", "phase", "payout", "growth", "firm", "personal", "phaseStart", "cycle"], bool] = Field(default_factory=dict)
     resume: Resume | None = None
     draft: dict[str, Any] = Field(default_factory=dict)   # typed but not yet confirmed answers
+
+    @model_validator(mode="after")
+    def _choice_matches_stage(self):
+        choice = self.programChoice
+        if choice is None:
+            return self
+        if self.preset or self.status != "saved" or self.type is None:
+            raise ValueError("A program selection requires one saved account")
+        if choice.program.startswith("e8") != (choice.firm == "e8"):
+            raise ValueError("Choose a program for the selected firm")
+        entry_eval = self.type == "evaluation" and choice.program == "pipEntry"
+        if entry_eval != (choice.edition is not None):
+            raise ValueError("Select an Entry edition only for an Entry evaluation")
+        if self.type == "evaluation":
+            phases = 2 if choice.program == "pip2" else 1
+            if (choice.program == "pipInstant" or self.evaluation is None
+                    or self.evaluation.phaseCount != phases
+                    or (phases == 2 and not self.evaluation.currentPhase)):
+                raise ValueError("Select a stage in the chosen program")
+        if (entry_eval or choice.program == "e8NoDaily") and self.firmRules and any((self.firmRules.dailyLoss, self.firmRules.dailyFrom,
+                                                  self.firmRules.dailyReset, self.firmRules.dailyResetZone)):
+            raise ValueError("This option has no daily loss rule")
+        return self
 
     @field_validator("draft")
     @classmethod

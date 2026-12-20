@@ -35,6 +35,8 @@ def main():
             url=req.url.split("?")[0]
             if url.startswith(SITE+"/"):
                 path=url[len(SITE):]
+                if path=="/session-transition":
+                    return route.fulfill(status=200,content_type="text/html",body="<!doctype html><title>Transition</title>")
                 if path in ("/founder-beta","/founder-beta/"):
                     return route.fulfill(status=200,content_type="text/html",body=(ROOT.parent/"dist"/"founder-beta.html").read_text())
                 if path in ("/app","/app/accounts","/app/connections"):
@@ -121,6 +123,9 @@ def main():
         assert page.locator("#dialogTitle").inner_text()=="Sign in required"
         assert not errors,errors
         print("PASS rejected session clears account data; no page errors")
+        # Stop the previous /app tab's token watcher before restoring the fixture.
+        # All reads after restoration must still wait for the founder access check.
+        page.goto(SITE+"/session-transition")
         state["expired"]=False
         before=state["account_reads"]
         evaluate("localStorage.setItem('tali_session_token_v1','chromium-fixture-session')")
