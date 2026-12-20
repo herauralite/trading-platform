@@ -30,14 +30,14 @@
     }
     get('guardianProFrame')?.remove()
     status.textContent = ''
-    for(const id of ['gpAccount','gpReviewSummary','gpFloor','gpBufferLabel']) get(id).textContent=''
+    for(const id of ['gpAccount','gpReviewSummary','gpFloor','gpBufferLabel','gpPosition']) get(id).textContent=''
     controls.hidden = true
   }
   function close() {
     discard()
     if (dialog.open) dialog.close()
   }
-  function snapshot(data, id) {
+  function snapshot(data, id, initial = true) {
     if (data?.mode !== 'paper' || data.connection_id !== id || data.currency !== 'USD' ||
       ![null, 'near'].includes(data.warning) || typeof data.expires_at !== 'string' ||
       !/(Z|[+-]\d\d:\d\d)$/.test(data.expires_at)) return null
@@ -45,7 +45,7 @@
     const equity = data.equity_cents, daily = data.daily_room_cents, overall = data.overall_room_cents
     if (!(lifetime > 0 && lifetime <= 65000) || ![equity,daily,overall].every(
       n => Number.isSafeInteger(n) && n > 0 && n <= 1e14
-    ) || Math.max(daily,overall) > equity || Math.min(daily,overall) <= 500) return null
+    ) || Math.max(daily,overall) > equity || (initial && Math.min(daily,overall) <= 500)) return null
     // This is a frozen baseline. Only validated numbers enter the untrusted
     // document. No account identifiers, broker strings, session or positions.
     return { balance: equity, dayFloor: equity - daily, totalFloor: equity - overall }
@@ -63,6 +63,7 @@
       : r.id ? 'Examples only · Limits unavailable' : 'Examples only · No connected API account'
     reload.disabled = false
     if (!asReplay) { r.baseline = baseline; showSettings(r,data); return }
+    if (watch) status.textContent = 'Replay only · Watch unchanged'
     if (r.draft) frame.srcdoc = frame.srcdoc.replace('/* PAPER_DRAFT */null', () => JSON.stringify(r.draft))
     dialog.appendChild(frame)
   }
@@ -90,15 +91,17 @@
   }
   /* WATCH */
   const controls = get('gpControls')
-  const dollars = n => '$' + (n / 100).toLocaleString('en-US',{maximumFractionDigits:2})
+  const dollars = n => '$' + (n / 100).toLocaleString('en-US',{minimumFractionDigits: n%100 ? 2 : 0, maximumFractionDigits:2})
   let watch = null
   function paint() {
+    if (watch && !matches(watch)) return end()
     for (const row of document.querySelectorAll('.gpInline')) {
       const detail = row.querySelector('span')
       const text = watch?.text || row.dataset.idle
       if (detail.textContent !== text) detail.textContent = text
     }
     get('gpStop').hidden = !watch
+    get('gpStop').textContent = watch?.stopped ? 'Clear paper watch' : 'Stop paper watch'
     const sub = get('guardianProRow').querySelector('.sg-sub')
     sub.textContent = watch?.text || 'Try trailing stops and limit exits in a paper replay'
   }
@@ -118,7 +121,7 @@
   }
   function sample(w, data) {
     if (w !== watch || w.stopped || !matches(w)) return
-    const point = snapshot(data,w.id)
+    const point = snapshot(data,w.id,false)
     if (!point || point.dayFloor !== w.point.dayFloor || point.totalFloor !== w.point.totalFloor) {
       return end('Paper watch paused · Check limits again')
     }
@@ -164,6 +167,9 @@
     return {trail:get('gpTrail').checked, protect:get('gpProtect').checked,
       activation:+get('gpActivation').value, distance:+get('gpDistance').value, buffer:+get('gpBuffer').value}
   }
+  function candidate(r, rules, prior = null) {
+    return paperWatch(prior, TaliMatchTrader.snapshotFor(r.key), r.id, rules, Date.now())
+  }
   function preview() {
     const rule = fields(), p = run?.baseline
     for (const field of ['gpActivation','gpDistance','gpBuffer']) {
@@ -173,7 +179,12 @@
     }
     const floor = p ? Math.max(p.dayFloor,p.totalFloor) : 950000
     get('gpFloor').textContent = rule.protect ? (p?'Paper exit at ':'Example exit at ')+dollars(floor+rule.buffer)+' equity · '+dollars(floor)+' floor' : 'Keep monitoring without an exit signal.'
-    get('gpNext').disabled = !rule.trail && !rule.protect
+    const position = p && rule.trail ? candidate(run,rule) : null
+    const unavailable = position && position.status !== 'tracking'
+    get('gpPosition').textContent = unavailable
+      ? 'Needs one fresh US30 position with a stop. Turn off trailing to check limits alone, or try the replay.'
+      : position ? 'US30 · '+position.side+' from '+position.entry+' · Broker stop '+position.venue : p ? 'Requires one open US30 trade with an existing stop.' : 'Paper US30 · No orders are sent.'
+    get('gpNext').disabled = !!unavailable || (!rule.trail && !rule.protect)
     get('gpNext').textContent = p ? 'Review paper rules →' : 'Try rules in a paper replay →'
     get('gpReplay').hidden = !p
   }
@@ -196,7 +207,7 @@
     const last = watch?.rules
     get('gpActivation').value = last?.activation ?? 18
     get('gpDistance').value = last?.distance ?? 12
-    get('gpTrail').checked = last?.trail ?? true
+    get('gpTrail').checked = last?.trail ?? (!p || candidate(r,{trail:true,activation:18,distance:12}).status === 'tracking')
     get('gpProtect').checked = last?.protect ?? true
     get('gpBuffer').max = Math.min(1000000,Math.floor((room-401)/100)*100)
     get('gpBuffer').value = last?.buffer ?? Math.max(100,Math.min(10000,Math.floor(room/500)*100))
@@ -218,11 +229,13 @@
     if (!run || !current(run)) return
     if (!run.baseline) return replay()
     const r = run.draft = fields()
+    const trade = run.reviewed = r.trail ? candidate(run,r) : null
+    if (trade && trade.status !== 'tracking') { preview(); return }
     get('gpEditor').hidden = true
     get('gpReview').hidden = false
     get('gpMove').parentElement.hidden = !r.trail
     get('gpExit').parentElement.hidden = !r.protect
-    get('gpReviewSummary').textContent = [r.trail ? 'Follow by '+r.distance+' points after +'+r.activation+'.' : '',
+    get('gpReviewSummary').textContent = [r.trail ? 'US30 '+trade.side+' from '+trade.entry+'. Follow by '+r.distance+' points after +'+r.activation+'.' : '',
       r.protect ? 'Flag an exit with '+dollars(r.buffer)+' remaining.' : ''].join(' ')
     get('gpEdit').focus()
   }
@@ -239,9 +252,15 @@
       status.textContent = 'Snapshot expired · Refresh to review'
       return
     }
+    const observed = run.draft.trail ? candidate(run,run.draft,run.reviewed) : null
+    if (observed && observed.status !== 'tracking') {
+      edit()
+      status.textContent = 'Position changed · Review again'
+      return
+    }
     end()
     const w = watch = {key:run.key,id:run.id,token:run.token,point:run.baseline,rules:run.draft,
-      trade:null,next:Date.now()+10000}
+      trade:observed,next:Date.now()+10000}
     w.timer = setInterval(()=>check(w),500)
     sample(w,run.data)
     close()
@@ -261,7 +280,16 @@
   }
   entry(get('rulesSheet'),'gpRules','Guardian Pro','Set up protection',get('rulesBody'))
   entry(get('challengeBlock'),'gpLimits','Guardian Pro','Test my limits')
+  function guardIdentity() {
+    if (run && !current(run)) close()
+    if (watch && !matches(watch)) end()
+  }
+  const identity = new MutationObserver(guardIdentity)
+  for (const el of [get('tbAcctName'),get('tbAcctId'),get('gate')]) {
+    if (el) identity.observe(el,{childList:true,subtree:true,characterData:true,attributes:true})
+  }
   function positions() {
+    guardIdentity()
     const box = get('mtApiPositions')
     if (box?.querySelector('table')) entry(box,'gpPositions','Trailing stop','Try on US30')
   }
@@ -277,7 +305,7 @@
   get('guardianProClose').addEventListener('click', close)
   reload.addEventListener('click', () => open(!dialog.classList.contains('gpSetup')))
   dialog.addEventListener('close', () => { if (!dialog.open) discard() })
-  get('profileSignOut').addEventListener('click', close, true)
+  get('profileSignOut').addEventListener('click', () => { end(); close() }, true)
   window.addEventListener('pagehide', close)
   window.addEventListener('storage', e => {
     if (watch && !matches(watch)) end()

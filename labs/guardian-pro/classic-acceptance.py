@@ -1,6 +1,8 @@
 """Against the opt-in Vite dist. All requests are answered or blocked in memory."""
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
+import subprocess
 import re
 from urllib.parse import urlsplit
 
@@ -32,7 +34,7 @@ def snapshot(number):
     return dict(connection=card(number), service=SERVICE, server_time=now,
                 summary=dict(balance='10240', equity='10240', free_funds='10240',
                              margin='0', profit='0', credit='0', fetched_at=now),
-                positions=[], pending_orders=[], background_refresh=dict(enabled=True),
+                positions=[dict(id='demo', symbol='US30', side='BUY', open_price='42800', current_price='42826', sl_price='42730', volume='0.1', net_profit='26')], pending_orders=[], background_refresh=dict(enabled=True),
                 freshness=dict(summary=fresh, positions=fresh, pending_orders=fresh,
                                closed_positions=fresh, ledgers=fresh),
                 history=dict(coverage_status='complete_for_requested_range', closed_entry_count=0))
@@ -192,15 +194,44 @@ def exercise(context):
     assert not fixture.errors, fixture.errors
 
 
+def walkthrough(browser, width, height):
+    with TemporaryDirectory() as tmp:
+        output = Path(tmp, 'classic.html')
+        subprocess.run(['node', str(Path(__file__).with_name('build-classic.mjs')), str(output)], check=True)
+        page = browser.new_page(viewport=dict(width=width, height=height), offline=True, reduced_motion='reduce')
+        page.set_default_timeout(6000)
+        errors = []
+        page.on('pageerror', lambda exc: errors.append(str(exc)))
+        page.on('request', lambda req: errors.append('nonlocal request')
+                if req.url.startswith(('http:', 'https:')) else None)
+        page.goto(output.as_uri())
+        page.locator('#gate').wait_for(state='hidden')
+        page.locator('#gpPositions').click()
+        expect(page.locator('#gpAccount')).to_contain_text('$359.75')
+        assert page.locator('#gpTrail').is_checked()
+        page.locator('#gpNext').click()
+        page.locator('#gpMove').check()
+        page.locator('#gpExit').check()
+        page.locator('#gpConfirm').click()
+        expect(page.locator('#gpLimits')).to_contain_text('Paper stop 38995.6')
+        page.locator('#gpLimits').click()
+        page.locator('#gpReplay').click()
+        expect(page.frame_locator('#guardianProFrame').locator('#chart svg')).to_be_visible()
+        page.locator('#guardianProClose').click()
+        assert not errors, errors
+        page.close()
+
+
 if __name__ == '__main__':
     with sync_playwright() as pw:
         for engine in (pw.chromium, pw.webkit):
             browser = engine.launch()
             for width, height in ((390, 844), (1280, 850)):
                 context = browser.new_context(viewport=dict(width=width, height=height),
-                                              reduced_motion='reduce', service_workers='block')
+                                              reduced_motion='reduce')
                 try:
                     exercise(context)
+                    walkthrough(browser, width, height)
                     print(engine.name, width, 'passed', flush=True)
                 finally:
                     context.close()
