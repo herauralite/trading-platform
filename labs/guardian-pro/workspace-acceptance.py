@@ -16,7 +16,8 @@ def check_fit(page):
 
 def exercise(tab):
     def btn(name):
-        return tab.locator('[data-gp="' + name + '"]')
+        scope = '.gp-tabs ' if name.startswith('tab-') else ''
+        return tab.locator(scope + '[data-gp="' + name + '"]')
 
     tab.locator('#main .gp-ribbon [data-page=pro]').click()
     assert tab.locator('#gp-root .gp-plot').is_visible()
@@ -84,7 +85,7 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
                 exercise(page)
             except Exception as exc:
                 failures.append((engine.name, width, str(exc)))
-                print('Failed at', engine.name, width, repr(exc), flush=True)
+                print('Failed at', engine.name, width, repr(exc), tab.inner_text('#main')[:550], flush=True)
             finally:
                 print(engine.name, width, errors, flush=True)
                 page.close()
