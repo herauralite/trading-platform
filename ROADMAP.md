@@ -150,6 +150,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-19 Pacific · Founder account verification
+
+- Codex followed [#273](https://github.com/herauralite/trading-platform/pull/273) and the [#268 roadmap addendum](https://github.com/herauralite/trading-platform/pull/268) with [draft #274](https://github.com/herauralite/trading-platform/pull/274) from main 14f4daa4. Candidate 329d4472 separates sync from limit coverage, suggests supported firm clocks, and adds a private Telegram photo fallback and Profile account linking.
+- **Hosted CI PASS** on all five workflows, including synthetic photo and Add account checks at 320, 390, 820 and 1280 px in Chromium and WebKit ([browser run](https://github.com/herauralite/trading-platform/actions/runs/50587418718)). [PostgreSQL integration](https://github.com/herauralite/trading-platform/actions/runs/50587418704) passed 882 tests and skipped the private bot database and Python 3.13 TLS default checks. Local build, temporary cutover and 143 frontend tests passed. The Mac sandbox blocked local browser processes and 22 loopback tests.
+- **Live acceptance pending.** Independent review and an authorized founder session must confirm the actual photo, active sync, read-only linking and reset reconciliation. FundingPips dashboard and published times conflict. E8 seasonal cutover dates remain unverified. Keep alert delivery, trial scope and release decisions unchanged. No deployment, flag, schema or account changes. Production state was not queried in this review.
+
 ### 2026-12-05, cloud-based roadmap continuation
 
 - The founder's laptop is temporarily disconnected. Use cloud GitHub, Railway, Vercel and authorized browser sessions for coordination and verification. The existing TaliTrade UI/UX remains the official baseline. Project Calm and both experimental redesigns are deferred. Guardian protects capital, Discipline builds habits, and Intelligence improves decisions.
