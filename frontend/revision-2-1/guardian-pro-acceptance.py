@@ -33,7 +33,7 @@ def check(browser, width, founder):
     context.add_cookies([{"url": SITE, "name": "fixture", "value": "private"}])
     errors, reads, paper_requests, logins = [], [], [], []
 
-    def intercept(route):
+    empty = False\n\n    def intercept(route):
         request = route.request
         url = urlsplit(request.url)
         origin, path = f"{url.scheme}://{url.netloc}", url.path
@@ -59,6 +59,8 @@ def check(browser, width, founder):
                 # Test the shipped landing link without running any analytics or external assets.
                 return route.fulfill(path=DIST / "landing.html", content_type="text/html",
                                      headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"})
+            if path == "/landing/scenes.js":
+                return route.fulfill(path=DIST / "landing/scenes.js", content_type="application/javascript")
             if path in ROUTES:
                 return route.fulfill(path=ROUTES[path], content_type="text/html")
             if path == "/session-transition":
@@ -105,7 +107,7 @@ def check(browser, width, founder):
             uid = "900000001" if founder else "900000002"
             return reply({"user": {"telegram_user_id": uid, "first_name": "Fixture"}, "accounts": []})
         if path == "/connectors/matchtrader-api/connections":
-            return reply({"connections": [{"card": FIXTURE["card"](i)} for i in (7, 8)],
+            return reply({"connections": [] if empty else [{"card": FIXTURE["card"](i)} for i in (7, 8)],
                           "service": {"accepting_connections": True}})
         if path == "/account-setup/connections/7":
             return reply({"connection_id": 7, "version": 0, "profile": None})
@@ -225,6 +227,31 @@ def check(browser, width, founder):
             assert len(logins) == 1 and logins[0]["id"] == 900000002
             assert page.url == SITE + "/app"
             print("PASS strict CSP widget sign-in with one exchange and signed workspace")
+            welcome = page.locator("#entryWelcome")
+            expect(welcome).to_have_count(0)  # Reduced motion skips the timed scene.
+            page.emulate_media(reduced_motion="no-preference")
+            for empty in (False, True):
+                page.goto(SITE + "/session-transition")
+                page.evaluate("(key) => localStorage.removeItem(key)", TOKEN)
+                page.goto(SITE + "/app")
+                page.frame_locator("#telegramWidget iframe").get_by_text("Sign in fixture").click()
+                expect(welcome).to_be_visible()
+                expect(welcome.locator("h2")).to_have_text("Welcome, Fixture" if empty else "Welcome back, Fixture")
+                assert welcome.evaluate("d=>d.scrollWidth<=d.clientWidth+1")
+                if empty:
+                    expect(page.locator("#linkWelcome h2")).to_have_text("Choose your firm")
+                    welcome.get_by_role("button", name="Continue").click()
+                    page.get_by_role("button", name="Set up later").click()
+                    expect(page.locator("#main .welcome")).to_be_visible()
+                else:
+                    expect(welcome).to_have_count(0, timeout=4000)
+                    expect(home).to_be_visible()
+                page.reload()
+                expect(page.locator("#main .welcome" if empty else "#main .sessionHome")).to_be_visible()
+                expect(welcome).to_have_count(0)
+                expect(page.locator("#connectAccountForm")).to_have_count(0)
+            assert len(logins) == 3
+            print("PASS welcome, automatic handoff, first account, skip, quiet reload")
         assert not errors, errors
     finally:
         context.close()
