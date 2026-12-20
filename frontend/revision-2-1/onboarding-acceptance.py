@@ -117,6 +117,9 @@ with sync_playwright() as pw:
    p.locator('[data-open=add]').first.click()
    p.locator('#connectAccountForm [data-firm-guide=e8]').wait_for()
    assert p.locator('[data-firm-guide]').count()==5
+   assert p.locator('[data-firm-guide]').all_text_contents()==['FundingPips','E8 Markets','Pipster','FundedNext','Another firm']
+   assert not p.locator('.firmAdvice').is_visible()
+   assert p.locator('#linkWelcome .wizardText h2').inner_text()=='Choose your firm'
    assert p.locator('#linkWelcome').evaluate('e=>e.clientWidth>=0.95*e.closest("form").clientWidth')
    assert p.locator('#dialog').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
    p.click('[data-firm-guide=e8]')

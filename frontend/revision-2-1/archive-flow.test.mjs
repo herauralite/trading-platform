@@ -536,3 +536,43 @@ test('Guardian link rechecks live session, replays verified closes and clears de
   assert.ok(b.calls.every(c=>c.method==='GET'))
  }finally{w.close()}
 })
+
+function removeFromSwitcher(w){
+ click(w,'[data-open="switch"]')
+ click(w,'#dialog [data-switch-remove="mtapi:7"]')
+ click(w,'#dialog [data-archive="mtapi:7"]')
+}
+test('switcher removal returns automatically after a successful retry with Undo focused',async()=>{
+ const b=backend(),w=await boot(b);b.failArchive=1
+ try{
+  const origin=w.eval('page')
+  removeFromSwitcher(w)
+  await until(()=>/not saved/.test(q(w,'#manageNotice')?.textContent||''))
+  assert.equal(q(w,'#overlay').hidden,false)
+  assert.deepEqual(archived(w),[])
+  click(w,'#dialog [data-archive="mtapi:7"]')
+  await until(()=>archived(w).includes('mtapi:7'))
+  assert.equal(q(w,'#overlay').hidden,true)
+  assert.equal(w.eval('page'),origin)
+  assert.ok(q(w,'#archiveUndo button'))
+  assert.equal(w.document.activeElement,q(w,'#archiveUndo button'))
+  noDeleteOrKeyChange(b)
+ }finally{w.close()}
+})
+test('late removal never closes a newer dialog',async()=>{
+ const b=backend(),w=await boot(b)
+ let release
+ b.holdArchive=()=>new Promise(resolve=>{release=resolve})
+ try{
+  removeFromSwitcher(w)
+  await until(()=>!!release)
+  click(w,'#dialog [data-close]')
+  click(w,'[data-open="switch"]')
+  release()
+  await until(()=>archived(w).includes('mtapi:7'))
+  assert.equal(title(w),'Switch account')
+  assert.equal(q(w,'#overlay').hidden,false)
+  click(w,'#dialog [data-close]')
+  assert.ok(!visible(w).includes('mtapi:7'))
+ }finally{w.close()}
+})
