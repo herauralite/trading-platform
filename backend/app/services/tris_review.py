@@ -82,7 +82,8 @@ def guardian(report, cid, now):
 async def _accounts(uid, page):
     async with community_bot.engine.connect() as conn:
         return (await conn.execute(text("""
-            SELECT id, generation, broker_name, right(external_login,4) AS ending
+            SELECT id, generation, broker_name,
+                   CASE WHEN length(external_login)>4 THEN right(external_login,4) END AS ending
             FROM mtapi_connections
             WHERE user_id=:u AND status='active' AND disconnected_at IS NULL
             ORDER BY id LIMIT :size OFFSET :skip
