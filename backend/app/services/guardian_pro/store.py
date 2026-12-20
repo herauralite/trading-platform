@@ -233,6 +233,9 @@ async def account(user, cid, action="read", *, revision=None, rules=None, checke
                                      row["memory"] if tick else None)
             if not tick:
                 result["events"].insert(0, dict(kind="arm", message="You approved paper monitoring."))
+        if action == "arm":
+            from app.services.guardian_pro import live
+            await live.no_live_watch(conn, params)
         effective = rules if action == "arm" else row["rules"]
         advanced = await _advance_history(conn, params, ctx[0] if ctx else None, until, effective,
                                           result, row.get("memory") if tick else None, now)
@@ -248,6 +251,8 @@ async def account(user, cid, action="read", *, revision=None, rules=None, checke
 async def pause_archived(conn, user, cid):
     """Called under the workspace lock. An immediate undo must not restore consent."""
     params = {"u": user, "id": cid}
+    from app.services.guardian_pro import live
+    await live.archive(conn, params)
     row = (await conn.execute(text("""SELECT * FROM guardian_pro_paper
         WHERE user_id=:u AND connection_id=:id AND status='watching'"""), params)).mappings().first()
     if row:

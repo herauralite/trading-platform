@@ -1,11 +1,13 @@
 """The browser supplies rules and consent only. All facts and grants are server-owned."""
+import json
+import re
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
-from app.core import ingest_auth
-from app.services.guardian_pro import membership, policy, store
+from app.core import auth_rate_limit, ingest_auth
+from app.services.guardian_pro import live, membership, policy, store
 from app.services.matchtrader_api.read_models import NotFound
 
 
@@ -31,7 +33,10 @@ async def _account(response, principal, connection_id, **operation):
     try:
         if not 0 < connection_id <= 2**31-1:
             raise NotFound()
-        return await store.account(principal.user_id, connection_id, **operation)
+        data = await store.account(principal.user_id, connection_id, **operation)
+        if live.enabled():
+            data["live"] = await live.read(principal.user_id, connection_id)
+        return data
     except NotFound:
         raise HTTPException(404, "Account unavailable.") from None
     except store.NoGrant:
@@ -61,3 +66,63 @@ async def update(connection_id: int, body: Update, response: Response,
         raise HTTPException(422, "Pause cannot change rules.")
     return await _account(response, principal, connection_id, action=body.action,
                           revision=body.revision, rules=rules)
+
+
+def _live_body(raw):
+    # Avoid FastAPI's standard validation responses echoing secret input values.
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError
+        return obj
+    data = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(data, dict):
+        raise ValueError
+    action, revision = data["action"], data["revision"]
+    if type(revision) is not int or not 0 <= revision < 2**53:
+        raise ValueError
+    if action in ("stop", "acknowledge") and set(data) == {"action", "revision"}:
+        return data
+    if (action != "arm" or set(data) != {"action", "revision", "rules", "token", "consent", "permissions"}
+            or data.pop("consent") is not True or not isinstance(data["token"], str)
+            or not re.fullmatch(r"[A-Za-z0-9._~-]{20,4096}", data["token"])):
+        raise ValueError
+    rules = data["rules"] = policy.validate_rules(data["rules"])
+    permissions = data.pop("permissions")
+    if (not isinstance(permissions, dict) or set(permissions) != {"stops", "exits"}
+            or permissions["stops"] is not (rules["breakeven"] or rules["trail"])
+            or permissions["exits"] is not (rules["buffer"] or rules["profit"])):
+        raise ValueError
+    return data
+
+
+@router.put("/live/{connection_id}")
+async def change_live(connection_id: int, request: Request, response: Response,
+                      principal: ingest_auth.Principal = Depends(ingest_auth.require_session_principal)):
+    response.headers["Cache-Control"] = "private, no-store"
+    if not live.enabled() or not 0 < connection_id <= 2**31-1:
+        raise HTTPException(404, "Unavailable")
+    try:
+        raw = bytearray()
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            raise ValueError
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 8192:
+                raise ValueError
+        data = _live_body(raw)
+        if data["action"] == "arm":
+            await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.Policy("pro_live_arm", 5, 600))
+        return await live.change(principal.user_id, connection_id, **data)
+    except NotFound:
+        raise HTTPException(404, "Account unavailable.") from None
+    except store.Conflict:
+        raise HTTPException(409, "Refresh and review the account.") from None
+    except live.BrokerError:
+        raise HTTPException(403, "Could not verify broker access for this account.") from None
+    except live.Halt as exc:
+        raise HTTPException(422, str(exc)) from None
+    except (TypeError, ValueError, KeyError, RecursionError, OverflowError):
+        raise HTTPException(422, "Check your token, consent, rules and account data.") from None
+    except TimeoutError:
+        raise HTTPException(503, "Broker unavailable. Check your positions directly.") from None

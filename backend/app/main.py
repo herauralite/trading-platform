@@ -99,7 +99,7 @@ from app.services.account_setup import config as setup_config, routes as setup_r
 from app.services.account_setup.store import SetupStore
 from app.services.account_workspace_prefs import routes as workspace_prefs_routes
 from app.services.account_workspace_prefs.store import WorkspacePrefsStore
-from app.services.guardian_pro import membership as pro_membership, routes as pro_routes, store as pro_store
+from app.services.guardian_pro import live as pro_live, membership as pro_membership, routes as pro_routes, store as pro_store
 from app.core.ingest_auth import Principal
 from app.core import execution_gate
 from app.core import http_security
@@ -1482,6 +1482,8 @@ async def _run_schema_steps(step):
     await step("account_workspace_prefs_schema", WorkspacePrefsStore().ensure_schema)
     if pro_store.enabled():
         await step("guardian_pro_paper_schema", pro_store.ensure_schema)
+        if pro_live.enabled():
+            await step("guardian_pro_live_schema", pro_live.ensure_schema)
         if pro_membership.enabled():
             await step("guardian_pro_membership_schema", pro_membership.ensure_schema)
     await step("backfill_legacy_prop_accounts", backfill_legacy_prop_accounts_to_trading_accounts)
@@ -1522,6 +1524,8 @@ async def lifespan(app: FastAPI):
         if mt_api_config.worker_enabled():
             if pro_store.enabled():
                 tasks.append(sup(asyncio.create_task(pro_store.run()), "guardian_pro_paper"))
+                if pro_live.enabled():
+                    tasks.append(sup(asyncio.create_task(pro_live.run()), "guardian_pro_live"))
                 if pro_membership.enabled():
                     tasks.append(sup(asyncio.create_task(pro_membership.renewals()), "guardian_pro_membership"))
             from app.services import guardian_alerts

@@ -1,0 +1,365 @@
+"""Separate Match-Trader Trader API v1 adapter. No opening orders or generic write interface.
+
+The caller binds identity() to the approved account, persists the intent before calling,
+and supplies a final authorization check. Never retry a failed or uncertain operation.
+A 204 also needs independent position readback. This does not certify a fill price.
+"""
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+from contextlib import contextmanager
+from copy import deepcopy
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, localcontext
+import json
+import re
+import time
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import httpx
+
+from app.services.matchtrader_api import client, ratelimit, schemas
+
+
+class BrokerError(Exception):
+    """Only fixed, public messages. Never include responses, URLs, IDs or credentials."""
+
+
+_CHANGED = "The position changed. Review the account before restarting."
+_UNKNOWN = "Action unconfirmed. Check the position in Match-Trader before restarting."
+_INVALID = "Could not verify the latest broker data."
+_STOP = "Could not verify a tighter stop at the current quote."
+_TICKET = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_READS = frozenset(("/v1/platform-details", "/v1/account", "/v1/account-summary",
+                    "/v1/positions", "/v1/symbols", "/v1/quotes"))
+
+
+def _require(condition, message=_INVALID):
+    if not condition:
+        raise BrokerError(message)
+
+
+def _unique(pairs):
+    out = {}
+    for key, value in pairs:
+        _require(key not in out)
+        out[key] = value
+    return out
+
+
+def _amount(value, *, zero=False):
+    _require(type(value) in (int, Decimal))
+    d = Decimal(value)
+    _require(d.is_finite() and 0 <= d < 10**18 and (zero or d > 0) and d.as_tuple().exponent >= -36)
+    return d
+
+
+def _one(data, key, symbol):
+    rows = data.get(key)
+    _require(isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+             and rows[0].get("symbol") == symbol)
+    return rows[0]
+
+
+def _matches(a, b, stop):
+    _require(b is not None and a.id == b.id and a.symbol == b.symbol and a.side == b.side
+             and a.openTime == b.openTime and a.openPrice == b.openPrice and a.volume == b.volume
+             and stop == b.slPrice and a.tpPrice == b.tpPrice and a.trailingDistance == b.trailingDistance,
+             _CHANGED)
+
+
+class Broker:
+    def __init__(self, token: str, *, budget=None, limits=None, guard=None, transport=None):
+        _require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._~-]{20,4096}", token),
+                 "Invalid Match-Trader token.")
+        self._http = httpx.AsyncClient(
+            base_url=client.BASE_URL, follow_redirects=False, verify=True, trust_env=False,
+            timeout=httpx.Timeout(3.0), transport=transport,
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json",
+                     "Cache-Control": "no-store", "Accept-Encoding": "identity"},
+        )
+        self._budget = budget
+        self._limits = dict(limits or {})
+        self._guard = guard
+        self._identified = False
+        self._halted = self._acting = False
+        self._batch = None
+        self._credits = Counter()
+        self._available = {}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        self._identified = False
+        await self._http.aclose()
+
+    def reserve_batch(self, count: int, *, closing: bool) -> None:
+        """Charge every preflight, mutation and readback before the first mutation.
+
+        The existing limiter is process-local. No awaits between dry run and
+        charge. A denied batch cannot erase older traffic or claim unused credits.
+        """
+        _require(self._identified and self._guard is not None and self._budget is not None
+                 and self._batch is None and not self._halted and not self._acting
+                 and type(count) is int and 1 <= count <= 5 and type(closing) is bool)
+        costs = ["/v1/positions", "/v1/positions"]
+        costs += ["/v1/positions/{id}/close"] if closing else ["/v1/symbols", "/v1/quotes", "/v1/positions/{id}"]
+        requested = Counter(costs * count)
+        self._check_capacity(requested)
+        try:
+            for limiter in (deepcopy(self._budget), self._budget):
+                for path in costs * count:
+                    limiter.reserve(path)
+        except ratelimit.BudgetExhausted:
+            self._halted = True
+            raise BrokerError("Broker request budget cannot cover all positions.") from None
+        self._credits = requested
+        self._batch = (closing, time.monotonic())
+
+    @contextmanager
+    def _attempt(self, *, closing):
+        _require(self._identified and self._guard is not None and not self._acting and not self._halted,
+                 "Broker authorization is required.")
+        if self._batch:
+            _require(self._batch[0] == closing)
+        self._acting = True
+        success = False
+        try:
+            yield
+            success = True
+        finally:
+            self._acting = False
+            self._halted = not success
+
+    def _check_capacity(self, requested):
+        if ("*" in self._available and self._available["*"] <= sum(requested.values())
+                or any(self._available.get(k, n) < n for k, n in requested.items())):
+            self._halted = True
+            raise BrokerError("Broker request budget cannot cover all positions.")
+
+    def _check_budget(self, path):
+        if self._batch and self._acting:
+            # A shared-budget penalty observed after preflight supersedes credits.
+            now = self._budget._clock()
+            _require(time.monotonic() - self._batch[1] < 45 and
+                     all(self._budget._blocked_until.get(k, 0) <= now for k in (path, "*")),
+                     "Broker request budget changed. Review the account.")
+
+    def _reserve(self, path):
+        if self._budget is None:
+            return
+        if self._batch and self._acting:
+            self._check_budget(path)
+            self._check_capacity(self._credits)
+            _require(self._credits[path] > 0, "Broker request budget reached. Review the account.")
+            self._credits[path] -= 1
+            return
+        try:
+            self._budget.reserve(path)
+        except ratelimit.BudgetExhausted:
+            raise BrokerError("Broker request budget reached. Review the account.") from None
+
+    async def _exchange(self, request, bucket, *, write):
+        # Guard the outbound origin and route again at the network boundary.
+        self._check_budget(bucket)
+        url = request.url
+        _require(url.scheme == "https" and url.host == "trader-api.match-trader.com" and url.port is None)
+        if write:
+            _require(self._acting and self._identified and self._guard is not None and not url.query
+                     and ((request.method == "POST" and re.fullmatch(r"/v1/positions/[A-Za-z0-9_-]+/close", url.path))
+                          or (request.method == "PATCH" and re.fullmatch(r"/v1/positions/[A-Za-z0-9_-]+", url.path))))
+        else:
+            _require(request.method == "GET" and url.path in _READS)
+        # Stream only successful GETs. Never expose broker error text or redirect targets.
+        try:
+            async with asyncio.timeout(5), self._http.stream(
+                    request.method, url, content=request.content, headers=request.headers) as response:
+                if self._budget is not None:
+                    endpoint = client._int_header(response, "X-RateLimit-Remaining-Endpoint")
+                    total = client._int_header(response, "X-RateLimit-Remaining-Global")
+                    for scope, value in ((bucket, endpoint), ("*", total)):
+                        if value is not None:
+                            self._available[scope] = value
+                        elif scope in self._available:
+                            self._available[scope] -= 1
+                    self._budget.observe_headers(bucket, endpoint, total)
+                    if response.status_code == 429:
+                        self._budget.penalize(bucket, client._int_header(response, "Retry-After"),
+                                              global_scope=total in (0, None))
+                if response.status_code in (401, 403):
+                    raise BrokerError("Match-Trader denied access. Check token permissions.")
+                if write:
+                    _require(response.status_code == 204, _UNKNOWN)
+                    return None
+                _require(response.status_code == 200)
+                _require(response.headers.get("Content-Encoding", "identity").lower() == "identity")
+                raw = bytearray()
+                async for chunk in response.aiter_bytes():
+                    raw.extend(chunk)
+                    _require(len(raw) <= client.MAX_RESPONSE_BYTES)
+                data = json.loads(raw, parse_float=Decimal, object_pairs_hook=_unique,
+                                  parse_constant=lambda _: _require(False))
+                _require(isinstance(data, dict))
+                return data
+        except BrokerError:
+            raise
+        except Exception:
+            raise BrokerError(_UNKNOWN if write else _INVALID) from None
+
+    async def _get(self, path, symbol=None, *, reserved=False):
+        _require(path in _READS)
+        if not reserved:
+            self._reserve(path)
+        params = {"symbol": symbol} if symbol else None
+        return await self._exchange(self._http.build_request("GET", path, params=params), path, write=False)
+
+    async def identity(self) -> tuple[str, str, str, str]:
+        self._identified = False
+        details = await self._get("/v1/platform-details")
+        account = await self._get("/v1/account")
+        url = details.get("platformUrl")
+        _require(isinstance(url, str) and url.isascii() and not re.search(r"[\s\\\x00-\x1f]", url))
+        try:
+            parsed = urlsplit(url)
+            host = (parsed.hostname or "").lower().rstrip(".")
+            _require(parsed.scheme == "https" and parsed.port in (None, 443) and parsed.username is None
+                     and re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host))
+        except ValueError:
+            raise BrokerError(_INVALID) from None
+        login = account.get("login")
+        _require(isinstance(login, str) and _TICKET.fullmatch(login) and account.get("accountType") in ("DEMO", "REAL"))
+        _require(account.get("accessRight") == "FULL", "The account does not allow full trading access.")
+        # FULL is the account setting. Only the provider can enforce a token's narrower scopes.
+        self.broker_name = details.get("brokerName")
+        self.currency = account.get("currency")
+        self.created_ms = account.get("createTime")
+        self._inventory = None
+        self._identified = True
+        return host, login, account["accountType"], account["accessRight"]
+
+    async def summary(self) -> schemas.AccountSummary:
+        data = await self._get("/v1/account-summary")
+        for key in ("balance", "equity"):
+            _require(type(data.get(key)) in (int, Decimal))
+        try:
+            return schemas.parse_object(data, schemas.AccountSummary)
+        except schemas.ContractViolation:
+            raise BrokerError(_INVALID) from None
+
+    async def positions(self) -> list[schemas.OpenPosition]:
+        positions = await self._positions(reserved=False)
+        self._inventory = {p.id: p for p in positions}
+        return positions
+
+    async def _positions(self, *, reserved):
+        data = await self._get("/v1/positions", reserved=reserved)
+        rows = data.get("positions")
+        _require(isinstance(rows, list))
+        ids = set()
+        for row in rows:
+            _require(isinstance(row, dict))
+            ticket, symbol = row.get("id"), row.get("symbol")
+            _require(isinstance(ticket, str) and _TICKET.fullmatch(ticket) and ticket not in ids)
+            ids.add(ticket)
+            _require(isinstance(symbol, str) and 0 < len(symbol) <= 128 and symbol.strip() == symbol
+                     and symbol.isprintable() and row.get("side") in ("BUY", "SELL")
+                     and type(row.get("openTime")) is int and 0 < row["openTime"] <= int(time.time()*1000))
+            for key in ("volume", "openPrice", "currentPrice"):
+                _amount(row.get(key))
+            for key in ("slPrice", "tpPrice", "trailingDistance"):
+                _require(key in row)
+                if row[key] is not None:
+                    _amount(row[key], zero=True)
+        try:
+            return schemas.parse_envelope(data, "positions", schemas.OpenPosition)
+        except schemas.ContractViolation:
+            raise BrokerError(_INVALID) from None
+
+    async def _current(self, ticket, *, reserved=False):
+        actual = {p.id: p for p in await self._positions(reserved=reserved)}
+        if self._inventory is not None:
+            _require(actual.keys() == self._inventory.keys(), _CHANGED)
+            for key, prior in self._inventory.items():
+                _matches(prior, actual[key], prior.slPrice)
+        return actual.get(ticket)
+
+    async def _apply(self, position, *, stop=None, key=None, quote_time=None):
+        _require(self._identified and self._guard is not None, "Broker authorization is required.")
+        _require(isinstance(position, schemas.OpenPosition) and _TICKET.fullmatch(position.id))
+        started = time.monotonic()
+        current = await self._current(position.id)
+        _matches(position, current, position.slPrice)
+        path = f"/v1/positions/{position.id}"
+        if stop is not None:
+            _require(key is None and quote_time is not None and current.slPrice and current.slPrice > 0
+                     and not current.trailingDistance and
+                     (current.slPrice < stop < current.currentPrice if current.side == "BUY"
+                      else current.slPrice > stop > current.currentPrice), _STOP)
+            bucket = "/v1/positions/{id}"
+            request = self._http.build_request("PATCH", path, headers={"Content-Type": "application/json"},
+                                               content=('{"slPrice":' + format(stop, "f") + '}').encode())
+        else:
+            _require(type(key) is UUID and key.int > 0)
+            bucket = "/v1/positions/{id}/close"
+            request = self._http.build_request("POST", path + "/close", headers={"Idempotency-Key": str(key)})
+        if quote_time is not None:
+            _require(0 <= int(time.time()*1000) - quote_time < 5000, _STOP)
+        self._reserve(bucket)
+        # Budget for reconciliation before writing so a local limit cannot strand the action.
+        self._reserve("/v1/positions")
+        _require(await self._guard() is not False, "Broker authorization is required.")
+        _require(time.monotonic() - started < 5, _CHANGED)
+        if quote_time is not None:
+            _require(0 <= int(time.time()*1000) - quote_time < 5000, _STOP)
+        await self._exchange(request, bucket, write=True)
+        if self._inventory is not None:
+            if stop is None:
+                del self._inventory[position.id]
+            else:
+                self._inventory[position.id] = current.model_copy(update={"slPrice": stop})
+        try:
+            observed = await self._current(position.id, reserved=True)
+            if stop is None:
+                _require(observed is None)
+            else:
+                _matches(current, observed, stop)
+        except BrokerError:
+            raise BrokerError(_UNKNOWN) from None
+
+    async def close(self, position: schemas.OpenPosition, key: UUID) -> None:
+        """Full market close only. The journal owns the per-intent UUID."""
+        with self._attempt(closing=True):
+            await self._apply(position, key=key)
+
+    async def tighten(self, position: schemas.OpenPosition, stop: Decimal) -> Decimal:
+        """Round toward tighter protection. Tick and minimum distance are approved price units."""
+        with self._attempt(closing=False):
+            rounded, stamp = await self._target(position, stop)
+            await self._apply(position, stop=rounded, quote_time=stamp)
+            return rounded
+
+    async def _target(self, position, stop):
+        _require(isinstance(position, schemas.OpenPosition) and type(stop) is Decimal)
+        _amount(stop)
+        symbol = position.symbol
+        spec = self._limits.get(symbol)
+        _require(isinstance(spec, tuple) and len(spec) == 2 and all(type(d) is Decimal for d in spec), _STOP)
+        tick, distance = _amount(spec[0]), _amount(spec[1], zero=True)
+        rules = _one(await self._get("/v1/symbols", symbol), "symbols", symbol)
+        precision = rules.get("pricePrecision")
+        _require(type(precision) is int and 0 <= precision <= 12 and rules.get("sessionOpen") is True, _STOP)
+        quote = _one(await self._get("/v1/quotes", symbol), "quotes", symbol)
+        bid, ask, stamp = _amount(quote.get("bid")), _amount(quote.get("ask")), quote.get("timestamp")
+        _require(bid <= ask and type(stamp) is int, _STOP)
+        with localcontext() as ctx:
+            ctx.prec = 96
+            step = Decimal(1).scaleb(-precision)
+            _require(tick % step == 0, _STOP)
+            buy = position.side == "BUY"
+            units = (stop/tick).to_integral_value(rounding=ROUND_CEILING if buy else ROUND_FLOOR)
+            rounded = (units*tick).quantize(step)
+            gap = bid-rounded if buy else rounded-ask
+            _require(rounded > 0 and gap > 0 and gap >= distance, _STOP)
+        return rounded, stamp

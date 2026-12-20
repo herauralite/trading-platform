@@ -33,7 +33,8 @@ def _price():
 
 
 def enabled() -> bool:
-    return (os.getenv(PREFIX + "SANDBOX") == "true"
+    return (os.getenv("TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED") != "true"
+            and os.getenv(PREFIX + "SANDBOX") == "true"
             and bool(re.fullmatch(r"sk_test_[a-zA-Z0-9]{16,180}", _key()))
             and bool(re.fullmatch(r"price_[a-zA-Z0-9]{1,100}", _price())))
 

@@ -1,6 +1,8 @@
 # Guardian Pro in the founder workspace
 
-This draft adds optional paper automation to the existing Home risk card, Risk center, open Activity and Profile. Free alerts and Intelligence continue independently. There is no new navigation tab. The original isolated replay remains available through Trade replay. The server never places or amends orders, transfers funds, reads execution credentials, or treats a simulation as an actual trade.
+The paper path adds optional paper automation to the existing Home risk card, Risk center, open Activity and Profile. Free alerts and Intelligence continue independently. There is no new navigation tab. The original isolated replay remains available through Trade replay. The paper service never places or amends orders, transfers funds, reads execution credentials, or treats a simulation as an actual trade.
+
+An independent, default-off [execution pilot](GUARDIAN_PRO_EXECUTION.md) uses separate permissions and credentials. Paper consent never enables that path.
 
 ## Isolated rehearsal
 
@@ -30,4 +32,4 @@ This can increase history traffic and shared worker load. Measure provider capac
 
 Run the backend pytest suite with isolated PostgreSQL, including `tests/test_pro_*.py`. From frontend run `node --test revision-2-1/*.test.mjs`, `npm run build`, `node revision-2-1/rehearse-cutover.mjs` and `python revision-2-1/guardian-pro-acceptance.py`. Browser tests intercept both the API and Telegram. They cannot establish live provider acceptance.
 
-Keep production flags unset. To disable in a rehearsal, pause watches first, disable the Pro flags including the optional history refresh and restart all workers. Retain tables for review. Revert the scoped change for a complete UI rollback. No live checkout, broker execution, public release or Discipline activation is part of this draft. Real enforcement would require a separately authorized execution connector, per-action permissions, broker-native tick and distance validation, idempotent handling of partial fills and uncertain responses, independent reconciliation and a verified emergency stop.
+Keep production flags unset. To disable in a rehearsal, pause watches first, disable the Pro flags including the optional history refresh and restart all workers. Retain tables for review. Revert the scoped change for a complete UI rollback. No live checkout, broker execution, public release or Discipline activation is part of a paper watch. Real enforcement requires a separately authorized execution connector, per-action permissions, broker-native tick and distance validation, idempotent handling of partial fills and uncertain responses, independent reconciliation and a verified emergency stop.

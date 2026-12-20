@@ -1925,7 +1925,7 @@ function profileDialog(){
  const phase=setupActions(a)&&a.connectionStatus==='active'?'data-profile-id="'+esc(a.id)+'"':'data-page="guardian"';
  openDialog('Your profile',`<div class="profile-preview"><div class="profile-avatar">${avatarMarkup()}</div><div><h2>${esc(workspaceUser.name)}</h2><p class="small muted">Authenticated session</p></div></div>`+
  (a?row('guardian','Phase & limits',accountIdentity(a),phase):'')+
- row('guardian','Guardian Pro','Paper rules, stops and exit history','data-guardian-pro')+
+ row('guardian','Guardian Pro','Protection rules, stops and exit history','data-guardian-pro')+
  row('plus','Add account','Connect Match-Trader','data-open="add"')+
  row('settings','Workspace settings','Appearance, alerts, learning and sync','data-open="settings"')+
  row('exit','Sign out on this browser','End this session','data-sign-out'));
@@ -3918,6 +3918,10 @@ async function entryRequest(path,{token=null,method='GET',body,timeout=10000,gua
   try{
     const headers={};if(token)headers.Authorization='Bearer '+token;if(body!==undefined)headers['Content-Type']='application/json';
     const res=await fetch(API_BASE+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal,cache:'no-store',credentials:'omit',redirect:'error'});
+    if(res.status===422&&/^\/guardian-pro\/live\/\d+$/.test(path)){
+      const detail=await res.json().then(r=>r?.detail).catch(()=>null);
+      throw Object.assign(Error('Live setup unavailable'),{status:422,liveReason:typeof detail==='string'?detail:null});
+    }
     if(!res.ok)throw Object.assign(Error('Request failed'),{status:res.status});
     return await res.json();
   }finally{clearTimeout(timer)}

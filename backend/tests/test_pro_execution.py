@@ -1,0 +1,126 @@
+"""Execution admission and TRIS decisions with synthetic owner sessions only."""
+from datetime import timedelta
+from decimal import Decimal
+import json
+
+import pytest
+
+from app.services.guardian_pro import execution as ex, live, membership, policy, routes
+from app.services.matchtrader_api.schemas import AccountSummary
+from tests.test_pro_policy import NOW, snapshot, trade, STOPS
+from tests.test_pro_service import auth, client, enabled, OWNER
+
+ACCOUNT = dict(id=7, user_id=OWNER, platform_host="broker.invalid", broker_name="Example",
+               generation=2, account_type="DEMO")
+APPROVAL = ex.Permission(NOW + timedelta(hours=1), {"US30": (Decimal("1"), Decimal("1"))}, "fixture")
+PATH = "/guardian-pro/live/7"
+BODY = dict(action="arm", revision=0, token="sensitive-synthetic-test-value", rules=STOPS, consent=True, permissions=dict(stops=True, exits=False))
+
+
+def test_execution_does_not_inherit_paper_or_stripe_access(enabled, monkeypatch):
+    assert not live.enabled()
+    monkeypatch.setenv(ex.PREFIX+"EXECUTION_ENABLED", "true")
+    assert live.enabled() and not membership.enabled()
+    with pytest.raises(ex.Halt):
+        live._approval(ACCOUNT, NOW)
+    cfg = dict(broker="Example", host="broker.invalid", account_type="DEMO", generation=2,
+               owner=OWNER, hosted_automation_approved=True, expires_at=APPROVAL.until.isoformat(),
+               instruments={"US30": dict(tick="1", min_distance="0")})
+    monkeypatch.setenv(ex.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"7": cfg}))
+    assert live._approval(ACCOUNT, NOW).until == APPROVAL.until
+    for change in (dict(user_id="2002"), dict(generation=3), dict(account_type="REAL"),
+                   dict(platform_host="other.invalid"), dict(id=9), dict(broker_name="Funding Pips")):
+        with pytest.raises(ex.Halt):
+            live._approval({**ACCOUNT, **change}, NOW)
+    with pytest.raises(ex.Halt):
+        live._approval(ACCOUNT, APPROVAL.until)
+    monkeypatch.setenv(ex.PREFIX+"HALT", "true")
+    with pytest.raises(ex.Halt):
+        live._approval(ACCOUNT, NOW)
+
+
+@pytest.mark.asyncio
+async def test_authenticated_route_secret_never_echoed_or_accepted_from_invalid_submission(enabled, monkeypatch):
+    seen = []
+
+    async def check(*args):
+        pass
+
+    async def execute(user, cid, **kwargs):
+        assert user == OWNER and cid == 7
+        seen.append(kwargs["action"])
+        if kwargs["action"] == "arm":
+            assert kwargs["token"] == BODY["token"] and kwargs["rules"] == STOPS
+            raise live.BrokerError("provider unavailable")
+        return dict(status="stopped", revision=1)
+
+    monkeypatch.setattr(routes.auth_rate_limit, "check_user", check)
+    monkeypatch.setattr(live, "change", execute)
+    async with client() as http:
+        assert (await http.put(PATH, json=BODY, headers=auth())).status_code == 404
+        monkeypatch.setenv(ex.PREFIX+"EXECUTION_ENABLED", "true")
+        for headers in ({}, {"Authorization": "Bearer tti_not-a-session"}):
+            assert (await http.put(PATH, json=BODY, headers=headers)).status_code == 401
+        for change in (dict(action="open"), dict(position="other"), dict(consent=False), dict(consent=1), dict(permissions={"stops":1,"exits":False}),
+                       dict(permissions={"stops":True,"exits":True}),
+                       dict(revision=True), dict(action="stop"), dict(rules={}), dict(token=[BODY["token"]])):
+            res = await http.put(PATH, json={**BODY, **change}, headers=auth())
+            assert res.status_code == 422 and BODY["token"] not in res.text
+        assert not seen
+        res = await http.put(PATH, json=BODY, headers=auth())
+        assert res.status_code == 403 and BODY["token"] not in res.text
+        stopped = await http.put(PATH, json={"action":"stop", "revision":0}, headers=auth())
+        assert stopped.json()["status"] == "stopped" and "no-store" in stopped.headers["Cache-Control"]
+        assert seen == ["arm", "stop"]
+
+
+def _arm(*positions, rules=STOPS, equity="50000"):
+    data = snapshot(*positions, equity=equity)
+    result, actions = ex.evaluate(data, 7, NOW, rules, APPROVAL)
+    assert not actions
+    return {"state":result["state"], "inventory":ex.inventory(data["positions"])}
+
+
+@pytest.mark.parametrize("side,stop,price,target", [("BUY","90","110","100"), ("BUY","90","120","115"),
+                                                   ("SELL","110","80","85")])
+def test_only_tighten_stop_of_identical_ticket(side, stop, price, target):
+    memory = _arm(trade(side=side, stop=stop))
+    now = NOW + timedelta(seconds=10)
+    ticket = trade(price, side=side, stop=stop)
+    _, actions = ex.evaluate(snapshot(ticket, now=now), 7, now, STOPS, APPROVAL, memory)
+    assert actions == [("tighten", ticket["id"], Decimal(target))]
+    for change in (dict(volume="2"), dict(id="new"), dict(sl_price=None), dict(sl_price="99")):
+        with pytest.raises(ex.Halt):
+            ex.evaluate(snapshot({**ticket, **change}, now=now), 7, now, STOPS, APPROVAL, memory)
+
+
+def test_no_market_exit_from_stop_crossing_or_incomplete_inventory():
+    now = NOW + timedelta(seconds=10)
+    memory = _arm(trade())
+    for rows in ([], [trade("89")], [trade(),trade(ticket="other")]):
+        with pytest.raises(ex.Halt):
+            ex.evaluate(snapshot(*rows, now=now), 7, now, STOPS, APPROVAL, memory)
+
+
+@pytest.mark.parametrize("profit,first,second,kind", [
+    (False,"50000","47580","buffer"), (True,"50520","50360","profit")])
+def test_confirm_account_exit_against_direct_equity(profit, first, second, kind):
+    now = NOW + timedelta(seconds=10)
+    rules = dict(policy.DEFAULTS, profit=profit)
+    memory = _arm(trade(), equity=first, rules=rules)
+    data = snapshot(trade("120"), now=now, equity=second)
+    result, actions = ex.evaluate(data, 7, now, rules, APPROVAL, memory)
+    assert actions == [(kind, trade()["id"], None)]
+    assert now < ex.deadline(data, rules, APPROVAL.until) < now+timedelta(seconds=60)
+    ex.verify_exit(data, result, rules, AccountSummary(balance=50000, equity=second), kind)
+    for balance, equity in ((50000, first), (50001, second)):
+        with pytest.raises(ex.Halt):
+            ex.verify_exit(data, result, rules, AccountSummary(balance=balance, equity=equity), kind)
+
+
+def test_manual_stop_change_blocks_account_exit():
+    memory = _arm(trade(), rules=policy.DEFAULTS)
+    now = NOW + timedelta(seconds=10)
+    data = snapshot(trade(stop="95"), equity="47580", now=now)
+    with pytest.raises(ex.Halt, match="broker stop changed"):
+        ex.evaluate(data, 7, now, policy.DEFAULTS, APPROVAL, memory)
