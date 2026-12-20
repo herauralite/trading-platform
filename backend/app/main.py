@@ -22,7 +22,7 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 from fastapi import Response, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool, ConfigDict
 from sqlalchemy import text
 from app.services import challenge_companion
 from app.core.config import settings, normalize_origin
@@ -1904,6 +1904,25 @@ async def update_companion(action: challenge_companion.Action, response: Respons
     response.headers["Cache-Control"] = "private, no-store"
     async with engine.begin() as conn:
         return await challenge_companion.profile(conn, uid, action, tz=tz)
+
+
+class TelegramPreference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
+
+
+@app.get("/me/telegram-alerts")
+async def telegram_preference(uid: str = Depends(get_required_telegram_user_id)):
+    from app.services import community_bot
+    enabled = await community_bot.subscribed(uid)
+    return JSONResponse({"enabled": enabled}, headers={"Cache-Control": "no-store"})
+
+
+@app.put("/me/telegram-alerts")
+async def change_telegram_preference(body: TelegramPreference, uid: str = Depends(get_required_telegram_user_id)):
+    from app.services import community_bot
+    await community_bot.subscribe(uid, body.enabled)
+    return await telegram_preference(uid)
 
 
 @app.get("/auth/me")

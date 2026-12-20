@@ -144,6 +144,13 @@ async def setup():
             user_id TEXT NOT NULL, event_key TEXT NOT NULL, PRIMARY KEY(user_id,event_key))"""))
 
 
+async def subscribed(user_id: str) -> bool:
+    async with engine.connect() as conn:
+        return bool(await conn.scalar(text(
+            "SELECT EXISTS(SELECT 1 FROM telegram_alert_preferences WHERE user_id=:u)"
+        ), {"u": user_id}))
+
+
 async def subscribe(user_id, enabled):
     async with engine.begin() as conn:
         sql = ("INSERT INTO telegram_alert_preferences(user_id) VALUES (:u) ON CONFLICT DO NOTHING"
@@ -297,7 +304,8 @@ async def run():
     next_release_check = 0
     next_gold_check = 0
     while True:
-        jobs = [account_pass]
+        from app.services import telegram_limits
+        jobs = [account_pass, telegram_limits.check]
         if not profile_verified:
             jobs.append(restore_profile)
         now = asyncio.get_running_loop().time()
