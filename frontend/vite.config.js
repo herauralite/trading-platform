@@ -24,7 +24,7 @@ function founderBeta() {
       if (createHash('sha256').update(paper).digest('hex') !== 'f8f68811088fb7327557284daf62d3c4f34a0f8dc7b68e281cb6a20556715d32') {
         throw new Error('Unexpected Guardian Pro version')
       }
-      await writeFile(resolve(assets, 'guardian-pro.html'), paper)
+      await writeFile(resolve(assets, 'guardian-pro.txt'), paper)
       const version = randomUUID()
       html = html.replace('<head>', `<head><meta name="talitrade-app-version" content="${version}">`)
       await writeFile(resolve(dir, 'app.html'), html)

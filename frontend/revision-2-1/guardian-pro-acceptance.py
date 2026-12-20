@@ -13,7 +13,7 @@ FIXTURE = runpy.run_path(str(HERE / "chromium-acceptance.py"))
 SITE, API, SESSION = (FIXTURE[key] for key in ("SITE", "API", "SESSION"))
 TOKEN = "tali_session_token_v1"
 ORIGINAL = "f8f68811088fb7327557284daf62d3c4f34a0f8dc7b68e281cb6a20556715d32"
-PRO = "/revision-2-1/guardian-pro.html"
+PRO = "/revision-2-1/guardian-pro.txt"
 ROUTES = {
     row["source"]: DIST / row["destination"].lstrip("/")
     for row in json.loads((HERE.parent / "vercel.json").read_text())["rewrites"]
@@ -53,7 +53,7 @@ def check(browser, width, founder):
                 headers = request.all_headers()
                 if url.query or "authorization" in headers or "cookie" in headers:
                     errors.append("Credentials or query sent with paper workspace")
-                return route.fulfill(path=DIST / path[1:], content_type="text/html; charset=utf-8")
+                return route.fulfill(path=DIST / path[1:], content_type="text/plain; charset=utf-8")
             if path.startswith("/revision-2-1/") and path.endswith(".js") and ".." not in path:
                 return route.fulfill(path=DIST / path[1:], content_type="application/javascript")
             return route.fulfill(status=404, body="")

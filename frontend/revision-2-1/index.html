@@ -2988,7 +2988,7 @@ async function openPro(){
  proBody.textContent='Loading replay…';
  proDialog.showModal();
  try{
-   const response=await fetch('/revision-2-1/guardian-pro.html',{cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal});
+   const response=await fetch('/revision-2-1/guardian-pro.txt',{cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal});
    if(!response.ok)throw Error('Replay unavailable');
    const source=await response.text();
    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source));
