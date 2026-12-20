@@ -1801,12 +1801,12 @@ function profileDialog(){
 function setupActions(a){
   if(!founderPilot||!a||!/^mtapi:[1-9]\d*$/.test(a.id))return '';
   if(a.connectionStatus==='needs_reauth')return btn('Reconnect Match-Trader','data-link-id="'+a.id+'"','primary');
-  if(!ownerAccess||a.connectionStatus!=='active')return '';
+  if(a.connectionStatus!=='active')return '';
   if(a.type==='Free trial')return btn('Trial rules','data-profile-id="'+a.id+'"','link');
-  if(a.setupStatus==='saved'&&a.setupDetail==='unverified')return '<p class="setupNote">'+pill('Limit details needed','amber')+'<span class="small muted">Account sync is separate</span></p>'+btn('Add limit details','data-fill-limits data-profile-id="'+a.id+'"');
+  if(a.setupStatus==='saved'&&a.setupDetail==='unverified')return '<p class="setupNote"><span class="pill amber">Limit details needed</span><span class="small muted">Account sync is separate</span></p>'+btn('Add limit details','data-fill-limits data-profile-id="'+a.id+'"');
   if(a.setupStatus==='saved')return btn('Review rules','data-profile-id="'+a.id+'"','link');
   // Until the trader confirms their firm's rules, the card says plainly that limits are not checked.
-  return '<p class="setupNote">'+pill(a.setupStatus==='in_progress'?'Setup in progress':'Rules not set','amber')+'<span class="small muted">Limit protection unavailable</span></p>'+
+  return '<p class="setupNote"><span class="pill amber">'+(a.setupStatus==='in_progress'?'Setup in progress':'Rules not set')+'</span><span class="small muted">Limit protection unavailable</span></p>'+
     btn(a.setupStatus==='in_progress'?'Continue setup':'Set up account','data-profile-id="'+a.id+'"',a.setupStatus==='in_progress'?'primary':'');
 }
 document.addEventListener('click',e=>{
@@ -1878,7 +1878,7 @@ function accountCard(a){const g=guardianState(a);if(!founderPilot)return `<artic
  const title=a.starting>0?accountLabel(a):esc(a.firm);
  const subtitle='#'+esc(a.number)+' · '+(a.starting>0?esc(a.firm):esc(a.provider))+' · '+esc(a.currency||'Currency unknown');
  const id=esc(a.id),setup=page==='home'&&a.connectionStatus==='needs_reauth'?'':setupActions(a);
- const more=manageLink(a)||reviewLink(a)||setup;
+ const more=manageLink(a)||reviewLink(a)||setup||canRemove(a);
  const unavailable=a.freshness==='disconnected'||!Number.isFinite(a.balance);
  return `<article class="accountcard walletCard ${a.id===selected?'selected':''}" aria-label="${esc(a.firm)} · #${esc(a.number)}${a.id===selected?' · Selected':''}">
  <header class="walletTitle">${guardianMark(g.tone)}<div><h3>${title}</h3><p class="small muted">${subtitle}</p></div>
@@ -1899,6 +1899,7 @@ document.addEventListener('click',e=>{
  openDialog('Account actions',`<div class="walletContext">${guardianMark(guardianState(a).tone)}<div><h3>${esc(a.firm)} · #${esc(a.number)}</h3>${freshness(a,true)}</div></div>`+
   row('guardian',a.id===selected?'Account details':'Open account','View risk and limits',`data-guardian="${key}"`)+
   (reviewLink(a)?row('review','Review trades','Explore your closed trades',`data-lens-id="${key}"`):'')+
+  (!ownerAccess&&canRemove(a)?row('unplug','Disconnect account','Stop syncing and delete the saved key',`data-remove-login="${key}"`):'')+
   (manageLink(a)?row('settings','Manage account',canRemove(a)?'Archive or disconnect this login':'Archive or restore this login',`data-manage="${key}"`):''));
 });
 function accountList(list){return list.length?`<div class="accountgrid">${list.map(accountCard).join('')}</div>`:'<div class="empty">No accounts match this filter.</div>'}
@@ -2181,7 +2182,7 @@ function guardianReplayCard(a,days=lens.days){
 }
 // Disconnect deletes the saved key. Before, it was rendered (and accepted) only on the Accounts page,
 // so it never appeared on Home, in the switcher or in account details (where Telegram opens).
-const canRemove=a=>ownerAccess&&workspaceAccepted&&!!a&&/^mtapi:[1-9]\d*$/.test(a.id);
+const canRemove=a=>workspaceAccepted&&!!acceptedToken&&acceptedToken===storedToken()&&!!a&&/^mtapi:[1-9]\d*$/.test(a.id);
 // Keep the server's order, so restoring puts a login back where it was.
 let accountOrder=[];
 function splitAccounts(all){const at=id=>{const i=accountOrder.indexOf(id);return i<0?1e9:i};all=[...all].sort((x,y)=>at(x.id)-at(y.id));accounts=all.filter(a=>!archivedIds.has(a.id));archivedAccounts=all.filter(a=>archivedIds.has(a.id))}
@@ -2898,7 +2899,7 @@ function closeDialog(){if($('#overlay').hidden)return;
 icons.unplug='<path d="M4 8h16M9 8V5h6v3M6 8l1 12h10l1-12m-8 4v4m4-4v4"/>';
 function switchActions(a){
  return '<div class="switchActions">'+btn(icon('settings')+'Manage accounts','data-page="accounts"','link')+
-  (canRemove(a)?btn(icon('unplug')+'Remove account','data-switch-remove="'+esc(a.id)+'"','link dropAction') :'')+
+  (canRemove(a)?btn(icon('unplug')+(ownerAccess?'Remove account':'Disconnect account'),(ownerAccess?'data-switch-remove="':'data-remove-login="')+esc(a.id)+'"','link dropAction') :'')+
   (archivedAccounts.length?btn('Archived · '+archivedAccounts.length,'data-page="accounts" data-show-archived','link'):'')+'</div>';
 }
 function switchContext(id){
@@ -3814,7 +3815,7 @@ function summaryMarkup(v,currency,editable){
 }
 async function beginProfile(key,linked,reconnected=false,chosen='',fillLimits=false){
   const id=Number(key.slice(6)),token=acceptedToken,epoch=++entryEpoch;
-  if(!ownerAccess||!workspaceAccepted||!token||token!==storedToken()||!Number.isSafeInteger(id)||id<=0||key!=='mtapi:'+id)return;
+  if(!workspaceAccepted||!token||token!==storedToken()||!Number.isSafeInteger(id)||id<=0||key!=='mtapi:'+id)return;
   const currentFlow=()=>epoch===entryEpoch&&token===storedToken()&&token===acceptedToken&&workspaceAccepted;
   const path='/account-setup/connections/'+id;
   const lead=reconnected?'Reconnected. ':linked?'Connection accepted. ':'';
@@ -3845,6 +3846,9 @@ async function beginProfile(key,linked,reconnected=false,chosen='',fillLimits=fa
   }
   const profile=record.profile&&typeof record.profile==='object'?record.profile:null;
   const ctx={key,path,card,detected:record.detected,profile,version:record.version,currentFlow,token,lead};
+  if(!ownerAccess&&(profile?.type==='trial'||profile?.preset||profile?.programChoice||profile?.firmRules?.overallRef==='lower'||profile?.draft?.ref==='lower'||profile?.draft?.program||profile?.draft?.model)){
+    done('These rules need the original account permissions to edit. Your saved settings are unchanged.');return;
+  }
   if(profile?.type==='trial'){openTrial(ctx);return;}
   if(profile?.status==='saved'){
     const S=TaliRevisionEntry.setup;
@@ -3865,7 +3869,7 @@ async function beginProfile(key,linked,reconnected=false,chosen='',fillLimits=fa
       Object.keys(profile.done||{}).length ||
       Object.keys(profile.draft||{}).some(k=>!(supportedModel&&['model','split'].includes(k))&&!(k==='customRules'&&profile.draft[k]===true)&&!TaliRevisionEntry.setup.fields.includes(k)) ||
       (profile.resume && !['account','limits','review'].includes(profile.resume.step)))){
-    openDialog('Continue setup','<p>Your existing draft includes details saved in the original dashboard. Finish it there to keep your answers.</p><a class="btn primary" href="/app?view=classic">Open dashboard</a>');
+    openDialog('Continue setup','<p>Your existing draft includes details saved in the original dashboard. This editor cannot safely update those answers. Your draft is unchanged.</p><button class="btn primary" data-page="accounts">View accounts</button>');
     return;
   }
   runSetupFlow(ctx);
@@ -4174,6 +4178,7 @@ function runSetupFlow(ctx,{edit=false}={}){
       if(pr.daily.length>1&&v.stage&&v.stage!=='funded')h+='<fieldset><legend>Daily loss limit you chose at checkout</legend><div class="chips">'+pr.daily.map(d=>chip('data-variant="daily_'+d+'"',d+'%',v.variant==='daily_'+d)).join('')+'</div></fieldset>';
       h+='<p class="presetSource small muted"><a href="'+esc(pr.source)+'" target="_blank" rel="noopener noreferrer">FundingPips rules ↗</a> · checked '+esc(new Date(fp.checked+'T12:00:00Z').toLocaleDateString('en-US',{day:'numeric',month:'short',year:'numeric'}))+'.</p>';
     }
+    if(!ownerAccess)h='<p class="small muted">Enter the rules shown in your firm’s dashboard.</p>';
     if(!pr&&!program&&!waitingForModel()){
       const choices=(label,key,items)=>'<fieldset><legend>'+label+'</legend><div class="chips">'+
         items.map(([n,t])=>chip('data-pick="'+key+'" data-answer="'+n+'"',t,v[key]===n)).join('')+'</div></fieldset>';
@@ -4274,7 +4279,8 @@ function runSetupFlow(ctx,{edit=false}={}){
   const initial=S.values(ctx.profile,card.currency);
   // Suggest the firm from the broker's reported name or host. Shown as a suggestion the trader can change.
   const suggestion=S.firmSuggestion(card,ctx.detected),hinted=suggestion.firm;
-  if(!initial.firm&&hinted&&!ctx.profile)initial.firm=hinted;
+  if(!ownerAccess)Object.assign(initial,{firm:'',program:'',variant:''});
+  else if(!initial.firm&&hinted&&!ctx.profile)initial.firm=hinted;
   const draftCustom=ctx.profile?.status==='in_progress'&&ctx.profile.draft?.customRules===true;
   let customSize=false;
   const draftInfo=ctx.profile?.status==='in_progress'&&initial.firm==='fundingpips'&&!initial.program?ctx.profile.draft:null;
@@ -4293,7 +4299,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     if(step===1)showClock();
     const dynamic=value('firm')==='e8'&&value('program').startsWith('e8One');
     if(dynamic){input('mode').value='';input('ref').value=''}
-    input('ref').querySelector('[value="lower"]').disabled=value('mode')!=='static';
+    input('ref').querySelector('[value="lower"]').disabled=!ownerAccess||value('mode')!=='static';
     panels.forEach((panel,j)=>{
       panel.hidden=j!==step;
       for(const el of panel.querySelectorAll('label > input,label > select')){
@@ -4524,6 +4530,9 @@ function runSetupFlow(ctx,{edit=false}={}){
     const confirm=flow.elements.namedItem('confirmRules');
     if(!confirm?.checked){error.textContent=S.unverified(v).length?'Confirm that these percentages match your firm’s rules.':'Confirm that these limits and the reset basis match your firm’s rules.';confirm?.focus();return}
     let profile;try{profile=S.profile(v,card.currency,ctx.profile)}catch{error.textContent='Some details are missing. Use Edit to complete them.';return}
+    if(!ownerAccess&&(profile.preset||profile.programChoice||profile.firmRules?.overallRef==='lower')){
+      error.textContent='This option is unavailable. Review your manual rules.';return;
+    }
     if(ctx.profile?.programChoice&&!profile.programChoice&&!profile.preset){
       error.textContent='Choose an account program before saving. You can edit its terms.';return;
     }
@@ -4568,7 +4577,7 @@ async function openConnectionForm(existing=null){
     if(epoch!==entryEpoch||token!==storedToken())return;
     if(existing&&!data.connections?.some(x=>x.card?.id===rotation&&x.card.account_key===existing.id&&x.card.status==='needs_reauth')){openDialog('Reconnect','<p>Account status changed. Refresh and check Accounts.</p>');return}
     if(!existing&&!TaliRevisionEntry.canConnect(data.service)){openDialog('Add account','<p class="small muted">New Match-Trader connections are unavailable for this session. Existing accounts are unaffected.</p>');return;}
-    openDialog(existing?'Reconnect Match-Trader':'Add account',(ownerAccess?stepHeader(1,existing?existing.firm+' · '+existing.number:'Link your account',!!existing):'')+
+    openDialog(existing?'Reconnect Match-Trader':'Add account',(founderPilot?stepHeader(1,existing?existing.firm+' · '+existing.number:'Link your account',!!existing):'')+
       (existing?'<section class="verifiedCard" aria-label="Login to reconnect"><div class="vhead">'+icon('lock')+'<span>Same login only</span></div><dl><div><dt>Provider</dt><dd>'+esc(existing.firm)+'</dd></div><div><dt>Login</dt><dd>'+esc(existing.number)+'</dd></div><div><dt>Currency</dt><dd>'+esc(existing.currency)+'</dd></div></dl>'+
         '<p class="missingNote">Your trade history, journal and '+(existing.setupStatus==='saved'?'saved rules':existing.setupStatus==='in_progress'?'setup progress':'account')+' stay in place. A key for any other login is refused and nothing changes.</p></section>'+btn('Different login? Add account','data-open="add"','link'):'')+
       '<form class="pillarform" id="connectAccountForm"><div class="tokenHead"><label for="linkToken">Read-only API token</label>'+
@@ -4576,10 +4585,10 @@ async function openConnectionForm(existing=null){
       '<input id="linkToken" type="password" name="token" autocapitalize="off" spellcheck="false" placeholder="Paste your Match-Trader key" autocomplete="off" required maxlength="4096">'+
       '<p class="tokenHelp">Select Account and Portfolio only. Keep Trading off. We cannot check key permissions. TaliTrade stores the key encrypted on the server and continues reading account data after you close this tab.</p>'+
       '<button class="btn primary" type="submit">'+(existing?'Replace token':'Connect account')+'</button><p id="connectNotice" class="small muted" role="status"></p>'+
-      (!existing&&ownerAccess?'<p class="tokenHelp">Replacing a key? Choose Reconnect on your account card.</p>':'')+'</form>');
+      (!existing&&founderPilot?'<p class="tokenHelp">Replacing a key? Choose Reconnect on your account card.</p>':'')+'</form>');
     $('#dialog').scrollTop=0;
     $('#connectAccountForm').onsubmit=e=>submitConnection(e,existing);
-    if(ownerAccess)embedLinkSteps($('#connectAccountForm'),!!existing);
+    if(founderPilot)embedLinkSteps($('#connectAccountForm'),!!existing);
   }catch(e){if(epoch!==entryEpoch||token!==storedToken())return;if(e.status===401){rejectSession(token);return;}openDialog(existing?'Reconnect Match-Trader':'Add account','<p class="small muted">Provider availability could not be verified. No connection was requested.</p>'+(existing?btn('View accounts','data-page="accounts"'):btn('Retry','data-open="add"')));}
 }
 // The landing illustration receives only a drawing context and time.
@@ -4702,7 +4711,7 @@ async function submitConnection(e,existing){
     if(storedToken()!==token)return;
     if(epoch===entryEpoch){closeDialog();page='accounts';switchContext(result.id);render();$('#announce').textContent=result.active?'Connection accepted. Waiting for first successful sync.':'Connection saved but not active. Review its status.';}
     workspaceRetryAt=0;void refreshWorkspace();
-    if(ownerAccess&&result.active)void beginProfile(result.id,true,!!existing,existing?'':form.dataset.firm);
+    if(founderPilot&&result.active)void beginProfile(result.id,true,!!existing,existing?'':form.dataset.firm);
   }catch(e){if(storedToken()!==token)return;if(e.status===401){rejectSession(token);return;}if(epoch===entryEpoch)notice.textContent=e.status===409?(existing?'This key belongs to another login. Nothing changed.':'Already linked. Use Reconnect on the existing account if needed.'):'Connection not confirmed. Check your account list before retrying.';workspaceRetryAt=0;void refreshWorkspace();}
   finally{body=null;connectionBusy=false;if(form.isConnected)for(const el of form.elements)el.disabled=false;}
 }

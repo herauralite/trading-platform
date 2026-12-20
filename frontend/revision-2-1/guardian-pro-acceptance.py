@@ -84,7 +84,9 @@ def check(browser, width, founder):
             return reply({"user": {"telegram_user_id": uid, "first_name": "Fixture"}, "accounts": []})
         if path == "/connectors/matchtrader-api/connections":
             return reply({"connections": [{"card": FIXTURE["card"](i)} for i in (7, 8)],
-                          "service": {"accepting_connections": False}})
+                          "service": {"accepting_connections": True}})
+        if path == "/account-setup/connections/7":
+            return reply({"connection_id": 7, "version": 0, "profile": None})
         if path.endswith("/snapshot"):
             return reply(FIXTURE["snapshot"](int(path.split("/")[-2])))
         if path.endswith("/trades"):
@@ -127,6 +129,22 @@ def check(browser, width, founder):
         expect(page.locator("#mobile [data-guardian-pro], #rail nav [data-guardian-pro]")).to_have_count(0)
         expect(iframe).to_have_count(0)
 
+        if not founder:
+            page.locator("button.profile-avatar").click()
+            expect(page.locator("#dialog [data-guardian-pro]")).to_be_visible()
+            page.locator("#dialog [data-open=add]").click()
+            expect(page.locator("#connectAccountForm [data-firm-guide]").first).to_be_visible()
+            page.locator("#dialog [data-close]").first.click()
+            page.locator(".navitem[data-page=accounts]:visible").first.click()
+            page.locator('.walletCard [data-profile-id="mtapi:7"]').first.click()
+            expect(page.locator('#linkRules [data-pick="stage"]').first).to_be_visible()
+            expect(page.locator("#linkRules [data-firm]")).to_have_count(0)
+            page.locator("#dialog [data-close]").first.click()
+            page.locator('.walletCard [data-wallet="mtapi:7"]').click()
+            page.locator('#dialog [data-remove-login="mtapi:7"]').click()
+            expect(page.locator("#dialog [data-confirm-remove]")).to_be_visible()
+            page.locator("#dialog [data-close]").first.click()
+            page.locator(".navitem[data-page=home]:visible").first.click()
         launch.click()
         expect(dialog).to_be_visible()
         expect(paper.locator("#chart svg").first).to_be_visible()

@@ -144,9 +144,14 @@ async function founderSetup(status,options={}){
  a.fetch=async(url,opts={})=>{
   const path=new URL(url).pathname;
   const reply=(body,status=200)=>({ok:status<300,status,json:async()=>body});
+  if(options.ordinary&&opts.method==='DELETE'){
+   assert.equal(path,'/connectors/matchtrader-api/connections/7')
+   assert.equal(opts.headers.Authorization,'Bearer '+session)
+   options.removed=true;state=null;return reply({ok:true})
+  }
   if(path==='/auth/me/avatar'&&options.avatar)return options.avatar(opts,reply)
   if(path==='/auth/me'&&options.photo)return reply({user:{telegram_user_id:'900000001',first_name:'Test',photo_url:options.photo},accounts:[]})
-  if(path==='/discipline/founder-access')return options.revoked?reply({},404):reply({allowed:true});
+  if(path==='/discipline/founder-access')return options.ordinary||options.revoked?reply({},404):reply({allowed:true});
   if(path.endsWith('/connections')&&(opts.method||'GET')==='GET')return reply({service:{accepting_connections:true},connections:state?[{card:card()}]:[]});
   if(path==='/account-setup/profiles')return reply({profiles:options.listed?[{connection_id:7,version:1,profile:options.listed}]:[]});
   if(path.endsWith('/connections')||path.endsWith('/rotate')){
@@ -167,7 +172,7 @@ async function founderSetup(status,options={}){
   }
   return base(url,opts);
  };
- const w=await boot(a,{token:session,url:'https://www.talitrade.com/founder-beta'});
+ const w=await boot(a,{token:session,url:'https://www.talitrade.com'+(options.ordinary?'/app':'/founder-beta')});
  await until(()=>w.eval('workspaceAccepted&&!workspaceBusy'));
  return {w,posts,puts};
 }
@@ -1306,5 +1311,34 @@ test('Add limit details on the card opens the missing reset without a review loo
   assert.equal(q(w,'#advancedRules').open,true)
   assert.equal(w.document.activeElement.name,'reset')
   assert.equal(puts.length,0)
+ }finally{w.close()}
+})
+
+test('ordinary /app supports manual setup with no owner grants or program presets',async()=>{
+ const {w,puts}=await openSetup({ordinary:true})
+ try{
+  assert.equal(q(w,'[data-firm], [data-program], [data-trial-size], #mobile [data-page="discipline"]'),null)
+  tap(w,'[data-pick="stage"][data-answer="1"]');tap(w,'[data-pick="count"][data-answer="2"]');tap(w,'[data-size="50000"]')
+  const f=q(w,'#linkRules');f.requestSubmit()
+  await until(()=>title(w)==='Set your limits')
+  assert.equal(f.elements.ref.querySelector('[value="lower"]').disabled,true)
+  for(const [name,n] of [['daily',5],['overall',10],['target',8]])tap(w,`[data-pick="${name}"][data-answer="${n}"]`)
+  f.requestSubmit();await until(()=>title(w)==='Review account')
+  f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1&&q(w,'#overlay').hidden)
+  const {profile}=puts[0]
+  assert.equal(profile.status,'saved');assert.equal(profile.firmRules.dailyLoss.value,'5')
+  assert.equal(profile.preset,undefined);assert.equal(profile.programChoice,undefined)
+ }finally{w.close()}
+})
+test('ordinary /app can disconnect its own key only after confirmation, without archive privileges',async()=>{
+ const opts={ordinary:true}
+ const {w}=await founderSetup('active',opts)
+ try{
+  w.eval('page="accounts";render()');click(w,'[data-wallet="mtapi:7"]')
+  assert.equal(q(w,'[data-archive],[data-manage]'),null)
+  click(w,'[data-remove-login="mtapi:7"]');assert.ok(q(w,'[data-confirm-remove]'));assert.ok(!opts.removed)
+  click(w,'[data-close]');assert.ok(!opts.removed)
+  w.eval('open("switch")');click(w,'[data-remove-login="mtapi:7"]');click(w,'[data-confirm-remove]')
+  await until(()=>opts.removed&&w.eval('accounts.length===0')&&q(w,'#overlay').hidden)
  }finally{w.close()}
 })
