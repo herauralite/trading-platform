@@ -47,7 +47,7 @@ const proDesk=(()=>{
  }
  const planName=w=>P.profiles[w.preset]?.label||'Custom'
  const count=w=>P.keys.filter(k=>w.rules[k]).length
- function mode(w){return killed?'All paused':w.mode==='preview'?'Preview only':w.granted?w.enabled?'Paper Pro on':'Rules paused':'Free · read only'}
+ function mode(w){return killed?'All paused':w.mode==='preview'?'Preview only':w.granted?view(w).s.status==='closed'?'Paper run closed':w.enabled?'Paper Pro on':'Rules paused':'Free · read only'}
  function view(w){
   const cfg=P.setup(w.ctx,w.rules)
   const plan=P.run(cfg,w.path,w.mode!=='free',w.commands)
@@ -175,7 +175,7 @@ const proDesk=(()=>{
  }
  function summary(w,k){
   const r=w.rules
-  return {breakeven:`+${r.lock} after ${r.beAt} pts`,scale:`${r.scalePct}% at ${r.scaleAt} pts`,trail:`${r.distance} after ${r.activation} pts`,protect:usd(r.buffer)+' left',profit:usd(r.giveback)+' off peak'}[k]
+  return {breakeven:`+${r.lock} after ${r.beAt} pts`,scale:`${r.scalePct}% at ${r.scaleAt} pts`,trail:`${r.distance} after ${r.activation} pts`,protect:usd(r.buffer)+' left',profit:usd(r.giveback)+' off peak after '+usd(r.profitAt)}[k]
  }
  const copy={
   breakeven:'Move each stop past entry after a favorable move. Costs can still leave a loss.',
@@ -211,9 +211,9 @@ const proDesk=(()=>{
   const hits=k=>results.filter(x=>x[k].breached).length
   return `<section class="gp-card"><div class="gp-head"><h2>${planName(w)} · 8 scenarios</h2>${button('tab-rules','Tune rules →','gp-link')}</div>
    <div class="gp-stats">${info('Ahead / behind',ahead+' / '+behind)}${info('Floor hits · plan',hits('plan')+' of 8')}${info('Original stops',hits('free')+' of 8')}</div>
-   <small>Each run starts fresh with the draft enabled. These hand-built scenarios illustrate tradeoffs. They don’t estimate your odds or returns. Choose one to inspect the replay.</small></section>
+   <small>Each run starts fresh with the draft enabled. These hand-built scenarios illustrate tradeoffs. They don’t estimate your odds or returns. ${killed?'Reset the global pause to inspect a replay.':'Choosing a result clears paper access and opens a fresh preview.'}</small></section>
    <div class="gp-cases">${results.map(({id,plan,free,difference})=>button('case-'+id,`<div class="gp-head"><h3>${P.paths[id][0]} ↗</h3>${tag(plan.breached?'Floor hit':free.breached?'Breach avoided':'Above floor',plan.breached?'gp-neg':free.breached?'gp-pos':'')}</div>
-    <small>${P.paths[id][1]}</small><div class="gp-stats">${info('Plan',usd(plan.pnl,true))}${info('Original stops',usd(free.pnl,true))}${info('Difference',usd(difference,true),cls(difference))}</div>`,'gp-card')).join('')}</div>`
+    <small>${P.paths[id][1]}</small><div class="gp-stats">${info('Plan',usd(plan.pnl,true))}${info('Original stops',usd(free.pnl,true))}${info('Difference',usd(difference,true),cls(difference))}</div>`,'gp-card',killed?'disabled':'')).join('')}</div>`
  }
  function history(w){
   const {s}=view(w)
@@ -229,9 +229,9 @@ const proDesk=(()=>{
   const blocked=killed?'Reset the global pause before reviewing access.':!count(w)?'Select at least one rule in My rules first.':''
   openDialog('Guardian Pro · Paper access',`<div class="gp gp-access"><h3>${esc(accountIdentity(current()))} · ${planName(w)}</h3>
    <p>The free tier keeps monitoring. This session simulates the paid tier on two sample trades. No charge, real credentials or live orders.</p>
-   ${blocked?`<p>${blocked}</p>`:w.granted?`<p>${mode(w)}. Pausing keeps accepted stops. Revoking starts a new free replay.</p>`:'<p>Approve each action for this account only. Enabling starts a new replay.</p>'}
+   ${blocked?`<p>${blocked}</p>`:w.granted?`<p>${mode(w)}. ${s.status==='closed'?'Restart the replay before resuming.':'Pausing keeps accepted stops.'} Revoking starts a new free replay.</p>`:'<p>Approve each action for this account only. Enabling starts a new replay.</p>'}
    ${P.keys.filter(k=>w.rules[k]).map(k=>`<label>${w.granted||blocked?'':`<input type="checkbox" data-approve="${k}">`}<span><b>${P.names[k]} · ${summary(w,k)}</b><small>${copy[k]}</small></span></label>`).join('')}
-   <div class="gp-line">${w.granted?button(w.enabled?'hold':'resume',w.enabled?'Pause rules':'Resume rules','gp-sky',!w.enabled&&w.i&&!s.verified?'disabled':'')+button('revoke','Revoke access','gp-neg'):!blocked?button('enable','Enable paper Pro','gp-sky','disabled'):''}${button('dismiss','Done')}</div></div>`)
+   <div class="gp-line">${w.granted?button(w.enabled?'hold':'resume',w.enabled?'Pause rules':'Resume rules','gp-sky',s.status==='closed'||!w.enabled&&w.i&&!s.verified?'disabled':'')+button('revoke','Revoke access','gp-neg'):!blocked?button('enable','Enable paper Pro','gp-sky','disabled'):''}${button('dismiss','Done')}</div></div>`)
  }
  function approved(w){
   return review?.w===w&&review.plan===JSON.stringify(w.rules)&&!killed&&count(w)>0&&P.keys.every(k=>!w.rules[k]||$p('[data-approve="'+k+'"]')?.checked)
@@ -253,10 +253,19 @@ const proDesk=(()=>{
   }
   w.i=i
   const v=view(w)
-  if(w.enabled&&w.i&&v.s.status!=='closed'&&!v.plan.active[w.i]&&(!v.s.verified||w.commands[w.i]!=='resume')){
+  if(w.granted&&v.s.status==='closed'){
+   if(w.enabled){
+    w.enabled=false
+    log(w,v.plan.states.slice(1,w.i+1).some(t=>!t.verified)?'Paper run closed after a data interruption. Rules off.':'Paper run closed. Rules off.')
+   }
+  }else if(w.enabled&&w.i&&!v.plan.active[w.i]&&(!v.s.verified||w.commands[w.i]!=='resume')){
    w.enabled=false;log(w,'Rules paused. Check data before resuming.')
    if(playing)stop()
    refresh(w);return
+  }
+  if(w.granted){
+   $p('.gp-hero .gp-tag').textContent=mode(w)
+   $p('[data-gp=access]').textContent=w.enabled?'Manage permissions':'Review pause'
   }
   if(w.i>=v.end)stop()
   $p('#gp-seek').value=w.i
@@ -302,7 +311,7 @@ const proDesk=(()=>{
     if(key==='revoke'){log(w,'Revoked paper access.');reset(w,'free')}
     else {
      const resume=key==='resume',s=view(w).s
-     if(resume&&w.i&&!s.verified)return
+     if(s.status==='closed'||resume&&w.i&&!s.verified)return
      w.enabled=resume;w.commands[w.i]=resume?'resume':'pause'
      log(w,resume?'Resumed the paper plan.':'Paused rules. Existing stops stay in place.')
     }
@@ -315,7 +324,14 @@ const proDesk=(()=>{
   if(type==='tab')w.tab=arg
   if(type==='preset'){edit(w);w.rules=P.preset(w.ctx,arg);w.preset=arg;log(w,'Selected '+planName(w)+'.')}
   if(type==='toggle'){edit(w);w.rules[arg]=!w.rules[arg];log(w,P.names[arg]+(w.rules[arg]?' on.':' off.'))}
-  if(type==='case'){w.path=arg;w.tab='replay';restart(w);if(!w.granted&&!killed)w.mode='preview'}
+  if(type==='case'){
+   if(w.tab==='test'){
+    if(killed)return
+    if(w.granted)log(w,'Opened a stress test preview. Cleared paper permissions.')
+    reset(w)
+   }
+   w.path=arg;w.tab='replay';restart(w)
+  }
   if(type==='jump'){w.tab='replay';refresh(w,true);move(w,Number(arg));return}
   refresh(w,['tab','case','enable'].includes(type))
  }

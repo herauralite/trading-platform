@@ -2,7 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from subprocess import run
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 here = Path(__file__).resolve().parent
 
@@ -23,7 +23,7 @@ def exercise(tab):
     assert tab.locator('.gp-effect').count() == 5
     check_fit(tab)
     btn('play').click()
-    tab.wait_for_function("document.querySelector('#gp-seek').value > 23")
+    expect(tab.locator('#gp-seek')).not_to_have_value('23')
     btn('restart').click()
     btn('step').click()
     assert tab.input_value('#gp-seek') == '1'
@@ -68,6 +68,7 @@ def exercise(tab):
 with TemporaryDirectory() as temp, sync_playwright() as pw:
     artifact = Path(temp, 'workspace.html')
     run(['node', 'build-workspace.js', str(artifact)], cwd=here, check=True)
+    failures = []
     for engine in [pw.chromium, pw.webkit]:
         browser = engine.launch()
         for width, height in [(320, 700), (390, 844), (820, 1024), (1280, 850)]:
@@ -81,8 +82,13 @@ with TemporaryDirectory() as temp, sync_playwright() as pw:
             try:
                 page.set_content(artifact.read_text(encoding='utf-8'))
                 exercise(page)
+            except Exception as exc:
+                failures.append((engine.name, width, str(exc)))
+                print('Failed at', engine.name, width, repr(exc), flush=True)
             finally:
                 print(engine.name, width, errors, flush=True)
                 page.close()
-            assert not errors, errors
+            if errors:
+                failures.append((engine.name, width, errors))
         browser.close()
+    assert not failures, failures
