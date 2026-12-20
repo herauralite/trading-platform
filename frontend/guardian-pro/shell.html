@@ -1,0 +1,14 @@
+<style>
+#guardianProDialog{background:#0b1521;color:#dbeeff;border:none;inset:0;padding:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;overflow:hidden}
+#guardianProDialog[open]{display:flex;flex-direction:column}
+#guardianProDialog::backdrop{background:#0b1521}
+body:has(#guardianProDialog[open]){overflow:hidden}
+#guardianProDialog nav{display:flex;align-items:center;gap:10px;min-height:46px;flex:none;border-bottom:1px solid #26394b;padding:calc(4px + env(safe-area-inset-top,0px)) 12px 4px;font:12px/1.35 -apple-system,system-ui,sans-serif}
+#guardianProDialog button{flex:none;min-height:40px;font-family:inherit;font-size:13px;font-weight:600;color:#86d4ff;background:transparent;padding:3px;border:0;cursor:pointer}
+#guardianProStatus{flex:1;text-align:center;color:#abbed2}
+#guardianProFrame{display:block;flex:1;border:0;width:100%;min-height:0;background:#0b1521}
+</style>
+<dialog id="guardianProDialog" aria-label="Guardian Pro paper replay">
+<nav aria-label="Replay controls"><button type="button" id="guardianProClose">‹ Back</button><span role="status" id="guardianProStatus"></span><button type="button" id="guardianProReload" title="Start a new replay from current limits">Refresh</button></nav>
+</dialog>
+<script src="/tali-guardian-pro.js"></script>

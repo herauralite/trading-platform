@@ -1,0 +1,34 @@
+<section id="gpControls" hidden>
+  <div class="gp-title"><span>Guardian <b>Pro</b></span><small>Paper only</small></div>
+  <div id="gpEditor">
+    <p id="gpAccount"></p>
+    <div class="gp-rule">
+      <label>Trailing stop <input type="checkbox" id="gpTrail" checked></label>
+      <p id="gpPosition"></p>
+      <label for="gpActivation">Start after <output id="gpActivationLabel"></output></label>
+      <input id="gpActivation" type="range" min="5" max="40" value="18">
+      <label for="gpDistance">Trail by <output id="gpDistanceLabel"></output></label>
+      <input id="gpDistance" type="range" min="2" max="30" value="12">
+    </div>
+    <div class="gp-rule">
+      <label>Limit exit <input type="checkbox" id="gpProtect" checked></label>
+      <p id="gpFloor"></p>
+      <label for="gpBuffer">Room left at exit <output id="gpBufferLabel"></output></label>
+      <input id="gpBuffer" type="range" min="100" max="35000" step="100" value="10000">
+    </div>
+    <button class="btn btn-blue" type="button" id="gpNext">Review paper rules →</button>
+    <button id="gpReplay" type="button" class="gpText">Try a trade replay</button>
+  </div>
+  <div id="gpReview" hidden>
+    <h3>Review paper rules</h3>
+    <p id="gpReviewSummary"></p>
+    <div class="gp-rule">
+      <label><input id="gpMove" type="checkbox"> Track a simulated stop on the current US30 position.</label>
+      <label><input id="gpExit" type="checkbox"> Flag when equity enters my exit buffer.</label>
+    </div>
+    <p>Checks run while this app is visible. Prices are sampled and can skip a threshold. No orders will be sent. Existing broker stops stay unchanged.</p>
+    <button type="button" class="btn btn-blue" id="gpConfirm" disabled>Start paper watch</button>
+    <button type="button" class="gpText" id="gpEdit">Edit rules</button>
+  </div>
+  <button type="button" class="gpText" id="gpStop" hidden>Stop paper watch</button>
+</section>

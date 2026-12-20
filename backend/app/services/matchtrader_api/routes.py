@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
@@ -259,6 +260,40 @@ async def get_snapshot(connection_id: int, response: Response, guardian: bool = 
         raise HTTPException(status_code=422, detail=str(exc)) from None
     _private(response)
     return snapshot
+
+
+def _paper_pilot() -> frozenset[str]:
+    entries = os.getenv("TALITRADE_GUARDIAN_PRO_PAPER_USERS", "").split(",")
+    users = frozenset(entry.strip() for entry in entries if entry.strip() and "*" not in entry)
+    if os.getenv("TALITRADE_GUARDIAN_PRO_PAPER") != "1" or not users:
+        raise HTTPException(status_code=404, detail="Not Found", headers={"Cache-Control": "no-store"})
+    return users
+
+
+@router.get("/connections/{connection_id}/guardian-pro", include_in_schema=False)
+async def get_guardian_pro(connection_id: int, response: Response,
+                           pilot: frozenset[str] = Depends(_paper_pilot),
+                           principal: Principal = Depends(ingest_auth.require_session_principal)):
+    """Read-only paper inputs. Never request a refresh, submit an order or return the underlying account."""
+    from app.services import guardian_pro
+    from app.services.account_setup import config as setup_config
+
+    _private(response)
+    if principal.user_id not in pilot:
+        raise HTTPException(status_code=404, detail="Not Found", headers={"Cache-Control": "no-store"})
+    try:
+        if not 0 < connection_id <= 2**53 - 1:
+            raise read_models.NotFound()
+        snapshot = await get_read_models().read_owned_snapshot(
+            connection_id, principal.user_id, guardian_tz="UTC", setup_enabled=setup_config.enabled())
+        inputs = guardian_pro.project(snapshot, connection_id, datetime.now(timezone.utc))
+    except read_models.NotFound:
+        raise HTTPException(status_code=404, detail="Connection not found", headers={"Cache-Control": "no-store"}) from None
+    except read_models.BadRange:
+        inputs = None
+    if inputs is None:
+        raise HTTPException(status_code=409, detail="Verified paper inputs unavailable", headers={"Cache-Control": "no-store"})
+    return inputs
 
 
 @router.get("/connections/{connection_id}/trades")

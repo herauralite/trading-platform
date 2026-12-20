@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite'
+import { withGuardianPro } from './guardian-pro/package.mjs'
 import react from '@vitejs/plugin-react'
 import { resolve } from 'path'
 import { randomUUID } from 'node:crypto'
@@ -15,7 +16,11 @@ function dashboardVersion() {
       if (!html.includes(marker)) throw new Error('Dashboard version marker is missing')
 
       const version = randomUUID()
-      await writeFile(dashboardPath, html.replace(marker, `name="talitrade-app-version" content="${version}"`))
+      let built = html.replace(marker, `name="talitrade-app-version" content="${version}"`)
+      if (process.env.VITE_GUARDIAN_PRO_PAPER === '1') {
+        built = await withGuardianPro(built, dir, __dirname)
+      }
+      await writeFile(dashboardPath, built)
       await writeFile(resolve(dir, 'talitrade-app-version.json'), JSON.stringify({ version }))
     },
   }
