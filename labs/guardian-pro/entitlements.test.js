@@ -13,7 +13,7 @@ const config = {
 };
 const scopes = { trail: true, protect: true };
 const invoice = { owner: 'demo', eventId: 'invoice-1', version: 1, status: 'paid', startMs: 100, endMs: 200 };
-const quote = { seq: 1, bid: 1020, ask: 1021, armed: true, pro: true };
+const quote = { seq: 1, bid: 1020, ask: 1021, ageMs: 0, verified: true, armed: true, pro: true };
 function setup(t) {
   const clock = { ms: 100 };
   const desk = new SubscriptionDesk(':memory:', () => clock.ms);
@@ -59,7 +59,7 @@ test('cancel at period end preserves authority through the final paid instant', 
   assert.equal(client.plan().status, 'expired');
   assert.equal(expired.state.stop, 1010);
   assert.equal(expired.pro || expired.armed || expired.scopes.trail || expired.scopes.protect, false);
-  assert.equal(client.tick('A', { seq: 3, bid: 1005, ask: 1006 }).state.status, 'closed');
+  assert.equal(client.tick('A', { seq: 3, bid: 1005, ask: 1006, ageMs: 0, verified: true }).state.status, 'closed');
 });
 
 for (const status of ['past_due', 'revoked']) {

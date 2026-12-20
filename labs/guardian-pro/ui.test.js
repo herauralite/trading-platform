@@ -86,3 +86,24 @@ test('No remote resources, account secrets or external form actions',t=>{
  assert.equal(doc.querySelectorAll('a,script[src],link,img[src],iframe,form,input[type=password]').length,0)
  assert.match(html,/connect-src 'none'/)
 })
+
+test('Free, paused and single-scope plans do not advertise active limit exits',t=>{
+ const {$,click}=start(t)
+ const inactive=()=>{
+  assert.equal($('trigger').textContent,'Auto-exit off')
+  assert.ok($('threshold').hidden)
+  assert.equal($('lineLegend').textContent,'Loss floor')
+ }
+ click('plan','free')
+ inactive()
+ assert.equal($('stopLegend').textContent,'Venue stop')
+ assert.match($('caption').textContent,/Monitoring only/)
+ click('start','d-protect','next')
+ assert.match($('dialog').textContent,/all long and short replays/)
+ click('move','confirm')
+ inactive()
+ assert.equal($('stopLegend').textContent,'Trailing stop')
+ click('toggle')
+ inactive()
+ assert.equal($('stopLegend').textContent,'Venue stop')
+})

@@ -57,7 +57,7 @@
     const s = {
       config: { ...config }, seq: 0, stop: config.initialStop, high: config.entry,
       price: config.entry, remaining: 1, realizedGross: 0, exit: null,
-      status: 'open', pending: null, residual: null, breached: false, verified: true,
+      status: 'open', pending: null, residual: null, breached: false, verified: false,
       events: [{ seq: 0, kind: 'open', text: 'Paper position opened. Initial stop at ' + config.initialStop + '.' }]
     };
     mark(s);
@@ -102,7 +102,10 @@
     if (!tick || !integer(tick.seq, 1, Number.MAX_SAFE_INTEGER)) throw new RangeError('Invalid sequence');
     if (tick.accountId !== undefined && tick.accountId !== c.accountId) throw new Error('Account mismatch');
     if (tick.seq <= previous.seq || previous.status === 'closed') return previous;
-    const { ageMs = 0, verified = true, outcome = 'fill', slippage = 0, reconcile } = tick;
+    const { outcome = 'fill', slippage = 0, reconcile } = tick;
+    // A fixture must supply freshness and rule evidence on every quote.
+    const ageMs = Object.hasOwn(tick, 'ageMs') ? tick.ageMs : undefined;
+    const verified = Object.hasOwn(tick, 'verified') && tick.verified === true;
     if (!['fill', 'reject', 'partial', 'timeout'].includes(outcome)) throw new TypeError('Invalid outcome');
     if (reconcile !== undefined && !['filled', 'rejected'].includes(reconcile)) throw new TypeError('Invalid reconciliation');
     if (!integer(slippage, 0, MAX_PRICE)) throw new RangeError('Invalid slippage');
@@ -110,6 +113,7 @@
     const dir = sign(c);
     if (!integer(ageMs, 0, MAX_AGE_MS) || !integer(tick.bid, 1, MAX_PRICE) ||
         !integer(tick.ask, 1, MAX_PRICE) || tick.bid > tick.ask) {
+      s.verified = false;
       s.status = s.pending ? 'pending' : 'stale';
       if (s.events.at(-1).kind !== 'stale')
         event(s, 'stale', 'Quote delayed or invalid. Last known values retained.');
@@ -155,7 +159,7 @@
         event(s, 'reconciled', 'Paper venue confirmed the earlier request was ' + reconcile + '.');
         settle(s, pending, reconcile === 'filled' ? 'fill' : 'reject');
         if (s.status === 'closed') return s;
-        if (reconcile === 'rejected' && pending.possibleBreach) breach(s, pending.possibleBreach);
+        if (s.verified && reconcile === 'rejected' && pending.possibleBreach) breach(s, pending.possibleBreach);
         if (pending.crossing && revision === (reconcile === 'filled')) {
           event(s, 'stop', 'Venue confirmed the stop triggered on quote ' + pending.crossing.seq + '.');
           settle(s, pending.crossing, 'fill');

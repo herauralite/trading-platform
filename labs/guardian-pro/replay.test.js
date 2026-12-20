@@ -90,3 +90,16 @@ test('CLI rejects unknown scenarios, identity inputs and invalid filters', () =>
   assert.equal(result.stdout, '')
   assert.match(result.stderr, /Unknown option/)
 })
+
+test('every replay quote supplies both freshness and rule evidence explicitly', () => {
+  const examples = require('./scenarios.js')
+  const cfg = examples.config('alpine', 'long', examples.defaults, false)
+  for (const [name, [, , prices]] of Object.entries(examples.cases)) {
+    for (let i = 1; i <= prices.length; i++) {
+      const quote = examples.tick(name, i, cfg, false)
+      assert.equal(quote.verified, true, name + ' verification on quote ' + i)
+      const delayed = name === 'outage' && i >= 11 && i <= 18
+      assert.equal(quote.ageMs, delayed ? 12_000 : 0, name + ' age on quote ' + i)
+    }
+  }
+})

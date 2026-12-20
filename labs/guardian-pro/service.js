@@ -249,14 +249,19 @@ class PaperService {
       check(before.status !== 'closed', 'Position closed');
       check(!quote.reconcile || before.status === 'pending', 'No pending request');
       effective(record);
-      const armed = record.armed && record.pro && !record.killed && !this.#halted(owner)
+      // Keep missing fields distinct in the replay receipt. Never infer
+      // a quote age of zero or verified rules when the feed omits evidence.
+      const verified = quote.verified === true;
+      const ageMs = quote.ageMs ?? null;
+      const armed = ageMs !== null && verified && !record.needsRefresh
+        && record.armed && record.pro && !record.killed && !this.#halted(owner)
         && before.config.consent;
-      const next = engine.step(before, { ...quote, accountId: account, armed });
+      const next = engine.step(before, { ...quote, ageMs, verified, accountId: account, armed });
       check(next.seq === quote.seq && next.config.accountId === account, 'Quote not applied');
       const events = next.events.slice(before.events.length);
       // Stale data can coincide with a pending confirmation. Neither
       // condition should hide the other or silently re-enable automation.
-      record.needsRefresh = quote.verified === false || next.status === 'stale'
+      record.needsRefresh = ageMs === null || !verified || next.status === 'stale'
         || (next.status === 'pending' && (record.needsRefresh || events.some(event => event.kind === 'stale')));
       if (next.status === 'closed' || record.needsRefresh) record.armed = false;
       record.state = next;

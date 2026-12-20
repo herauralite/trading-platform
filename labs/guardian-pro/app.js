@@ -45,12 +45,12 @@ function advance(){
  if(frame>=frames)return
  const s=states[frame],f=free[frame]
  const q=tick(name,frame+1,s.config,!!s.remaining&&armed&&!killed&&(example||(paid&&consent)))
- const ns=engine.step(s,q)
  if(!s.pending)delete q.reconcile
+ const ns=engine.step(s,q)
  quotes.push(q); states.push(ns)
- free.push(engine.step(f,{...q,armed:false}))
+ free.push(engine.step(f,{...q,armed:false,reconcile:undefined}))
  frame++
- if(ns.status==='stale'&&armed){armed=false;note('Data interrupted. Resume manually after a fresh quote.')}
+ if((ns.status==='stale'||!ns.verified)&&armed){armed=false;note('Data interrupted. Resume manually after a fresh quote.')}
 }
 function play(){
  if(timer){pausePlayback();render();return}
@@ -75,11 +75,14 @@ function newExample(){
  name='rally';side='long';$('scenario').value=name;closeDialog();reset(0);play();focusReplay()
 }
 function focusReplay(){document.querySelector('.workspace').scrollIntoView({block:'start'})}
+function enabled(s,k){
+ return armed&&!killed&&(example||(paid&&consent))&&rules[k]&&s.remaining>0&&!s.pending
+}
 function draw(){
  const s=states[frame],c=s.config
  const w=Math.max(230,$('chart').clientWidth),h=$('chart').clientHeight||190,pad=13,right=w-53
  const bullish=side==='long',dir=bullish?1:-1
- const boundary=c.entry+dir*(s.floor+c.buffer-c.balance+c.fee)/c.pointValue
+ const boundary=c.entry+dir*(s.floor+(enabled(s,"protect")?c.buffer:0)-c.balance+c.fee)/c.pointValue
  const max= Math.max(c.entry+18,boundary,c.initialStop,...quotes.map(q=>q.ask))+5
  const min= Math.min(c.entry-18,boundary,c.initialStop,...quotes.map(q=>q.bid))-5
  const x=i=>8+(right-16)*i/frames, y=p=>pad+(max-p)/(max-min)*(h-2*pad)
@@ -109,7 +112,7 @@ function draw(){
 }
 function render(){
  const s=states[frame],f=free[frame],c=s.config
- const active=armed&&!killed&&s.remaining>0
+ const active=enabled(s,'trail')||enabled(s,'protect')
  const state=s.pending?'Confirmation pending':s.status==='stale'?'Stale quote':!s.remaining?'Closed':s.status==='rejected'?'Rejected':s.status==='partial'?'Partial fill':active?'Armed':paid||example?'Paused':'Read only'
  $('mode').textContent=(example?'Pro example':paid?'Paper Pro':'Free')+' · '+state
  $('kill').textContent=killed?'Reset pause':'Pause all'
@@ -121,23 +124,27 @@ function render(){
  $('stop').textContent=num(s.stop)
  $('room').textContent=money(s.room);$('room').className=s.room<=0?'red':s.room<=c.buffer?'gold':''
  $('side').textContent=(side==='long'?'Bid ':'Ask ')+num(s.price)
- $('lineLegend').textContent=rules.protect?'Exit buffer':'Buffer off'
+ $('stopLegend').textContent=enabled(s,'trail')?'Trailing stop':'Venue stop'
+ $('lineLegend').textContent=enabled(s,'protect')?'Exit buffer':'Loss floor'
  $('play').textContent=timer?'Pause':frame===frames?'Replay':'▶ Play'
  $('step').disabled=frame>=frames
  $('scrub').max=frames;$('scrub').value=frame
  $('speed').textContent=speed+'×'
- const alert=s.breached?'Equity reached the loss floor. A stop cannot guarantee the exit price.':s.pending?'Waiting for confirmation. No duplicate request will be sent.':s.status==='stale'?'Feed delayed. Values frozen until a fresh quote arrives.':!s.remaining?'Filled at '+num(s.exit)+' on quote '+s.seq+'. Later prices show what happened next.':s.status==='partial'?'Partially filled. '+100*s.remaining+'% remains open.':s.status==='rejected'?'Request rejected. The position is still open.':!armed&&(example||paid)?'Automation paused. The last accepted stop remains in place.':cases[name][1]
+ const guide=!active?'Monitoring only. The last accepted stop remains in place.':
+  !rules.protect&&name!=='rally'?'Limit exit off. Only an accepted stop can close this trade.':
+  !rules.trail&&name==='rally'?'Trailing off. The venue stop stays at the original price.':cases[name][1]
+ const alert=s.breached?'Equity reached the loss floor. A stop cannot guarantee the exit price.':s.pending?'Waiting for confirmation. No duplicate request will be sent.':s.status==='stale'?'Feed delayed. Values frozen until a fresh quote arrives.':!s.remaining?'Filled at '+num(s.exit)+' on quote '+s.seq+'. Later prices show what happened next.':s.status==='partial'?'Partially filled. '+100*s.remaining+'% remains open.':s.status==='rejected'?'Request rejected. The position is still open.':guide
  $('caption').innerHTML=`<b class="${s.breached?'red':'sky'}">${frame} / ${frames}</b> &nbsp; ${alert}`
  $('compare').innerHTML=`<span>Free · initial stop <b>${signed(f.pnl)}</b></span>${example||paid?`<span>With Pro <b>${signed(s.pnl)}</b></span><span>Difference <b>${signed(s.pnl-f.pnl)}</b></span>`:'<span>Free monitors only</span>'}`
- $('rules').innerHTML=['trail','protect'].map(k=>`<div class="rule"><div class="row">${icon(k)}<b>${k==='trail'?'Trailing stop':'Limit exit'}</b><span class="spacer"></span><span class="${active&&rules[k]?'green':'fine'}">${!rules[k]?'Off':!s.remaining?'Ended':s.pending?'Pending':active?'On':'Inactive'}</span></div><p>${k==='trail'?`Start at +${rules.activation} points. Follow the best price by ${rules.distance} points. Never loosen the stop.`:`Request a full exit with ${money(rules.buffer)} left before the stricter equity floor.`}</p></div>`).join('')
+ $('rules').innerHTML=['trail','protect'].map(k=>`<div class="rule"><div class="row">${icon(k)}<b>${k==='trail'?'Trailing stop':'Limit exit'}</b><span class="spacer"></span><span class="${active&&rules[k]?'green':'fine'}">${!rules[k]?'Off':!s.remaining?'Ended':s.pending?'Pending':active?'On':'Inactive'}</span></div><p>${k==='trail'?`Activate at +${rules.activation} points. Follow the best price by ${rules.distance} points. Never loosen the stop.`:`Pro can request an exit with ${money(rules.buffer)} left before the stricter equity floor.`}</p></div>`).join('')
  $('bound').textContent=(c.dayFloor>=c.totalFloor?'Daily':'Overall')+' · equity'
  $('equity').textContent=money(s.equity)
  const base=c.balance-s.floor
  $('fill').style.width=Math.max(0,Math.min(100,s.room/base*100))+'%'
  $('fill').style.background=s.breached?'var(--red)':s.room<c.buffer?'var(--gold)':'var(--green)'
- $('threshold').style.left=c.buffer/base*100+'%';$('threshold').hidden=!rules.protect
+ $('threshold').style.left=c.buffer/base*100+'%';$('threshold').hidden=!enabled(s,'protect')
  $('floor').textContent='Floor '+money(s.floor)
- $('trigger').textContent=rules.protect?'Exit at '+money(s.floor+c.buffer):'Exit off'
+ $('trigger').textContent=enabled(s,'protect')?'Request at '+money(s.floor+c.buffer):!s.remaining?'Trade closed':s.pending?'Awaiting fill':'Auto-exit off'
  $('toggle').textContent=killed?'Reset pause':!consent&&!example?'Set up Pro':!s.remaining?'New replay':armed?'Pause rules':'Resume rules'
  $('toggle').disabled=!killed&&!armed&&(s.pending!==null||s.status==='stale')
  const ev=[...s.events,...notes].sort((a,b)=>a.seq-b.seq).reverse()
@@ -208,9 +215,9 @@ function review(){
  <p>${draft.trail?`Move stops after +${draft.activation} points, trailing by ${draft.distance}.`:''}
  ${draft.protect?`Close the open position at ${money(states[0].floor+draft.buffer)} equity or below.`:''}</p>
  <p>Daily floor ${money(c.dayFloor)} · Overall floor ${money(c.totalFloor)}</p></div>
- <p>Only these actions are allowed for this paper account. No entries, larger positions or withdrawals. No trading credentials are collected.</p>
+ <p>These permissions apply to all long and short replays on this paper account until you switch accounts, reload, revoke or leave Pro. They cannot open trades or withdraw funds.</p>
  ${draft.trail?'<p><label class="row"><input id="move" type="checkbox">Allow tightening my simulated stop.</label></p>':''}
- ${draft.protect?'<p><label class="row"><input id="exit" type="checkbox">Allow closing this simulated position.</label></p>':''}
+ ${draft.protect?'<p><label class="row"><input id="exit" type="checkbox">Allow closing simulated positions on this account.</label></p>':''}
  <p class="gold">Gaps, slippage or a delayed order can still cause a loss or a limit breach. Applying these settings starts a new replay.</p>
  <div class="bottom"><button class="outline" id="prev">Back</button><button class="primary" id="confirm" disabled>Arm paper rules & play</button></div>`)
  const checks=[...modal.querySelectorAll('input')]

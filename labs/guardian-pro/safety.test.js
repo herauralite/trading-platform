@@ -209,3 +209,27 @@ for (const side of ['long', 'short']) {
     assert.equal(next.events.filter(e => e.kind === 'breach').length, 1)
   })
 }
+
+test('missing or inherited evidence cannot activate a trail, exit or historical breach', () => {
+  for (const side of ['long', 'short']) {
+    for (const missing of ['ageMs', 'verified']) {
+      for (const inherited of [false, true]) {
+        let run = create(config(side))
+        for (const [index, points] of [75, -60].entries()) {
+          const quote = tick(side, index + 1, points)
+          if (inherited) Object.setPrototypeOf(quote, { [missing]: quote[missing] })
+          delete quote[missing]
+          run = step(run, quote)
+          assert.equal(run.status, missing === 'ageMs' ? 'stale' : 'paused')
+          assert.equal(run.verified, false)
+          assert.equal(run.stop, run.config.initialStop)
+          assert.equal(run.remaining, 1)
+          assert.equal(run.breached, false)
+        }
+        const resumed = step(run, tick(side, 3, 20))
+        assert.equal(resumed.stop, price(side, 10))
+        assert.equal(resumed.verified, true)
+      }
+    }
+  }
+})

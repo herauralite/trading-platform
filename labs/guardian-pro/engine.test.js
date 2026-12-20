@@ -11,7 +11,7 @@ const cfg = {
 };
 const start = overrides => create({ ...cfg, ...overrides });
 const next = (state, bid, overrides) =>
-  step(state, { seq: state.seq + 1, bid, ask: bid + 2, armed: true, ...overrides });
+  step(state, { seq: state.seq + 1, bid, ask: bid + 2, armed: true, ageMs: 0, verified: true, ...overrides });
 const kinds = s => s.events.map(e => e.kind);
 
 test('only defined account rules and integer points and cash enter the paper ledger', () => {
@@ -133,4 +133,32 @@ test('unverified floors cannot trigger an exit or claim a confirmed breach', () 
   const confirmed = next(unverified, 940, { verified:true });
   assert.equal(confirmed.breached, true);
   assert.equal(confirmed.remaining, 0);
+});
+
+test('missing quote age retains the prior confirmed mark without assuming a fresh tick', () => {
+  const prior = next(start(), 1018);
+  const stale = step(prior, {seq:2, bid:850, ask:852, armed:true, verified:true});
+  assert.equal(stale.status, 'stale');
+  assert.equal(stale.verified, false);
+  assert.equal(stale.price, prior.price);
+  assert.equal(stale.stop, prior.stop);
+  assert.equal(stale.remaining, 1);
+  assert.equal(stale.breached, false);
+  assert.equal(stale.events.at(-1).kind, 'stale');
+});
+
+test('missing rule evidence blocks changes and breach claims but retains the venue stop', () => {
+  const quote = {armed:true, ageMs:0};
+  const first = step(start(), {...quote, seq:1, bid:1050, ask:1052});
+  assert.equal(first.status, 'paused');
+  assert.equal(first.stop, cfg.initialStop);
+  assert.equal(first.high, cfg.entry);
+  const held = step(first, {...quote, seq:2, bid:930, ask:932});
+  assert.equal(held.verified, false);
+  assert.equal(held.breached, false);
+  assert.equal(held.remaining, 1);
+  const stopped = step(held, {...quote, seq:3, bid:895, ask:897});
+  assert.equal(stopped.exit, 895);
+  assert.equal(stopped.breached, false);
+  assert.deepEqual(kinds(stopped).slice(-2), ['stop', 'fill']);
 });

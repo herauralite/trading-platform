@@ -29,7 +29,7 @@ function tick(name,i,cfg,armed){
   const d=cases[name][2][i-1],long=cfg.side==='long'
   if(!Number.isInteger(d))throw RangeError('No such tick')
   const p=cfg.entry+(long?d:-d)
-  const t={seq:i,bid:p-(long?0:2),ask:p+(long?2:0),armed,slippage:name==='gap'?3:1}
+  const t={seq:i,ageMs:0,verified:true,bid:p-(long?0:2),ask:p+(long?2:0),armed,slippage:name==='gap'?3:1}
   if(name==='outage' && i>=11 && i<=18)t.ageMs=12000
   const trigger=cases[name][2].findIndex(x=>cfg.balance+x*cfg.pointValue-cfg.fee<=Math.max(cfg.dayFloor,cfg.totalFloor)+cfg.buffer)+1
   if(i===trigger&&['partial','reject','timeout'].includes(name))t.outcome=name

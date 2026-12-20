@@ -74,7 +74,7 @@ def rehearse(report, case="near"):
                   pointValue=POINT_CENTS, balance=BALANCE, fee=0, buffer=50_000,
                   dayFloor=warning["floor"] if warning else 0, totalFloor=4_500_000,
                   pro=True, consent=True, protect=True, trail=False, activation=18, distance=12)
-    tick = dict(accountId="paper-7", seq=1, bid=bid, ask=bid + 2, armed=True,
+    tick = dict(accountId="paper-7", seq=1, bid=bid, ask=bid + 2, ageMs=0, armed=True,
                 verified=warning is not None, slippage=1)
     node = shutil.which("node")
     if not node:

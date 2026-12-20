@@ -13,7 +13,7 @@ const base = { accountId: account, side: 'long', entry: 40000, initialStop: 3990
   balance: 1000000, dayFloor: 950000, totalFloor: 900000, fee: 400, trail: true, activation: 15,
   distance: 10, buffer: 10000, protect: true, pro: true, consent: true };
 const both = { trail: true, protect: true };
-const quote = (seq, bid, extras = {}) => ({ seq, bid, ask: bid + 2, ...extras });
+const quote = (seq, bid, extras = {}) => ({ seq, bid, ask: bid + 2, ageMs: 0, verified: true, ...extras });
 
 function service(t, path) {
   const s = new PaperService(path);
@@ -164,6 +164,48 @@ test('Quote outage during a pending request requires fresh data and explicit rea
   assert.equal(s.tick(owner, account, quote(5, 39951)).state.remaining, 1);
   s.arm(owner, account);
   assert.equal(s.tick(owner, account, quote(6, 39950)).state.remaining, 0);
+});
+
+test('Missing evidence latches across restart, exact replay and attempts to authorize stale data', t => {
+  for (const missing of ['ageMs', 'verified']) {
+    const path = file(t);
+    const first = service(t, path);
+    active(first);
+    const incomplete = quote(1, 39958);
+    delete incomplete[missing];
+    const run = first.tick(owner, account, incomplete);
+    assert.equal(run.state.status, missing === 'ageMs' ? 'stale' : 'paused');
+    assert.equal(run.state.remaining, 1);
+    assert.equal(run.state.stop, base.initialStop);
+    assert.equal(run.armed, false);
+    assert.equal(run.needsRefresh, true);
+    const s = service(t, path);
+    assert.deepEqual(s.tick(owner, account, incomplete), run);
+    assert.throws(() => s.tick(owner, account, quote(1, 39958)), /Conflicting/);
+    assert.throws(() => s.arm(owner, account), /unavailable/);
+    assert.equal(s.tick(owner, account, quote(2, 40022, { verified: false })).needsRefresh, true);
+    assert.throws(() => s.arm(owner, account), /unavailable/);
+    const refreshed = s.tick(owner, account, quote(3, 40024, { armed: true }));
+    assert.equal(refreshed.needsRefresh, false);
+    assert.equal(refreshed.armed, false);
+    assert.equal(refreshed.state.stop, base.initialStop);
+    s.arm(owner, account, refreshed.revision);
+    assert.equal(s.tick(owner, account, quote(4, 40025)).state.stop, 40015);
+  }
+});
+
+test('Malformed quote fields never consume a sequence or create a receipt', t => {
+  const s = service(t);
+  const initial = active(s);
+  for (const fields of [{ ageMs: -1 }, { ageMs: '0' }, { verified: 1 }, { verified: 'true' },
+    { bid: 40040 }, { ask: 0 }, { slippage: -1 }, { ageMs: NaN }, { ask: undefined }]) {
+    assert.throws(() => s.tick(owner, account, quote(1, 40024, fields)), /Invalid/);
+    assert.deepEqual(s.get(owner, account), initial);
+  }
+  const applied = s.tick(owner, account, quote(1, 40024));
+  assert.equal(applied.revision, initial.revision + 1);
+  assert.equal(applied.state.stop, 40014);
+  assert.equal(s.audit(owner, account).length, applied.revision);
 });
 
 test('Every default scenario runs through subscription, consent, storage, and reconciliation', t => {
