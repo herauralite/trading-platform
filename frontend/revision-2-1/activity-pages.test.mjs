@@ -17,7 +17,7 @@ function mount(){
  })
  const account={closed,positions:[],freshness:'fresh',currency:'USD'}
  const ctx=vm.createContext({account,document,$,page:'trade',founderPilot:true,activity:'Closed',symbolFilter:'All',resultFilter:'All',
-  section:()=>'',freshness:()=>'',color:()=>'',money:String,esc:String,btn:(label,attr)=>'<button '+attr+'>'+label+'</button>',
+  proLaunch:()=>'<button data-guardian-pro></button>',section:()=>'',freshness:()=>'',color:()=>'',money:String,esc:String,btn:(label,attr)=>'<button '+attr+'>'+label+'</button>',
   render:()=>{$('#main').innerHTML=vm.runInContext('activityBlock(account)',ctx)}})
  dom.window.HTMLElement.prototype.scrollIntoView=()=>{}
  vm.runInContext(source,ctx)

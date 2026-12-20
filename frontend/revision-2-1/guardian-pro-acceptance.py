@@ -34,6 +34,12 @@ def check(browser, width, founder):
     errors, reads, paper_requests, logins = [], [], [], []
 
     empty = False
+    settings = dict(breakeven=True, be_at=100, trail=True, trail_at=150, trail_gap=50,
+                    buffer=True, buffer_usd=100, profit=False, profit_usd=300, giveback_usd=100)
+    state = dict(mode="paper", revision=0, status="off", reason="Paper rules are off.", events=[],
+                 entitled=founder, expires_at="2099-01-01T00:00:00Z" if founder else None,
+                 rules=settings, summary=None)
+    updates = []
 
     def intercept(route):
         request = route.request
@@ -50,7 +56,8 @@ def check(browser, width, founder):
                   parent.postMessage(message,'https://www.talitrade.com');
                 }</script>""")
         exchange = origin == API and path == "/auth/telegram" and request.method == "POST"
-        if not exchange and request.method not in ("GET", "OPTIONS"):
+        paper_write = origin == API and path == "/guardian-pro/7" and request.method == "PUT" and founder
+        if not exchange and not paper_write and request.method not in ("GET", "OPTIONS"):
             errors.append(f"Unexpected {request.method} {path}")
             return route.abort()
         if not request.is_navigation_request() and request.frame.parent_frame:
@@ -84,7 +91,7 @@ def check(browser, width, founder):
             return route.fulfill(status=status, json=payload, headers={
                 "access-control-allow-origin": SITE,
                 "access-control-allow-headers": "authorization,content-type",
-                "access-control-allow-methods": "GET,POST,OPTIONS",
+                "access-control-allow-methods": "GET,POST,PUT,OPTIONS",
                 "cache-control": "no-store",
             })
 
@@ -104,6 +111,24 @@ def check(browser, width, founder):
             return reply({}, 401)
         if path == "/discipline/founder-access":
             return reply({"allowed": True}) if founder else reply({}, 404)
+        if path == "/guardian-pro/7":
+            if paper_write:
+                change = request.post_data_json
+                assert change["revision"] == state["revision"]
+                updates.append(change)
+                state.update(revision=state["revision"]+1, checked_at=FIXTURE["stamp"]())
+                if change["action"] == "arm":
+                    assert change["consent"] is True and change["rules"]["trail_gap"] == 65
+                    state.update(status="watching", rules=change["rules"], reason="Watching synced positions.",
+                                 events=[dict(kind="trail", message="US30 would trail to 20130.", at=FIXTURE["stamp"]())],
+                                 summary=dict(room_cents=45000, profit_cents=36000, peak_cents=39000,
+                                              positions=[dict(symbol="US30",side="BUY",stop="20130",reason="Trailing")]))
+                else:
+                    assert change["action"] == "pause"
+                    state.update(status="paused", reason="You paused paper monitoring.", summary=None)
+            return reply(state)
+        if path == "/guardian-pro/plan/status":
+            return reply(dict(mode="sandbox", action="portal" if founder else "checkout", entitled=founder))
         reads.append(path)
         if path == "/auth/me":
             uid = "900000001" if founder else "900000002"
@@ -172,6 +197,39 @@ def check(browser, width, founder):
             page.locator("#dialog [data-close]").first.click()
             page.locator(".navitem[data-page=home]:visible").first.click()
         launch.click()
+        panel = page.locator("#gp")
+        expect(panel).to_be_visible()
+        expect(panel).to_contain_text("TEST-7")
+        assert panel.evaluate("p=>p.scrollWidth<=p.clientWidth+1")
+        gap = panel.locator('[data-rule="trail_gap"]')
+        gap.fill("1.9")
+        panel.locator('[data-pro="review"]').click()
+        expect(panel.locator("[data-notice]")).to_contain_text("trail distance")
+        gap.fill("0.65")
+        panel.locator('[data-pro="review"]').click()
+        expect(panel).to_contain_text("0.65R")
+        arm = panel.locator('[data-pro="arm"]')
+        if founder:
+            expect(arm).to_be_disabled()
+            panel.locator("[data-consent]").check()
+            expect(arm).to_be_enabled()
+            arm.click()
+            expect(panel.locator("[data-title]")).to_have_text("Paper watch")
+            expect(panel).to_contain_text("US30 would trail")
+            expect(panel.locator(".gpStops")).to_contain_text("20130")
+            page.locator("#dialog [data-close]").click()
+            expect(launch).to_contain_text("Paper watch")
+            launch.click()
+            panel.locator('[data-pro="pause"]').click()
+            expect(panel.locator("[data-title]")).to_have_text("Paused")
+            assert len(updates) == 2
+            panel.locator('[data-pro="edit"]').click()
+            expect(gap).to_have_value("0.65")
+        else:
+            expect(arm).to_have_count(0)
+            expect(panel.locator('[data-pro="checkout"]')).to_be_visible()
+            assert not updates
+        panel.locator('[data-pro="replay"]').click()
         expect(dialog).to_be_visible()
         expect(paper.locator("#chart svg").first).to_be_visible()
         assert paper_requests == [PRO], paper_requests
@@ -199,6 +257,9 @@ def check(browser, width, founder):
         expect(iframe).to_have_count(0)
         expect(home).to_be_visible()
         launch.click()
+        if founder:
+            panel.locator('[data-pro="edit"]').click()
+        panel.locator('[data-pro="replay"]').click()
         expect(paper.locator("#mode")).to_contain_text("Pro example")
         # Trigger the browser's own storage event from a second same-origin tab.
         sibling = context.new_page()
