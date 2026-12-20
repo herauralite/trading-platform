@@ -49,9 +49,16 @@ with sync_playwright() as pw:
      if state['deletes']==1:return res({},503)
      state['added']=False
      return res({'ok':True})
-    if path=='/account-setup/connections/8':return res(dict(version=0,profile=None,connection_id=8))
+    if path=='/account-setup/connections/8':
+     if req.method=='PUT':
+      payload=req.post_data_json
+      assert payload['base_version']==0 and payload['profile']['type']=='trial'
+      assert 'firmRules' not in payload['profile']
+      state['trial']=payload['profile']
+     return res(dict(version=int('trial' in state),profile=state.get('trial'),connection_id=8,
+                     detected=dict(broker='E8 Markets',currency='USD',masked_login='…5678')))
     if path=='/connectors/matchtrader-api/connections':
-     second=dict(id=8,account_key='mtapi:8',masked_login='…5678',broker_name='Example',currency='USD',status='active')
+     second=dict(id=8,account_key='mtapi:8',masked_login='…5678',broker_name='E8 Markets',currency='USD',status='active')
      if req.method=='POST':
       assert req.post_data_json=={'token':'second-synthetic-key-only'}
       state['added']=True
@@ -68,7 +75,8 @@ with sync_playwright() as pw:
       state['saved']=req.post_data_json['profile'];state['puts']=state.get('puts',0)+1
       return res({'version':1,'profile':state['saved']})
      return res({'version':0,'profile':None,'connection_id':7})
-    if path=='/account-setup/profiles':return res({'profiles':[]})
+    if path=='/account-setup/profiles':
+     return res({'profiles':[dict(connection_id=8,version=1,profile=state['trial'])] if state.get('trial') and state.get('added') else []})
     return res({},404)
    p.route('**/*',route)
    p.add_init_script("localStorage.setItem('tali_session_token_v1','synthetic-session')")
@@ -98,6 +106,18 @@ with sync_playwright() as pw:
    p.click('#connectAccountForm [type=submit]');check('Where')
    assert '…5678' in p.inner_text('#ticket') and state['status']=='needs_reauth'
    assert 'second-synthetic-key-only' not in p.content()
+   p.click('[data-e8-trial]');check('E8 free trial')
+   p.click('[data-trial-size="100000"]')
+   if p.locator('#trialEdit').is_visible():
+    for k,v in dict(target='6',daily='4',overall='6').items():p.fill('[name='+k+']',v)
+   p.check('[name=agree]')
+   p.click('#linkRules [type=submit]');p.locator('#linkRules').wait_for(state='detached')
+   assert state['trial']['trial']==dict(target='6',daily='4',overall='6')
+   p.reload()
+   p.locator('[data-page=accounts]:visible').first.click()
+   p.locator('.walletCard [data-profile-id="mtapi:8"]').first.click();check('E8 free trial')
+   assert 'Your saved terms' in p.inner_text('#trialPreview')
+   assert '…5678' in p.inner_text('#ticket') and '…1234' not in p.inner_text('#ticket')
    p.click('[data-close]')
    actions=p.locator('.walletCard [data-wallet="mtapi:8"]').first
    remove=p.locator('#dialog [data-remove-login="mtapi:8"]')
