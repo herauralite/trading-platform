@@ -150,6 +150,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-20 Pacific · Private Telegram menu for all bot users
+
+The owner extended the rollout from one founder chat to all existing private bot users. [#282](https://github.com/herauralite/trading-platform/pull/282) 437620f6 merged as 0fe50046. Send **menu** to bring back the keyboard or **/start** for the branded card. Accounts, Reports, Alerts, Guardian, Guide and Open TaliTrade work without a command list. The normal dashboard requires sign-in. The founder Mini App and proactive check-in controls remain restricted. No broadcast, automatic subscription, flag change, schema change or trade action.
+
+- Guardian uses the read-only TRIS policy from [#270](https://github.com/herauralite/trading-platform/pull/270) at 955e27d and the existing dashboard rules. The alert worker stays separate. Day review uses current verified UTC close history, per account and currency. Unverified or stale data cannot establish a current limit. FundingPips reset reconciliation and E8 seasonal verification are still open.
+- Independent review passed after short logins were masked. Local synthetic checks passed 222 with 25 environment skips. A simulated two-session webhook exercise covered dashboard routing, pagination, mixed currencies and partial closes. All four PR checks passed, including [PostgreSQL](https://github.com/herauralite/trading-platform/actions/runs/50599163871) account separation and disconnected-account checks. See [#280](https://github.com/herauralite/trading-platform/pull/280) for deployment, recovery and final main verification.
+- Device acceptance remains open for keyboard rendering, Telegram photo delivery, dashboard login and live linked-account results. The existing private bot change does not approve public platform launch or production Discipline. Prior release gates remain in force.
+
 ### 2026-12-19 Pacific · Founder test deployment
 
 Codex received owner approval to deploy for founder testing. Main started at 69f87890. The independent reviewer cleared all four code changes, including the narrowed Telegram revision. The earlier bot design was held and never deployed.
