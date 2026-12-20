@@ -107,6 +107,8 @@ with sync_playwright() as pw:
    p.locator('[data-open=add]').first.click()
    p.locator('#connectAccountForm [data-firm-guide=e8]').wait_for()
    assert p.locator('[data-firm-guide]').count()==5
+   assert p.locator('#linkWelcome').evaluate('e=>e.clientWidth>=0.95*e.closest("form").clientWidth')
+   assert p.locator('#dialog').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
    p.click('[data-firm-guide=e8]')
    p.fill('[name=token]','second-synthetic-key-only')
    p.click('#connectAccountForm [type=submit]');check('Where')

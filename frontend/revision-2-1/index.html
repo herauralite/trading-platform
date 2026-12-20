@@ -450,10 +450,10 @@ body.reduce .station:hover .coin,body.reduce .profile-avatar:hover,body.reduce .
 }
 @media(min-width:880px){
 .dialog:has(#keyGuide){width:min(888px,100%)}
-#connectAccountForm:has(#keyGuide){display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);column-gap:28px;align-content:start}
-#connectAccountForm:has(#keyGuide)>*{grid-column:2}
+#connectAccountForm:has(> #keyGuide){display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);column-gap:28px;align-content:start}
+#connectAccountForm:has(> #keyGuide)>*{grid-column:2}
 #dialog #connectAccountForm #keyGuide{grid-area:1/1/9/2}
-#connectAccountForm:has(#keyGuide) .tokenHead{align-self:end;margin-top:45px}
+#connectAccountForm:has(> #keyGuide) .tokenHead{align-self:end;margin-top:45px}
 }
 @media(max-width:520px){#keyGuide canvas:not([hidden]){height:auto}}
 #connectAccountForm .tokenHelp{font-size:12px;line-height:1.5;color:var(--muted);margin:0}
@@ -1618,7 +1618,14 @@ body:not(.reduce) .tracePad:hover .traceOrb{animation:focusDot .44s ease-out}
 #connectAccountForm .firmChoices button:last-child{grid-column:1/-1}
 #connectAccountForm .firmAdvice:empty{display:none}
 #connectAccountForm .tokenHelp{font-size:13px}
-#connectAccountForm .howKey{margin-bottom:14px}
+#connectAccountForm .howKey{margin-bottom:4px;color:#93d8ff;font-size:14px}
+#connectAccountForm .howKey summary{cursor:pointer}
+#connectAccountForm:has(#linkWelcome){grid-template-columns:minmax(0,1fr);margin-top:10px}
+#connectAccountForm:has(#linkWelcome)>*{grid-column:1;min-width:0}
+#connectAccountForm .firmGuide,#connectAccountForm .firmAdvice{margin-bottom:0}
+#linkWelcome .joinTitle{background:linear-gradient(90deg,#102139ed,#10213980 48%,transparent)}
+#linkWelcome h2{line-height:1.08}
+#linkWelcome small{font-size:11px}
 .howKey summary{cursor:pointer;font-weight:600;color:var(--action);padding:8px 0}
 .sessionCheck .checkOptions{flex-wrap:wrap;max-height:148px;overflow:auto}
 .sessionHome .otherLimits{min-width:0}
