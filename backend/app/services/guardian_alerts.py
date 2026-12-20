@@ -115,7 +115,8 @@ async def _send(uid, message, *, markup=None):
         result = await bot.api(client, "sendMessage", data={
             "chat_id": uid, "text": message, "disable_web_page_preview": "true",
             **({"reply_markup": markup} if markup else {})})
-    if str(result.get("chat", {}).get("id")) != uid or result["chat"].get("type") != "private":
+    chat = result.get("chat") if isinstance(result, dict) else None
+    if not isinstance(chat, dict) or str(chat.get("id")) != uid or chat.get("type") != "private":
         raise ValueError("Unexpected Telegram acknowledgment")
     return round(1000 * (time.monotonic() - start))
 
@@ -125,7 +126,7 @@ async def _deliver(uid, message, **options):
     Receipts are claimed before sending. Never retry an ambiguous delivery."""
     try:
         return await _send(uid, message, **options)
-    except (httpx.HTTPError, bot.TelegramApiError, asyncio.TimeoutError, ValueError, KeyError) as exc:
+    except (httpx.HTTPError, bot.TelegramApiError, asyncio.TimeoutError, ValueError, KeyError, PermissionError) as exc:
         log.warning("Guardian notification unavailable (%s)", type(exc).__name__)
         return None
 

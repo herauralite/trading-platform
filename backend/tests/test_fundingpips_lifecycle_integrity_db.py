@@ -12,6 +12,7 @@ database; the app's tables are dropped and recreated for every test.
 """
 import asyncio
 import hashlib
+import hmac
 import os
 import sys
 from datetime import datetime, timezone
@@ -148,6 +149,7 @@ def ctx(monkeypatch):
         return None
     monkeypatch.setattr(main, "send_telegram", no_telegram)
     # Sign-in: the real routes run; only the Telegram signature checks are replaced (synthetic identities).
+    c.verify_widget = main.verify_telegram_auth
     monkeypatch.setattr(main, "verify_telegram_auth", lambda payload: (True, "ok"))
     monkeypatch.setattr(main, "telegram_oidc_enabled", lambda: True)
     monkeypatch.setattr(main, "verify_telegram_oidc_id_token",
@@ -808,4 +810,24 @@ def test_sign_in_skips_a_legacy_account_id_owned_by_another_user(ctx):
         await ctx.sign_in_oidc(BOB)
         assert await account_details(ctx, ALICE) == alice
         assert await ctx.canonical(BOB) == {"FP-OWN-T": (True, False)}
+    run(ctx, scenario)
+
+
+def test_concurrent_website_signins_consume_fresh_login_only_once(ctx, monkeypatch):
+    token = "isolated-widget-" + os.urandom(16).hex()
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", token)
+    monkeypatch.setattr(main, "verify_telegram_auth", ctx.verify_widget)
+
+    async def scenario():
+        stamp = int(datetime.now(timezone.utc).timestamp())
+        fields = {"id": int(ALICE), "first_name": "QA", "auth_date": stamp}
+        raw = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+        key = hashlib.sha256(token.encode()).digest()
+        fields["hash"] = hmac.new(key, raw.encode(), hashlib.sha256).hexdigest()
+        replies = await asyncio.gather(*(ctx.http.post("/auth/telegram", json=fields) for _ in range(2)))
+        assert sorted(res.status_code for res in replies) == [200, 401]
+        rejected = next(res for res in replies if res.status_code == 401)
+        assert rejected.json()["reason"] == "replayed"
+        assert next(res for res in replies if res.status_code == 200).json()["ok"]
+
     run(ctx, scenario)

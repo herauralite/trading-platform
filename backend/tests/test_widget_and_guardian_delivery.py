@@ -45,7 +45,8 @@ def test_widget_expiry_one_time_use_and_private_logs(monkeypatch, caplog):
 
 
 @pytest.mark.parametrize("error", [httpx.ConnectError("private"), httpx.ReadTimeout("private"),
-                                    guardian.bot.TelegramApiError("sendMessage", 503), ValueError("private")])
+                                    guardian.bot.TelegramApiError("sendMessage", 503), ValueError("private"),
+                                    PermissionError("private")])
 def test_failed_delivery_does_not_skip_another_notification(monkeypatch, error, caplog):
     send = AsyncMock(side_effect=[error, 9])
     monkeypatch.setattr(guardian, "_send", send)
@@ -68,3 +69,13 @@ def test_failed_probe_does_not_block_profit_checks(monkeypatch):
     asyncio.run(guardian.monitor_open("123"))
     guardian._profit.assert_awaited_once_with("123", row)
     guardian._send.assert_awaited_once()
+
+
+@pytest.mark.parametrize("result", [None, True, {"chat": None}, {"chat": []}])
+def test_bad_telegram_acknowledgment_is_isolated(monkeypatch, result):
+    monkeypatch.setattr(guardian, "owner", lambda: "123")
+    api = AsyncMock(side_effect=[result, {"chat": {"id": 123, "type": "private"}}])
+    monkeypatch.setattr(guardian.bot, "api", api)
+    assert asyncio.run(guardian._deliver("123", "first")) is None
+    assert isinstance(asyncio.run(guardian._deliver("123", "second")), int)
+    assert api.await_count == 2
