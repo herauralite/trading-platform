@@ -8,7 +8,7 @@ from app.services import community_bot
 
 log = logging.getLogger(__name__)
 DASHBOARD = {"type": "web_app", "text": "Dashboard", "web_app": {"url": "https://www.talitrade.com/founder-beta"}}
-HOME = "Welcome to TaliTrade\nChoose where to go. Send menu any time to reopen these buttons."
+HOME = "💠 TaliTrade\nChoose a tool below. Send menu to bring the keyboard back."
 REPORTS = {"status": "Status", "today": "Today", "journal": "Journal", "summary": "Daily recap",
            "week": "Week", "payout": "Payout", "news": "News"}
 VIEWS = {
@@ -106,3 +106,97 @@ async def acknowledge(query_id, uid):
                                         data={"chat_id": uid, "menu_button": json.dumps(DASHBOARD)})
     except (httpx.HTTPError, community_bot.TelegramApiError):
         log.warning("Private Telegram dashboard shortcut unavailable")
+
+
+# Native reply keyboard. Telegram sends the exact label as a normal message.
+LABELS = {
+    "accounts": "💼 Accounts", "reports": "📊 Reports", "alerts": "🔔 Alerts",
+    "guardian": "🛡 Guardian", "help": "💬 Help", "dashboard": "↗ Open TaliTrade",
+    "status": "💠 Equity", "today": "☀️ Today", "week": "📅 Week", "journal": "📓 Journal",
+    "summary": "📈 Recap", "news": "📰 News", "payout": "💵 Payout",
+    "alerts_on": "✅ Enable Alerts", "alerts_off": "🔕 Disable Alerts",
+    "guardian_on": "✅ Enable Guardian", "guardian_off": "⏸ Disable Guardian",
+    "back": "‹ Main menu", "hide": "⌨ Hide menu", "channel": "📢 Channel",
+}
+ROUTES = {label: key for key, label in LABELS.items()}
+HOME_ROWS = (("accounts", "reports", "alerts"), ("guardian", "help"), ("dashboard",))
+REPORT_ROWS = (("status", "today", "week"), ("journal", "summary"), ("news", "payout"), ("back",))
+HELP_ROWS = (("channel", "hide"), ("back",))
+
+
+def reply_keyboard(view="home", *, enabled=None):
+    if view == "hide":
+        return {"remove_keyboard": True}
+    if view == "reports":
+        rows = REPORT_ROWS
+    elif view == "help":
+        rows = HELP_ROWS
+    elif view in ("alerts", "guardian"):
+        rows = ((view + ("_off" if enabled else "_on"),), ("back",)) if enabled is not None else (("back",),)
+    else:
+        rows = HOME_ROWS
+
+    def key(action):
+        button = {"text": LABELS[action]}
+        if action in ("dashboard", "back"):
+            button["style"] = "primary"
+        elif action.endswith("_on"):
+            button["style"] = "success"
+        elif action.endswith("_off"):
+            button["style"] = "danger"
+        return button
+
+    return {"keyboard": [[key(action) for action in row] for row in rows],
+            "is_persistent": True, "resize_keyboard": True, "one_time_keyboard": False,
+            "input_field_placeholder": "TaliTrade · Choose an action"}
+
+
+def message(uid, text, view="home", *, enabled=None):
+    return {"method": "sendMessage", "chat_id": uid, "text": text[:4050],
+            "reply_markup": reply_keyboard(view, enabled=enabled)}
+
+
+def launch(uid):
+    # Reply-keyboard Web Apps receive no signed initData. An inline Web App
+    # launch preserves Telegram authentication and leaves the bottom grid in place.
+    return {"method": "sendMessage", "chat_id": uid, "text": "TaliTrade · Your trading dashboard",
+            "reply_markup": {"inline_keyboard": [[{"web_app": DASHBOARD["web_app"], "style": "primary",
+                                                    "text": "Open Dashboard ↗"}]]}}
+
+
+async def alerts_enabled(uid):
+    from sqlalchemy import text
+    async with community_bot.engine.connect() as conn:
+        return bool(await conn.scalar(text(
+            "SELECT EXISTS (SELECT 1 FROM telegram_alert_preferences WHERE user_id=:u)"), {"u": uid}))
+
+
+async def guardian_enabled(uid):
+    from sqlalchemy import text
+    async with community_bot.engine.connect() as conn:
+        return bool(await conn.scalar(text(
+            "SELECT enabled_since IS NOT NULL FROM telegram_guardian_pilot WHERE user_id=:u"), {"u": uid}))
+
+
+async def settings(uid, action, number):
+    """Opening a settings page never opts in. Separate explicit labels control each service."""
+    from app.services import guardian_alerts
+    if not uid or uid != guardian_alerts.owner() or type(number) is not int or number <= 0:
+        return {"ok": True}
+    if action in {"alerts", "alerts_on", "alerts_off"}:
+        if action != "alerts":
+            await community_bot.subscribe(uid, action == "alerts_on", message_id=number)
+        enabled = await alerts_enabled(uid)
+        return message(uid, "TaliTrade · Alerts " + ("on" if enabled else "off") +
+                       "\nAccount and market updates. Guardian is controlled separately.",
+                       "alerts", enabled=enabled)
+    if action in {"guardian", "guardian_on", "guardian_off"}:
+        command = "/guardian_status" if action == "guardian" else "/" + action
+        result = await guardian_alerts.command(uid, command, number)
+        enabled = await guardian_enabled(uid)
+        note = result or "No change."
+        if not enabled and command == "/guardian_status":
+            note = "Check-ins are off. Enable them for future trading activity."
+        return message(uid, "TaliTrade · Guardian\n" + note + "\nAccount and market alerts are separate.",
+                       "guardian", enabled=enabled)
+    return {"ok": True}

@@ -192,8 +192,8 @@ def test_guardian_stop_matches_private_webhook(monkeypatch,command):
     events=[]
     async def pilot(uid,name,number):
         events.append((uid,name,number))
-    async def subscribe(uid,enabled):
-        events.append((uid,enabled))
+    async def subscribe(uid,enabled,*,message_id):
+        events.append((uid,enabled,message_id))
     monkeypatch.setattr(g,"command",pilot)
     monkeypatch.setattr(community_bot,"subscribe",subscribe)
     class Request:
@@ -201,4 +201,36 @@ def test_guardian_stop_matches_private_webhook(monkeypatch,command):
         async def json(self):
             return {"message":{"message_id":42,"text":command,"chat":{"type":"private","id":5001},"from":{"id":5001}}}
     asyncio.run(main.telegram_webhook(Request()))
-    assert events==[("5001","/stop",42),("5001",False)]
+    assert events==[("5001","/stop",42),("5001",False,42)]
+
+
+def test_founder_preference_uses_latest_message_across_workers(env, monkeypatch):
+    from app.services import guardian_alerts, telegram_menu
+    db, _ = env
+    uid = str(uuid.uuid4().int % 10**10 + 1000)
+    monkeypatch.setenv(guardian_alerts.discipline.ENV_FLAG, uid)
+
+    async def scenario():
+        await asyncio.gather(*[
+            community_bot.subscribe(uid, n % 2 == 1, message_id=n)
+            for n in (13, 10, 15, 14, 12, 16, 11)
+        ])
+        assert not await telegram_menu.alerts_enabled(uid)
+        await telegram_menu.settings(uid, "alerts_on", 9)
+        assert not await telegram_menu.alerts_enabled(uid)
+        assert await community_bot.subscribe(uid, True, message_id=17)
+
+        class Request:
+            headers = {"X-Telegram-Bot-Api-Secret-Token": community_bot.webhook_secret("000:test-only")}
+
+            async def json(self):
+                return {"message": {"message_id": 19, "text": "/stop", "chat": {"type": "private", "id": int(uid)},
+                                    "from": {"id": int(uid)}}}
+
+        await main.telegram_webhook(Request())
+        await telegram_menu.settings(uid, "alerts_on", 18)
+        assert not await telegram_menu.alerts_enabled(uid)
+        async with db.connect() as conn:
+            assert await conn.scalar(text("""SELECT COUNT(*) FROM telegram_alert_receipts
+                WHERE user_id=:u AND event_key LIKE 'alert-pref-order:%'"""), {"u": uid}) == 1
+    run(db, scenario)

@@ -2899,13 +2899,22 @@ async def telegram_webhook(request: Request):
     from app.services.bot_reports import COMMANDS
     founder = discipline_routes.is_single_founder(tg_uid)
     if founder:
+        if tg_from.get("is_bot") or any(k in message for k in ("forward_origin", "forward_from", "via_bot", "sender_chat", "is_automatic_forward")):
+            return {"ok": True}
+        action = menu.ROUTES.get(message.get("text", ""))
+        if action:
+            try:
+                return await _founder_keyboard(tg_uid, action, message.get("message_id"))
+            except Exception as exc:
+                logger.warning("Founder keyboard unavailable (%s)", type(exc).__name__)
+                return menu.message(tg_uid, "TaliTrade · Could not verify the result. Reopen the tool to check.")
         command, payload = (cmd.split(None, 1) + ["", ""])[:2]
     else:
         command, _, payload = cmd.partition(" ")
     def reply(message):
         result = {"method": "sendMessage", "chat_id": chat_id, "text": message[:4050]}
         if founder:
-            result["reply_markup"] = menu.keyboard()
+            result["reply_markup"] = menu.reply_keyboard()
         return result
     from app.services import guardian_alerts
     pilot_command = "/stop" if telegram_command_matches(command, "/stop") else cmd
@@ -2933,7 +2942,15 @@ async def telegram_webhook(request: Request):
     if not name:
         return reply("Send /help for available commands.") if cmd.startswith("/") else {"ok":True}
     if name in {"alerts","stop"}:
-        await community_bot.subscribe(tg_uid, name == "alerts")
+        if founder:
+            number = message.get("message_id")
+            if type(number) is not int or number <= 0:
+                return reply("Could not verify the request. Send the command again.")
+            changed = await community_bot.subscribe(tg_uid, name == "alerts", message_id=number)
+            if changed is False:
+                return reply("That request was already handled or superseded. Open Alerts to check.")
+        else:
+            await community_bot.subscribe(tg_uid, name == "alerts")
         return reply("Private account and market alerts enabled. Send /stop to turn them off." if name=="alerts" else "Subscribed account and market alerts are off.")
     if name == "start":
         await db_upsert_user({key: tg_from.get(key) for key in ("id","username","first_name","last_name")})
@@ -2952,13 +2969,38 @@ async def telegram_webhook(request: Request):
     return await _telegram_report(tg_uid, name, payload)
 
 
-async def _telegram_report(tg_uid, name, payload=""):
+async def _founder_keyboard(uid, action, number):
+    from app.services import community_bot, telegram_menu as menu
+    if not discipline_routes.is_single_founder(uid):
+        return {"ok": True}
+    if action == "back":
+        return menu.message(uid, menu.HOME)
+    if action == "hide":
+        return menu.message(uid, "Keyboard hidden. Send menu to bring it back.", "hide")
+    if action == "dashboard":
+        return menu.launch(uid)
+    if action == "help":
+        return menu.message(uid, "TaliTrade · Help\nOpen TaliTrade to link an account from Profile. "
+                            "Accounts shows your latest equity. Reports uses your imported trades. "
+                            "Alerts and Guardian each have their own switch. Send /stop to turn both off.", "help")
+    if action == "channel":
+        return menu.message(uid, "TaliTrade · Official channel\n" + community_bot.CHANNEL, "help")
+    if action == "reports":
+        return menu.message(uid, "TaliTrade · Reports\nChoose a report. Daily results use UTC.", "reports")
+    if action in menu.REPORTS or action == "accounts":
+        return await _telegram_report(uid, action, native=True)
+    return await menu.settings(uid, action, number)
+
+
+async def _telegram_report(tg_uid, name, payload="", *, native=False):
     from app.services import community_bot, telegram_menu as menu
     from app.services.bot_reports import api_report
     chat_id = tg_uid
     command = "/" + name
 
     def reply(message):
+        if native:
+            return menu.message(tg_uid, message, "reports" if name in menu.REPORTS else "home")
         result = {"method": "sendMessage", "chat_id": chat_id, "text": message[:4050]}
         if discipline_routes.is_single_founder(tg_uid):
             result["reply_markup"] = menu.keyboard(name)

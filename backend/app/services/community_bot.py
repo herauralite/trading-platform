@@ -144,11 +144,34 @@ async def setup():
             user_id TEXT NOT NULL, event_key TEXT NOT NULL, PRIMARY KEY(user_id,event_key))"""))
 
 
-async def subscribe(user_id, enabled):
+async def subscribe(user_id, enabled, *, message_id=None):
     async with engine.begin() as conn:
+        if message_id is not None:
+            if type(message_id) is not int or message_id <= 0:
+                return False
+            # A fixed row locks this chat until commit. Keep the ordering marker
+            # even when the subscription itself is deleted. Telegram may deliver
+            # messages out of order or concurrently to different workers.
+            await conn.execute(text("""
+                INSERT INTO telegram_alert_receipts(user_id,event_key)
+                VALUES (:u,'alert-pref-lock')
+                ON CONFLICT (user_id,event_key) DO UPDATE SET event_key=excluded.event_key
+            """), {"u": user_id})
+            previous = await conn.scalar(text("""
+                SELECT event_key FROM telegram_alert_receipts
+                WHERE user_id=:u AND event_key LIKE 'alert-pref-order:%'
+            """), {"u": user_id})
+            if previous is not None:
+                if message_id <= int(previous.split(":", 1)[1]):
+                    return False
+                await conn.execute(text("""DELETE FROM telegram_alert_receipts
+                    WHERE user_id=:u AND event_key=:previous"""), {"u": user_id, "previous": previous})
+            await conn.execute(text("""INSERT INTO telegram_alert_receipts(user_id,event_key)
+                VALUES (:u,:marker)"""), {"u": user_id, "marker": f"alert-pref-order:{message_id}"})
         sql = ("INSERT INTO telegram_alert_preferences(user_id) VALUES (:u) ON CONFLICT DO NOTHING"
                if enabled else "DELETE FROM telegram_alert_preferences WHERE user_id=:u")
         await conn.execute(text(sql), {"u": user_id})
+        return True
 
 
 async def claim_once(user_id, key) -> bool:
