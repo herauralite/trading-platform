@@ -68,6 +68,8 @@ html=html.replace(pattern,(_,code)=>{
  const start=code.indexOf('function showSignInRequired('),end=code.indexOf('function renderSync(',start)
  assert.ok(start>=0&&end>start,'entry functions changed')
  code=code.slice(0,start)+`function showSignInRequired(){openDialog('Offline review','<p>This is a local sample. Reload the file to reset it.</p>')}
+let syncBehindDialog=false;
+function telegramAvatar(photo,initials){return initials}
 async function entryRequest(path,{token,method,body}){const r=await reviewFetch(API_BASE+path,{headers:{Authorization:'Bearer '+token},method,body:JSON.stringify(body)});if(!r.ok)throw Object.assign(Error(),{status:r.status});return r.json()}
 function startSignIn(){showSignInRequired()}
 function beginOidc(){showSignInRequired()}

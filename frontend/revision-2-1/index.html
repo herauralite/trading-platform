@@ -1771,6 +1771,21 @@ body:has(#overlay[data-portal]){overflow:hidden}
 .gpStops b{grid-area:1/2/3;align-self:center;color:var(--action)}
 .gpConsent{margin:16px 0;align-items:flex-start;cursor:pointer}
 #gp .gpConsent input{width:20px;height:20px;min-height:0;accent-color:var(--blue);margin:0;flex:none}
+#dialog:has(#gp[data-step=edit]){padding-bottom:0}
+#gp[data-step=edit]{padding-bottom:14px}
+#gp[data-step=edit]>.gpActions{position:sticky;bottom:0;z-index:1;padding:10px 0;margin:0 0 6px;background:var(--card);border-top:1px solid var(--line)}
+#gp .gpRule:last-child{padding-bottom:5px}
+#gp .gpRules{scroll-margin-bottom:76px}
+#gp input{scroll-margin-block:76px}
+@media(min-width:820px){
+ #dialog:has(#gp[data-step=edit]){width:min(800px,94vw);max-width:94vw}
+ .gpEditor{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);align-items:start;gap:24px}
+ .gpGuide{position:sticky;top:8px}
+ #gp .gpGuide .gpFigure svg{height:auto;margin:12px 0}
+ #gp .gpRules{margin:10px 0}
+ #gp[data-step=edit]>.gpActions{justify-content:flex-end}
+ #gp[data-step=edit]>.gpActions .btn{flex:0 0 155px}
+}
 #gp .gpError:not(:empty){color:var(--amber);margin-top:12px}
 #gp :focus-visible{outline:2px solid var(--action);outline-offset:3px}
 @media(max-width:450px){#gp .gpFigure svg{height:88px}.gpStats{flex-wrap:wrap}.gpStats>div{min-width:84px}.gpFigure{padding:10px}}

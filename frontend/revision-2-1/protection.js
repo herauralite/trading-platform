@@ -83,6 +83,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
   function paint(p,mode,body){
     if(!valid(p))return
     p.mode=mode
+    p.root.dataset.step=mode
     p.root.innerHTML='<div class="gpIdentity"><span>'+e(p.name)+'</span><b>Paper only</b></div>'+body+'<div class="gpError" data-notice role="alert"></div>'
     const dialog=q('#dialog')
     dialog.scrollTop=0
@@ -119,6 +120,11 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     updateStatus(p)
   }
   function scenario(r){
+    if(!r.breakeven&&!r.trail){
+      return '<div class="gpFigure"><small>Example · Account exit</small>'+
+        (r.buffer?'<p>With $'+r.buffer_usd+' left before the nearest limit, simulate closing open positions.</p>':'')+
+        (r.profit?'<p>After a $'+r.profit_usd+' peak, a drop to $'+(r.profit_usd-r.giveback_usd)+' would trigger an exit.</p>':'')+'</div>'
+    }
     const move=r.breakeven?r.be_at/100:null, start=r.trail?r.trail_at/100:null
     const peak=Math.max(2.5,move||0,start?start+0.5:0)
     const stop=x=>start&&x>=start?(r.trail_at+10*Math.floor((x*100-r.trail_at+1e-7)/10)-r.trail_gap)/100:move&&x>=move?0:-1
@@ -137,7 +143,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     return '<div class="gpFigure"><div><small>Example · Long trade</small><b>Peak +'+Number(peak.toFixed(2))+'R</b></div>'+
       '<svg viewBox="0 0 280 99" aria-hidden="true"><defs><linearGradient id="gpFill" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".25"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>'+
       '<path d="M8 '+y(0)+' H272" stroke="var(--muted)" opacity=".45" stroke-dasharray="3 4"/>'+
-      '<polygon fill="url(#gpFill)" points="8,96 '+price.join(' ')+' 268,96"/><polyline points="'+price.join(' ')+'" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>'+
+      '<polygon style="stroke:none" fill="url(#gpFill)" points="8,96 '+price.join(' ')+' 268,96"/><polyline points="'+price.join(' ')+'" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>'+
       '<path class="gpStep" d="'+track+'" pathLength="1" fill="none" stroke="var(--green)" stroke-width="2" stroke-linejoin="round"/><circle cx="268" cy="'+y(end)+'" r="3" fill="var(--green)"/></svg>'+
       '<div><small>Initial stop −1R</small><strong>Paper stop '+(end>0?'+':'')+Number(end.toFixed(2))+'R</strong></div></div>'
   }
@@ -158,8 +164,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     paint(p,'edit','<div class="gpLead"><h3>Set your guardrails</h3><p>'+ (p.data?.entitled?
       'Test these rules against synced positions. Your broker stays read-only.':
       'Free includes Guardian alerts and Intelligence. Pro previews how your rules would act.')+'</p></div>'+
-      '<div data-example>'+scenario(r)+'</div><small>1R is the distance from entry to the first protective stop Guardian observes. Entry excludes fees.</small>'+
-      '<div class="gpRules">'+rows+'</div><div class="gpActions">'+button('review','Review rules',true)+button('replay','Trade replay')+'</div>'+
+      '<div class="gpEditor"><div class="gpGuide"><div data-example>'+scenario(r)+'</div><small>1R is the distance from entry to the first protective stop Guardian observes. Entry excludes fees.</small></div>'+
+      '<div class="gpRules">'+rows+'</div></div><div class="gpActions">'+button('review','Review rules',true)+button('replay','Trade replay')+'</div>'+
       (p.data?.events.length?button('status','Decision history'):'')+
       (p.problem?'<p>'+e(p.problem)+'</p>'+button('reload','Check again'):'')+planAction(p))
   }
@@ -180,11 +186,11 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
   }
   function review(p){
     const r=readEditor(p), error=problem(r)
-    if(error){notice(p,error);return}
+    if(error){notice(p,error);p.root.querySelector('[data-notice]').scrollIntoView?.({block:'nearest'});return}
     p.rules=r
     const allowed=p.data?.entitled&&Date.parse(p.data.expires_at)>Date.now()
     const foot=allowed?
-      '<p>Runs on server syncs until paused, stopped or access expires. A new session can require a fresh start. Test access ends '+e(stamp(p.data.expires_at))+'.</p>'+
+      '<p>Runs on server syncs until paused, stopped or access expires. A new session can require a fresh start. Test access ends '+e(new Date(p.data.expires_at).toLocaleDateString())+'.</p>'+
       '<label class="gpConsent"><input type="checkbox" data-consent><span>Simulate these rules on this account, including new positions, while I’m away. No orders will be sent.</span></label>':
       '<p>'+e(p.problem||'This account has no active Pro test plan. You can still explore the original trade replay.')+'</p>'
     paint(p,'review','<div class="gpLead"><h3>Review paper watch</h3></div>'+scenario(r)+describe(r)+
@@ -197,6 +203,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
   }
   async function write(p,action){
     const arm=action==='arm'
+    if(arm&&!(Date.parse(p.data?.expires_at)>Date.now())){notice(p,'Test access expired. Reopen to check your plan.');return}
     if(!valid(p)||p.busy||!p.data|| (arm&&(!p.root.querySelector('[data-consent]')?.checked||!p.data.entitled||Date.parse(p.data.expires_at)<=Date.now())))return
     p.busy=true
     ++readSeq
@@ -243,7 +250,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       if(event.target.matches('[data-rule]')){
         const r=readEditor(p)
         notice(p,'')
-        if(!problem(r))p.root.querySelector('[data-example]').innerHTML=scenario(r)
+        p.root.querySelector('[data-example]').innerHTML=problem(r)?'<p>'+e(problem(r))+'</p>':scenario(r)
       }
     })
     p.root.addEventListener('click',event=>{

@@ -87,3 +87,34 @@ test('a Free account can edit a preview but cannot submit or infer permission fr
   assert.equal(q('[data-pro=arm]'),null)
   assert.deepEqual(requests.map(([url])=>url),['/guardian-pro/plan/status','/guardian-pro/7'])
 })
+
+test('the private offline workspace opens Pro without any live requests',async()=>{
+  const {mkdtempSync,rmSync}=await import('node:fs')
+  const {tmpdir}=await import('node:os')
+  const {join}=await import('node:path')
+  const {fileURLToPath}=await import('node:url')
+  const {execFileSync}=await import('node:child_process')
+  const dir=mkdtempSync(join(tmpdir(),'offline-guardian-'))
+  const path=join(dir,'index.html')
+  let dom
+  const requests=[]
+  try{
+    execFileSync(process.execPath,[fileURLToPath(new URL('build-offline-review.mjs',import.meta.url)),path])
+    dom=new JSDOM(readFileSync(path,'utf8'),{url:'http://127.0.0.1:5199/app',runScripts:'dangerously',
+      pretendToBeVisual:true,beforeParse(w){
+        w.scrollTo=()=>{}
+        w.HTMLElement.prototype.scrollIntoView=()=>{}
+        w.fetch=url=>{requests.push(url);throw Error('Unexpected network request')}
+      }})
+    const q=s=>dom.window.document.querySelector(s)
+    await turn()
+    assert.ok(q('#main [data-guardian-pro]'))
+    q('#main [data-guardian-pro]').click()
+    await turn()
+    assert.ok(q('#gp [data-pro="review"]'))
+    assert.deepEqual(requests,[])
+  }finally{
+    dom?.window.close()
+    rmSync(dir,{force:true,recursive:true})
+  }
+})
