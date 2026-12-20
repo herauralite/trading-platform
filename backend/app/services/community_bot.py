@@ -96,6 +96,23 @@ async def matches_avatar(client, user_id, target):
         return max(ImageStat.Stat(difference).rms) < 8
 
 
+async def retire_private_commands(client):
+    """Only retire the exact lists this service previously published."""
+    old = [{"command": name, "description": desc} for name, desc in COMMANDS.items()]
+    for language in ("", "en"):
+        args = {"language_code": language, "scope": json.dumps({"type": "all_private_chats"})}
+        current = await api(client, "getMyCommands", data=args)
+        if current == old:
+            await api(client, "deleteMyCommands", data=args)
+            if await api(client, "getMyCommands", data=args):
+                raise RuntimeError("Private command removal verification failed")
+        elif current:
+            log.warning("Preserving a custom private Telegram command list")
+        default = {"language_code": language, "scope": json.dumps({"type": "default"})}
+        if await api(client, "getMyCommands", data=default):
+            log.warning("Default Telegram commands may appear in private chats")
+
+
 async def restore_profile():
     global profile_verified
     async with httpx.AsyncClient(timeout=10) as client:
@@ -114,13 +131,7 @@ async def restore_profile():
                     verified = await api(client, "getMy" + method, data=args)
                     if verified[field] != value:
                         raise RuntimeError("Profile verification failed")
-        commands = [{"command": name, "description": desc} for name, desc in COMMANDS.items()]
-        for language in ("", "en"):
-            args = {"language_code": language, "scope": json.dumps({"type":"all_private_chats"})}
-            if await api(client, "getMyCommands", data=args) != commands:
-                await api(client, "setMyCommands", data={**args, "commands":json.dumps(commands)})
-                if await api(client, "getMyCommands", data=args) != commands:
-                    raise RuntimeError("Private menu verification failed")
+        await retire_private_commands(client)
         target = Path(__file__).with_name("midnight-avatar.jpg").read_bytes()
         if not await matches_avatar(client, me["id"], target):
             await api(client, "setMyProfilePhoto",
