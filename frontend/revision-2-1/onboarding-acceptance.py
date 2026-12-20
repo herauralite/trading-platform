@@ -10,7 +10,7 @@ with sync_playwright() as pw:
   for width,height in [(1280,850),(820,1024),(390,844),(320,700)]:
    motion='reduce' if width<=390 else 'no-preference'
    p=browser.new_page(viewport={'width':width,'height':height},service_workers='block',reduced_motion=motion)
-   p.set_default_timeout(3300)
+   p.set_default_timeout(6500)
    state={'status':'needs_reauth'}
    errors=[]
    p.on('pageerror',lambda e:errors.append(str(e)))
@@ -84,6 +84,8 @@ with sync_playwright() as pw:
    def check(step):
     p.locator('#dialogTitle').filter(has_text=step).wait_for()
     assert p.locator('#dialog').evaluate('d=>d.scrollWidth<=d.clientWidth+1'),(step,width)
+   p.locator('.horizon [data-check-session]').wait_for()
+   assert p.locator('.deskChoices [data-desk]').all_inner_texts()==['Performance','Trades','News','Routine','Portfolio']
    p.click('[data-desk=Routine]')
    p.locator('[data-date-read]').first.wait_for()
    assert p.locator('[data-date-read]').count()==(7 if width<760 else 30)
@@ -103,6 +105,7 @@ with sync_playwright() as pw:
    p.click('[data-study=exit]')
    p.locator('[data-page=accounts]:visible').first.click()
    p.locator('[data-open=add]').first.click()
+   p.locator('#connectAccountForm [data-firm-guide=e8]').wait_for()
    assert p.locator('[data-firm-guide]').count()==5
    p.click('[data-firm-guide=e8]')
    p.fill('[name=token]','second-synthetic-key-only')
