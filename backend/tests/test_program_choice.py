@@ -62,3 +62,16 @@ class ProgramChoiceTests(TestCase):
         with self.assertRaises(ValidationError):
             self.profile("e8NoDaily", programChoice=dict(firm="e8", program="e8NoDaily"),
                          firmRules=dict(dailyLoss=dict(unit="percent", value="3")))
+
+    def test_trial_is_display_only(self):
+        data = dict(type="trial", status="saved", size=dict(amount="100000", currency="USD"),
+                    trial=dict(target="6", daily="4", overall="6"))
+        self.assertEqual(dump(Profile.model_validate(data))["trial"], data["trial"])
+        for patch in (dict(type="master"), dict(trial=None), dict(status="in_progress"),
+                      dict(size=None), dict(firmRules={}), dict(draft={"stage": "1"}),
+                      dict(trial=dict(data["trial"], daily="0"))):
+            with self.assertRaises(ValidationError):
+                Profile.model_validate({**data, **patch})
+        with self.assertRaises(ValidationError):
+            self.profile("e8One4", programChoice=dict(firm="e8", program="e8One4"),
+                         firmRules=dict(overallMode="trailing"))

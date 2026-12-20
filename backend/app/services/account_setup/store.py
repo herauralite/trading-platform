@@ -14,6 +14,7 @@ retry after a lost response) returns the stored result instead of failing as a c
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from typing import Any, Callable
 
@@ -39,8 +40,12 @@ DDL = [
 ]
 DROP_ORDER = ["account_setup_profiles"]
 
-_OWNED_CONNECTION = """SELECT id, user_id, platform_host, external_login, broker_name, account_currency, account_type, account_created_at
+_OWNED_CONNECTION = """SELECT status, id, user_id, platform_host, external_login, broker_name, account_currency, account_type, account_created_at
                        FROM mtapi_connections WHERE id = :id AND user_id = :user AND status <> 'disconnected'"""
+
+
+class InvalidProgram(Exception):
+    pass
 
 
 class NotFound(Exception):
@@ -116,6 +121,25 @@ class SetupStore:
                 return {"version": row["version"], "profile": dict(row["data"]), "updated_at": _iso(row["updated_at"]), "replayed": True}
             if row["version"] != base_version:
                 raise Conflict(row["version"], dict(row["data"]) if row["version"] else {}, row["updated_at"])
+            # Bind the E8 branch to provider metadata under the connection lock.
+            # Never infer an account program from DEMO, balance or a user-supplied firm.
+            trial = data.get("type") == "trial"
+            if trial or (data.get("programChoice") or {}).get("firm") == "e8":
+                if (c["status"] != "active" or c["account_currency"] != "USD"
+                        or (data.get("size") or {}).get("currency") != "USD"
+                        or not re.fullmatch(r"e8[ -]?markets", (c["broker_name"] or "").strip(), re.I)):
+                    raise InvalidProgram()
+            previous = row["data"] if row["version"] else {}
+            # A founder may finish an incomplete onboarding draft as a trial.
+            # Classic editors cannot represent trial or program metadata.
+            if row["version"] and trial != (previous.get("type") == "trial"):
+                if not (trial and previous.get("status") == "in_progress"
+                        and not previous.get("done") and not previous.get("type")
+                        and set(previous) <= {"schema_version", "status", "draft", "done", "resume"}
+                        and previous.get("draft", {}).get("firm") in (None, "", "e8")):
+                    raise InvalidProgram()
+            if previous.get("programChoice") and not (data.get("programChoice") or data.get("preset")):
+                raise InvalidProgram()
             saved = (await conn.execute(text("""UPDATE account_setup_profiles
                        SET data = CAST(:data AS jsonb), version = version + 1, last_save_id = :sid, updated_at = NOW()
                        WHERE user_id = :user AND provider = :p AND platform_host = :h AND external_login = :l

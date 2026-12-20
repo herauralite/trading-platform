@@ -139,7 +139,7 @@ test('founder beta revocation clears workspace without signing out ordinary app'
 async function founderSetup(status,options={}){
  const a=api(),base=a.fetch,puts=[],posts=[];
  let state=status;
- const card=()=>({id:7,account_key:'mtapi:7',masked_login:'…1234',currency:'USD',status:state,broker_name:'Fixture'});
+ const card=()=>({id:7,account_key:'mtapi:7',masked_login:'…1234',currency:'USD',status:state,broker_name:options.cardBroker??options.detected?.broker??'Fixture'});
  a.fetch=async(url,opts={})=>{
   const path=new URL(url).pathname;
   const reply=(body,status=200)=>({ok:status<300,status,json:async()=>body});
@@ -1109,4 +1109,57 @@ test('E8 selected terms, both stages, no daily option, no preset authority',asyn
    if(!daily)assert.equal(profile.firmRules.dailyLoss,undefined)
   }finally{w.close()}
  }
+})
+
+test('E8 trial requires a matching login and explicit confirmation, then saves only trial terms',async()=>{
+ const detected={...fpDetected,broker:'E8 Markets'}
+ const {w,puts}=await openSetup({detected,loseFirst:true})
+ try{
+  tap(w,'[data-e8-trial]');tap(w,'[data-trial-size="100000"]')
+  const form=q(w,'#linkRules')
+  for(const [k,x] of Object.entries({target:6,daily:4,overall:6}))form.elements[k].value=x
+  form.requestSubmit();assert.equal(puts.length,0)
+  form.elements.agree.checked=true;form.requestSubmit();await until(()=>q(w,'#trialNotice')?.textContent.includes('Retry'))
+  form.requestSubmit();await until(()=>puts.length===2)
+  assert.deepEqual(puts[0],puts[1])
+  assert.deepEqual(puts[0].profile,{schema_version:1,status:'saved',type:'trial',size:{currency:'USD',amount:'100000'},trial:{target:'6',daily:'4',overall:'6'}})
+ }finally{w.close()}
+ const mismatch=await openSetup({detected,cardBroker:'Different broker'})
+ try{
+  assert.equal(q(mismatch.w,'[data-e8-trial]'),null)
+  assert.equal(mismatch.w.eval("selectedE8({firm:'e8',size:'50000',program:'e8One4',stage:'1',count:'1'},'USD',{card:{status:'active',broker_name:'Different broker'}})"),null)
+ }finally{mismatch.w.close()}
+})
+
+test('authenticated Home keeps the selected scene and sky through refresh',async()=>{
+ const {w}=await founderSetup('active')
+ try{
+  click(w,'[data-scene-open]')
+  assert.equal(w.document.querySelectorAll('.sceneChoice').length,6)
+  click(w,'[data-phase="3"]');click(w,'[data-land="arctic"]')
+  const svg=q(w,'.horizon[data-scene="arctic"][data-light="3"]>.skyArt')
+  assert.ok(svg);w.eval('render(true)')
+  assert.equal(q(w,'.horizon>.skyArt'),svg)
+ }finally{w.close()}
+})
+
+test('resume E8 founder draft into trial, reopen saved terms',async()=>{
+ const detected={...fpDetected,broker:'E8 Markets'}
+ const profile={...draft,draft:{firm:'e8'}}
+ const {w,puts}=await openSetup({detected,profile,version:3,listed:profile})
+ try{
+  tap(w,'[data-e8-trial]');tap(w,'[data-trial-size]')
+  const form=q(w,'#linkRules')
+  for(const [k,x] of Object.entries({target:6,daily:4,overall:6}))form.elements[k].value=x
+  form.elements.agree.checked=true;form.requestSubmit();await until(()=>puts.length===1)
+  assert.equal(puts[0].base_version,3)
+ }finally{w.close()}
+ const saved=puts[0].profile
+ const next=await founderSetup('active',{detected,profile:saved,version:4,listed:saved})
+ try{
+  next.w.eval('page="accounts";render()');click(next.w,'[data-profile-id="mtapi:7"]')
+  await until(()=>q(next.w,'#trialPreview'))
+  assert.match(q(next.w,'#trialPreview').textContent,/Your saved terms/)
+  assert.equal(next.puts.length,0)
+ }finally{next.w.close()}
 })

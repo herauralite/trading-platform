@@ -169,10 +169,18 @@ class ProgramChoice(_Doc):
     edition: Literal["standard", "addon"] | None = None
 
 
+class TrialTerms(_Doc):
+    """User-confirmed percentages, never inputs to live loss or payout measurements."""
+    target: Decimal = Field(gt=0, le=100, decimal_places=2)
+    daily: Decimal = Field(gt=0, le=100, decimal_places=2)
+    overall: Decimal = Field(gt=0, le=100, decimal_places=2)
+
+
 class Profile(_Doc):
     schema_version: Literal[1] = 1
     status: Literal["new", "in_progress", "saved"] = "new"
-    type: Literal["evaluation", "master"] | None = None
+    type: Literal["evaluation", "master", "trial"] | None = None
+    trial: TrialTerms | None = None
     size: Size | None = None
     generalGoal: Goal | None = None              # used only when the account type was skipped
     evaluation: Evaluation | None = None         # kept when the type changes, so switching back restores it
@@ -187,6 +195,13 @@ class Profile(_Doc):
 
     @model_validator(mode="after")
     def _choice_matches_stage(self):
+        if self.type == "trial" or self.trial is not None:
+            if (self.type != "trial" or not self.trial or self.status != "saved"
+                    or not self.size or self.size.currency != "USD"
+                    or any((self.firmRules, self.master, self.evaluation, self.generalGoal,
+                            self.personal, self.preset, self.programChoice, self.done, self.resume, self.draft))):
+                raise ValueError("A trial needs separate confirmed terms")
+            return self
         choice = self.programChoice
         if choice is None:
             return self
@@ -194,6 +209,10 @@ class Profile(_Doc):
             raise ValueError("A program selection requires one saved account")
         if choice.program.startswith("e8") != (choice.firm == "e8"):
             raise ValueError("Choose a program for the selected firm")
+        if choice.program.startswith("e8One") and self.firmRules:
+            rules = self.firmRules
+            if rules.overallMode or rules.overallRef or (rules.overall and rules.overall.base):
+                raise ValueError("Dynamic maximum is for reference only")
         entry_eval = self.type == "evaluation" and choice.program == "pipEntry"
         if entry_eval != (choice.edition is not None):
             raise ValueError("Select an Entry edition only for an Entry evaluation")

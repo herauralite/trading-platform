@@ -131,7 +131,9 @@ with sync_playwright() as pw:
    assert p.locator('.verifiedCard').is_visible() and 'Verified by Match-Trader' in p.inner_text('.verifiedCard')
    anim=p.eval_on_selector('.verifiedCard','e=>getComputedStyle(e).animationName')
    assert (anim=='none')==(motion=='reduce'),(engine.name,width,motion,anim)
-   p.select_option('[name=stage]','1');p.select_option('[name=count]','2');p.fill('[name=size]','50000')
+   p.click('[data-pick=stage][data-answer="1"]')
+   p.click('[data-pick=count][data-answer="2"]')
+   p.click('[data-size="50000"]')
    p.click('#linkRules [type=submit]');check('Set your')
    assert not p.locator('#advancedRules').evaluate('d=>d.open')  # measurement details are optional
    p.click('#advancedRules summary')
@@ -161,6 +163,9 @@ with sync_playwright() as pw:
    p.evaluate('async()=>{workspaceRetryAt=0;await refreshWorkspace()}')
    p.locator('.historySlider').wait_for()
    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+   p.click('[data-scene-open]');check('Welcome scene')
+   p.click('[data-phase="3"]');p.click('[data-land="arctic"]')
+   p.locator('.horizon[data-scene=arctic][data-light="3"]>.skyArt').wait_for()
    p.locator('[data-page=accounts]:visible').first.click()
    options=p.locator('.walletCard [data-wallet="mtapi:7"]').first
    options.focus()

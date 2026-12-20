@@ -158,6 +158,9 @@
     // Optional details are written only when answered; a cleared answer is removed, never kept stale.
     const fr=profile.firmRules;
     for(const [k,x] of [['dailyReset',v.reset],['dailyResetZone',zone],['overallMode',v.mode],['overallRef',v.ref]])if(x)fr[k]=x;else delete fr[k];
+    if(e8Choice(v)&&v.program.startsWith('e8One')){
+      delete fr.overallMode;delete fr.overallRef;delete fr.overall.base;
+    }
     if(!fr.dailyLoss.base)delete fr.dailyLoss.base;if(!fr.overall.base)delete fr.overall.base;
     if(v.basis==='starting'&&v.fromRef)fr.dailyFrom=v.fromRef;else delete fr.dailyFrom;
     if(noDaily(v))for(const k of ['dailyLoss','dailyFrom','dailyReset','dailyResetZone'])delete fr[k];

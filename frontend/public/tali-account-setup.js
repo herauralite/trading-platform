@@ -1173,6 +1173,12 @@
       });
       return;
     }
+    if (e.saved && (e.saved.trial || e.saved.programChoice)) {
+      ui.mode = 'loading';
+      ui.error = 'These rules were saved in the founder workspace. Open that workspace to review or edit them.';
+      show();
+      return;
+    }
     var p = work(key), steps = stepsFor(flow, p);
     if (!step && p.resume && p.resume.flow === flow) step = p.resume.step;
     ui.mode = 'flow';
