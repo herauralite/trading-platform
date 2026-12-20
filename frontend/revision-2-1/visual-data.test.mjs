@@ -16,17 +16,18 @@ function setup(){
  return {w,account,api,show:(a=account,days=30)=>w.document.body.innerHTML=api.render(a,'home',days,null,now)}
 }
 test('Account charts group simultaneous closes by UTC day with no invented equity, and escape symbols',()=>{
- const {w,show}=setup()
+ const {w,show,account}=setup()
  try{
   show()
   const d=w.document
-  assert.equal(d.querySelectorAll('.tv-plot').length,4)
+  assert.equal(d.querySelectorAll('.tv-panel').length,4)
   assert.equal(d.querySelector('img'),null)
-  assert.equal(d.querySelector('output').textContent,'2026-12-17 · 8.00')
-  const slider=d.querySelector('.historySlider')
-  slider.value='0'
-  slider.dispatchEvent(new w.Event('input',{bubbles:true}))
-  assert.equal(d.querySelector('output').textContent,'2026-12-16 · 7.00')
+  assert.equal(d.querySelector('details'),null)
+  const trace=d.querySelector('.tv-trend .trace')
+  assert.deepEqual(JSON.parse(trace.dataset.list).map(day=>[day.t,day.v]),[['2026-12-16',700],['2026-12-17',800]])
+  assert.equal(trace.querySelector('.tracePad').getAttribute('aria-valuemax'),'2')
+  assert.ok(d.querySelector('.rankList button'))
+  d.body.innerHTML=w.TaliRevisionVisual.render(account,'review',30,null,now)
   assert.equal(d.querySelector('.tv-outcomes td').textContent,'2')
   assert.equal(d.querySelector('.tv-assets td').textContent,'10.12')
  }finally{w.close()}

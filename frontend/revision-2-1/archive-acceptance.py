@@ -127,6 +127,7 @@ def run(engine, width, height):
     assert api.selected['900000001'] == 'mtapi:7'
 
     # Archive the selected login, restore it, reload: the saved fallback stays selected.
+    p.click('[data-desk=Portfolio]')
     p.locator('#main [data-wallet="mtapi:7"]').first.click()
     p.locator('#dialog [data-manage="mtapi:7"]').click()
     p.locator('#dialog [data-archive="mtapi:7"]').click()

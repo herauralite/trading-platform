@@ -84,6 +84,7 @@ with sync_playwright() as pw:
    def check(step):
     p.locator('#dialogTitle').filter(has_text=step).wait_for()
     assert p.locator('#dialog').evaluate('d=>d.scrollWidth<=d.clientWidth+1'),(step,width)
+   p.click('[data-desk=Routine]')
    p.locator('[data-date-read]').first.wait_for()
    assert p.locator('[data-date-read]').count()==(7 if width<760 else 30)
    p.locator('[data-page=learn]:visible').first.click()
@@ -102,6 +103,8 @@ with sync_playwright() as pw:
    p.click('[data-study=exit]')
    p.locator('[data-page=accounts]:visible').first.click()
    p.locator('[data-open=add]').first.click()
+   assert p.locator('[data-firm-guide]').count()==5
+   p.click('[data-firm-guide=e8]')
    p.fill('[name=token]','second-synthetic-key-only')
    p.click('#connectAccountForm [type=submit]');check('Where')
    assert '…5678' in p.inner_text('#ticket') and state['status']=='needs_reauth'
@@ -186,7 +189,7 @@ with sync_playwright() as pw:
    assert state['puts']==1
    assert state['saved']['status']=='saved' and not errors,errors
    p.locator('[data-page=home]:visible').first.click()
-   p.locator('.historySlider').wait_for()
+   p.locator('.tracePad:visible').first.wait_for()
    # Let the post-save refresh finish before simulating expiry, then recover via a new read.
    for _ in range(100):
     if p.evaluate('!workspaceBusy'):break
@@ -196,7 +199,7 @@ with sync_playwright() as pw:
    p.locator('.refinedPerformance').wait_for(state='detached')
    assert p.evaluate('current().closed===null')
    p.evaluate('async()=>{workspaceRetryAt=0;await refreshWorkspace()}')
-   p.locator('.historySlider').wait_for()
+   p.locator('.tracePad:visible').first.wait_for()
    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
    p.click('[data-scene-open]');check('Welcome scene')
    p.click('[data-phase="3"]');p.click('[data-land="arctic"]')

@@ -12,7 +12,7 @@
     const a=state.prepare?.data,p=state.plan?.data,r=state.reflect?.data;
     return {
       prepare:a?{emotion:a.emotion?String(a.emotion).replace(/^./,c=>c.toUpperCase()):'',intention:a.intention??''}:null,
-      plan:p?{dayType:p.day_type==='no_trade'?'no-trade':p.day_type,risk:p.risk_per_trade_pct??'',maxTrades:p.max_trades??'',dailyStop:p.daily_stop_value??'',dailyUnit:p.daily_stop_unit??'percent',notes:p.notes??'',accountRef:state.plan.account_ref??'',session:p.session??'',instruments:p.instruments??'',setups:p.setups??'',stopConditions:p.stop_conditions??''}:null,
+      plan:p?{dayType:p.day_type==='no_trade'?'no-trade':p.day_type,risk:p.risk_per_trade_pct??'',maxTrades:p.max_trades??'',dailyStop:p.daily_stop_value??'',dailyUnit:p.daily_stop_unit??'percent',notes:p.notes??'',accountRef:state.plan.account_ref??p.account_ref??'',session:p.session??'',instruments:p.instruments??'',setups:p.setups??'',stopConditions:p.stop_conditions??''}:null,
       reflect:r?{followed:Object.keys(answers).find(k=>answers[k]===r.followed_plan)??'',lesson:r.lesson??'',boundaries:Object.keys(answers).find(k=>answers[k]===r.respected_boundaries)??'',impulsive:r.impulsive??'',feeling:r.feeling??'',wentWell:r.went_well??'',improve:r.improve??''}:null,
       learn:state.activities.learn?{recorded:true}:null
     };
@@ -42,20 +42,21 @@
       out[key]=n;
     };
     if(kind==='prepare'){
-      put('emotion',String(values.emotion||'').toLowerCase());put('intention',values.intention);
+      if(Object.hasOwn(values,'emotion'))put('emotion',String(values.emotion||'').toLowerCase());put('intention',values.intention);
     }else if(kind==='plan'){
       if(!Object.hasOwn(dayTypes,values.dayType))throw Error('Choose a day type');
-      out.day_type=dayTypes[values.dayType];put('notes',values.notes);
+      out.day_type=dayTypes[values.dayType];if(Object.hasOwn(values,'notes'))put('notes',values.notes);
       // The backend stores account_ref beside data, not inside it.
       if(Object.hasOwn(state.plan||{},'account_ref'))put('account_ref',state.plan.account_ref);
       for(const [field,key] of [['accountRef','account_ref'],['session','session'],['instruments','instruments'],['setups','setups'],['stopConditions','stop_conditions']])if(Object.hasOwn(values,field))put(key,values[field]);
       if(['rest','no_trade'].includes(out.day_type)){
         for(const k of ['risk_per_trade_pct','max_trades','daily_stop_value','daily_stop_unit','account_ref','session','instruments','setups','stop_conditions'])delete out[k];
       }else{
-        num('risk_per_trade_pct',values.risk,0.000001,100);num('max_trades',values.maxTrades,0,100,true);
+        if(Object.hasOwn(values,'risk'))num('risk_per_trade_pct',values.risk,0.000001,100);num('max_trades',values.maxTrades,0,100,true);
+        if(Object.hasOwn(values,'dailyStop')){
         num('daily_stop_value',values.dailyStop,0.000001,values.dailyUnit==='percent'?100:1000000000);
         delete out.daily_stop_unit;
-        if(out.daily_stop_value!=null){if(!['percent','amount'].includes(values.dailyUnit))throw Error('Choose a stop unit');out.daily_stop_unit=values.dailyUnit}
+        if(out.daily_stop_value!=null){if(!['percent','amount'].includes(values.dailyUnit))throw Error('Choose a stop unit');out.daily_stop_unit=values.dailyUnit}}
       }
     }else{
       put('followed_plan',answers[values.followed]);put('lesson',values.lesson);
