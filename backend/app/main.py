@@ -2471,6 +2471,17 @@ def telegram_command_matches(raw_cmd: str, base_cmd: str) -> bool:
     return cmd == f"{base}@{bot_username}"
 
 
+TELEGRAM_PILOT_COMMANDS = ("/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test", "/guardian_fast",
+                           "/guardian_slow", "/guardian_probe", "/stop", "/guardian_review_test")
+# Commands that only reduce what is sent. They may carry trailing text; every other pilot command may not.
+TELEGRAM_OPT_OUT_COMMANDS = frozenset({"/stop", "/guardian_off", "/guardian_slow"})
+
+
+def alerts_with_arguments(command: str, payload: str) -> bool:
+    """/alerts enables subscriptions: refuse it with extra arguments rather than guess consent."""
+    return bool(payload) and telegram_command_matches(command, "/alerts")
+
+
 async def setup_telegram_webhook():
     from app.services import community_bot
     token = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -2861,12 +2872,20 @@ async def telegram_webhook(request: Request):
     if message.get("chat", {}).get("type") != "private" or not tg_from.get("id") or tg_uid != chat_id:
         return {"ok": True}
     from app.services.bot_reports import COMMANDS, api_report
-    command, _, payload = cmd.partition(" ")
+    # Any whitespace ends the command token, so "/stop\tall" or "/guardian_off\nnow" is still an opt-out.
+    command, payload = (cmd.split(None, 1) + ["", ""])[:2]
     def reply(message):
         return {"method":"sendMessage", "chat_id":chat_id, "text":message[:4050]}
     from app.services import guardian_alerts
-    pilot_command = "/stop" if telegram_command_matches(command, "/stop") else cmd
-    if tg_uid == guardian_alerts.owner() and cmd == "/guardian_review_test":
+    # Qualified forms (/guardian_off@ThisBot) match like /stop. Only opt-outs may carry trailing text:
+    # enabling or sending commands need the bare command, so consent stays explicit.
+    pilot_command = next((base for base in TELEGRAM_PILOT_COMMANDS if telegram_command_matches(command, base)), cmd)
+    if tg_uid == guardian_alerts.owner() and pilot_command in TELEGRAM_PILOT_COMMANDS and payload \
+            and pilot_command not in TELEGRAM_OPT_OUT_COMMANDS:
+        return reply(f"No change. Send {pilot_command} on its own.")
+    if alerts_with_arguments(command, payload):
+        return reply("No change. Send /alerts on its own to enable alerts.")
+    if tg_uid == guardian_alerts.owner() and pilot_command == "/guardian_review_test":
         from app.services import guardian_review
         return await guardian_review.rehearse(tg_uid, message.get("message_id"))
     if tg_uid == guardian_alerts.owner() and pilot_command in {"/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test", "/guardian_fast", "/guardian_slow", "/guardian_probe", "/stop"}:

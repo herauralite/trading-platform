@@ -259,7 +259,11 @@ async def check():
             # Another worker may win the same receipt during our repeatable read.
             # Re-evaluate on the next sync, never resend blindly.
             if getattr(exc.orig, "sqlstate", None) != "40001":
-                raise
+                log.warning("Guardian alert unavailable (%s)", type(exc).__name__)
+        except Exception as exc:
+            # One failed send must not hold back other eligible accounts or the open-position pass.
+            # Its receipt stays claimed, so it is not resent.
+            log.warning("Guardian alert unavailable (%s)", type(exc).__name__)
     await monitor_open(uid)
 
 
@@ -352,7 +356,11 @@ async def monitor_open(uid):
     for row in fresh:
         observe_gap(row)
         if row["probe_at"] and row["snapshot_at"] >= row["probe_at"]:
-            await _probe(uid, row)
+            try:
+                await _probe(uid, row)
+            except Exception as exc:
+                # The probe was claimed before sending and is not retried. Profit checks still run.
+                log.warning("Guardian probe unavailable (%s)", type(exc).__name__)
         try:
             await _profit(uid, row)
         except Exception as exc:
@@ -392,29 +400,37 @@ async def _profit(uid, row):
     async with bot.engine.connect() as conn:
         positions = (await conn.execute(text(query),params)).mappings().all()
     for pos in positions:
-        identity = (row["id"],pos["external_id"],pos["open_time"].isoformat())
-        key = "guardian-profit:"+hashlib.sha256(repr(identity).encode()).hexdigest()
-        # Recheck consent, ownership, generation, freshness and profit at claim.
-        async with bot.engine.begin() as conn:
-            claimed = (await conn.execute(text("""
-              WITH live AS (""" + query + """ AND x.external_id=:eid AND x.open_time=:opened),
-              sent AS (INSERT INTO telegram_alert_receipts(user_id,event_key)
-                 SELECT :u,:key FROM live ON CONFLICT DO NOTHING RETURNING 1)
-              SELECT live.* FROM live,sent
-            """), dict(params,key=key,eid=pos["external_id"],opened=pos["open_time"]))).mappings().first()
-        if not claimed:
-            continue
-        symbol = claimed["symbol"]
-        label = symbol if re.fullmatch(r"[A-Za-z0-9._-]{1,24}", symbol) else "Position"
-        suffix = row["suffix"] if re.fullmatch(r"[0-9]{4}", row["suffix"]) else "••••"
-        trail = claimed["trailing_distance"]
-        stop = claimed["sl_price"]
-        detail = ("Trailing stop reported. Check your exit plan." if trail and trail.is_finite() and trail > 0 else
-                  "Stop price reported. Does your plan call for trailing it?" if stop and stop.is_finite() and stop > 0 else "Stop status unconfirmed. Review your exit plan.")
-        await _send(uid, f"Guardian · {label} · …{suffix}\nPositive open net P&L observed at "
-                    f"{claimed['snapshot_at']:%H:%M:%S} UTC. {detail} "
-                    "Prices can change. No order changed.\n/guardian_slow to stop profit reminders.")
-        async with bot.engine.begin() as conn:
-            await conn.execute(text("""UPDATE telegram_guardian_pilot SET
-                profit_ms=CAST(extract(epoch FROM clock_timestamp()-CAST(:sample AS timestamptz))*1000 AS integer)
-                WHERE user_id=:u"""), dict(u=uid,sample=claimed["snapshot_at"]))
+        try:
+            await _profit_one(uid, row, query, params, pos)
+        except Exception as exc:
+            # Isolate one position's failed send from the account's other positions.
+            log.warning("Guardian profit reminder unavailable (%s)", type(exc).__name__)
+
+
+async def _profit_one(uid, row, query, params, pos):
+    identity = (row["id"],pos["external_id"],pos["open_time"].isoformat())
+    key = "guardian-profit:"+hashlib.sha256(repr(identity).encode()).hexdigest()
+    # Recheck consent, ownership, generation, freshness and profit at claim.
+    async with bot.engine.begin() as conn:
+        claimed = (await conn.execute(text("""
+          WITH live AS (""" + query + """ AND x.external_id=:eid AND x.open_time=:opened),
+          sent AS (INSERT INTO telegram_alert_receipts(user_id,event_key)
+             SELECT :u,:key FROM live ON CONFLICT DO NOTHING RETURNING 1)
+          SELECT live.* FROM live,sent
+        """), dict(params,key=key,eid=pos["external_id"],opened=pos["open_time"]))).mappings().first()
+    if not claimed:
+        return
+    symbol = claimed["symbol"]
+    label = symbol if re.fullmatch(r"[A-Za-z0-9._-]{1,24}", symbol) else "Position"
+    suffix = row["suffix"] if re.fullmatch(r"[0-9]{4}", row["suffix"]) else "••••"
+    trail = claimed["trailing_distance"]
+    stop = claimed["sl_price"]
+    detail = ("Trailing stop reported. Check your exit plan." if trail and trail.is_finite() and trail > 0 else
+              "Stop price reported. Does your plan call for trailing it?" if stop and stop.is_finite() and stop > 0 else "Stop status unconfirmed. Review your exit plan.")
+    await _send(uid, f"Guardian · {label} · …{suffix}\nPositive open net P&L observed at "
+                f"{claimed['snapshot_at']:%H:%M:%S} UTC. {detail} "
+                "Prices can change. No order changed.\n/guardian_slow to stop profit reminders.")
+    async with bot.engine.begin() as conn:
+        await conn.execute(text("""UPDATE telegram_guardian_pilot SET
+            profit_ms=CAST(extract(epoch FROM clock_timestamp()-CAST(:sample AS timestamptz))*1000 AS integer)
+            WHERE user_id=:u"""), dict(u=uid,sample=claimed["snapshot_at"]))
