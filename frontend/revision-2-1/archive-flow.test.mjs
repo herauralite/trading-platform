@@ -101,7 +101,12 @@ const noDeleteOrKeyChange=b=>{
  assert.ok(!b.calls.some(c=>c.method==='DELETE'),'archive never calls DELETE')
  assert.ok(!b.calls.some(c=>/\/(rotate|credentials)|\/connections$/.test(c.path)&&c.method!=='GET'),'archive never sends or rotates a key')
 }
+function portfolioTab(w){
+ const tab=q(w,'[data-desk=Portfolio]')
+ if(tab&&tab.getAttribute('aria-pressed')!=='true')tab.click()
+}
 function manage(w,id){
+ portfolioTab(w)
  const wallet=q(w,`#main [data-wallet="${id}"]`)
  if(wallet){wallet.click();click(w,`#dialog [data-manage="${id}"]`)}
  else click(w,`#main [data-manage="${id}"]`)
@@ -143,8 +148,8 @@ test('Manage account is on every card, the switcher and account details; archive
  const b=backend(),w=await boot(b)
  try{
   for(const page of ['home','accounts','guardian']){go(w,page);assert.ok(q(w,'#main [data-manage],#main [data-wallet]'),'manage on '+page)}
-  go(w,'home');for(const id of ['mtapi:3','mtapi:7','mtapi:9'])assert.ok(q(w,`#main [data-wallet="${id}"]`),'manage for '+id+' including the reconnect-needed login')
-  click(w,'[data-open="switch"]');assert.ok(q(w,'#dialog [data-manage="mtapi:7"]'),'switcher reaches Manage');click(w,'#dialog [data-close]')
+  go(w,'home');portfolioTab(w);for(const id of ['mtapi:3','mtapi:7','mtapi:9'])assert.ok(q(w,`#main [data-wallet="${id}"]`),'manage for '+id+' including the reconnect-needed login')
+  click(w,'[data-open="switch"]');assert.equal(qa(w,'#dialog [data-page="accounts"]').length,1);assert.ok(q(w,'#dialog [data-switch-remove="mtapi:7"]'));click(w,'#dialog [data-close]')
   click(w,'[data-manage="mtapi:3"]')
   const menu=q(w,'#dialog').textContent
   assert.match(menu,/…0042/);assert.match(menu,/Saved keys, history, rules, journal and monitoring settings are retained/)
@@ -258,7 +263,7 @@ test('archived safety alerts still show; routine reconnect does not',async()=>{
   assert.equal(q(w,'#main [data-ack="mtapi:9"]'),null)
   click(w,'[data-open="notifications"]')
   const n=q(w,'#dialog').textContent
-  assert.match(n,/Limit breached.*#…5678.*Archived.*Restore to view/s);assert.doesNotMatch(n,/…0042/,'archived reconnect-only login adds no clutter')
+  assert.match(n,/#…5678.*Archived.*Limit breached.*Restore to view/s);assert.doesNotMatch(n,/…0042/,'archived reconnect-only login adds no clutter')
   click(w,'#dialog [data-restore="mtapi:9"]');await until(()=>visible(w).includes('mtapi:9'))
   assert.ok(q(w,'#overlay').hidden)
  }finally{w.close()}
@@ -298,7 +303,7 @@ test('legacy accounts archive by owner; unavailable preferences keep the last kn
 test('keyboard: Manage account opens a focused dialog, Escape returns focus',async()=>{
  const b=backend(),w=await boot(b)
  try{
-  const opener=q(w,'#main [data-wallet="mtapi:7"]');opener.focus();opener.click()
+  portfolioTab(w);const opener=q(w,'#main [data-wallet="mtapi:7"]');opener.focus();opener.click()
   click(w,'#dialog [data-manage="mtapi:7"]')
   assert.equal(title(w),'Manage account');assert.ok(q(w,'#dialog').contains(w.document.activeElement))
   assert.equal(opener.getAttribute('aria-label'),'Account actions for #…1234')
@@ -385,7 +390,7 @@ test('a failed fallback save after archiving is visible, and archiving an inspec
   click(w,'#selectionNotice [data-retry-selection]');await settle(w);assert.equal(remembered(b),A)
   click(w,`#archiveUndo [data-restore="${B}"]`);await until(()=>visible(w).includes(B))
   // Inspect B through Review (temporary), then archive it: the remembered A comes back with no new write.
-  go(w,'home');click(w,`#main [data-wallet="${B}"]`);click(w,`#dialog [data-lens-id="${B}"]`);await until(()=>selected(w)===B,'inspecting B')
+  go(w,'home');portfolioTab(w);click(w,`#main [data-wallet="${B}"]`);click(w,`#dialog [data-lens-id="${B}"]`);await until(()=>selected(w)===B,'inspecting B')
   const before=selectionWrites(b).length;await settle(w)
   assert.equal(selectionWrites(b).length,before,'inspection is not saved');assert.equal(remembered(b),A)
   go(w,'home');await archiveFromMenu(w,B);await settle(w)
@@ -411,7 +416,7 @@ test('switching persists only explicit choices; inspection, cancel and a mismatc
  try{
   click(w,'[data-open="switch"]');click(w,`#dialog [data-select="${B}"]`);await settle(w)
   assert.equal(remembered(b),B,'switcher choice is saved')
-  click(w,`#main [data-wallet="${A}"]`);click(w,`#dialog [data-lens-id="${A}"]`);await until(()=>selected(w)===A);await settle(w)
+  portfolioTab(w);click(w,`#main [data-wallet="${A}"]`);click(w,`#dialog [data-lens-id="${A}"]`);await until(()=>selected(w)===A);await settle(w)
   assert.equal(remembered(b),B,'Review inspection is temporary')
   w.close();w=await boot(b);assert.equal(selected(w),B,'reload returns to the explicit choice')
   // Reconnect the old login with a key for another login: stop before replacing anything.

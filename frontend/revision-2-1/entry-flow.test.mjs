@@ -170,7 +170,14 @@ async function founderSetup(status,options={}){
 }
 async function sendKey(w,s){
  click(w,s);await until(()=>q(w,'#connectAccountForm'));
- const f=q(w,'#connectAccountForm');f.elements.token.value=brokerInput;f.requestSubmit();
+ const f=q(w,'#connectAccountForm');
+ if(q(w,'[data-firm-guide]')){
+  assert.equal(w.document.querySelectorAll('[data-firm-guide]').length,5)
+  f.elements.token.value=brokerInput
+  click(w,'[data-firm-guide=other]')
+  assert.equal(f.elements.token.value,'')
+ }
+ f.elements.token.value=brokerInput;f.requestSubmit();
  assert.equal(f.elements.token.value,'');
 }
 test('founder reconnect rotates the selected account, preserving an existing setup',async()=>{
@@ -440,7 +447,14 @@ test('reconnect shows the same-login identity and resumes setup progress afterwa
  try{
   click(w,'[data-link-id="mtapi:7"]');await until(()=>q(w,'#connectAccountForm'));
   assert.match(q(w,'#dialog').textContent,/Same login only/);assert.match(q(w,'#dialog').textContent,/setup progress stay in place/)
-  const f=q(w,'#connectAccountForm');f.elements.token.value=brokerInput;f.requestSubmit();
+  const f=q(w,'#connectAccountForm');
+ if(q(w,'[data-firm-guide]')){
+  assert.equal(w.document.querySelectorAll('[data-firm-guide]').length,5)
+  f.elements.token.value=brokerInput
+  click(w,'[data-firm-guide=other]')
+  assert.equal(f.elements.token.value,'')
+ }
+ f.elements.token.value=brokerInput;f.requestSubmit();
   await until(()=>q(w,'#linkRules'));assert.deepEqual(posts,['/connectors/matchtrader-api/connections/7/rotate']);assert.equal(title(w),'Set your limits')
   assert.ok(!w.document.documentElement.innerHTML.includes(brokerInput));assert.ok(!Object.values(w.localStorage).includes(brokerInput))
  }finally{w.close()}
@@ -852,12 +866,12 @@ test('First visit shortcuts keep the selected connection and gated setup flow',a
   const profile=()=>click(w,'button.profile-avatar')
   profile()
   assert.deepEqual(Array.from(w.document.querySelectorAll('#dialog .menurow b'),b=>b.textContent),
-   ['Switch account','Link an account','Phase & limits','Daily review','Learning preferences','Private check-ins','Workspace settings','Sign out on this browser'])
+   ['Phase & limits','Workspace settings','Sign out on this browser'])
   assert.match(q(w,'.menurow[data-profile-id="mtapi:7"]').textContent,/1234/)
   click(w,'.menurow[data-profile-id]')
   await until(()=>q(w,'#linkRules'))
   click(w,'[data-close]')
-  profile();click(w,'.menurow[data-open="add"]')
+  click(w,'[data-page=accounts]');click(w,'[data-open=add]')
   await until(()=>q(w,'#connectAccountForm'))
   assert.deepEqual(posts,[]);assert.deepEqual(puts,[])
  }finally{w.close()}
@@ -867,14 +881,15 @@ test('Profile shortcuts open working preferences, check-ins, motion and daily re
  const {w}=await founderSetup('active')
  try{
   for(const [attr,heading] of [['data-course','Your learning plan'],['data-open="checkins"','Private check-ins'],['data-open="settings"','Workspace settings']]){
-   click(w,'button.profile-avatar');click(w,'.menurow['+attr+']')
+   click(w,'button.profile-avatar');click(w,'.menurow[data-open=settings]')
+   if(heading!=='Workspace settings')click(w,'.menurow['+attr+']')
    assert.equal(title(w),heading)
    if(heading==='Workspace settings'){
     click(w,'[data-motion]');assert.equal(q(w,'[data-motion]').getAttribute('aria-pressed'),'true')
    }
    click(w,'[data-close]')
   }
-  click(w,'button.profile-avatar');click(w,'.menurow[data-page="discipline"]')
+  click(w,'[data-page="discipline"]')
   assert.ok(q(w,'.dayWork'));assert.ok(q(w,'.rhythm'))
  }finally{w.close()}
 })
@@ -926,15 +941,15 @@ test('Open net P&L never aggregates gross fallback values from Match-Trader',asy
  }finally{w.close()}
 })
 
-test('First visit Review restores the checked mood and moves keyboard focus into Journal',async()=>{
+test('First visit Review restores the selected boundary and moves keyboard focus into Journal',async()=>{
  const {w}=await founderSetup('active')
  try{
   w.eval("page='discipline';render()")
   q(w,'#routine-prepare fieldset').disabled=false
-  click(w,'.arrival input[value="Confident"]')
+  click(w,'.picks input[value="One instrument"]')
   click(w,'.steps [data-step="plan"]')
   click(w,'.steps [data-step="prepare"]')
-  assert.equal(w.document.activeElement.value,'Confident')
+  assert.equal(w.document.activeElement.value,'One instrument')
   const button=w.document.createElement('button')
   button.dataset.journal=''
   w.document.body.append(button)
@@ -1162,4 +1177,34 @@ test('resume E8 founder draft into trial, reopen saved terms',async()=>{
   assert.match(q(next.w,'#trialPreview').textContent,/Your saved terms/)
   assert.equal(next.puts.length,0)
  }finally{next.w.close()}
+})
+
+test('Founder Home retains Check panels, Telegram avatar restrictions and plan isolation',async()=>{
+ const {w}=await founderSetup('active')
+ try{
+  assert.deepEqual(Array.from(w.document.querySelectorAll('[data-desk]'),b=>b.dataset.desk),['Performance','Trades','News','Routine','Portfolio'])
+  assert.ok(q(w,'.horizon [data-check-session]'))
+  for(const url of ['https://t.me/i/userpic/320/test.jpg','https://cdn1.cdn-telegram.org/file/test.jpg','https://t.me.example.org/i/userpic/invalid','http://t.me/i/userpic/invalid','https://t.me/other']){
+   const allowed=url.endsWith('.jpg')
+   w.eval('workspaceUser.photo='+JSON.stringify(url)+';render()')
+   const img=q(w,'button.profile-avatar img')
+   assert.equal(!!img,allowed)
+   if(img){assert.equal(img.getAttribute('referrerpolicy'),'no-referrer');img.dispatchEvent(new w.Event('load'));assert.equal(img.hidden,false)}
+  }
+  w.eval("routineState={date:'2026-12-19',timezone:'UTC'};routine={plan:{accountRef:'abc',dayType:'trading',maxTrades:0}}")
+  assert.equal(w.eval("accountPlan({id:'mtapi:7'})"),null)
+  assert.equal(w.eval("sessionData({id:'legacy:abc',currency:'USD',freshness:'fresh',connectionStatus:'active',historyUntil:Date.now()+1000,validUntil:Date.now()+1000,closed:[]}).cap"),0)
+ }finally{w.close()}
+})
+test('A different connected firm pauses before any rules can be applied',async()=>{
+ const {w,puts}=await founderSetup(null,{cardBroker:'FundingPips'})
+ try{
+  click(w,'[data-open=add]');await until(()=>q(w,'#connectAccountForm'))
+  click(w,'[data-firm-guide=e8]')
+  const f=q(w,'#connectAccountForm');f.elements.token.value=brokerInput;f.requestSubmit()
+  await until(()=>title(w)==='Check your login')
+  assert.equal(q(w,'#linkRules'),null)
+  assert.deepEqual(puts,[])
+  assert.ok(q(w,'#dialog [data-profile-id="mtapi:7"]'))
+ }finally{w.close()}
 })
