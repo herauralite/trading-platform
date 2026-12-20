@@ -228,3 +228,66 @@ async def test_stop_between_reservation_and_provider_call_fences_mutation(linked
     assert len(interrupted) == 1 and interrupted[0]["status"] == "review"
     assert (await live.read(OWNER, 1))["status"] == "review"
     assert await _secret(db) is None and not broker.writes
+
+
+async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monkeypatch):
+    """Fixed firm-day clock, isolated DB, no external I/O. Exercise the close path end-to-end."""
+    from tests.test_pro_policy import NOW, snapshot, trade
+    from uuid import UUID
+
+    db, _, broker, _ = linked
+    monkeypatch.setenv(live.PREFIX+"FRESH_HISTORY_ENABLED", "true")
+    original_lock = live._lock
+    tick = [NOW]
+    equity = ["50000"]
+    ticket = dict(trade(ticket="A"), symbol="INDEX")
+
+    async def clock(conn, params):
+        await original_lock(conn, params)
+        return tick[0]
+
+    async def feed(params):
+        data = snapshot(ticket, equity=equity[0], now=tick[0])
+        data["connection"].update(id=1, account_key="mtapi:1")
+        data["guardian_progress"]["connection_id"] = 1
+        return data
+
+    async def positions(self):
+        return [schemas.OpenPosition(id="A", symbol="INDEX", side="BUY", volume=1, openPrice=100,
+                                     currentPrice=100, slPrice=90,
+                                     openTime=schemas.datetime_to_ms(NOW-timedelta(minutes=25)))]
+
+    async def summary(self):
+        return schemas.AccountSummary(balance=50000, equity=equity[0])
+
+    async def close(self, position, key):
+        await self.guard()
+        assert isinstance(key, UUID)
+        async with db.connect() as conn:
+            pending = await conn.scalar(text("SELECT pending FROM guardian_pro_live WHERE status='dispatching'"))
+            assert pending[0]["key"] == str(key) and pending[0]["kind"] == "buffer"
+        self.writes.append((position.id, key))
+
+    monkeypatch.setattr(live, "_lock", clock)
+    monkeypatch.setattr(live, "_snapshot", feed)
+    monkeypatch.setattr(broker, "positions", positions)
+    monkeypatch.setattr(broker, "summary", summary, raising=False)
+    monkeypatch.setattr(broker, "close", close)
+
+    def reserve(self, count, *, closing):
+        assert count == 1 and closing
+
+    monkeypatch.setattr(broker, "reserve_batch", reserve)
+
+    armed = await live.change(OWNER, 1, "arm", 0, rules=policy.DEFAULTS, token=TOKEN)
+    assert armed["status"] == "active"
+    tick[0] += timedelta(seconds=10)
+    equity[0] = "47580"
+    async with db.connect() as conn:
+        checked = await conn.scalar(text("SELECT checked_at FROM guardian_pro_live"))
+    await live._check(OWNER, 1, armed["revision"], checked, "active")
+    assert len(broker.writes) == 1
+    assert (await live.read(OWNER, 1))["status"] == "stopped"
+    assert await _secret(db) is None
+    await live._check(OWNER, 1, armed["revision"], checked, "active")
+    assert len(broker.writes) == 1

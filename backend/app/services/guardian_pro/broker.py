@@ -74,7 +74,7 @@ class Broker:
         _require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._~-]{20,4096}", token),
                  "Invalid Match-Trader token.")
         self._http = httpx.AsyncClient(
-            base_url=client.BASE_URL, follow_redirects=False, verify=True, trust_env=False,
+            base_url=client.BASE_URL, follow_redirects=False, verify=True,
             timeout=httpx.Timeout(3.0), transport=transport,
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json",
                      "Cache-Control": "no-store", "Accept-Encoding": "identity"},
