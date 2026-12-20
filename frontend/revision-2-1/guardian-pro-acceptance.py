@@ -33,7 +33,9 @@ def check(browser, width, founder):
     context.add_cookies([{"url": SITE, "name": "fixture", "value": "private"}])
     errors, reads, paper_requests, logins = [], [], [], []
 
-    empty = False\n\n    def intercept(route):
+    empty = False
+
+    def intercept(route):
         request = route.request
         url = urlsplit(request.url)
         origin, path = f"{url.scheme}://{url.netloc}", url.path
