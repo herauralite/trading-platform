@@ -118,7 +118,7 @@ def main():
         state["expired"]=True
         evaluate("refreshWorkspace()")
         wait("!workspaceAccepted && accounts.length===0 && !localStorage.getItem('tali_session_token_v1')")
-        assert page.locator("#dialogTitle").inner_text()=="Sign in required"
+        assert page.locator("#dialogTitle").inner_text()=="Sign in with Telegram"
         assert not errors,errors
         print("PASS rejected session clears account data; no page errors")
         # Stop the previous /app tab's token watcher before restoring the fixture.

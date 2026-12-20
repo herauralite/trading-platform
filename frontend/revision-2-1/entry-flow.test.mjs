@@ -59,7 +59,10 @@ test('unpublished noncanonical candidate cannot read stored credentials or conta
 })
 test('canonical entry loads configured Telegram button and no account calls before authentication',async()=>{
  const a=api(),w=await boot(a)
- try{await until(()=>q(w,'[data-sign-in]'));click(w,'[data-sign-in]');await until(()=>q(w,'[data-oidc-start]'));assert.deepEqual(a.calls.map(c=>c.path),['/auth/telegram/config'])}finally{w.close()}
+ try{await until(()=>q(w,'[data-oidc-start]'));assert.equal(title(w),'Sign in with Telegram')
+  assert.ok(q(w,'#shell').inert);assert.ok(q(w,'.portalPrivacy a[href="/privacy"]'))
+  assert.equal(q(w,'#dialog [data-close]'),null)
+  assert.deepEqual(a.calls.map(c=>c.path),['/auth/telegram/config'])}finally{w.close()}
 })
 test('OIDC callback exchanges once, removes fragment and validates issued session',async()=>{
  const a=api(),w=await boot(a,{callback:true,url:'https://www.talitrade.com/app#id_token=fixture-id&state=fixture-state'})
@@ -79,7 +82,7 @@ test('account form gate, explicit submission, server-owned account refresh and s
   await until(()=>w.eval('accounts.some(a=>a.id==="mtapi:7")'));assert.equal(a.calls.filter(c=>c.method==='POST').length,1);
   assert.equal(form.elements.token.value,'');assert.ok(!w.document.documentElement.innerHTML.includes(brokerInput));
   assert.ok(!Object.values(w.localStorage).includes(brokerInput))
-  w.eval('profileDialog()');click(w,'[data-sign-out]');await until(()=>q(w,'[data-sign-in]'));assert.equal(w.localStorage.getItem('tali_session_token_v1'),null);assert.equal(w.eval('accounts.length'),0);
+  w.eval('profileDialog()');click(w,'[data-sign-out]');await until(()=>q(w,'[data-oidc-start]'));assert.equal(w.localStorage.getItem('tali_session_token_v1'),null);assert.equal(w.eval('accounts.length'),0);
  }finally{w.close()}
 })
 
@@ -1357,7 +1360,6 @@ async function legacyWidget(){
   return base(url,opts)
  }
  const w=await boot(a)
- await until(()=>q(w,'[data-sign-in]'));click(w,'[data-sign-in]')
  const frame=()=>q(w,'#telegramWidget iframe')
  await until(frame)
  const data={id:123,auth_date:1730000000,hash:'b'.repeat(64),first_name:'Test'}
@@ -1378,6 +1380,11 @@ test('legacy login accepts a single signed payload only from the active Telegram
   send(source,'https://oauth.telegram.org.invalid');send(w);send(source,'null')
   send(source,undefined,{event:'auth_user',init:true,auth_data:data})
   assert.equal(posts.length,0)
+  assert.equal(title(w),'Sign in with Telegram')
+  assert.equal(q(w,'[data-sign-in]').hidden,true)
+  click(w,'#overlay');assert.equal(frame().contentWindow,source);assert.ok(q(w,'#shell').inert)
+  send(source,undefined,{event:'unauthorized'})
+  assert.ok(!frame()&&q(w,'[data-sign-in]')&&!q(w,'[data-sign-in]').hidden)
   click(w,'[data-sign-in]');await until(()=>frame()&&frame().contentWindow!==source)
   send(source);assert.equal(posts.length,0)
   const fresh=frame().contentWindow
@@ -1396,7 +1403,21 @@ test('closing the login prompt invalidates a pending callback, malformed data ne
   await until(()=>q(w,'[data-sign-in]')&&!frame())
   click(w,'[data-sign-in]');await until(frame)
   const second=frame().contentWindow
-  click(w,'#dialog [data-close]');send(second);send(first)
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+  assert.equal(frame(),null);assert.ok(q(w,'#shell').inert);send(second);send(first)
   assert.equal(posts.length,0);assert.equal(w.localStorage.getItem('tali_session_token_v1'),null)
+ }finally{w.close()}
+})
+
+test('portal handles configuration failure without opening the workspace or retrying automatically',async()=>{
+ const a=api(),base=a.fetch
+ let attempts=0
+ a.fetch=async(...args)=>{if(!attempts++)throw Error('offline');return base(...args)}
+ const w=await boot(a)
+ try{
+  await until(()=>q(w,'#portalAction [role=alert]'))
+  assert.equal(attempts,1);assert.ok(q(w,'#shell').inert)
+  click(w,'[data-sign-in]');await until(()=>q(w,'[data-oidc-start]'))
+  assert.equal(attempts,2);assert.equal(q(w,'#portalAction [role=alert]'),null)
  }finally{w.close()}
 })
