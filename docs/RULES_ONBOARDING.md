@@ -6,9 +6,40 @@ Up front: **phase, profit target, daily loss and maximum loss** (plus starting s
 number of phases). Everything about *how* a limit is measured (daily basis, reset time and zone, drawdown method
 and reference) is under **Advanced details (optional)**.
 
-Without the advanced details the limits are saved as percentages and shown as **Limits unverified**. The existing
-progress service already reports such limits as not measurable, so there is no room-to-trade figure and no alert.
-Limit alerts stay off for every account (`limitAlerts:false`).
+**Account sync is independent of the daily reset.** Keep the broker's own sync status and
+show only fresh measurements. A missing reset prevents daily loss calculations. Overall
+drawdown remains visible when independently measured. A partial profile cannot produce
+a combined room-to-trade figure. This change does not enable limit alerts.
+
+**Add limit details** opens the limits editor directly for a saved, otherwise valid account.
+In Profile, **Phase & limits** still opens the saved summary first. The new **Add account**
+action opens the same read-only Match-Trader flow as Accounts. Neither path saves a rule
+or connects another account without explicit input.
+
+## Daily reset evidence, reviewed December 19, 2026
+
+Suggestions require the selected program, matching broker and masked login, active USD
+account and valid terms. They expire January 19, 2027 UTC pending recheck. Suggestions fill
+empty fields on entry to the editor. A saved clock or measurement basis takes precedence.
+Review and confirmation remain mandatory. Never infer a clock from the device time zone.
+
+| Program | Handling | Evidence |
+| --- | --- | --- |
+| Pipster, including funded Entry | 17:00 America/New_York, opening equity. Entry evaluation has no daily reset. | [Loss limits](https://www.pipster.io/faq) |
+| E8 Pro, One and Classic with daily loss | Midnight server time. Fixed percentage of initial size measured from the new day's starting balance. Europe/Athens represents the seasonal offsets. Its exact switch dates are unconfirmed, so withhold this daily row in March and October 24 through November 10 UTC. The date ranges are conservative product safeguards. | [Daily drawdown](https://help.e8markets.com/en/articles/11769446-daily-drawdown) and [server clock](https://help.e8markets.com/en/articles/10305202-server-time) |
+| FundingPips Standard and Pro two-step evaluations | Offer the observed winter 20:00 UTC countdown only as a manual confirmation shortcut. Published hours conflict. Keep the existing program, season, opening evidence and pilot checks. | [Dashboard observations](FUNDINGPIPS_RESET_EVIDENCE.md) |
+| Other or unmatched accounts | Leave clock fields editable. Unsupported programs and trials gain no new limit coverage. | Account agreement required |
+
+E8 One's dynamic maximum remains reference-only. Free trials retain their separate flow.
+No existing account is rewritten. For rollback remove the UI suggestions first and keep
+the server's clock guard for profiles already saved with the seasonal proxy.
+
+The profile picture first uses the approved Telegram login image. If missing or unreachable,
+the founder workspace makes one session-bound request to `GET /auth/me/avatar` per source.
+The server checks the exact founder, limits requests and returns a small re-encoded JPEG
+or an empty result. No user-supplied identity, arbitrary URL, shared cache or local storage.
+When no photo is accessible, initials remain. Verify photo, saved rules, self-service linking
+and sync on an authorized founder session before accepting live behavior.
 
 ## Published firm rules (presets)
 
@@ -25,7 +56,7 @@ For both evaluations a fixed floor is checked against the lower of balance and e
 
 Left unconfirmed:
 
-- **Reset time and zone.** The help center says "00:00 Platform Time" without naming a zone. The repo's own
+- **Reset time and zone.** The help center gives midnight platform time. The exact cutover is disputed. The repo's own
   evidence (`docs/FUNDINGPIPS_RESET_EVIDENCE.md`) recorded dashboards ending at 20:00 UTC.
 - **Master (funded) limits.**
 - Other programs.

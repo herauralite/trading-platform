@@ -127,9 +127,9 @@
   const ADVANCED=['basis','fromRef','reset','zone','mode','ref'];
   function setupUnverified(v){
     const m=[];
-    if(!v.basis||(v.basis==='starting'&&!v.fromRef))m.push('basis');
-    if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(v.reset||'')||!validZone((v.zone||'').trim()))m.push('reset');
-    if(!v.mode||!v.ref||(v.ref==='lower'&&v.mode!=='static'))m.push('drawdown');
+    if(!noDaily(v)&&(!v.basis||(v.basis==='starting'&&!v.fromRef)))m.push('basis');
+    if(!noDaily(v)&&(!/^([01]\d|2[0-3]):[0-5]\d$/.test(v.reset||'')||!validZone((v.zone||'').trim())))m.push('reset');
+    if(!(e8Choice(v)&&v.program.startsWith('e8One'))&&(!v.mode||!v.ref||(v.ref==='lower'&&v.mode!=='static')))m.push('drawdown');
     return m;
   }
   function setupFirstStep(v){const m=setupMissing(v);return m[0].length?0:m[1].length?1:2}

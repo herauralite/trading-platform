@@ -870,6 +870,17 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     row["counted_from"] = counted_from
     if not fr.get("dailyReset") or not zone(fr.get("dailyResetZone")):
         return unavailable(row, "Needs the time your firm's trading day resets and its time zone.", ACT_DAILY("Add reset time"))
+    # E8 publishes midnight UTC+2/+3 but not an exact transition calendar.
+    # Athens is a seasonal proxy. Withhold only this row across uncertain switches.
+    if (fr["dailyReset"], fr["dailyResetZone"]) == ("00:00", "Europe/Athens") and (
+        ((f.profile or {}).get("programChoice") or {}).get("firm") == "e8"
+        or re.fullmatch(r"e8[ -]?markets", (f.broker_name or "").strip(), re.I)
+    ):
+        for cut in (f.summary_at or f.now, f.now):
+            date = cut.astimezone(timezone.utc)
+            if date.month == 3 or (date.month == 10 and date.day >= 24) or (date.month == 11 and date.day <= 10):
+                return unavailable(row, "Confirm the E8 server offset during the seasonal clock change.",
+                                   ACT_DAILY("Check reset"), label="Check reset")
     if counted_from not in ("sod_balance", "sod_equity") and base != "sod_higher":
         return unavailable(row, "Needs what each day's loss is counted from: start-of-day balance or equity.", ACT_DAILY())
     if base == "sod_higher":

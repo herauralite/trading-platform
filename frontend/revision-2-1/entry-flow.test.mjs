@@ -143,6 +143,8 @@ async function founderSetup(status,options={}){
  a.fetch=async(url,opts={})=>{
   const path=new URL(url).pathname;
   const reply=(body,status=200)=>({ok:status<300,status,json:async()=>body});
+  if(path==='/auth/me/avatar'&&options.avatar)return options.avatar(opts,reply)
+  if(path==='/auth/me'&&options.photo)return reply({user:{telegram_user_id:'900000001',first_name:'Test',photo_url:options.photo},accounts:[]})
   if(path==='/discipline/founder-access')return options.revoked?reply({},404):reply({allowed:true});
   if(path.endsWith('/connections')&&(opts.method||'GET')==='GET')return reply({service:{accepting_connections:true},connections:state?[{card:card()}]:[]});
   if(path==='/account-setup/profiles')return reply({profiles:options.listed?[{connection_id:7,version:1,profile:options.listed}]:[]});
@@ -631,7 +633,7 @@ test('a novice can save only phase, target, daily loss and maximum loss: saved a
   assert.equal(q(w,'#advancedRules').open,false)
   f.elements.target.value='8';f.elements.daily.value='5';f.elements.overall.value='10'
   f.requestSubmit();await until(()=>title(w)==='Review account')
-  assert.match(q(w,'.unverifiedNote').textContent,/Monitoring off.*alerts stay off/s)
+  assert.match(q(w,'.unverifiedNote').textContent,/Partial rules.*Account sync.*alerts stay off/s)
   assert.equal(q(w,'#ruleSummary .protectionOff'),null,'one status line, not stacked disclaimers');assert.equal(q(w,'#setupHint').hidden,true)
   assert.equal(q(w,'.resetBasis'),null)
   f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
@@ -654,7 +656,7 @@ test('published Pro rules with no advanced details: provenance kept, still unver
   const card={id:7,account_key:'mtapi:7',masked_login:'…1234',currency:'USD',status:'active',broker_name:'FundingPips'}
   assert.equal(ctx.TaliRevisionData.fromApi(card,p,null,null).setupDetail,'unverified')
   w.eval('accounts=accounts.map(a=>({...a,setupStatus:"saved",setupDetail:"unverified"}));page="accounts";render()')
-  assert.match(q(w,'.accountcard').textContent,/Monitoring off.*Limit protection unavailable.*Add limit details/s)
+  assert.match(q(w,'.accountcard').textContent,/Limit details needed.*Account sync.*Add limit details/s)
  }finally{w.close()}
 })
 test('invalid optional details are refused, valid ones make the setup measurable',async()=>{
@@ -866,12 +868,12 @@ test('First visit shortcuts keep the selected connection and gated setup flow',a
   const profile=()=>click(w,'button.profile-avatar')
   profile()
   assert.deepEqual(Array.from(w.document.querySelectorAll('#dialog .menurow b'),b=>b.textContent),
-   ['Phase & limits','Workspace settings','Sign out on this browser'])
+   ['Phase & limits','Add account','Workspace settings','Sign out on this browser'])
   assert.match(q(w,'.menurow[data-profile-id="mtapi:7"]').textContent,/1234/)
   click(w,'.menurow[data-profile-id]')
   await until(()=>q(w,'#linkRules'))
   click(w,'[data-close]')
-  click(w,'[data-page=accounts]');click(w,'[data-open=add]')
+  profile();click(w,'.menurow[data-open=add]')
   await until(()=>q(w,'#connectAccountForm'))
   assert.deepEqual(posts,[]);assert.deepEqual(puts,[])
  }finally{w.close()}
@@ -1047,7 +1049,9 @@ test('Pipster program suggestions use the selected phase and never write Funding
    f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
    const p=puts[0].profile
    assert.equal(p.preset,undefined)
-   assert.equal(p.firmRules.dailyReset,undefined)
+   assert.equal(p.firmRules.dailyReset,'17:00')
+   assert.equal(p.firmRules.dailyResetZone,'America/New_York')
+   assert.equal(p.firmRules.dailyLoss.base,'sod_equity')
    assert.equal(p.firmRules.overallMode,undefined)
    if(stage==='funded'){
     assert.deepEqual(p.master.firmMin,{unit:'amount',value:'100'})
@@ -1121,7 +1125,15 @@ test('E8 selected terms, both stages, no daily option, no preset authority',asyn
    assert.deepEqual(profile.programChoice,{firm:'e8',program})
    assert.equal(profile.preset,undefined)
    assert.equal(w.TaliRevisionEntry.setup.values(profile,'USD').program,program)
-   if(!daily)assert.equal(profile.firmRules.dailyLoss,undefined)
+   if(!daily){
+    assert.equal(profile.firmRules.dailyLoss,undefined)
+    assert.equal(profile.firmRules.dailyReset,undefined)
+   }else{
+    assert.equal(profile.firmRules.dailyReset,'00:00')
+    assert.equal(profile.firmRules.dailyResetZone,'Europe/Athens')
+    assert.equal(profile.firmRules.dailyLoss.base,'starting')
+    assert.equal(profile.firmRules.dailyFrom,'sod_balance')
+   }
   }finally{w.close()}
  }
 })
@@ -1206,5 +1218,87 @@ test('A different connected firm pauses before any rules can be applied',async()
   assert.equal(q(w,'#linkRules'),null)
   assert.deepEqual(puts,[])
   assert.ok(q(w,'#dialog [data-profile-id="mtapi:7"]'))
+ }finally{w.close()}
+})
+
+test('returning traders can fill a missing reset directly, preserving their saved amounts',async()=>{
+ for(const broker of ['Fixture','Pipster','E8 Markets']){
+  const profile=structuredClone(savedProfile)
+  delete profile.firmRules.dailyReset;delete profile.firmRules.dailyResetZone
+  if(broker==='Pipster')profile.programChoice={firm:'pipster',program:'pip2'}
+  if(broker==='E8 Markets'){
+   profile.programChoice={firm:'e8',program:'e8Classic'}
+   profile.evaluation.phaseCount=1;profile.size.amount='50000'
+  }
+  const {w,puts}=await founderSetup('active',{profile,listed:profile,detected:{...fpDetected,broker}})
+  try{
+   click(w,'button.profile-avatar');click(w,'.menurow[data-profile-id]')
+   await until(()=>q(w,'[data-setup-edit]'))
+   assert.doesNotMatch(q(w,'#dialog').textContent,/Monitoring off|No room to trade/i)
+   click(w,'[data-setup-edit]')
+   const f=q(w,'#linkRules')
+   assert.equal(title(w),'Set your limits')
+   assert.equal(q(w,'#advancedRules').open,true)
+   assert.equal(f.elements.reset.disabled,false)
+   assert.equal(f.elements.reset.value,broker==='Fixture'?'':broker==='Pipster'?'17:00':'00:00')
+   assert.equal(f.elements.basis.value,'sod_balance')
+   assert.equal(puts.length,0)
+   f.elements.reset.value='14:30';f.elements.zone.value='UTC'
+   f.requestSubmit();await until(()=>title(w)==='Review account')
+   f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
+   assert.equal(puts[0].profile.firmRules.dailyReset,'14:30')
+   assert.equal(puts[0].profile.firmRules.dailyResetZone,'UTC')
+   assert.equal(puts[0].profile.firmRules.dailyLoss.value,'5')
+  }finally{w.close()}
+ }
+})
+
+test('FundingPips conflicting winter countdown is opt-in and never applied across logins',async()=>{
+ for(const masked_login of ['…1234','…4321']){
+  const {w,puts}=await openSetup({detected:{...fpDetected,masked_login}})
+  try{
+   tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="1"]');tap(w,'[data-size="50000"]')
+   const f=q(w,'#linkRules');f.requestSubmit();await until(()=>title(w)==='Set your limits')
+   assert.equal(f.elements.reset.value,'')
+   if(masked_login==='…1234'){
+    click(w,'[data-use-clock]')
+    assert.equal(f.elements.reset.value,'20:00');assert.equal(f.elements.zone.value,'UTC')
+   }else assert.equal(q(w,'[data-use-clock]'),null)
+   assert.equal(puts.length,0)
+  }finally{w.close()}
+ }
+})
+
+test('missing and failed Telegram URLs use one session-only avatar request, never after logout',async()=>{
+ for(const photo of [null,'https://t.me/i/userpic/320/missing.jpg']){
+  let calls=0,finish
+  const {w}=await founderSetup('active',{photo,avatar:(opts,reply)=>{
+    calls++;assert.equal(opts.headers.Authorization,'Bearer '+session)
+    return new Promise(resolve=>{finish=()=>resolve(reply({jpeg:'/9j/AA=='}))})
+  }})
+  try{
+   if(photo)q(w,'button.profile-avatar img').dispatchEvent(new w.Event('error'))
+   await until(()=>!!finish)
+   click(w,'button.profile-avatar')
+   if(photo)w.eval('clearWorkspace()')
+   finish();await pause(30)
+   assert.equal(calls,1)
+   assert.equal(w.document.querySelectorAll('.profile-avatar img[src^="data:image/jpeg"]').length,photo?0:2)
+   assert.doesNotMatch(JSON.stringify(w.localStorage),/9j\//)
+  }finally{w.close()}
+ }
+})
+
+test('Add limit details on the card opens the missing reset without a review loop',async()=>{
+ const profile=structuredClone(savedProfile)
+ delete profile.firmRules.dailyReset;delete profile.firmRules.dailyResetZone
+ const {w,puts}=await founderSetup('active',{profile,listed:profile,detected})
+ try{
+  click(w,'[data-page=accounts]')
+  click(w,'.walletCard [data-fill-limits]')
+  await until(()=>title(w)==='Set your limits')
+  assert.equal(q(w,'#advancedRules').open,true)
+  assert.equal(w.document.activeElement.name,'reset')
+  assert.equal(puts.length,0)
  }finally{w.close()}
 })

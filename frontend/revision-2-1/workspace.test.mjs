@@ -299,3 +299,16 @@ test('daily limit display expires exactly at provider reset, before the next pol
  assert.equal(ctx.walletLimit(a),'')
  assert.equal(D.fromApi(card,profile,sample,closed,cutoff).rules[0].status,'unknown')
 })
+
+test('missing reset preserves fresh activity and independent overall measurements',()=>{
+ const ctx=vm.createContext({esc:String,money:String,Date:{now:()=>now}})
+ vm.runInContext(html.slice(html.indexOf('function walletLimit('),html.indexOf('function accountCard(')),ctx)
+ const s=structuredClone(snap)
+ s.guardian_progress.rows[0]={id:'daily_loss',measurable:false}
+ const a=D.fromApi(card,{...profile,firmRules:{dailyLoss:{base:'sod_balance'},overall:{base:'starting'},overallMode:'static',overallRef:'equity'}},s,closed,now)
+ assert.equal(a.freshness,'fresh');assert.equal(a.balance,50000)
+ assert.equal(a.positions.length,0);assert.equal(a.closed.length,1)
+ assert.equal(a.rules[0].status,'unknown');assert.equal(a.limitAlerts,false)
+ assert.match(ctx.walletLimit(a),/Overall drawdown remaining.*4000/)
+ assert.equal(ctx.walletLimit({...a,freshness:'delayed'}),'')
+})

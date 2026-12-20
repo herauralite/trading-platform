@@ -27,6 +27,9 @@ with sync_playwright() as pw:
     def res(data,code=200):
      return r.fulfill(json=data,status=code,headers={'access-control-allow-origin':site,'access-control-allow-methods':'GET, POST, PUT, DELETE, OPTIONS','access-control-allow-headers':'authorization,content-type'})
     if req.method=='OPTIONS':return res({})
+    if path=='/auth/me/avatar':
+     assert req.headers.get('authorization')=='Bearer synthetic-session'
+     return res({'jpeg':'/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAEAAQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABgf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCLAGVxf//Z'})
     if path=='/discipline/founder-access':return res({'allowed':True})
     now=datetime.now(timezone.utc)
     if path.endswith('/7/snapshot'):
@@ -85,6 +88,13 @@ with sync_playwright() as pw:
     p.locator('#dialogTitle').filter(has_text=step).wait_for()
     assert p.locator('#dialog').evaluate('d=>d.scrollWidth<=d.clientWidth+1'),(step,width)
    p.locator('.horizon [data-check-session]').wait_for()
+   p.locator('button.profile-avatar img').wait_for(state='visible')
+   p.click('button.profile-avatar')
+   check('Your profile')
+   p.locator('#dialog .profile-avatar img').wait_for(state='visible')
+   p.click('#dialog .menurow[data-open=add]')
+   p.locator('#connectAccountForm').wait_for()
+   p.click('#dialog [data-close]')
    assert p.locator('.deskChoices [data-desk]').all_inner_texts()==['Performance','Trades','News','Routine','Portfolio']
    p.click('[data-desk=Routine]')
    p.locator('[data-date-read]').first.wait_for()
