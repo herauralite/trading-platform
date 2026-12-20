@@ -49,3 +49,9 @@ The reviewed head `b11825c00a9c5d83478e01d8443b3053a8974902` passed independent 
 Owner-authorized production merge `354a38068ee16ca2c2c584f8410c462e8c5a936b` is serving on Vercel and Railway. Both canonical web aliases and the founder bundle were checked. API startup and database readiness returned OK. No pilot or flag changes. Track main checks separately on the [merge commit](https://github.com/herauralite/trading-platform/commit/354a38068ee16ca2c2c584f8410c462e8c5a936b).
 
 Pending private acceptance requires normal owner authentication, a matching E8 login, completed first sync, broker reconciliation and live S1–S5. Do not infer trial limit protection or payout eligibility. No public rollout or broader provider approval.
+
+## Production smoke check · December 19, 2026
+
+All four push workflows passed on `354a3806`. Normal Telegram authentication opened the gated founder workspace. Existing account cards, refresh timestamps, scene controls and the Add account dialog rendered. The Match-Trader worker reported startup. The initial deployment observation showed successful HTTP responses and no runtime traceback or critical error markers. This is a point-in-time check. Individual account identifiers and financial data are excluded.
+
+The owner must enter a read-only E8 key in the production form. E8 first-sync reconciliation and live S1–S5 remain open. No production control identity was used. Control denial was tested in isolated QA.
