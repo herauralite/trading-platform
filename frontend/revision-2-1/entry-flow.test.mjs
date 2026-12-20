@@ -533,9 +533,13 @@ test('FundingPips Pro: suggested firm, three taps, only missing essentials, expl
   assert.match(q(w,'#quickRules p:not(.srLive)').textContent,/Suggested from the broker name/)
   assert.equal(q(w,'#linkRules [name=size]').value,'','balance is never used as the starting size')
   assert.equal(q(w,'#linkRules [data-program=""]').getAttribute('aria-pressed'),'false','no program is chosen for the trader')
+  const art=q(w,'.wizardArt[data-step="2"]')
+  assert.ok(art?.querySelector('.skyArt'))
   tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="1"]');tap(w,'[data-size="100000"]')
+  assert.equal(q(w,'.wizardArt'),art,'choosing a size does not restart the scene')
   assert.match(q(w,'.presetSource').textContent,/checked/);assert.ok(q(w,'.presetSource a[href^="https://help.fundingpips.com/"][rel~=noopener]'))
   q(w,'#linkRules').requestSubmit();await until(()=>title(w)==='Set your limits')
+  assert.equal(w.document.querySelectorAll('.wizardArt[data-step="3"] .stepPips .fill').length,3)
   for(const k of ['target','daily','overall','basis','mode'])assert.ok(!visibleFields(w).includes(k),k+' comes from the published rules')
   assert.equal(q(w,'#advancedRules').open,false,'technical details stay optional and closed')
   q(w,'#advancedRules').open=true
@@ -545,6 +549,7 @@ test('FundingPips Pro: suggested firm, three taps, only missing essentials, expl
   assert.match(q(w,'#advPreset').textContent,/higher opening balance or equity.*fixed · starting balance.*lower of balance and equity.*reset unconfirmed/s,'formula and reset wording live in Advanced')
   const f=q(w,'#linkRules');f.elements.reset.value='20:00';tap(w,'[data-zone="UTC"]');f.elements.ref.value='lower'
   f.requestSubmit();await until(()=>title(w)==='Review account')
+  assert.equal(w.document.querySelectorAll('.wizardArt[data-step="4"] .stepPips .fill').length,4)
   const text=q(w,'#ruleSummary').textContent
   assert.equal(q(w,'#ruleSummary details.summaryDetail').open,false,'measurement rows are collapsed on review')
   for(const want of ['Phase 1 of 2','$100,000.00','6% · $6,000.00','3%','Higher opening balance or equity','20:00 · UTC','Fixed · starting balance · Lower of balance and equity'])assert.ok(text.includes(want),want)

@@ -691,8 +691,6 @@ body.reduce *,body.reduce *::before,body.reduce *::after{animation-duration:.001
 .firmChoices button{display:grid;gap:5px;border:1px solid #3a5064;border-radius:15px;padding:14px 8px;text-align:center;font:inherit;font-weight:680;min-width:0;background:#233749;color:#deeffb;transition:background .2s,border-color .2s;cursor:pointer}
 .firmChoices button[aria-pressed=true]{border-color:#70ceff;box-shadow:0 0 0 1px #70ceff inset;background:linear-gradient(145deg,#214b68,#203c53);color:#fff}
 .firmChoices button:focus-visible{outline:3px solid #87e3ce;outline-offset:2px}
-.firmGuide .firmChoices button small{display:block;font-size:11.5px;color:#b4cfe0;line-height:1.3;font-weight:500}
-.firmChoices [aria-pressed=true] small{color:#8ce4ff!important}
 .firmAdvice{color:#b5cede;margin:14px 0 16px;overflow-wrap:anywhere;line-height:1.55}
 .firmAdvice a,.firmGuide a{color:#83d6ff;text-decoration:none;font-weight:600;white-space:nowrap}
 .firmGuide .btn{width:100%;font-size:15px}
@@ -1598,8 +1596,6 @@ body:not(.reduce) .tracePad:hover .traceOrb{animation:focusDot .44s ease-out}
 .firmChoices button{display:grid;gap:5px;border:1px solid #3a5064;border-radius:15px;padding:14px 8px;text-align:center;font:inherit;font-weight:680;min-width:0;background:#233749;color:#deeffb;transition:background .2s,border-color .2s;cursor:pointer}
 .firmChoices button[aria-pressed=true]{border-color:#70ceff;box-shadow:0 0 0 1px #70ceff inset;background:linear-gradient(145deg,#214b68,#203c53);color:#fff}
 .firmChoices button:focus-visible{outline:3px solid #87e3ce;outline-offset:2px}
-.firmGuide .firmChoices button small{display:block;font-size:11.5px;color:#b4cfe0;line-height:1.3;font-weight:500}
-.firmChoices [aria-pressed=true] small{color:#8ce4ff!important}
 .firmAdvice{color:#b5cede;margin:14px 0 16px;overflow-wrap:anywhere;line-height:1.55}
 .firmAdvice a,.firmGuide a{color:#83d6ff;text-decoration:none;font-weight:600;white-space:nowrap}
 .firmGuide .btn{width:100%;font-size:15px}
@@ -1610,9 +1606,6 @@ body:not(.reduce) .tracePad:hover .traceOrb{animation:focusDot .44s ease-out}
 .profile-avatar img[hidden]{display:none}
 #linkWelcome{margin:-2px 0 16px;position:relative;isolation:isolate;overflow:hidden;border-radius:18px;background:#162d46}
 #linkWelcome .skyArt{height:100%;width:100%;position:absolute;inset:0;z-index:-1}
-#linkWelcome .joinTitle{padding:28px 18px;background:linear-gradient(90deg,#102139ec,transparent)}
-#linkWelcome h2{margin:8px 0 0;color:#fff;font-size:clamp(23px,5vw,32px);letter-spacing:-1px}
-#linkWelcome small{letter-spacing:2px;color:#bde3ff;font-weight:700}
 #dialog:has(#linkWelcome){width:min(520px,100%);max-height:94dvh}
 #dialog:has(#linkWelcome) #ticket{display:none}
 #connectAccountForm .firmChoices button{font-size:14px;min-width:0;padding:12px 6px}
@@ -1624,14 +1617,34 @@ body:not(.reduce) .tracePad:hover .traceOrb{animation:focusDot .44s ease-out}
 #connectAccountForm:has(#linkWelcome){grid-template-columns:minmax(0,1fr);margin-top:10px}
 #connectAccountForm:has(#linkWelcome)>*{grid-column:1;min-width:0}
 #connectAccountForm .firmGuide,#connectAccountForm .firmAdvice{margin-bottom:0}
-#linkWelcome .joinTitle{background:linear-gradient(90deg,#102139ed,#10213980 48%,transparent)}
-#linkWelcome h2{line-height:1.08}
-#linkWelcome small{font-size:11px}
 .howKey summary{cursor:pointer;font-weight:600;color:var(--action);padding:8px 0}
 .sessionCheck .checkOptions{flex-wrap:wrap;max-height:148px;overflow:auto}
 .sessionHome .otherLimits{min-width:0}
 #journal .tapeDetail b,.dawnLedger b,.journalStats strong{overflow-wrap:anywhere}
 .horizon.dawn .dawnCopy{overflow-wrap:anywhere}
+/* Programs walkthrough, with a separate confirmation for live account rules. */
+#dialog .wizardArt{position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:end;min-height:144px;border:0;border-radius:16px;padding:0;container-type:inline-size}
+#dialog .wizardArt .skyArt{position:absolute;inset:0;width:100%;height:100%;max-width:none;transform:none;opacity:1}
+#dialog .wizardText{width:100%;position:relative;z-index:1;padding:20px 16px;color:#f0f8ff;background:linear-gradient(90deg,#0c2136e8,#142b40a0 38%,transparent 89%),linear-gradient(0deg,#13283ce0,transparent 83%)}
+#dialog .wizardText h2{font-size:clamp(23px,7cqw,30px);letter-spacing:-.035em;line-height:1.17;margin:13px 0 0;color:white}
+.stepLine,.stepPips{display:flex;align-items:center;gap:4px}
+.stepLine{justify-content:space-between;font-size:10px;letter-spacing:.1em;font-weight:650;flex-wrap:wrap}
+.stepPips{background:#0e253f73;padding:7px 9px;border-radius:12px}
+.stepPips i{width:clamp(10px,4cqw,20px);height:4px;border-radius:4px;background:#bedaf764}
+.stepPips i.fill{background:#75d9ff}
+#ticket.wizardTicket{padding:0 0 12px;overflow:hidden}
+#ticket.wizardTicket .ticketId,#ticket.wizardTicket #ruleTotals{margin-inline:14px}
+#dialog .firmChoices button{justify-content:center;align-items:center}
+@media(min-width:880px){#linkRules>.wizardTicket{grid-column:1;grid-row:1/5}}
+@media(max-height:750px),(max-width:435px){#dialog .wizardArt{min-height:121px}}
+@keyframes wizUp{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+@keyframes tapWiz{0%{transform:scale(.97)}65%{transform:scale(1.016)}100%{transform:none}}
+@media(prefers-reduced-motion:no-preference){
+ body:not(.reduce) :is(.wizardText,.firmEntry .firmGuide,#linkRules .verifiedCard,#linkRules>.linkGrid,#ruleSummary,#trialInfo,#trialSize){animation:wizUp .34s ease-out both}
+ body:not(.reduce) :is(.firmEntry .firmGuide,#linkRules .verifiedCard,#trialSize){animation-delay:45ms}
+ body:not(.reduce) :is(#linkRules>.linkGrid,#ruleSummary,#trialInfo){animation-delay:85ms}
+ body:not(.reduce) :is(.firmChoices button,#linkRules .chip)[aria-pressed=true]{animation:tapWiz .27s ease-out}
+}
 </style></head><body><div class="layout" id="shell"><aside class="rail" id="rail"></aside><div><header class="top" id="top"></header><main id="main" class="page" tabindex="-1"></main></div><nav class="bottomnav" id="mobile" aria-label="Main navigation"></nav></div><div class="overlay" id="overlay" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" id="dialog"></section></div><div class="sr" role="status" id="announce"></div><script>
 /* TaliTrade adaptive workspace — isolated design implementation. No network or execution. */
 // Display-only state mapping: authoritative statuses, never infer risk from a balance or missing field.
@@ -1787,7 +1800,18 @@ document.addEventListener('click',e=>{
   if(b.dataset.profileId&&a.connectionStatus==='active')void beginProfile(a.id,false,false,'',b.hasAttribute('data-fill-limits'));
 });
 const ticketRow=(label,value)=>'<div class="row" style="justify-content:space-between">'+label+value+'</div>';
-function stepHeader(n,label,replace=false){
+function wizardArt(n,title,total=4){
+ const pips=Array.from({length:total},(_,i)=>'<i class="'+(i<n?'fill':'')+'"></i>').join('');
+ return '<section '+(n===1?'id="linkWelcome" ':'')+'class="horizon dawn wizardArt" data-step="'+n+'" data-scene="arctic" data-light="'+(n<=2?2:1)+'">'+
+  renderLandscape('arctic','onboard')+'<div class="wizardText"><div class="stepLine"><span>MATCH-TRADER &nbsp; / &nbsp; 0'+n+' OF 0'+total+'</span>'+
+  '<span class="stepPips" aria-hidden="true">'+pips+'</span></div><h2>'+esc(title)+'</h2></div></section>';
+}
+function stepHeader(n,label,replace=false,trial=false){
+ if(n>1){
+  const title=trial?(n===2?'Practice balance':'Review trial'):['','','Your account','Your trading rules','Confirm your rules'][n];
+  return '<div id="ticket" class="wizardTicket">'+wizardArt(n,title,trial?3:4)+
+   '<div class="ticketId"><b>'+esc(label)+'</b><span class="num muted" id="cashSize"></span></div><div id="ruleTotals"></div></div>';
+ }
  const link=n===1;
  const top='<div class="ticketTop">'+brandLogo+'<span>Step '+n+' / 4</span></div>';
  const art=link?'<h2 class="connectTitle">'+(replace?'Verify this login':'Connect with Match-Trader')+'</h2><p class="connectSub">Read-only access · No trading permissions</p>':'';
@@ -2200,25 +2224,25 @@ function manageDialog(id){
   '<p role="status" id="manageNotice"></p>'+
   (canRemove(a)?'<div class="divider"></div><h3>Disconnect</h3><p class="small muted">Separate from archiving: stops syncing and deletes the saved key. You confirm on the next screen.</p>'+btn('Disconnect account…','data-remove-login="'+esc(a.id)+'"','link'):''));
 }
-async function setArchived(id,archive){
+async function setArchived(id,archive,button){
  const token=acceptedToken,all=[...accounts,...archivedAccounts],a=all.find(x=>x.id===id);
  if(!a||archiveBusy||!prefsAvailable||!archiveKey(id)||!token||storedToken()!==token)return;
- const inDialog=$('#dialogTitle')?.textContent==='Manage account',notice=$('#manageNotice'),button=$(`[data-${archive?'archive':'restore'}="${id}"]`);
+ const inDialog=!!button&&$('#dialog').contains(button),notice=inDialog?$('#manageNotice'):null;
  archiveBusy=true;prefsEpoch++;if(button)button.disabled=true;if(notice)notice.textContent=archive?'Archiving…':'Restoring…';
  try{
   const res=await entryRequest('/account-workspace/archive',{token,method:'PUT',body:{account:id,archived:archive},guard:()=>acceptedToken===token&&storedToken()===token});
   if(acceptedToken!==token||storedToken()!==token)return;
-  if(!Array.isArray(res?.archived))throw Error('Unexpected answer');
+  if(!Array.isArray(res?.archived)||res.archived.includes(id)!==archive)throw Error('Unexpected answer');
   prefsEpoch++;archivedIds=new Set(res.archived.filter(archiveKey));
   // The server forgets an archived remembered login; mirror its answer unless a newer choice is in flight.
   if(!selectionBusy&&(res.selected===null||typeof res.selected==='string'))rememberedId=res.selected;else if(archive&&rememberedId===id)rememberedId=null;
   splitAccounts([...accounts,...archivedAccounts]);
   settleSelection();
   archiveUndo=archive?{id,label:'#'+a.number,page}:null;
-  if(inDialog||$('#dialogTitle')?.textContent==='Notifications')closeDialog();
+  if(inDialog&&button.isConnected)closeDialog();
   renderSync();
   $('#announce').textContent=archive?'Account archived. Monitoring settings unchanged.':'Account restored.';
-  ($('#archiveUndo button')||$('#main'))?.focus();
+  if($('#overlay').hidden)($('#archiveUndo button')||$('#main'))?.focus();
  }catch(e){
   if(e.status===401&&token===storedToken()){rejectSession(token);return}
   if(acceptedToken!==token)return;
@@ -2232,8 +2256,8 @@ document.addEventListener('click',e=>{
  if(!b||!founderPilot||!workspaceAccepted)return;
  if('retrySelection'in b.dataset){if(selectionFailed?.id===selected){rememberSelection(selected);renderSync();$('#announce').textContent='Saving your account choice…'}return}
  if(b.dataset.manage){manageDialog(b.dataset.manage);return}
- if(b.dataset.archive){void setArchived(b.dataset.archive,true);return}
- if(b.dataset.restore){void setArchived(b.dataset.restore,false);return}
+ if(b.dataset.archive){void setArchived(b.dataset.archive,true,b);return}
+ if(b.dataset.restore){void setArchived(b.dataset.restore,false,b);return}
  if('showArchived'in b.dataset){e.stopImmediatePropagation();closeDialog();page='accounts';render();$('#archivedAccounts')?.scrollIntoView({block:'start'});$('#archivedAccounts h2,#archivedAccounts h3')?.setAttribute('tabindex','-1');$('#archivedAccounts h2,#archivedAccounts h3')?.focus({preventScroll:true})}
 });
 function removalLink(a){
@@ -3795,7 +3819,7 @@ function openTrial(ctx){
  if(!confirmedE8(ctx))return openDialog('Check your account','<p>Reopen setup after E8 Markets confirms this login and currency.</p>');
  const saved=profile?.trial;
  const field=(k,label,max=100)=>'<label>'+label+'<input type="number" inputmode="decimal" name="'+k+'" min="0.01" step="0.01" max="'+max+'" required></label>';
- openDialog('E8 free trial','<form id="linkRules" class="pillarform">'+stepHeader(2,'E8 Markets · '+card.masked_login)+
+ openDialog('E8 free trial','<form id="linkRules" class="pillarform">'+stepHeader(2,'E8 Markets · '+card.masked_login,false,true)+
   '<p class="small muted">Practice account · No payouts</p><fieldset id="trialSize"><legend>Starting balance · USD</legend><div class="chips">'+
   '<button class="chip" type="button" data-trial-size="100000">$100K</button><button class="chip" type="button" data-trial-size="">Other</button></div></fieldset>'+
   '<section hidden id="trialInfo"><div id="trialPreview"></div><div class="linkGrid" id="trialEdit">'+field('amount','Starting balance · USD',10000000000)+field('target','Profit target (%)')+field('daily','Daily loss (%)')+field('overall','Maximum loss (%)')+'</div>'+
@@ -3811,8 +3835,7 @@ function openTrial(ctx){
   for(const k of ['amount','target','daily','overall'])form.elements[k].value=k==='amount'?amount:terms?.[k]||'';
   edit.hidden=!!terms;$('#editTrial').hidden=!terms;
   $('#trialPreview').innerHTML=terms?'<div class="eyebrow">'+(saved?'Your saved terms':'Suggested · Confirm with E8')+'</div><h3>'+money(Number(amount),'USD')+' · Trial</h3>'+trialFigures(terms):'';
-  form.querySelector('.ticketTop span').textContent='Review trial';
-  form.querySelectorAll('.ticketProgress i').forEach(i=>i.classList.add('fill'));
+  form.querySelector('#ticket').outerHTML=stepHeader(3,'E8 Markets · '+card.masked_login,false,true);
  }
  if(saved)show(profile.size.amount,saved);
  form.querySelectorAll('[data-trial-size]').forEach(b=>b.onclick=()=>{
@@ -3881,11 +3904,11 @@ function showSavedSetup(ctx){
 }
 // Static public evidence only. The broker endpoint is never selected from this directory.
 const firmDirectory={
- fp:{name:'FundingPips',link:'https://help.fundingpips.com/hc/en-us/articles/54053992599569-Match-Trader',badge:'Check login',help:'Open your Match-Trader account. Look for API Access under your profile. The Free Trial uses MT5. Choose a Match-Trader login here.'},
- e8:{name:'E8 Markets',link:'https://help.e8markets.com/en/articles/9005203-how-to-log-in-to-your-matchtrader-account',badge:'Check access',help:'Use your E8 Match-Trader login. Open API Access and allow read access only. Leave all trading actions off.'},
- pip:{name:'Pipster',link:'https://www.pipster.io/connect-ai',badge:'Token guide',help:'Open Accounts in Pipster, select Trade, then open your Match-Trader profile and choose API Access → Generate token.'},
- fn:{name:'FundedNext',badge:'US trial · Check access',link:'https://help.fundednext.com/en/articles/8902893-fundednext-free-trial-rules',help:'US free trial only. API access is untested. Confirm journal permission and a read-only token with FundedNext before linking.'},
- other:{name:'Another firm',link:'https://app.theneo.io/match-trade/trader-api',badge:'Manual rules',help:'Check with your firm that a read-only journal is permitted. If API Access is missing, ask your firm to enable the Trader API.'}
+ fp:{name:'FundingPips',link:'https://help.fundingpips.com/hc/en-us/articles/54053992599569-Match-Trader',help:'Open your Match-Trader account. Look for API Access under your profile. The Free Trial uses MT5. Choose a Match-Trader login here.'},
+ e8:{name:'E8 Markets',link:'https://help.e8markets.com/en/articles/9005203-how-to-log-in-to-your-matchtrader-account',help:'Use your E8 Match-Trader login. Open API Access and allow read access only. Leave all trading actions off.'},
+ pip:{name:'Pipster',link:'https://www.pipster.io/connect-ai',help:'Open Accounts in Pipster, select Trade, then open your Match-Trader profile and choose API Access → Generate token.'},
+ fn:{name:'FundedNext',link:'https://help.fundednext.com/en/articles/8902893-fundednext-free-trial-rules',help:'US free trial only. API access is untested. Confirm journal permission and a read-only token with FundedNext before linking.'},
+ other:{name:'Another firm',link:'https://app.theneo.io/match-trade/trader-api',help:'Check with your firm that a read-only journal is permitted. If API Access is missing, ask your firm to enable the Trader API.'}
 };
 function firmFromBroker(broker){
  const clean=String(broker||'').trim();
@@ -3925,9 +3948,9 @@ function pipsterNote(t){
 }
 function firmGuideMarkup(selected=''){
  const options=Object.entries(firmDirectory).map(([id,f])=>
-  `<button type="button" data-firm-guide="${id}" aria-pressed="${id===selected}"><span>${f.name}</span><small>${f.badge}</small></button>`).join('');
+  `<button type="button" data-firm-guide="${id}" aria-pressed="${id===selected}"><span>${f.name}</span></button>`).join('');
  return `<div class="firmGuide"><div class="firmChoices" role="group" aria-label="Choose a firm">${options}</div>
- <div class="firmAdvice" aria-live="polite"></div>
+ <details class="howKey"><summary>Firm setup guide</summary><div class="firmAdvice" aria-live="polite"></div></details>
  </div>`;
 }
 function bindFirmGuide(host,initial,select){
@@ -4222,7 +4245,12 @@ function runSetupFlow(ctx,{edit=false}={}){
     back.hidden=step===0;next.textContent=['Continue','Review account','Save rules'][step];
     const title=['Where are you now?','Set your limits','Review account'][step];
     $('#dialogTitle').textContent=title;live.textContent='Step '+(step+2)+' of 4: '+title;
-    $('#stepLabel').innerHTML=stepHeader(step+2,identity);paintTicket(flow,card.currency);
+    const header=$('#stepLabel');
+    if(header.dataset.step!==String(step)){
+      header.dataset.step=String(step);
+      header.innerHTML=stepHeader(step+2,identity);
+    }
+    paintTicket(flow,card.currency);
   }
   function review(){
     const v=collect();
@@ -4511,8 +4539,7 @@ function embedLinkSteps(form,reconnect){
   if(!reconnect){
     const picker=document.createElement('div');
     picker.className='firmEntry';
-    picker.innerHTML='<section id="linkWelcome" class="horizon dawn" data-scene="arctic" data-light="2">'+renderLandscape('arctic','join')+
-      '<div class="joinTitle"><small>MATCH-TRADER · 01 OF 04</small><h2>Link your account</h2></div></section>'+firmGuideMarkup('e8');
+    picker.innerHTML=wizardArt(1,'Choose your firm')+firmGuideMarkup('e8');
     const help=document.createElement('details');
     help.className='howKey';
     help.innerHTML='<summary>Where do I get a read-only key?</summary>';
