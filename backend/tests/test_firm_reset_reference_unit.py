@@ -331,3 +331,29 @@ def test_a_fundingpips_program_that_was_never_observed_is_not_verified_in_winter
     assert d["status"] == "estimated" and d["alert_eligible"] is False
     observed = daily(account(balance="50400", equity="50250", closed_today="400"))
     assert observed["reference"]["reset_conflict_reason"] is None and observed["reference"]["status"] == "verified"
+
+
+def test_daily_limits_wait_for_a_balance_from_the_new_firm_day():
+    for base in ("sod_higher", "sod_balance", "sod_equity"):
+        for offset in (-30, None, 0, 10):
+            f = account(balance="50000", equity="50000", now=RESET + timedelta(seconds=30))
+            f.profile["firmRules"]["dailyLoss"]["base"] = base
+            f.summary_at = None if offset is None else RESET + timedelta(seconds=offset)
+            f.firm_day["cut"] = f.summary_at or f.now
+            d = daily(f)
+            if offset is None or offset < 0:
+                assert d["status"] == "pending" and not d["measurable"], (base, offset, d["status"])
+                assert d["alert_eligible"] is False and "remaining" not in d
+                assert "reset" in d["reason"]
+            else:
+                assert d["measurable"] and d["remaining"] == "2500.00", (base, offset, d)
+
+
+def test_schedule_checks_follow_the_current_clock_not_a_previous_snapshot():
+    # New York enters daylight time on March 8 before Athens changes.
+    for hour, check, expected in ((7, pg.reset_conflict, "season_not_observed"), (21, pg.reset_uncertain, True)):
+        instant = datetime(2026, 3, 8, hour, 0, tzinfo=UTC)
+        f = account(balance="50000", equity="50000", now=instant + timedelta(seconds=30),
+                    prof=profile(reset=("00:00", "Europe/Athens")))
+        f.summary_at = instant - timedelta(seconds=30)
+        assert check(f, f.profile["firmRules"]) == expected
