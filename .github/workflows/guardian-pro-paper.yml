@@ -26,3 +26,4 @@ jobs:
       - run: PYTHONPATH=backend python -m unittest discover -s labs/guardian-pro -p tris_bridge_test.py
       - run: python -m playwright install --with-deps chromium webkit
       - run: python labs/guardian-pro/acceptance.py
+      - run: python labs/guardian-pro/workspace-acceptance.py
