@@ -94,6 +94,7 @@ test('Discipline complete loop, rest day, private late reflection and concurrent
   if(!path.startsWith('/discipline/')&&path!=='/challenges/companion')return base(url,opts);
   assert.equal(opts.headers.Authorization,'Bearer '+session);
   if(denied)return reply({},404);
+  if(path==='/discipline/founder-access')return reply({allowed:true});
   if(path==='/discipline/today')return reply(state);
   if(path==='/challenges/companion'){if(method==='POST'){assert.equal(JSON.parse(opts.body).period,date);answer={correct:false,why:'Learning participation counts.'};state.activities.learn={at:date+'T12:00:00Z'};}return reply(quiz());}
   const kind=path.split('/').pop(),body=JSON.parse(opts.body),target=body.date===date?state:state.previous_day;
@@ -108,18 +109,18 @@ test('Discipline complete loop, rest day, private late reflection and concurrent
   await until(()=>w.eval('workspaceAccepted&&!!routineState&&!workspaceBusy'));
   w.eval("page='discipline';render();loadReview({lesson:true})");await until(()=>w.eval('!!lessonState'));
   const form=k=>q(w,'form[data-routine="'+k+'"]');
-  const put=(k,name,value)=>{const field=form(k).elements[name];field.value=value;field.dispatchEvent(new w.Event('input',{bubbles:true}));};
+  const put=(k,name,value)=>{const field=form(k).querySelector('[name="'+name+'"][value="'+value+'"]')||form(k).elements[name];if(field.type==='radio')field.checked=true;else field.value=value;field.dispatchEvent(new w.Event('input',{bubbles:true}));};
   const submit=async(k,done)=>{form(k).dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await until(()=>done()&&!w.eval('reviewBusy'))};
-  put('prepare','intention','Wait for my setup');await submit('prepare',()=>!!state.activities.prepare);
-  put('plan','dayType','rest');put('plan','notes','Intentional rest');await submit('plan',()=>!!state.activities.plan);
+  put('prepare','intention','No new positions');await submit('prepare',()=>!!state.activities.prepare);
+  put('plan','dayType','rest');await submit('plan',()=>!!state.activities.plan);
   form('learn').querySelector('input[value="0"]').checked=true;await submit('learn',()=>!!state.activities.learn);
-  put('reflect','followed','Not applicable');put('reflect','lesson','Rest was intentional');await submit('reflect',()=>!!state.activities.reflect);
+  put('reflect','followed','Not applicable');put('reflect','lesson','Observe only');await submit('reflect',()=>!!state.activities.reflect);
   assert.equal(w.eval('progress()'),4);assert.equal(state.plan.data.day_type,'rest');assert.equal(answer.correct,false);
   put('late-reflect','lesson','Yesterday was different');await submit('late-reflect',()=>!!state.previous_day.activities.reflect);
-  assert.equal(state.previous_day.reflect.data.lesson,'Yesterday was different');assert.equal(state.reflect.data.lesson,'Rest was intentional');
-  put('reflect','lesson','Unsaved local edit');state.reflect={revision:2,data:{lesson:'Other tab edit'}};
+  assert.equal(state.previous_day.reflect.data.lesson,'Yesterday was different');assert.equal(state.reflect.data.lesson,'Observe only');
+  put('reflect','lesson','Check limits first');state.reflect={revision:2,data:{lesson:'Other tab edit'}};
   await w.eval('loadReview({lesson:true})');assert.equal(w.eval('reviewConflict'),true);
-  denied=true;await w.eval('loadReview({lesson:true})');assert.equal(w.eval('routineState'),null);assert.ok(!q(w,'#main').textContent.includes('Other tab edit'));assert.ok(!q(w,'#main').textContent.includes('Unsaved local edit'));
+  denied=true;await w.eval('loadReview({lesson:true})');assert.equal(w.eval('routineState'),null);assert.ok(!q(w,'#main').textContent.includes('Other tab edit'));assert.equal(w.eval('Object.keys(routineDrafts).length'),0);assert.equal(q(w,'#routine-reflect [name=lesson]:checked'),null);
  }finally{w.close()}
 })
 
@@ -143,9 +144,14 @@ async function founderSetup(status,options={}){
  a.fetch=async(url,opts={})=>{
   const path=new URL(url).pathname;
   const reply=(body,status=200)=>({ok:status<300,status,json:async()=>body});
+  if(options.ordinary&&opts.method==='DELETE'){
+   assert.equal(path,'/connectors/matchtrader-api/connections/7')
+   assert.equal(opts.headers.Authorization,'Bearer '+session)
+   options.removed=true;state=null;return reply({ok:true})
+  }
   if(path==='/auth/me/avatar'&&options.avatar)return options.avatar(opts,reply)
   if(path==='/auth/me'&&options.photo)return reply({user:{telegram_user_id:'900000001',first_name:'Test',photo_url:options.photo},accounts:[]})
-  if(path==='/discipline/founder-access')return options.revoked?reply({},404):reply({allowed:true});
+  if(path==='/discipline/founder-access')return options.ordinary||options.revoked?reply({},404):reply({allowed:true});
   if(path.endsWith('/connections')&&(opts.method||'GET')==='GET')return reply({service:{accepting_connections:true},connections:state?[{card:card()}]:[]});
   if(path==='/account-setup/profiles')return reply({profiles:options.listed?[{connection_id:7,version:1,profile:options.listed}]:[]});
   if(path.endsWith('/connections')||path.endsWith('/rotate')){
@@ -166,7 +172,7 @@ async function founderSetup(status,options={}){
   }
   return base(url,opts);
  };
- const w=await boot(a,{token:session,url:'https://www.talitrade.com/founder-beta'});
+ const w=await boot(a,{token:session,url:'https://www.talitrade.com'+(options.ordinary?'/app':'/founder-beta')});
  await until(()=>w.eval('workspaceAccepted&&!workspaceBusy'));
  return {w,posts,puts};
 }
@@ -873,7 +879,7 @@ test('First visit shortcuts keep the selected connection and gated setup flow',a
   const profile=()=>click(w,'button.profile-avatar')
   profile()
   assert.deepEqual(Array.from(w.document.querySelectorAll('#dialog .menurow b'),b=>b.textContent),
-   ['Phase & limits','Add account','Workspace settings','Sign out on this browser'])
+   ['Phase & limits','Guardian Pro','Add account','Workspace settings','Sign out on this browser'])
   assert.match(q(w,'.menurow[data-profile-id="mtapi:7"]').textContent,/1234/)
   click(w,'.menurow[data-profile-id]')
   await until(()=>q(w,'#linkRules'))
@@ -1305,5 +1311,34 @@ test('Add limit details on the card opens the missing reset without a review loo
   assert.equal(q(w,'#advancedRules').open,true)
   assert.equal(w.document.activeElement.name,'reset')
   assert.equal(puts.length,0)
+ }finally{w.close()}
+})
+
+test('ordinary /app supports manual setup with no owner grants or program presets',async()=>{
+ const {w,puts}=await openSetup({ordinary:true})
+ try{
+  assert.equal(q(w,'[data-firm], [data-program], [data-trial-size], #mobile [data-page="discipline"]'),null)
+  tap(w,'[data-pick="stage"][data-answer="1"]');tap(w,'[data-pick="count"][data-answer="2"]');tap(w,'[data-size="50000"]')
+  const f=q(w,'#linkRules');f.requestSubmit()
+  await until(()=>title(w)==='Set your limits')
+  assert.equal(f.elements.ref.querySelector('[value="lower"]').disabled,true)
+  for(const [name,n] of [['daily',5],['overall',10],['target',8]])tap(w,`[data-pick="${name}"][data-answer="${n}"]`)
+  f.requestSubmit();await until(()=>title(w)==='Review account')
+  f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1&&q(w,'#overlay').hidden)
+  const {profile}=puts[0]
+  assert.equal(profile.status,'saved');assert.equal(profile.firmRules.dailyLoss.value,'5')
+  assert.equal(profile.preset,undefined);assert.equal(profile.programChoice,undefined)
+ }finally{w.close()}
+})
+test('ordinary /app can disconnect its own key only after confirmation, without archive privileges',async()=>{
+ const opts={ordinary:true}
+ const {w}=await founderSetup('active',opts)
+ try{
+  w.eval('page="accounts";render()');click(w,'[data-wallet="mtapi:7"]')
+  assert.equal(q(w,'[data-archive],[data-manage]'),null)
+  click(w,'[data-remove-login="mtapi:7"]');assert.ok(q(w,'[data-confirm-remove]'));assert.ok(!opts.removed)
+  click(w,'[data-close]');assert.ok(!opts.removed)
+  w.eval('open("switch")');click(w,'[data-remove-login="mtapi:7"]');click(w,'[data-confirm-remove]')
+  await until(()=>opts.removed&&w.eval('accounts.length===0')&&q(w,'#overlay').hidden)
  }finally{w.close()}
 })
