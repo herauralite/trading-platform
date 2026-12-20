@@ -64,7 +64,7 @@
     const matched=s?.connection?.id===card.id&&s.connection.account_key===card.account_key&&s.connection.currency===card.currency;
     if(!matched)s=null;
     const cur=currency(card.currency),fresh=card.status==='active'&&s?.connection.status==='active'&&s.background_refresh?.enabled!==false&&resources(s,'summary',now)&&recent(s.summary?.fetched_at,now);
-    const stage=profile?.status==='saved'?(profile.type==='master'?'Funded':profile.type==='evaluation'?'Evaluation':null):null;
+    const stage=profile?.status==='saved'?(profile.type==='master'?'Funded':profile.type==='evaluation'?'Evaluation':profile.type==='trial'?'Free trial':null):null;
     const size=profile?.status==='saved'&&profile.size?.currency===cur?number(profile.size.amount):null;
     const p=s?.guardian_progress,day=p?.daily_pnl;
     const dayEnd=fresh&&p?.connection_id===card.id&&p.currency===cur&&p.server_time===s.server_time&&recent(p.server_time,now)?Date.parse(day?.day_end):NaN;
@@ -80,7 +80,8 @@
     return {id:card.account_key,connectionStatus:card.status,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
       phaseTarget,starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
       setupDetail:profile?.status==='saved'?measuredRules(profile.firmRules):null,setupStatus:profile?.status==='saved'?'saved':profile?.status==='in_progress'?'in_progress':'none',limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
-      validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd):summaryUntil,rules:fresh?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd):summaryUntil,rules:fresh&&stage!=='Free trial'?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      pendingUntil:fresh&&resources(s,'pending_orders',now)?Date.parse(s.freshness.pending_orders.last_success_at)+60000:0,
       positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
       closed:available?trades(closed.trades,'closed'):null};

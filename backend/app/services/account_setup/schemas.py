@@ -162,10 +162,25 @@ class Resume(_Doc):
     step: str = Field(max_length=32, pattern=r"^[A-Za-z]+$")
 
 
+class ProgramChoice(_Doc):
+    """Trader-selected program. Never a source of verified limits or broker permissions."""
+    firm: Literal["pipster", "e8"]
+    program: Literal["pip1", "pip2", "pipInstant", "pipEntry", "e8Pro", "e8One4", "e8One6", "e8Classic", "e8NoDaily"]
+    edition: Literal["standard", "addon"] | None = None
+
+
+class TrialTerms(_Doc):
+    """User-confirmed percentages, never inputs to live loss or payout measurements."""
+    target: Decimal = Field(gt=0, le=100, decimal_places=2)
+    daily: Decimal = Field(gt=0, le=100, decimal_places=2)
+    overall: Decimal = Field(gt=0, le=100, decimal_places=2)
+
+
 class Profile(_Doc):
     schema_version: Literal[1] = 1
     status: Literal["new", "in_progress", "saved"] = "new"
-    type: Literal["evaluation", "master"] | None = None
+    type: Literal["evaluation", "master", "trial"] | None = None
+    trial: TrialTerms | None = None
     size: Size | None = None
     generalGoal: Goal | None = None              # used only when the account type was skipped
     evaluation: Evaluation | None = None         # kept when the type changes, so switching back restores it
@@ -173,9 +188,44 @@ class Profile(_Doc):
     firmRules: FirmRules | None = None
     personal: Personal | None = None
     preset: Preset | None = None
+    programChoice: ProgramChoice | None = None
     done: dict[Literal["basics", "phase", "payout", "growth", "firm", "personal", "phaseStart", "cycle"], bool] = Field(default_factory=dict)
     resume: Resume | None = None
     draft: dict[str, Any] = Field(default_factory=dict)   # typed but not yet confirmed answers
+
+    @model_validator(mode="after")
+    def _choice_matches_stage(self):
+        if self.type == "trial" or self.trial is not None:
+            if (self.type != "trial" or not self.trial or self.status != "saved"
+                    or not self.size or self.size.currency != "USD"
+                    or any((self.firmRules, self.master, self.evaluation, self.generalGoal,
+                            self.personal, self.preset, self.programChoice, self.done, self.resume, self.draft))):
+                raise ValueError("A trial needs separate confirmed terms")
+            return self
+        choice = self.programChoice
+        if choice is None:
+            return self
+        if self.preset or self.status != "saved" or self.type is None:
+            raise ValueError("A program selection requires one saved account")
+        if choice.program.startswith("e8") != (choice.firm == "e8"):
+            raise ValueError("Choose a program for the selected firm")
+        if choice.program.startswith("e8One") and self.firmRules:
+            rules = self.firmRules
+            if rules.overallMode or rules.overallRef or (rules.overall and rules.overall.base):
+                raise ValueError("Dynamic maximum is for reference only")
+        entry_eval = self.type == "evaluation" and choice.program == "pipEntry"
+        if entry_eval != (choice.edition is not None):
+            raise ValueError("Select an Entry edition only for an Entry evaluation")
+        if self.type == "evaluation":
+            phases = 2 if choice.program == "pip2" else 1
+            if (choice.program == "pipInstant" or self.evaluation is None
+                    or self.evaluation.phaseCount != phases
+                    or (phases == 2 and not self.evaluation.currentPhase)):
+                raise ValueError("Select a stage in the chosen program")
+        if (entry_eval or choice.program == "e8NoDaily") and self.firmRules and any((self.firmRules.dailyLoss, self.firmRules.dailyFrom,
+                                                  self.firmRules.dailyReset, self.firmRules.dailyResetZone)):
+            raise ValueError("This option has no daily loss rule")
+        return self
 
     @field_validator("draft")
     @classmethod

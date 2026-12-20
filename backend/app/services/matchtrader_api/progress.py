@@ -662,6 +662,9 @@ def build(f: Facts, tz_name: str) -> dict:
     if not f.setup_enabled:
         return out
     out["setup"] = "saved" if p.get("status") == "saved" else (p.get("status") or "new")
+    if p.get("type") == "trial":
+        out["overview"] = {"state": "no_target", "label": "E8 free trial"}
+        return out
     rows, labels = rows_for(f, p)
     for r in rows:
         key = ROW_DEFINITION.get(r["id"])

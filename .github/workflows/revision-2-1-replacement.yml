@@ -33,13 +33,10 @@ jobs:
       - name: Install isolated browser test dependencies
         run: |
           python -m pip install playwright==1.51.0
-          python -m playwright install --with-deps chromium
+          python -m playwright install --with-deps chromium webkit
       - name: Real Chromium replacement acceptance (intercepted synthetic network)
         run: python frontend/revision-2-1/chromium-acceptance.py
-      - name: Build private offline sample review
+      - name: Founder onboarding and recovery (intercepted Chromium and WebKit)
+        run: python frontend/revision-2-1/onboarding-acceptance.py
+      - name: Verify isolated build without publishing it
         run: node frontend/revision-2-1/build-offline-review.mjs "$RUNNER_TEMP/revision-2-1-review.html"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: revision-2-1-offline-review
-          path: ${{ runner.temp }}/revision-2-1-review.html
-          retention-days: 3

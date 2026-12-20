@@ -49,9 +49,16 @@ with sync_playwright() as pw:
      if state['deletes']==1:return res({},503)
      state['added']=False
      return res({'ok':True})
-    if path=='/account-setup/connections/8':return res(dict(version=0,profile=None,connection_id=8))
+    if path=='/account-setup/connections/8':
+     if req.method=='PUT':
+      payload=req.post_data_json
+      assert payload['base_version']==0 and payload['profile']['type']=='trial'
+      assert 'firmRules' not in payload['profile']
+      state['trial']=payload['profile']
+     return res(dict(version=int('trial' in state),profile=state.get('trial'),connection_id=8,
+                     detected=dict(broker='E8 Markets',currency='USD',masked_login='…5678')))
     if path=='/connectors/matchtrader-api/connections':
-     second=dict(id=8,account_key='mtapi:8',masked_login='…5678',broker_name='Example',currency='USD',status='active')
+     second=dict(id=8,account_key='mtapi:8',masked_login='…5678',broker_name='E8 Markets',currency='USD',status='active')
      if req.method=='POST':
       assert req.post_data_json=={'token':'second-synthetic-key-only'}
       state['added']=True
@@ -68,7 +75,8 @@ with sync_playwright() as pw:
       state['saved']=req.post_data_json['profile'];state['puts']=state.get('puts',0)+1
       return res({'version':1,'profile':state['saved']})
      return res({'version':0,'profile':None,'connection_id':7})
-    if path=='/account-setup/profiles':return res({'profiles':[]})
+    if path=='/account-setup/profiles':
+     return res({'profiles':[dict(connection_id=8,version=1,profile=state['trial'])] if state.get('trial') and state.get('added') else []})
     return res({},404)
    p.route('**/*',route)
    p.add_init_script("localStorage.setItem('tali_session_token_v1','synthetic-session')")
@@ -98,6 +106,33 @@ with sync_playwright() as pw:
    p.click('#connectAccountForm [type=submit]');check('Where')
    assert '…5678' in p.inner_text('#ticket') and state['status']=='needs_reauth'
    assert 'second-synthetic-key-only' not in p.content()
+   p.click('[data-e8-trial]');check('E8 free trial')
+   p.click('[data-trial-size="100000"]')
+   if p.locator('#trialEdit').is_visible():
+    for k,v in dict(target='6',daily='4',overall='6').items():p.fill('[name='+k+']',v)
+   p.check('[name=agree]')
+   p.click('#linkRules [type=submit]');p.locator('#linkRules').wait_for(state='detached')
+   assert state['trial']['trial']==dict(target='6',daily='4',overall='6')
+   # Let the post-save read complete before navigation. WebKit treats a
+   # cancelled cross-origin preflight during reload as a page error.
+   def check_trial_sync():
+    # Use the same polling strategy as the history recovery check. The
+    # workspace's CSP intentionally prohibits JS string evaluation.
+    for _ in range(100):
+     if p.evaluate("typeof workspaceAccepted!=='undefined' && workspaceAccepted && !workspaceBusy && accounts.some(a=>a.id==='mtapi:8' && a.type==='Free trial')"):
+      break
+     p.wait_for_timeout(50)
+    else:
+     raise AssertionError('Trial profile was not loaded')
+    assert not errors,errors
+   check_trial_sync()
+   p.reload()
+   check_trial_sync()
+   p.locator('[data-page=accounts]:visible').first.click()
+   p.locator('.walletCard [data-profile-id="mtapi:8"]').first.click();check('E8 free trial')
+   assert 'your saved terms' in p.inner_text('#trialPreview').casefold()
+   assert p.locator('#trialPreview .trialFigures strong').all_inner_texts()==['6%','4%','6%']
+   assert '…5678' in p.inner_text('#ticket') and '…1234' not in p.inner_text('#ticket')
    p.click('[data-close]')
    actions=p.locator('.walletCard [data-wallet="mtapi:8"]').first
    remove=p.locator('#dialog [data-remove-login="mtapi:8"]')
@@ -131,7 +166,9 @@ with sync_playwright() as pw:
    assert p.locator('.verifiedCard').is_visible() and 'Verified by Match-Trader' in p.inner_text('.verifiedCard')
    anim=p.eval_on_selector('.verifiedCard','e=>getComputedStyle(e).animationName')
    assert (anim=='none')==(motion=='reduce'),(engine.name,width,motion,anim)
-   p.select_option('[name=stage]','1');p.select_option('[name=count]','2');p.fill('[name=size]','50000')
+   p.click('[data-pick=stage][data-answer="1"]')
+   p.click('[data-pick=count][data-answer="2"]')
+   p.click('[data-size="50000"]')
    p.click('#linkRules [type=submit]');check('Set your')
    assert not p.locator('#advancedRules').evaluate('d=>d.open')  # measurement details are optional
    p.click('#advancedRules summary')
@@ -161,6 +198,9 @@ with sync_playwright() as pw:
    p.evaluate('async()=>{workspaceRetryAt=0;await refreshWorkspace()}')
    p.locator('.historySlider').wait_for()
    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+   p.click('[data-scene-open]');check('Welcome scene')
+   p.click('[data-phase="3"]');p.click('[data-land="arctic"]')
+   p.locator('.horizon[data-scene=arctic][data-light="3"]>.skyArt').wait_for()
    p.locator('[data-page=accounts]:visible').first.click()
    options=p.locator('.walletCard [data-wallet="mtapi:7"]').first
    options.focus()

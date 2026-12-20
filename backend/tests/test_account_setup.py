@@ -266,3 +266,45 @@ def test_founder_rules_do_not_expand_classic_setup(ctx):
             else:
                 assert (await save(ctx, cid, {**MASTER, **lower}, 0, user=user)).status_code == 200
     run_db(ctx, scenario)
+
+
+def test_trial_is_bound_to_owner_and_active_provider(ctx):
+    async def scenario():
+        ctx.monkeypatch.setenv("TALITRADE_DISCIPLINE", ALICE)
+        trial = dict(type="trial", status="saved", size=dict(amount="100000", currency="USD"),
+                     trial=dict(target="6", daily="4", overall="6"))
+        cid = await account(ctx)
+        control = await account(ctx, user=BOB, login="700002")
+        assert (await save(ctx, cid, trial, 0)).status_code == 422
+        await q(ctx, "UPDATE mtapi_connections SET broker_name='E8 Markets' WHERE id IN (:a,:b) RETURNING id",
+                a=cid, b=control)
+        assert (await save(ctx, control, trial, 0, user=BOB)).status_code == 422
+        assert (await save(ctx, control, trial, 0)).status_code == 404
+        for _ in range(2):
+            result = await save(ctx, cid, trial, 0)
+            assert result.status_code == 200 and result.json()["version"] == 1
+        read = await ctx.http.get(f"{S}/connections/{cid}", headers=auth(ALICE))
+        assert read.json()["profile"]["trial"] == trial["trial"]
+        assert (await ctx.http.get(f"{S}/connections/{cid}", headers=auth(BOB))).status_code == 404
+        assert (await save(ctx, cid, trial, 0, "save-0002")).status_code == 409
+        assert (await save(ctx, cid, MASTER, 1, "save-0003")).status_code == 422
+    run_db(ctx, scenario)
+
+
+def test_e8_draft_completion_and_program_preservation(ctx):
+    async def scenario():
+        ctx.monkeypatch.setenv("TALITRADE_DISCIPLINE", ALICE)
+        cid = await account(ctx)
+        program = await account(ctx, login="700002")
+        await q(ctx, "UPDATE mtapi_connections SET broker_name='E8 Markets' WHERE id IN (:a,:b) RETURNING id",
+                a=cid, b=program)
+        draft = dict(status="in_progress", draft=dict(firm="e8"))
+        size = dict(amount="100000", currency="USD")
+        trial = dict(type="trial", status="saved", size=size, trial=dict(target="6", daily="4", overall="6"))
+        assert (await save(ctx, cid, draft, 0)).status_code == 200
+        assert (await save(ctx, cid, trial, 1, "save-0002")).status_code == 200
+        selected = dict(status="saved", type="master", size=size, programChoice=dict(firm="e8", program="e8One4"))
+        assert (await save(ctx, program, selected, 0)).status_code == 200
+        assert (await save(ctx, program, MASTER, 1, "save-0002")).status_code == 422
+        assert (await save(ctx, program, trial, 1, "save-0003")).status_code == 422
+    run_db(ctx, scenario)
