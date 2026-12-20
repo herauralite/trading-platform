@@ -1012,3 +1012,101 @@ test('exposure check groups all live symbols and distinguishes empty orders from
   assert.equal(brief({...a,connectionStatus:'needs_reauth'},8),'')
  }finally{w.close()}
 })
+
+test('Pipster program suggestions use the selected phase and never write FundingPips provenance',async()=>{
+ for(const [program,stage,size,target,daily,max] of [
+  ['pip1','1',1000,'10','4','8'],['pip2','1',2500,'8','5','10'],['pip2','2',50000,'5','5','10'],
+  ['pip1','funded',50000,'','4','8'],['pip2','funded',25000,'','5','10'],
+  ['pipInstant','funded',5000,'','3','10'],['pipEntry','funded',5000,'','3','6']
+ ]){
+  const {w,puts}=await openSetup({detected:{...fpDetected,broker:'Pipster'}})
+  try{
+   assert.equal(q(w,'[data-firm="pipster"]').getAttribute('aria-pressed'),'true')
+   tap(w,'[data-pip="'+program+'"]');tap(w,'[data-stage="'+stage+'"]');tap(w,'[data-size="'+size+'"]')
+   const f=q(w,'#linkRules')
+   f.requestSubmit();await until(()=>title(w)==='Set your limits')
+   assert.deepEqual(['target','daily','overall'].map(k=>f.elements[k].value),[target,daily,max])
+   if(stage==='funded')assert.equal(f.elements.minimum.value,'100')
+   f.requestSubmit();await until(()=>title(w)==='Review account')
+   assert.match(q(w,'#ruleSummary').textContent,/Selected Pipster terms/)
+   f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
+   const p=puts[0].profile
+   assert.equal(p.preset,undefined)
+   assert.equal(p.firmRules.dailyReset,undefined)
+   assert.equal(p.firmRules.overallMode,undefined)
+   if(stage==='funded'){
+    assert.deepEqual(p.master.firmMin,{unit:'amount',value:'100'})
+    const S=w.TaliRevisionEntry.setup,v=S.values(p,'USD')
+    assert.equal(v.minimumUnit,'amount')
+    assert.deepEqual(JSON.parse(JSON.stringify(S.profile(v,'USD',p))).master.firmMin,p.master.firmMin)
+   }else assert.equal(p.evaluation.currentPhase,Number(stage))
+  }finally{w.close()}
+ }
+})
+test('Pipster Entry evaluation requires an edition and brand changes clear terms',async()=>{
+ const {w,puts}=await openSetup({detected:{...fpDetected,broker:'Pipster Ltd'}})
+ try{
+  tap(w,'[data-pip="pipEntry"]');tap(w,'[data-stage="1"]');tap(w,'[data-size="50000"]')
+  const f=q(w,'#linkRules');f.requestSubmit()
+  assert.match(f.querySelector('[role=alert]').textContent,/target on your Entry/)
+  assert.equal(puts.length,0)
+  tap(w,'[data-firm="fundingpips"]');tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="1"]')
+  assert.equal(f.elements.daily.value,'3')
+  tap(w,'[data-firm="pipster"]')
+  for(const k of ['target','daily','overall','minimum','ref','mode','basis','stage','program'])assert.equal(f.elements[k].value,'')
+ }finally{w.close()}
+})
+test('Pipster does not match spoofed operator names or unsupported sizes',async()=>{
+ const {w}=await openSetup({detected:{...fpDetected,broker:'Pipster replica'}})
+ try{
+  assert.equal(q(w,'[data-firm="pipster"]').getAttribute('aria-pressed'),'false')
+  tap(w,'[data-firm="pipster"]');tap(w,'[data-pip="pip2"]');tap(w,'[data-stage="1"]');tap(w,'[data-size=""]')
+  const f=q(w,'#linkRules');f.elements.size.value='1000';f.requestSubmit()
+  await until(()=>title(w)==='Set your limits')
+  assert.equal(f.elements.target.value,'');assert.equal(f.elements.daily.value,'')
+ }finally{w.close()}
+})
+
+
+test('Entry evaluations round-trip without a fictitious daily rule or reset',async()=>{
+ for(const [edition,target] of [['standard','6'],['addon','3']]){
+  const {w,puts}=await openSetup({detected:{...fpDetected,broker:'Pipster'}})
+  try{
+   tap(w,'[data-pip="pipEntry"]');tap(w,'[data-stage="1"]');tap(w,'[data-size="50000"]');tap(w,'[data-edition="'+edition+'"]')
+   const f=q(w,'#linkRules');f.requestSubmit();await until(()=>title(w)==='Set your limits')
+   assert.ok(f.elements.daily.disabled);assert.equal(f.elements.target.value,target)
+   f.requestSubmit();await until(()=>title(w)==='Review account')
+   assert.match(q(w,'#ruleSummary').textContent,/None · Entry evaluation/)
+   f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
+   const profile=puts[0].profile
+   assert.deepEqual(profile.programChoice,{firm:'pipster',program:'pipEntry',edition})
+   assert.deepEqual(profile.firmRules,{overall:{unit:'percent',value:'6'}})
+   assert.equal(w.TaliRevisionEntry.setup.noDaily(w.TaliRevisionEntry.setup.values(profile,'USD')),true)
+  }finally{w.close()}
+ }
+})
+
+test('E8 selected terms, both stages, no daily option, no preset authority',async()=>{
+ for(const [program,target,daily,overall,minimum] of [
+   ['e8One4','6','3','4',''],['e8One6','9','4','6',''],['e8Pro','8','2.5','8','1'],
+   ['e8Classic','8','2','4','100'],['e8NoDaily','8','','4','100']
+ ])for(const stage of ['1','funded']){
+  const {w,puts}=await openSetup({detected:{...fpDetected,broker:'E8 Markets'}})
+  try{
+   tap(w,'[data-pip="'+program+'"]');tap(w,'[data-stage="'+stage+'"]');tap(w,'[data-size="50000"]')
+   const form=q(w,'#linkRules');form.requestSubmit();await until(()=>title(w)==='Set your limits')
+   assert.equal(form.elements.daily.value,daily)
+   assert.equal(form.elements.overall.value,overall)
+   if(stage==='1')assert.equal(form.elements.target.value,target)
+   else assert.equal(form.elements.minimum.value,minimum)
+   form.requestSubmit();await until(()=>title(w)==='Review account')
+   assert.match(q(w,'#ruleSummary').textContent,/Selected E8 terms/)
+   form.elements.confirmRules.checked=true;form.requestSubmit();await until(()=>puts.length===1)
+   const profile=puts[0].profile
+   assert.deepEqual(profile.programChoice,{firm:'e8',program})
+   assert.equal(profile.preset,undefined)
+   assert.equal(w.TaliRevisionEntry.setup.values(profile,'USD').program,program)
+   if(!daily)assert.equal(profile.firmRules.dailyLoss,undefined)
+  }finally{w.close()}
+ }
+})
