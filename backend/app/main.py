@@ -2493,17 +2493,10 @@ async def setup_telegram_webhook():
         return
     try:
         async with httpx.AsyncClient() as client:
-            params = {"url": f"{APP_BASE_URL}/telegram/webhook", "secret_token": community_bot.webhook_secret(token)}
-            # Telegram retains a previous update filter when omitted. Preserve other
-            # subscriptions and extend only explicit, nonempty filters.
-            try:
-                info = await community_bot.api(client, "getWebhookInfo")
-                updates = info.get("allowed_updates")
-                if isinstance(updates, list) and updates and "callback_query" not in updates:
-                    params["allowed_updates"] = [*updates, "callback_query"]
-            except Exception:
-                logger.warning("Could not verify Telegram callback delivery. Keeping the current filter.")
-            res = await client.post(f"https://api.telegram.org/bot{token}/setWebhook", json=params)
+            res = await client.post(
+                f"https://api.telegram.org/bot{token}/setWebhook",
+                json={"url": f"{APP_BASE_URL}/telegram/webhook", "secret_token": community_bot.webhook_secret(token)},
+            )
             # Never log request URLs or raw HTTPX responses here: the URL contains the bot token.
             if res.is_success:
                 logger.info("Telegram webhook registered successfully (HTTP %s)", res.status_code)
@@ -2877,14 +2870,15 @@ async def telegram_webhook(request: Request):
         if isinstance(data, str) and data.startswith("gr:"):
             from app.services import guardian_review
             result = await guardian_review.callback(query)
-            if result == {"ok": True} and menu.private_origin(query, TELEGRAM_BOT_USERNAME):
+            origin = menu.private_origin(query, TELEGRAM_BOT_USERNAME)
+            if result == {"ok": True} and origin and discipline_routes.is_single_founder(origin[0]):
                 return menu.unavailable(query)
             return result
         tap = menu.private_tap(query, TELEGRAM_BOT_USERNAME)
-        if tap is None:
+        if tap is None or not discipline_routes.is_single_founder(tap[0]):
             return menu.unavailable(query)
         uid, number, view = tap
-        await menu.acknowledge(query["id"])
+        await menu.acknowledge(query["id"], uid)
         if view in menu.VIEWS:
             text = menu.VIEWS[view]
             if view == "guardian":
@@ -2903,12 +2897,28 @@ async def telegram_webhook(request: Request):
     if message.get("chat", {}).get("type") != "private" or not tg_from.get("id") or tg_uid != chat_id:
         return {"ok": True}
     from app.services.bot_reports import COMMANDS
-    command, _, payload = cmd.partition(" ")
+    founder = discipline_routes.is_single_founder(tg_uid)
+    if founder:
+        command, payload = (cmd.split(None, 1) + ["", ""])[:2]
+    else:
+        command, _, payload = cmd.partition(" ")
     def reply(message):
-        return {"method":"sendMessage", "chat_id":chat_id, "text":message[:4050], "reply_markup":menu.keyboard()}
+        result = {"method": "sendMessage", "chat_id": chat_id, "text": message[:4050]}
+        if founder:
+            result["reply_markup"] = menu.keyboard()
+        return result
     from app.services import guardian_alerts
     pilot_command = "/stop" if telegram_command_matches(command, "/stop") else cmd
-    if tg_uid == guardian_alerts.owner() and cmd == "/guardian_review_test":
+    if founder:
+        # Match qualified opt-outs, even with extra whitespace or trailing text.
+        actions = ("/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test",
+                   "/guardian_fast", "/guardian_slow", "/guardian_probe", "/guardian_review_test", "/stop")
+        pilot_command = next((a for a in actions if telegram_command_matches(command, a)), cmd)
+        if payload and telegram_command_matches(command, "/alerts"):
+            return reply("No change. Send /alerts on its own to enable alerts or /stop to stop them.")
+        if payload and pilot_command in actions and pilot_command not in {"/stop", "/guardian_off", "/guardian_slow"}:
+            return reply("No change. Send the command on its own.")
+    if tg_uid == guardian_alerts.owner() and pilot_command == "/guardian_review_test":
         from app.services import guardian_review
         return await guardian_review.rehearse(tg_uid, message.get("message_id"))
     if tg_uid == guardian_alerts.owner() and pilot_command in {"/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test", "/guardian_fast", "/guardian_slow", "/guardian_probe", "/stop"}:
@@ -2916,16 +2926,29 @@ async def telegram_webhook(request: Request):
         if pilot_command != "/stop":
             return reply(notice) if notice else {"ok": True}
     name = next((key for key in COMMANDS if telegram_command_matches(command, "/" + key)), None)
-    if name == "help" or cmd == "menu" or telegram_command_matches(command, "/menu"):
+    if founder and (name == "help" or cmd == "menu" or telegram_command_matches(command, "/menu")):
         return reply(menu.HOME)
+    if name == "help":
+        return reply("TaliTrade commands\n" + "\n".join(f"/{key} — {value}" for key,value in COMMANDS.items()) + "\n\nReports use linked API accounts first. For an older account, send /status legacy or append legacy to a report command.")
     if not name:
-        return reply("Choose an option below.") if cmd.startswith("/") else {"ok":True}
+        return reply("Send /help for available commands.") if cmd.startswith("/") else {"ok":True}
     if name in {"alerts","stop"}:
         await community_bot.subscribe(tg_uid, name == "alerts")
         return reply("Private account and market alerts enabled. Send /stop to turn them off." if name=="alerts" else "Subscribed account and market alerts are off.")
     if name == "start":
         await db_upsert_user({key: tg_from.get(key) for key in ("id","username","first_name","last_name")})
-        return reply(menu.HOME)
+        if founder:
+            return reply(menu.HOME)
+        return {
+            "method": "sendMessage", "chat_id": chat_id, "parse_mode": "HTML",
+            "text": ("<b>Welcome to TaliTrade</b>\n<i>Built to keep traders funded.</i>\n\n"
+                     "Connect your account in the dashboard, then send /alerts for trade updates here.\n\n"
+                     "/accounts · Your linked accounts"),
+            "reply_markup": {"inline_keyboard": [
+                [{"text": "Open dashboard", "url": "https://www.talitrade.com/app"}],
+                [{"text": "Join the TaliTrade channel", "url": community_bot.CHANNEL}]]},
+        }
+
     return await _telegram_report(tg_uid, name, payload)
 
 
@@ -2936,8 +2959,10 @@ async def _telegram_report(tg_uid, name, payload=""):
     command = "/" + name
 
     def reply(message):
-        return {"method": "sendMessage", "chat_id": chat_id, "text": message[:4050],
-                "reply_markup": menu.keyboard(name)}
+        result = {"method": "sendMessage", "chat_id": chat_id, "text": message[:4050]}
+        if discipline_routes.is_single_founder(tg_uid):
+            result["reply_markup"] = menu.keyboard(name)
+        return result
 
     if name == "accounts":
         return reply(await community_bot.accounts(tg_uid))
@@ -2946,7 +2971,7 @@ async def _telegram_report(tg_uid, name, payload=""):
         if report:
             return reply(report)
         if not await get_user_primary_account(tg_uid):
-            return reply("Connect an account at https://www.talitrade.com/app with this Telegram login, then choose Accounts.")
+            return reply("Connect an account at https://www.talitrade.com/app with this Telegram login, then send /accounts.")
     if name == "news":
         from app.services.bot_releases import published
         calendar = await upcoming_news()

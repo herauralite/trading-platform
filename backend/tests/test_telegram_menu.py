@@ -18,7 +18,7 @@ def isolated(monkeypatch):
     monkeypatch.setattr(bot, "accounts", AsyncMock(return_value="Linked"))
     monkeypatch.setattr(bot, "subscribe", AsyncMock())
     monkeypatch.setattr(bot_reports, "api_report", AsyncMock(return_value="Private report"))
-    monkeypatch.setattr(guardian_alerts, "owner", lambda: "9999")
+    monkeypatch.setenv(guardian_alerts.discipline.ENV_FLAG, "1234")
     monkeypatch.setattr(guardian_alerts, "command", AsyncMock(return_value="Pilot status"))
 
 
@@ -51,7 +51,7 @@ def buttons(reply):
 def test_home(text):
     reply = command(text)
     assert [b["text"] for b in buttons(reply)] == ["Dashboard", "Accounts", "Reports", "Alerts", "Guardian", "Help"]
-    assert buttons(reply)[0]["url"] == "https://www.talitrade.com/app"
+    assert buttons(reply)[0]["web_app"]["url"] == "https://www.talitrade.com/founder-beta"
     assert "/" not in reply["text"]
     assert main.db_upsert_user.await_count == int(text == "/start")
     bot.subscribe.assert_not_awaited()
@@ -65,8 +65,8 @@ def test_all_buttons(key, monkeypatch):
     reply = webhook({"callback_query": tap("menu:" + key)})
     assert reply["chat_id"] == "1234"
     assert reply["method"] == ("editMessageText" if key in menu.VIEWS else "sendMessage")
-    assert bot.api.await_args.args[1] == "answerCallbackQuery"
-    assert bot.api.await_args.kwargs["data"] == {"callback_query_id": "tap"}
+    assert bot.api.await_args_list[0].args[1] == "answerCallbackQuery"
+    assert bot.api.await_args_list[0].kwargs["data"] == {"callback_query_id": "tap"}
     if key == "accounts":
         bot.accounts.assert_awaited_once_with("1234")
     if key in menu.REPORTS and key != "news":
@@ -76,7 +76,10 @@ def test_all_buttons(key, monkeypatch):
     for button in buttons(reply):
         if "callback_data" in button:
             assert button["callback_data"] in {"menu:" + k for k in menu.ACTIONS}
-    guardian_alerts.command.assert_not_awaited()
+    if key == "guardian":
+        guardian_alerts.command.assert_awaited_once_with("1234", "/guardian_status", 7)
+    else:
+        guardian_alerts.command.assert_not_awaited()
     bot.subscribe.assert_not_awaited()
 
 
@@ -129,41 +132,61 @@ def test_guardian_status_and_explicit_stop(monkeypatch):
     bot.subscribe.assert_awaited_once_with("1234", False)
 
 
-def test_only_owned_private_lists_retired(monkeypatch):
-    old = [{"command": k, "description": v} for k, v in bot_reports.COMMANDS.items()]
-    lists = {"": old, "en": old}
-    deleted = []
-
-    async def api(client, method, *, data):
-        scope, lang = json.loads(data["scope"])["type"], data["language_code"]
-        if method == "getMyCommands":
-            return old if scope == "default" else lists[lang]
-        assert method == "deleteMyCommands" and scope == "all_private_chats"
-        deleted.append(lang)
-        lists[lang] = []
-
-    monkeypatch.setattr(bot, "api", api)
-    asyncio.run(bot.retire_private_commands(None))
-    lists["en"] = [{"command": "custom"}]
-    asyncio.run(bot.retire_private_commands(None))
-    assert deleted == ["", "en"] and lists["en"] == [{"command": "custom"}]
+@pytest.mark.parametrize("owner", ["", "9999", "1234,9999", "true"])
+def test_other_chats_keep_their_existing_menu(monkeypatch, owner):
+    monkeypatch.setenv(guardian_alerts.discipline.ENV_FLAG, owner)
+    assert command("menu") == {"ok": True}
+    assert "reply_markup" not in command("/help")
+    assert "reply_markup" not in command("/status")
+    assert len(buttons(command("/start"))) == 2
+    assert webhook({"callback_query": tap("menu:accounts")})["method"] == "answerCallbackQuery"
+    bot.accounts.assert_not_awaited()
+    bot.api.assert_not_awaited()
 
 
-@pytest.mark.parametrize("existing", [None, [], ["message", "channel_post"], ["message", "callback_query"], "error"])
-def test_webhook_preserves_existing_updates(existing, monkeypatch):
-    from types import SimpleNamespace
+@pytest.mark.parametrize("command_text", ["/stop\tnow", "/stop\nnow", "/stop@TaliTradeBot all"])
+def test_founder_stop(command_text):
+    command(command_text)
+    guardian_alerts.command.assert_awaited_once_with("1234", "/stop", 6)
+    bot.subscribe.assert_awaited_once_with("1234", False)
+
+
+@pytest.mark.parametrize("action", ["/guardian_off", "/guardian_slow"])
+def test_qualified_opt_out(action):
+    command(action + "@TaliTradeBot now")
+    guardian_alerts.command.assert_awaited_once_with("1234", action, 6)
+
+
+@pytest.mark.parametrize("action", ["/alerts off", "/alerts@TaliTradeBot\tno", "/guardian_on no",
+                                    "/guardian_test no", "/stop@otherbot"])
+def test_no_unintended_consent_or_send(action):
+    command(action)
+    guardian_alerts.command.assert_not_awaited()
+    bot.subscribe.assert_not_awaited()
+
+
+@pytest.mark.parametrize("current", ["commands", "default", "web_app", "unknown"])
+def test_only_a_confirmed_founder_tap_can_replace_the_native_button(current):
+    command("menu")
+    bot.api.assert_not_awaited()
+    bot.api.side_effect = [True, {"type": current}, True]
+    webhook({"callback_query": tap("menu:reports")})
+    calls = bot.api.await_args_list
+    assert calls[0].args[1] == "answerCallbackQuery" and calls[1].args[1] == "getChatMenuButton"
+    assert calls[1].kwargs["data"] == {"chat_id": "1234"}
+    if current in {"commands", "default"}:
+        assert calls[2].args[1] == "setChatMenuButton"
+        data = calls[2].kwargs["data"]
+        assert data["chat_id"] == "1234" and json.loads(data["menu_button"]) == menu.DASHBOARD
+    else:
+        assert len(calls) == 2
+
+
+@pytest.mark.parametrize("stage", [0, 1, 2])
+def test_callback_and_shortcut_outage_keep_navigation(stage):
     import httpx
-    post = AsyncMock(return_value=SimpleNamespace(is_success=True, status_code=200))
-    monkeypatch.setattr(httpx.AsyncClient, "post", post)
-    if existing == "error":
-        bot.api.side_effect = httpx.ConnectError("offline")
-    else:
-        bot.api.return_value = {"allowed_updates": existing}
-    asyncio.run(main.setup_telegram_webhook())
-    bot.api.assert_awaited_once()
-    assert bot.api.await_args.args[1] == "getWebhookInfo"
-    params = post.await_args.kwargs["json"]
-    if existing == ["message", "channel_post"]:
-        assert params["allowed_updates"] == ["message", "channel_post", "callback_query"]
-    else:
-        assert "allowed_updates" not in params
+    bot.api.side_effect = [True, {"type": "commands"}][:stage] + [httpx.ConnectError("offline")]
+    reply = webhook({"callback_query": tap("menu:reports")})
+    assert reply["method"] == "editMessageText" and buttons(reply)[-1]["callback_data"] == "menu:back"
+    assert bot.api.await_count == stage + 1
+    assert "reply_markup" in command("menu")

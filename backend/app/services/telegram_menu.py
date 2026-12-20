@@ -1,4 +1,5 @@
 """Private Telegram navigation. Callback data names views, never accounts or consent changes."""
+import json
 import logging
 
 import httpx
@@ -6,7 +7,8 @@ import httpx
 from app.services import community_bot
 
 log = logging.getLogger(__name__)
-HOME = "Welcome to TaliTrade\nChoose where to go."
+DASHBOARD = {"type": "web_app", "text": "Dashboard", "web_app": {"url": "https://www.talitrade.com/founder-beta"}}
+HOME = "Welcome to TaliTrade\nChoose where to go. Send menu any time to reopen these buttons."
 REPORTS = {"status": "Status", "today": "Today", "journal": "Journal", "summary": "Daily recap",
            "week": "Week", "payout": "Payout", "news": "News"}
 VIEWS = {
@@ -29,7 +31,7 @@ def button(label, key):
 def keyboard(view="back"):
     if view == "back":
         rows = [
-            [{"text": "Dashboard", "url": "https://www.talitrade.com/app"}, button("Accounts", "accounts")],
+            [{"text": "Dashboard", "web_app": DASHBOARD["web_app"]}, button("Accounts", "accounts")],
             [button("Reports", "reports"), button("Alerts", "alerts")],
             [button("Guardian", "guardian"), button("Help", "help")],
         ]
@@ -82,10 +84,25 @@ def unavailable(query):
     return {"ok": True}
 
 
-async def acknowledge(query_id):
+async def acknowledge(query_id, uid):
     # The webhook response carries the page. Acknowledge first, before loading reports.
     try:
         async with httpx.AsyncClient(timeout=2) as client:
             await community_bot.api(client, "answerCallbackQuery", data={"callback_query_id": query_id})
     except (httpx.HTTPError, community_bot.TelegramApiError):
         log.warning("Telegram menu acknowledgement unavailable")
+        return
+
+    # Only a verified founder tap proves button delivery. Never edit bot-wide
+    # command lists, the webhook filter or an existing custom Web App.
+    from app.services import guardian_alerts
+    if uid != guardian_alerts.owner() or not uid:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=1.5) as client:
+            current = await community_bot.api(client, "getChatMenuButton", data={"chat_id": uid})
+            if isinstance(current, dict) and current.get("type") in {"commands", "default"}:
+                await community_bot.api(client, "setChatMenuButton",
+                                        data={"chat_id": uid, "menu_button": json.dumps(DASHBOARD)})
+    except (httpx.HTTPError, community_bot.TelegramApiError):
+        log.warning("Private Telegram dashboard shortcut unavailable")
