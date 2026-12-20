@@ -1,0 +1,293 @@
+"""Exercise execution fencing on disposable PostgreSQL, never on an external provider."""
+import asyncio
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+import json
+import os
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
+
+os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test_db")
+os.environ.setdefault("SECRET_KEY", "test-secret-key")
+
+from app.services.account_setup.store import SetupStore
+from app.services.account_workspace_prefs.store import WorkspacePrefsStore
+from app.services.guardian_pro import live, policy, store
+from app.services.guardian_pro.broker import BrokerError
+from app.services.guardian_pro.execution import Halt
+from app.services.matchtrader_api import read_models, schemas
+from app.services.matchtrader_api.store import SqlStore
+
+DB = os.getenv("TALITRADE_TEST_DATABASE_URL", "")
+pytestmark = [
+    pytest.mark.asyncio,
+    pytest.mark.skipif(not DB or make_url(DB).host not in {"localhost", "127.0.0.1", "::1"}
+                       or not any(x in (make_url(DB).database or "").lower() for x in ("test", "disposable")),
+                       reason="requires disposable loopback TALITRADE_TEST_DATABASE_URL"),
+]
+OWNER, OTHER = "1001", "2002"
+TOKEN = "synthetic-test-only-key-never-sent"
+STOPS = dict(policy.DEFAULTS, buffer=False, profit=False)
+
+
+@pytest_asyncio.fixture
+async def linked(monkeypatch):
+    now = datetime.now(timezone.utc)
+    opened = (now-timedelta(minutes=30)).replace(microsecond=0)
+    expires = (now+timedelta(hours=2)).isoformat()
+    for flag in ("TALITRADE_ACCOUNT_SETUP_ENABLED", "TALITRADE_MT_API_ENABLED", "TALITRADE_MT_API_WORKER_ENABLED",
+                 "TALITRADE_GUARDIAN_PRO_PAPER_ENABLED", "TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED"):
+        monkeypatch.setenv(flag, "true")
+    for flag in ("GRANTS", "HALT", "STRIPE_SANDBOX"):
+        monkeypatch.delenv(live.PREFIX+flag, raising=False)
+    config = dict(owner=OWNER, host="example.invalid", broker="Synthetic", account_type="DEMO",
+                  generation=1, expires_at=expires, hosted_automation_approved=True,
+                  instruments={"INDEX": dict(tick="1", min_distance="1")})
+    monkeypatch.setenv(live.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"1": config}))
+
+    class FakeBroker:
+        broker_name, currency, created_ms = "Synthetic", "USD", None
+        login = "12345"
+        mark = 100
+        writes = []
+        uncertain = False
+
+        def __init__(self, token, *, guard, **kwargs):
+            assert token == TOKEN
+            self.guard = guard
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            pass
+
+        async def identity(self):
+            return "example.invalid", self.login, "DEMO", "FULL"
+
+        async def positions(self):
+            return [schemas.OpenPosition(id="A", symbol="INDEX", side="BUY", volume=1, openPrice=100,
+                                         currentPrice=self.mark, openTime=schemas.datetime_to_ms(opened), slPrice=90)]
+
+        def reserve_batch(self, count, *, closing):
+            assert count == 1 and not closing
+
+        async def tighten(self, position, stop):
+            await self.guard()
+            self.writes.append((position.id, stop))
+            if self.uncertain:
+                raise BrokerError("Action unconfirmed.")
+            return stop
+
+        async def close(self, position, key):
+            pytest.fail("A stop-only rule must never close a position.")
+
+    monkeypatch.setattr(live, "Broker", FakeBroker)
+    schema = "execution_test_" + uuid4().hex
+    db = create_async_engine(DB, poolclass=NullPool, connect_args={"server_settings": {"search_path": schema}})
+    monkeypatch.setattr(store, "engine", lambda: db)
+    async with db.begin() as conn:
+        await conn.execute(text(f"CREATE SCHEMA {schema}"))
+    try:
+        prefs = WorkspacePrefsStore(lambda: db)
+        await SqlStore(lambda: db).ensure_schema()
+        await SetupStore(lambda: db).ensure_schema()
+        await prefs.ensure_schema()
+        await store.ensure_schema()
+        await live.ensure_schema()
+        async with db.begin() as conn:
+            await conn.execute(text("""INSERT INTO mtapi_connections
+                (user_id,platform_host,external_login,account_currency,account_type,broker_name)
+                VALUES ('1001','example.invalid','12345','USD','DEMO','Synthetic')"""))
+            await conn.execute(text("""INSERT INTO mtapi_sync_state(connection_id,resource,last_success_at)
+                VALUES (1,'summary',now()), (1,'positions',now())"""))
+            await conn.execute(text("""INSERT INTO mtapi_account_summary(connection_id,balance,equity,fetched_at)
+                VALUES (1,50000,50000,now())"""))
+            await conn.execute(text("""INSERT INTO mtapi_positions(connection_id,external_id,symbol,side,volume,
+                open_price,current_price,sl_price,open_time,fetched_at)
+                VALUES (1,'A','INDEX','BUY',1,100,100,90,:opened,now())"""), {"opened": opened})
+        yield db, prefs, FakeBroker, expires
+    finally:
+        async with db.begin() as conn:
+            await conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        await db.dispose()
+
+
+async def _arm(revision=0):
+    return await live.change(OWNER, 1, "arm", revision, rules=STOPS, token=TOKEN)
+
+
+async def _move(db, broker):
+    broker.mark = 120
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE guardian_pro_live SET checked_at=now()-interval '8 seconds'"))
+        await conn.execute(text("UPDATE mtapi_positions SET current_price=120, fetched_at=now()"))
+        await conn.execute(text("UPDATE mtapi_account_summary SET fetched_at=now()"))
+        await conn.execute(text("UPDATE mtapi_sync_state SET last_success_at=now()"))
+
+
+async def _secret(db):
+    async with db.connect() as conn:
+        return await conn.scalar(text("SELECT secret FROM guardian_pro_live WHERE connection_id=1"))
+
+
+async def test_linked_live_no_plan_owner_only_and_single_dispatch(linked, monkeypatch):
+    db, prefs, broker, expires = linked
+    with pytest.raises(read_models.NotFound):
+        await live.read(OTHER, 1)
+    with pytest.raises(read_models.NotFound):
+        await live.change(OTHER, 1, "arm", 0, rules=STOPS, token=TOKEN)
+    broker.login = "wrong-account"
+    with pytest.raises(Halt):
+        await _arm()
+    broker.login = "12345"
+    assert (await live.read(OWNER, 1))["status"] == "off"
+    # No plan and no paper grant. Explicit broker authorization is independent.
+    armed = await _arm()
+    assert armed["status"] == "active" and not broker.writes
+    assert TOKEN not in str(armed) and not {"memory", "secret", "context", "pending"}.intersection(armed)
+    encrypted = await _secret(db)
+    assert encrypted and TOKEN.encode() not in encrypted
+    monkeypatch.setenv(live.PREFIX+"GRANTS", json.dumps({OWNER: expires}))
+    with pytest.raises(store.Conflict):
+        await store.account(OWNER, 1, "arm", revision=0, rules=STOPS)
+    await _move(db, broker)
+    await asyncio.gather(live.sweep(), live.sweep())
+    assert broker.writes == [("A", Decimal("115"))]
+    current = await live.read(OWNER, 1)
+    assert current["status"] == "active"
+    with pytest.raises(read_models.NotFound):
+        await live.change(OTHER, 1, "stop", current["revision"])
+    stopped = await live.change(OWNER, 1, "stop", 0)
+    assert stopped["status"] == "stopped" and await _secret(db) is None
+    await live.sweep()
+    assert len(broker.writes) == 1
+    paper = await store.account(OWNER, 1, "arm", revision=0, rules=STOPS)
+    assert paper["status"] == "watching"
+    with pytest.raises(store.Conflict):
+        await _arm(stopped["revision"])
+
+
+async def test_unknown_dispatch_cannot_retry_or_rearm(linked):
+    db, _, broker, _ = linked
+    await _arm()
+    broker.uncertain = True
+    await _move(db, broker)
+    await live.sweep()
+    state = await live.read(OWNER, 1)
+    assert state["status"] == "review" and await _secret(db) is None
+    with pytest.raises(store.Conflict):
+        await _arm(state["revision"])
+    with pytest.raises(Halt):
+        await live.change(OWNER, 1, "acknowledge", state["revision"])
+    await live.ensure_schema()
+    await live.sweep()
+    assert broker.writes == [("A", Decimal("115"))]
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE guardian_pro_live SET checked_at=now()-interval '2 minutes'"))
+    reviewed = await live.change(OWNER, 1, "acknowledge", state["revision"])
+    assert reviewed["status"] == "stopped" and await _secret(db) is None
+
+
+async def test_archive_undo_and_grant_revocation_do_not_restore_consent(linked, monkeypatch):
+    db, prefs, broker, _ = linked
+    await _arm()
+    await prefs.set_archived(OWNER, "mtapi:1", True)
+    assert await _secret(db) is None
+    await prefs.set_archived(OWNER, "mtapi:1", False)
+    current = await live.read(OWNER, 1)
+    assert current["status"] == "stopped"
+    await _arm(current["revision"])
+    await _move(db, broker)
+    monkeypatch.delenv(live.PREFIX+"EXECUTION_ACCOUNTS")
+    await live.sweep()
+    assert not broker.writes and await _secret(db) is None
+    assert (await live.read(OWNER, 1))["status"] == "stopped"
+
+
+async def test_stop_between_reservation_and_provider_call_fences_mutation(linked, monkeypatch):
+    db, _, broker, _ = linked
+    await _arm()
+    await _move(db, broker)
+    original = broker.tighten
+    interrupted = []
+
+    async def interrupt(client, position, stop):
+        # The owner uses a stale browser while this batch is already reserved.
+        interrupted.append(await live.change(OWNER, 1, "stop", 0))
+        return await original(client, position, stop)
+
+    monkeypatch.setattr(broker, "tighten", interrupt)
+    await asyncio.wait_for(live.sweep(), timeout=10)
+    assert len(interrupted) == 1 and interrupted[0]["status"] == "review"
+    assert (await live.read(OWNER, 1))["status"] == "review"
+    assert await _secret(db) is None and not broker.writes
+
+
+async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monkeypatch):
+    """Fixed firm-day clock, isolated DB, no external I/O. Exercise the close path end-to-end."""
+    from tests.test_pro_policy import NOW, snapshot, trade
+    from uuid import UUID
+
+    db, _, broker, _ = linked
+    monkeypatch.setenv(live.PREFIX+"FRESH_HISTORY_ENABLED", "true")
+    original_lock = live._lock
+    tick = [NOW]
+    equity = ["50000"]
+    ticket = dict(trade(ticket="A"), symbol="INDEX")
+
+    async def clock(conn, params):
+        await original_lock(conn, params)
+        return tick[0]
+
+    async def feed(params):
+        data = snapshot(ticket, equity=equity[0], now=tick[0])
+        data["connection"].update(id=1, account_key="mtapi:1")
+        data["guardian_progress"]["connection_id"] = 1
+        return data
+
+    async def positions(self):
+        return [schemas.OpenPosition(id="A", symbol="INDEX", side="BUY", volume=1, openPrice=100,
+                                     currentPrice=100, slPrice=90,
+                                     openTime=schemas.datetime_to_ms(NOW-timedelta(minutes=25)))]
+
+    async def summary(self):
+        return schemas.AccountSummary(balance=50000, equity=equity[0])
+
+    async def close(self, position, key):
+        await self.guard()
+        assert isinstance(key, UUID)
+        async with db.connect() as conn:
+            pending = await conn.scalar(text("SELECT pending FROM guardian_pro_live WHERE status='dispatching'"))
+            assert pending[0]["key"] == str(key) and pending[0]["kind"] == "buffer"
+        self.writes.append((position.id, key))
+
+    monkeypatch.setattr(live, "_lock", clock)
+    monkeypatch.setattr(live, "_snapshot", feed)
+    monkeypatch.setattr(broker, "positions", positions)
+    monkeypatch.setattr(broker, "summary", summary, raising=False)
+    monkeypatch.setattr(broker, "close", close)
+
+    def reserve(self, count, *, closing):
+        assert count == 1 and closing
+
+    monkeypatch.setattr(broker, "reserve_batch", reserve)
+
+    armed = await live.change(OWNER, 1, "arm", 0, rules=policy.DEFAULTS, token=TOKEN)
+    assert armed["status"] == "active"
+    tick[0] += timedelta(seconds=10)
+    equity[0] = "47580"
+    async with db.connect() as conn:
+        checked = await conn.scalar(text("SELECT checked_at FROM guardian_pro_live"))
+    await live._check(OWNER, 1, armed["revision"], checked, "active")
+    assert len(broker.writes) == 1
+    assert (await live.read(OWNER, 1))["status"] == "stopped"
+    assert await _secret(db) is None
+    await live._check(OWNER, 1, armed["revision"], checked, "active")
+    assert len(broker.writes) == 1

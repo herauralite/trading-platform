@@ -14,6 +14,11 @@ with sync_playwright() as pw:
    state={'status':'needs_reauth'}
    errors=[]
    p.on('pageerror',lambda e:errors.append(str(e)))
+   # Account, review and paper status reads can finish independently.
+   pending=set()
+   p.on('request',lambda req:pending.add(req) if req.url.startswith('https://api.talitrade.com/') else None)
+   p.on('requestfinished',lambda req:pending.discard(req))
+   p.on('requestfailed',lambda req:pending.discard(req))
    def route(r):
     req=r.request
     url=req.url.split('?')[0]
@@ -145,6 +150,15 @@ with sync_playwright() as pw:
      p.wait_for_timeout(50)
     else:
      raise AssertionError('Trial profile was not loaded')
+    # The workspace flag does not cover background reads. Require a quiet
+    # interval before reloading so WebKit can complete the intercepted preflight.
+    quiet=0
+    for _ in range(100):
+     p.wait_for_timeout(50)
+     quiet=0 if pending else quiet+1
+     if quiet>=2:break
+    else:
+     raise AssertionError('Background account reads did not settle')
     assert not errors,errors
    check_trial_sync()
    p.reload()

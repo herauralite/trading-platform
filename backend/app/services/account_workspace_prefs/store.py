@@ -1,7 +1,8 @@
 """Workspace organization for a trader's linked accounts.
 
 Archiving is a display preference only. It never reads or writes connections, credentials,
-sync state, history, setup profiles or Guardian settings: an archived Match-Trader login keeps
+sync state, history, setup profiles or free alert settings. Archiving revokes optional paper
+monitoring consent. An archived Match-Trader login keeps
 syncing and keeps its stored key exactly as before. Disconnecting (which deletes the key) is a
 separate operation in the Match-Trader routes and is never reached from here.
 
@@ -130,7 +131,7 @@ class WorkspacePrefsStore:
 
     # ── writes ───────────────────────────────────────────────────────────────
     async def set_archived(self, user_id: str, key: str, archived: bool) -> dict:
-        """Idempotent. Touches only this preference table."""
+        """Idempotent. Revokes optional Pro paper consent on archive."""
         async with self.engine.begin() as conn:
             # Serialize both preference writes for one owner before reading visibility.
             await conn.execute(text("SELECT pg_advisory_xact_lock(26001, hashtext(:owner))"), {"owner": user_id})
@@ -141,6 +142,10 @@ class WorkspacePrefsStore:
                 await conn.execute(text("""INSERT INTO account_workspace_archive (user_id, provider, platform_host, external_login)
                                            VALUES (:user, :p, :h, :l)
                                            ON CONFLICT (user_id, provider, platform_host, external_login) DO UPDATE SET archived_at = NOW()"""), params)
+                if ident["provider"] == MT:
+                    from app.services.guardian_pro import store as pro_store
+                    if pro_store.enabled():
+                        await pro_store.pause_archived(conn, user_id, int(key.split(":")[1]))
                 # An archived account is never the remembered selection.
                 await conn.execute(text("""DELETE FROM account_workspace_selection WHERE user_id = :user AND provider = :p
                                            AND platform_host = :h AND external_login = :l"""), params)

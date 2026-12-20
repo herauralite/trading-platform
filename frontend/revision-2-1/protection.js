@@ -1,0 +1,561 @@
+// The account gate, decisions and revision all come from the API. Broker credentials are submitted once from live review.
+globalThis.createProtection = function ({ context, request, show, replay, escape: e }) {
+  const defaults = {breakeven:true,be_at:100,trail:true,trail_at:150,trail_gap:50,
+    buffer:true,buffer_usd:100,profit:false,profit_usd:300,giveback_usd:100}
+  const labels = {off:'Set up',watching:'Paper watch',paused:'Paused',triggered:'Review exit'}
+  const fields = [
+    ['breakeven','Move to entry','At the trigger, move the simulated stop to entry before fees.',[['be_at','Trigger','R']]],
+    ['trail','Trail the stop','Follow favorable moves in 0.1R steps. Never widen the stop.',[['trail_at','Start at','R'],['trail_gap','Distance','R']]],
+    ['buffer','Limit buffer','Simulate closing all positions before the nearest verified loss limit.',[['buffer_usd','Room left','$']]],
+    ['profit','Protect session gains','After the equity target, simulate an exit on a pullback from the session high.',[['profit_usd','Gain','$'],['giveback_usd','Pullback','$']]]
+  ]
+  const dollars = c => Number.isSafeInteger(c) ? new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(c/100) : '—'
+  const stamp = s => Number.isFinite(Date.parse(s)) ? new Date(s).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit'}) : '—'
+  const match = (a,b) => a && b && a.token===b.token && a.id===b.id
+  const linked = a => a && /^mtapi:[1-9]\d*$/.test(a.id)
+  const eligible = a => linked(a) && a.active
+  const path = a => '/guardian-pro/'+a.id.slice(6)
+  const q = s => document.querySelector(s)
+  const monitoring = live => live?.status==='active'||live?.status==='review'
+  const canArm = d => d?.live?.eligible===true && !monitoring(d.live) && d.status!=='watching'
+  // Mirror the live worker's stale cutoff and minimum settlement interval.
+  const idleMs=45000
+  const reviewAt=l=>Date.parse(l.checked_at)+idleMs
+  const liveLabels={active:'Live protection',review:'Check broker',off:'Live setup',stopped:'Live stopped'}
+  let cache, readSeq=0, lastRead=0, panel, staleTimer
+  function wipe(p){
+    const input=p?.root.querySelector('[data-broker-token]')
+    if(input)input.value=''
+    p?.observer?.disconnect()
+    clearTimeout(p?.reviewTimer)
+  }
+  window.addEventListener('pagehide',()=>wipe(panel))
+  function clear(){
+    ++readSeq
+    lastRead=0
+    clearTimeout(staleTimer)
+    wipe(panel)
+    panel?.root.replaceChildren()
+    cache=panel=null
+  }
+  function problem(r){
+    if(!r || !fields.some(([k])=>r[k])) return 'Choose at least one automation.'
+    for(const [k,title,,spec] of fields){
+      if(typeof r[k]!=='boolean')return 'Review your rules.'
+      for(const [key,label,unit] of spec){
+        const isR=unit==='R'
+        if(!Number.isInteger(r[key])||r[key]<(isR?10:1)||r[key]>(isR?1000:100000))
+          return title+' · '+label+' must be '+(isR?'0.1 to 10R, with up to two decimals.':'1 to 100,000 whole dollars.')
+      }
+    }
+    if(r.trail && r.trail_gap>=r.trail_at)return 'Set the trail distance below its starting trigger.'
+    if(r.trail && r.breakeven && r.trail_at<r.be_at)return 'Start trailing at or after the move to entry.'
+    if(r.profit && r.giveback_usd>=r.profit_usd)return 'Keep the pullback smaller than your session gain target.'
+    return ''
+  }
+  function checkLive(l){
+    if(!l||typeof l.status!=='string'||!Object.hasOwn(liveLabels,l.status)||typeof l.eligible!=='boolean'||
+        !Number.isSafeInteger(l.revision)||l.revision<0||typeof l.reason!=='string'||
+        !Array.isArray(l.events)||l.events.some(ev=>typeof ev?.message!=='string')||
+        (l.rules!=null && problem(l.rules)))throw Error('Unexpected live status')
+    return l
+  }
+  function check(d){
+    if(d?.live!=null)checkLive(d.live)
+    if(d?.mode!=='paper'||!Object.hasOwn(labels,d.status)||!Number.isSafeInteger(d.revision)||d.revision<0||
+      typeof d.entitled!=='boolean'||!Array.isArray(d.events)||problem(d.rules)||
+      (d.entitled&&!d.live&&!(Date.parse(d.expires_at)>Date.now())))throw Error('Unexpected plan state')
+    return d
+  }
+  function label(){
+    const value=match(cache,context())&&cache.value
+    if(!value)return match(cache,context())&&cache.failed?'Check status':'Explore'
+    if(value.live?.status==='review')return liveLabels.review
+    if(value.live?.status==='active'){
+      const checked=Date.parse(value.live.checked_at)
+      return !cache.failed && Date.parse(value.live.expires_at)>Date.now() && checked>Date.now()-idleMs && checked<=Date.now()+5000?
+        liveLabels.active:'Check live status'
+    }
+    if(value.status!=='watching' && value.live?.status==='stopped')return liveLabels.stopped
+    if(canArm(value))return 'Set up'
+    if(value.entitled && !(Date.parse(value.expires_at)>Date.now()))return 'Check access'
+    if(value.status==='watching' && !(Date.parse(value.checked_at)>Date.now()-60000))return 'Check status'
+    return value.entitled||value.status!=='off'?labels[value.status]:'Explore'
+  }
+  function publish(a,value,failed=false){
+    // Never cache the dialog or any of its inputs.
+    cache={id:a.id,token:a.token,value,failed}
+    clearTimeout(staleTimer)
+    const refreshLabel=()=>{
+      for(const node of document.querySelectorAll('[data-pro-label]'))node.textContent=label()
+      if(valid(panel)&&panel.mode==='live')panel.root.querySelector('[data-title]').textContent=label()
+    }
+    refreshLabel()
+    if(value?.live?.status==='active'&&label()===liveLabels.active){
+      const until=Math.min(Date.parse(value.live.checked_at)+idleMs,Date.parse(value.live.expires_at))
+      staleTimer=setTimeout(refreshLabel,Math.max(0,until-Date.now()+1))
+    }
+  }
+  function applyRead(p,d){
+    const before=p.data
+    p.data=d
+    if(d.live)p.plan=null
+    if(monitoring(d.live)||d.live?.status==='stopped'&&p.mode==='live'){
+      if(p.mode==='live' && before?.live?.status===d.live.status && before.live.revision===d.live.revision){
+        updateLive(p)
+        notice(p,'')
+      }else liveStatus(p)
+    }else if(p.mode==='status'||d.status==='watching'){
+      p.rules={...d.rules}
+      if(p.mode==='status')updateStatus(p)
+      else status(p)
+      notice(p,'')
+    }else if(p.mode==='failed'||p.mode==='live'||before?.live?.revision!==d.live?.revision||
+        before?.live?.eligible!==d.live?.eligible||before?.revision!==d.revision||p.live&&before?.fresh_history!==d.fresh_history){
+      start(p)
+      notice(p,'Account status changed. Review the latest rules.')
+    }
+  }
+  // Refresh live decisions even when the paper watch is off.
+  async function sync(force=false){
+    const a=context()
+    const prior=match(a,cache)&&cache.value
+    if(!linked(a)||!a.active&&!monitoring(prior?.live)||panel?.busy||(!force&&Date.now()-lastRead<8000))return
+    if(!force&&match(a,cache)&&!cache.failed&&!prior?.live&&(!prior||prior.status==='off')&&Date.now()-lastRead<60000)return
+    const seq=++readSeq
+    lastRead=Date.now()
+    try{
+      const next=check(await request(path(a),{token:a.token,guard:()=>match(a,context())}))
+      if(seq!==readSeq||!match(a,context()))return
+      if(monitoring(prior?.live)&&!next.live)throw Error('Live status missing')
+      publish(a,next)
+      if(valid(panel)&&panel.data)applyRead(panel,next)
+    }catch(err){
+      if(seq===readSeq&&match(a,context())){
+        const known=monitoring(prior?.live)
+        publish(a,known?prior:null,known||err.status!==404)
+        if(!valid(panel))return
+        if(panel.mode==='live'){
+          panel.root.querySelector('[data-title]').textContent='Check live status'
+          notice(panel,'Latest status unavailable. Check Match-Trader before relying on protection.')
+        }else if(panel.mode==='status'){
+          panel.root.querySelector('[data-title]').textContent='Check status'
+          notice(panel,'Status unavailable. Refresh to check your paper watch.')
+        }else if(panel.live)uncertain(panel)
+      }
+    }
+  }
+  const button=(key,text,primary=false)=>'<button class="btn '+(primary?'primary':'')+'" type="button" data-pro="'+key+'">'+text+'</button>'
+  function valid(p){return !!p&&panel===p&&p.root.isConnected&&match(context(),p)}
+  function notice(p,text){if(valid(p))p.root.querySelector('[data-notice]').textContent=text}
+  function paint(p,mode,body){
+    if(!valid(p))return
+    wipe(p)
+    p.mode=mode
+    p.root.dataset.step=mode
+    p.root.innerHTML='<div class="gpIdentity"><span>'+e(p.name)+'</span><b>'+(p.live?(mode==='live'?'Broker account':'Live setup'):'Paper only')+'</b></div>'+body+'<div class="gpError" data-notice role="alert"></div>'
+    const dialog=q('#dialog')
+    dialog.scrollTop=0
+    p.root.focus({preventScroll:true})
+  }
+  function sourceAges(d){
+    const src=d.summary?.sources
+    if(!src)return ''
+    const names=[['positions_at','Positions'],['equity_at','Equity'],['history_at','History']]
+    const fields=names.filter(([key])=>key in src).map(([key,name])=>{
+      const age=Math.floor((Date.parse(d.checked_at)-Date.parse(src[key]))/1000)
+      return name+' '+(Number.isFinite(age)&&age>=0?age+'s':'unknown')
+    })
+    return fields.length?'<div><small>Data age at check</small><br><small>'+fields.join(' · ')+'</small></div>':''
+  }
+  function statusContent(d){
+    const s=d.summary, date=stamp(d.checked_at)
+    const history=d.events.slice(0,15).map(x=>'<li><time>'+e(stamp(x.at))+'</time>'+e(x.message)+'</li>').join('')
+    const stops=(s?.positions||[]).map(x=>'<li><strong>'+e(x.symbol)+' · '+e(x.side)+'</strong><span>'+e(x.reason)+'</span><b>'+e(x.stop??'—')+'</b></li>').join('')
+    return '<p>'+e(d.reason)+'</p><small>Last check · '+e(date)+'</small>'+sourceAges(d)+
+      (s?.profit_cents!=null?'<div class="gpStats">'+[['Limit room',s.room_cents],['Session',s.profit_cents],['Peak',s.peak_cents]].map(([name,n])=>'<div><small>'+name+'</small><b>'+dollars(n)+'</b></div>').join('')+'</div>':'')+
+      (stops?'<h3>Simulated stops</h3><ul class="gpStops">'+stops+'</ul>':'')+
+      (history?'<h3>Decision history</h3><ol class="gpLog">'+history+'</ol>':'')
+  }
+  function updateStatus(p){
+    const n=p.root.querySelector('[data-record]')
+    if(!n)return
+    n.innerHTML=statusContent(p.data)
+    p.root.querySelector('[data-summary]').innerHTML=describe(p.data.rules)
+    p.root.querySelector('[data-title]').textContent=label()
+    const active=p.data.status==='watching'
+    p.root.querySelector('[data-pro="pause"]').hidden=!active
+    p.root.querySelector('[data-pro="edit"]').hidden=active
+  }
+  function planAction(p){
+    if(p.data?.live)return ''
+    const action=p.plan?.action
+    return p.plan?.mode==='sandbox' && ['checkout','portal'].includes(action) ?
+      '<div class="gpPlan">'+button(action,action==='checkout'?'Try test checkout':'Manage test plan')+'<small>Stripe test mode · No real charges</small></div>':''
+  }
+  function status(p){
+    p.live=false
+    paint(p,'status','<div class="gpLead"><h3 data-title></h3><small>Simulation only. Your broker stops and positions are unchanged.</small></div>'+
+      '<div class="gpActions">'+button('pause','Pause paper watch',true)+button('edit','Review rules',true)+button('reload','Refresh')+'</div>'+
+      '<div data-record></div><details><summary>Account rules</summary><div data-summary></div></details>'+planAction(p))
+    updateStatus(p)
+  }
+  function scenario(r,live=false){
+    if(!r.breakeven&&!r.trail){
+      return '<div class="gpFigure"><small>Example · Account exit</small>'+
+        (r.buffer?'<p>With $'+r.buffer_usd+' left before the nearest limit, '+(live?'request a market exit.':'simulate closing open positions.')+'</p>':'')+
+        (r.profit?'<p>After a $'+r.profit_usd+' peak, a drop to $'+(r.profit_usd-r.giveback_usd)+' would trigger an exit.</p>':'')+'</div>'
+    }
+    const move=r.breakeven?r.be_at/100:null, start=r.trail?r.trail_at/100:null
+    const peak=Math.max(2.5,move||0,start?start+0.5:0)
+    const stop=x=>start&&x>=start?(r.trail_at+10*Math.floor((x*100-r.trail_at+1e-7)/10)-r.trail_gap)/100:move&&x>=move?0:-1
+    const y=v=>88-75*(v+1)/(peak+1)
+    // In this illustration a pullback never crosses the active stop.
+    const points=[0,.12,.06,.2,.34,.23,.39,.51,.46,.67,.61,.84,.79,1]
+    let prior=0
+    for(let i=0;i<points.length;i++){
+      points[i]=Math.max(points[i],(stop(prior)+.04)/peak)
+      prior=Math.max(prior,points[i]*peak)
+    }
+    const price=points.map((n,i)=>[8+i*20,y(n*peak)])
+    let high=0,track='M8 '+y(-1)
+    points.forEach((n,i)=>{high=Math.max(high,n*peak);track+=' H'+(8+i*20)+' V'+y(stop(high))})
+    const end=stop(peak)
+    return '<div class="gpFigure"><div><small>Example · Long trade</small><b>Peak +'+Number(peak.toFixed(2))+'R</b></div>'+
+      '<svg viewBox="0 0 280 99" aria-hidden="true"><defs><linearGradient id="gpFill" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".25"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>'+
+      '<path d="M8 '+y(0)+' H272" stroke="var(--muted)" opacity=".45" stroke-dasharray="3 4"/>'+
+      '<polygon style="stroke:none" fill="url(#gpFill)" points="8,96 '+price.join(' ')+' 268,96"/><polyline points="'+price.join(' ')+'" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>'+
+      '<path class="gpStep" d="'+track+'" pathLength="1" fill="none" stroke="var(--green)" stroke-width="2" stroke-linejoin="round"/><circle cx="268" cy="'+y(end)+'" r="3" fill="var(--green)"/></svg>'+
+      '<div><small>Initial stop −1R</small><strong>Example stop '+(end>0?'+':'')+Number(end.toFixed(2))+'R</strong></div></div>'
+  }
+  function describe(r,live=false){
+    const lines=[]
+    if(r.breakeven)lines.push('Move the stop to entry at +'+r.be_at/100+'R.')
+    if(r.trail)lines.push('From +'+r.trail_at/100+'R, trail by '+r.trail_gap/100+'R.')
+    if(r.buffer)lines.push((live?'Request a market exit for covered positions':'Exit all positions')+' at $'+r.buffer_usd+' or less of verified room.')
+    if(r.profit)lines.push('After +$'+r.profit_usd+(live?', request a market exit on a $':', exit all on a $')+r.giveback_usd+' pullback from the observed peak.')
+    return '<ul class="gpSummary">'+lines.map(l=>'<li>'+l+'</li>').join('')+'</ul>'
+  }
+  function start(p){
+    p.live=false
+    p.drafts={}
+    if(monitoring(p.data?.live)||p.data?.live?.status==='stopped'&&p.data.status!=='watching')return liveStatus(p)
+    if(p.data?.status==='watching'||p.data&&!p.data.live&&p.data.status!=='off')return status(p)
+    p.live=canArm(p.data)
+    p.rules={...(p.live?p.data.live.rules||defaults:p.data?.rules||defaults)}
+    edit(p)
+  }
+  function chooseMode(p,live){
+    if(!p.data||live&&!canArm(p.data)||monitoring(p.data.live)||p.data.status==='watching'||p.mode==='edit'&&live===p.live)return
+    if(p.mode==='edit'){
+      const draft=readEditor(p)
+      if(!problem(draft))p.drafts[p.live?'live':'paper']=draft
+    }
+    p.live=live
+    p.rules={...(live?p.drafts.live||p.data.live.rules||defaults:p.drafts.paper||p.data.rules)}
+    edit(p)
+  }
+  function edit(p){
+    const r=p.rules
+    const stopsOnly=p.live&&p.data.fresh_history===false
+    if(stopsOnly)r.buffer=r.profit=false
+    const rows=fields.map(([key,title,help,spec])=>{
+      if(p.live){
+        if(key==='breakeven')help='Ask the broker to move the existing stop to entry before fees.'
+        if(key==='buffer')help='Request a market exit for covered positions near the nearest verified loss limit.'
+        if(key==='profit')help='After the equity target, request a market exit on a pullback from the session high.'
+      }
+      const disabled=stopsOnly&&(key==='buffer'||key==='profit')
+      const inputs=spec.map(([name,label,unit])=>'<label>'+label+' ('+unit+')<input inputmode="'+(unit==='R'?'decimal':'numeric')+'" type="text" maxlength="6" data-rule="'+name+'" value="'+(unit==='R'?r[name]/100:r[name])+'"></label>').join('')
+      return '<div class="gpRule"><label class="gpToggle"><span>'+title+'</span><input type="checkbox" role="switch" data-rule="'+key+'" '+(r[key]?'checked':'')+(disabled?' disabled':'')+'></label><div class="gpOptions" '+(r[key]?'':'hidden')+'><p>'+help+'</p><div>'+inputs+'</div></div></div>'
+    }).join('')
+    const modes=canArm(p.data)?'<div class="gpActions" role="group" aria-label="Choose protection mode">'+
+      button('live-mode','Live protection',p.live)+button('paper-mode','Paper mode',!p.live)+'</div>':''
+    const intro=p.live?'Use a separate Match-Trader key to manage up to five open positions. You’ll review real changes before starting.':
+      p.data?.entitled?'Test these rules against synced positions. Your broker stays read-only.':
+      'Free includes Guardian alerts and Intelligence. Pro previews how your rules would act.'
+    paint(p,'edit','<div class="gpLead">'+modes+'<h3>Set your guardrails</h3><p>'+intro+'</p></div>'+
+      (p.data?.live&&!p.data.live.eligible?'<p class="protectionOff">Live setup unavailable. '+e(p.data.live.reason)+'</p>':'')+
+      (stopsOnly?'<p class="protectionOff">Account exits need faster history checks. You can still use stop rules.</p>':'')+
+      '<div class="gpEditor"><div class="gpGuide"><div data-example>'+scenario(r,p.live)+'</div><small>1R is the distance from entry to the first protective stop Guardian observes. Entry excludes fees.</small></div>'+
+      '<div class="gpRules">'+rows+'</div></div><div class="gpActions">'+button('review',p.live?'Review live rules':'Review rules',true)+
+        button('replay','Trade replay')+'</div>'+
+      (p.data?.events.length&&!p.live?button('status','Decision history'):'')+
+      (p.problem?'<p>'+e(p.problem)+'</p>'+button('reload','Check again'):'')+planAction(p))
+    for(const b of p.root.querySelectorAll('[data-pro$="-mode"]'))b.setAttribute('aria-pressed',String((b.dataset.pro==='live-mode')===!!p.live))
+  }
+  function readEditor(p){
+    const r={...p.rules}
+    for(const input of p.root.querySelectorAll('[data-rule]')){
+      const k=input.dataset.rule
+      if(input.type==='checkbox'){
+        r[k]=input.checked
+        input.closest('.gpRule').querySelector('.gpOptions').hidden=!r[k]
+      }else if(!input.closest('.gpOptions').hidden){
+        const v=input.value.trim()
+        r[k]=k.endsWith('_usd')?(/^\d+$/.test(v)?Number(v):NaN):
+          (/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(v)?Math.round(Number(v)*100):NaN)
+      }
+    }
+    return r
+  }
+  function review(p){
+    const r=readEditor(p), error=problem(r)
+    if(error){notice(p,error);p.root.querySelector('[data-notice]').scrollIntoView?.({block:'nearest'});return}
+    p.rules=r
+    if(p.live)return reviewLive(p)
+    const allowed=p.data?.entitled&&Date.parse(p.data.expires_at)>Date.now()
+    const foot=allowed?
+      '<p>Runs on server syncs until paused, stopped or access expires. A new session can require a fresh start. Test access ends '+e(new Date(p.data.expires_at).toLocaleDateString())+'.</p>'+
+      (p.data.fresh_history&&(r.buffer||r.profit)?'<p>During this watch, TaliTrade may sync trade history more often.</p>':'')+
+      '<label class="gpConsent"><input type="checkbox" data-consent><span>Simulate these rules on this account, including new positions, while I’m away. No orders will be sent.</span></label>':
+      '<p>'+e(p.problem||'This account has no active Pro test plan. You can still explore the original trade replay.')+'</p>'
+    paint(p,'review','<div class="gpLead"><h3>Review paper watch</h3></div>'+scenario(r)+describe(r)+
+      (r.trail||r.breakeven?'<p>Trades without a usable initial stop skip stop management.</p>':'')+
+      (r.buffer||r.profit?'<p>Account exits require verified USD limits and reset data. Near a daily limit, TRIS pauses the watch if trade history is 60 seconds old.</p>':'')+
+      '<small>Prices can gap between checks. A simulated stop is not a fill or a guarantee against losses.</small>'+foot+
+      '<div class="gpActions">'+(allowed?button('arm','Start paper watch',true):button('replay','Trade replay',true))+button('edit','Edit rules')+'</div>'+planAction(p))
+    const start=p.root.querySelector('[data-pro="arm"]')
+    if(start)start.disabled=true
+  }
+  const permission=(message)=>'<label class="gpConsent"><input type="checkbox" data-live-consent autocomplete="off"><span>'+message+'</span></label>'
+  function reviewLive(p){
+    if(!canArm(p.data)||!eligible(context()))return uncertain(p)
+    const r=p.rules,stops=r.breakeven||r.trail,exits=r.buffer||r.profit
+    const rights=[stops?'update positions':null,exits?'close positions':null].filter(Boolean).join(' and ')
+    paint(p,'live-review','<div class="gpLead"><h3>Review live protection</h3>'+
+      '<p>These rules can affect real funds, even while you’re away. Only the positions open when you start are covered (up to five). Access ends within 24 hours.</p></div>'+
+      describe(r,true)+
+      (stops?'<small>Each position needs an initial stop on the loss side of entry.</small>':'')+
+      (exits?'<small>Account exits need verified USD limits, reset data and current trade history.</small>':'')+
+      '<p class="protectionOff">Delays, price gaps and fees can cause losses or limit breaches. Adding or changing a position or losing sync can stop protection. Check your broker regularly.</p>'+
+      '<div class="gpOptions"><label>Separate Match-Trader API token'+
+      '<input type="password" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="none" maxlength="4096" data-broker-token></label></div>'+
+      '<small>In API Access, create a custom token for the same linked account. Allow reads for platform details, account, summary and positions'+
+      (stops?', plus symbols and quotes':'')+'. Allow it to '+rights+'. Account access alone does not confirm token permissions. TaliTrade stores the token encrypted while active.</small>'+
+      (stops?permission('I authorize Guardian to tighten existing stop losses on this account.'):'')+
+      (exits?permission('I authorize Guardian to close covered positions at market, including at a loss.'):'')+
+      '<div class="gpActions">'+button('live-arm','Start live protection',true)+button('edit','Edit rules')+'</div>')
+    unlockLive(p)
+    // A close via X, Escape or another dialog removes the root without calling clear().
+    p.observer=new MutationObserver(()=>{if(!valid(p))wipe(p)})
+    p.observer.observe(q('#dialog'),{childList:true})
+  }
+  function confirmed(p){
+    const boxes=[...p.root.querySelectorAll('[data-live-consent]')]
+    const r=p.rules
+    const required=p.mode==='live-review'?Number(r.trail||r.breakeven)+Number(r.buffer||r.profit):1
+    return boxes.length===required&&boxes.every(b=>b.checked)
+  }
+  function unlockLive(p){
+    const btn=p.root.querySelector('[data-pro="live-arm"],[data-pro="acknowledge"]')
+    if(!btn)return
+    const input=p.root.querySelector('[data-broker-token]')
+    const settling=p.data.live.status==='review'&&!(reviewAt(p.data.live)<=Date.now())
+    btn.disabled=p.busy||settling||!confirmed(p)||!!input&&!/^\S{20,4096}$/.test(input.value.trim())
+  }
+  function updateLive(p){
+    const l=p.data.live
+    p.root.querySelector('[data-title]').textContent=label()
+    const history=l.events.slice(0,15).map(ev=>'<li><time>'+e(stamp(ev.at))+'</time>'+e(ev.message)+'</li>').join('')
+    p.root.querySelector('[data-record]').innerHTML='<p>'+e(l.reason)+'</p>'+
+      (l.checked_at?'<small>Last check · '+e(stamp(l.checked_at))+'</small>':'')+
+      (l.status==='active'?'<small>Access ends · '+e(stamp(l.expires_at))+'</small>':'')+
+      (l.rules?'<h3>Live rules</h3>'+describe(l.rules,true):'')+
+      (history?'<h3>Broker activity</h3><ol class="gpLog">'+history+'</ol>':'')
+  }
+  function liveStatus(p){
+    const l=p.data.live,active=l.status==='active',review=l.status==='review'
+    p.live=true
+    const settling=review&&reviewAt(l)>Date.now()
+    const controls=active?button('stop','Stop live protection',true):
+      review?button('acknowledge','Confirm broker review',true):
+      ((canArm(p.data)?button('live-mode','Set up again',true):'')+button('paper-mode','Paper mode'))
+    paint(p,'live','<div class="gpLead"><h3 data-title></h3></div>'+
+      (review?'<p class="protectionOff">Live actions are on hold. Check positions, fills and stops directly in Match-Trader before continuing.</p>'+
+        (settling?'<small data-wait>Allow 45 seconds for pending requests to settle. Review after '+e(stamp(reviewAt(l)))+'.</small>':'')+
+        permission('I reviewed this account in Match-Trader. Clear this warning and leave protection off.'):'')+
+      '<div class="gpActions">'+controls+button('live-refresh','Refresh')+'</div>'+
+      (active?'<small>Stopping prevents future actions. Broker stops and actions already submitted can still take effect.</small>':'')+
+      '<div data-record></div>')
+    updateLive(p)
+    unlockLive(p)
+    if(settling){
+      const box=p.root.querySelector('[data-live-consent]')
+      box.disabled=true
+      p.reviewTimer=setTimeout(()=>{
+        if(!valid(p)||!box.isConnected)return
+        box.disabled=false
+        p.root.querySelector('[data-wait]')?.remove()
+        unlockLive(p)
+      },Math.max(0,reviewAt(l)-Date.now()+1))
+    }
+  }
+  function uncertain(p){
+    p.live=true
+    paint(p,'failed','<p role="alert">Live status unconfirmed. Check your broker now. Protection may still be running. Revoke the separate token in Match-Trader to prevent future requests.</p>'+
+      button('reload','Check live status',true))
+  }
+  async function writeLive(p,action){
+    if(!valid(p)||p.busy||!p.data?.live)return
+    const arm=action==='arm', l=p.data.live
+    if(action==='stop'&&l.status!=='active')return
+    if(action==='acknowledge'&&(l.status!=='review'||!(reviewAt(l)<=Date.now())||!confirmed(p)))return
+    const body={action,revision:l.revision}
+    if(arm){
+      if(!p.live||p.mode!=='live-review'||!canArm(p.data)||!eligible(context())||!confirmed(p)||problem(p.rules))return
+      const input=p.root.querySelector('[data-broker-token]')
+      if(!input||!/^\S{20,4096}$/.test(input.value.trim()))return
+      Object.assign(body,{rules:p.rules,consent:true,token:input.value.trim(),
+        permissions:{stops:p.rules.breakeven||p.rules.trail,exits:p.rules.buffer||p.rules.profit}})
+      wipe(p)
+    }
+    p.busy=true
+    const seq=++readSeq
+    p.root.querySelectorAll('button,input').forEach(el=>el.disabled=true)
+    notice(p,arm?'Checking the account with Match-Trader…':'Confirming with Guardian…')
+    try{
+      const live=checkLive(await request('/guardian-pro/live/'+p.id.slice(6),{
+        token:p.token,method:'PUT',body,timeout:20000,guard:()=>valid(p)&&(!arm||eligible(context()))}))
+      if(!match(p,context()))return
+      if(seq!==readSeq){lastRead=0;return}
+      if(live.revision<=l.revision)throw Error('Outdated status')
+      const next={...p.data,live}
+      publish(p,next)
+      if(!valid(p))return
+      p.data=next
+      liveStatus(p)
+    }catch(err){
+      if(!match(p,context()))return
+      if(seq!==readSeq){lastRead=0;return}
+      publish(p,monitoring(l)?p.data:null,true)
+      if(!valid(p))return
+      if(monitoring(l)){
+        liveStatus(p)
+        notice(p,'Could not confirm this change. Refresh and check Match-Trader now. Revoke the token there to prevent further requests.')
+      }else if(arm&&[403,422].includes(err.status)){
+        // Only the dedicated server-sanitized field is suitable for display.
+        const reason=err.status===422&&typeof err.liveReason==='string'&&err.liveReason.length<=240&&
+          err.liveReason.trim()&&!err.liveReason.includes(body.token)?err.liveReason:
+          'Check the account, open positions, rules and token permissions before trying again.'
+        paint(p,'failed','<p role="alert">Could not start. '+e(reason)+'</p>'+button('reload','Check live status',true))
+      }else uncertain(p)
+    }finally{
+      delete body.token
+      p.busy=false
+      if(valid(p))unlockLive(p)
+    }
+  }
+  async function write(p,action){
+    const arm=action==='arm'
+    if(arm&&!(Date.parse(p.data?.expires_at)>Date.now())){notice(p,'Test access expired. Reopen to check your plan.');return}
+    if(!valid(p)||p.live||monitoring(p.data?.live)||p.busy||!p.data|| (arm&&(!p.root.querySelector('[data-consent]')?.checked||!p.data.entitled||Date.parse(p.data.expires_at)<=Date.now())))return
+    p.busy=true
+    ++readSeq
+    const body={action,revision:p.data.revision,...(arm?{rules:p.rules,consent:true}:{})}
+    p.root.querySelectorAll('button,input').forEach(b=>b.disabled=true)
+    notice(p,'Saving…')
+    try{
+      const d=check(await request(path(p),{token:p.token,method:'PUT',body,guard:()=>valid(p)}))
+      if(!match(p,context()))return
+      publish(p,d)
+      if(!valid(p))return
+      p.data=d
+      p.rules={...d.rules}
+      if(monitoring(d.live))liveStatus(p)
+      else status(p)
+    }catch(err){
+      if(!valid(p))return
+      publish(p,null,true)
+      paint(p,'failed','<p role="alert">'+(err.status===409?'These rules changed elsewhere.':err.status===403?'Test access expired.':err.status===422?'The server could not accept these rules.':'Could not confirm your change.')+' Check the latest status before trying again.</p>'+button('reload','Reload status',true))
+    }finally{p.busy=false}
+  }
+  async function checkout(p,action){
+    if(p.data?.live||p.plan?.mode!=='sandbox'||p.plan.action!==action||p.busy)return
+    p.busy=true
+    notice(p,'Opening test mode…')
+    try{
+      const d=await request('/guardian-pro/plan/'+action,{method:'POST',token:p.token,guard:()=>valid(p)})
+      const url=new URL(d.url)
+      if(d.mode!=='sandbox'||url.username||url.password||url.origin!==(action==='checkout'?'https://checkout.stripe.com':'https://billing.stripe.com'))throw Error()
+      if(valid(p))location.assign(url.href)
+    }catch{notice(p,'Test plan unavailable. Reopen Guardian Pro to refresh access.')}
+    finally{p.busy=false}
+  }
+  async function open(){
+    const a=context()
+    if(!a)return
+    ++readSeq
+    lastRead=Date.now()
+    wipe(panel)
+    show('Guardian Pro','<div id="gp" tabindex="-1"><p role="status">Checking account access…</p></div>')
+    const p=panel={...a,root:q('#gp'),rules:{...defaults},drafts:{}}
+    const guard=()=>valid(p)
+    p.root.addEventListener('input',event=>{
+      if(!valid(p))return
+      if(event.target.matches('[data-live-consent],[data-broker-token]'))return unlockLive(p)
+      if(event.target.matches('[data-consent]'))p.root.querySelector('[data-pro="arm"]').disabled=!event.target.checked
+      if(event.target.matches('[data-rule]')){
+        const r=readEditor(p)
+        notice(p,'')
+        p.root.querySelector('[data-example]').innerHTML=problem(r)?'<p>'+e(problem(r))+'</p>':scenario(r,p.live)
+      }
+    })
+    p.root.addEventListener('click',event=>{
+      const key=event.target.closest('button')?.dataset.pro
+      if(!key||!valid(p)||p.busy)return
+      event.stopPropagation()
+      if(key==='live-mode'||key==='paper-mode')return chooseMode(p,key==='live-mode')
+      if(key==='live-arm'||key==='stop'||key==='acknowledge')return writeLive(p,key==='live-arm'?'arm':key)
+      if(key==='live-refresh')return sync(true)
+      if(key==='replay')return replay()
+      if(key==='review')return review(p)
+      if(key==='edit')return edit(p)
+      if(key==='status')return status(p)
+      if(key==='reload')return open()
+      if(key==='arm'||key==='pause')return write(p,key)
+      if(key==='checkout'||key==='portal')return checkout(p,key)
+    })
+
+    try{
+      // The no-paywall flow reads only the linked account and never contacts billing.
+      if(eligible(a)||linked(a)&&match(a,cache)&&monitoring(cache.value?.live)){
+        const d=check(await request(path(a),{token:a.token,guard}))
+        if(!valid(p))return
+        if(monitoring(cache?.value?.live)&&match(cache,a)&&!d.live)throw Error('Live status missing')
+        p.data=d
+        publish(a,d)
+        if(d.live)return start(p)
+      }
+      // A sandbox checkout return is never a grant. Check again after a membership change.
+      try{p.plan=await request('/guardian-pro/plan/status',{token:a.token,guard,timeout:5000})}catch(err){
+        if(err.status!==404)p.problem='Plan refresh unavailable. Check status before relying on this simulation.'
+      }
+      if(!valid(p))return
+      if(!eligible(a)){
+        if(p.plan?.action!=='portal')p.plan=null
+        p.problem='Connect an active Match-Trader account to use a paper watch.'
+        return edit(p)
+      }
+      if(typeof p.plan?.entitled==='boolean'&&p.plan.entitled!==p.data.entitled){
+        const d=check(await request(path(a),{token:a.token,guard}))
+        if(!valid(p))return
+        p.data=d
+        publish(a,d)
+      }
+    }catch(err){
+      if(!valid(p))return
+      if(match(cache,a)&&monitoring(cache.value?.live)){
+        p.data=cache.value
+        publish(a,p.data,true)
+        liveStatus(p)
+        return notice(p,'Status unavailable. Check Match-Trader for pending changes.')
+      }
+      publish(a,null,err.status!==404)
+      if(p.plan?.action!=='portal')p.plan=null
+      p.problem=err.status===404?'Paper watch is unavailable on this account. Explore the rules or try a replay.':'Could not verify access. Existing watches may still be running.'
+    }
+    start(p)
+  }
+  return {open,sync,clear,label}
+}
