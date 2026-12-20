@@ -234,3 +234,30 @@ def test_founder_preference_uses_latest_message_across_workers(env, monkeypatch)
             assert await conn.scalar(text("""SELECT COUNT(*) FROM telegram_alert_receipts
                 WHERE user_id=:u AND event_key LIKE 'alert-pref-order:%'"""), {"u": uid}) == 1
     run(db, scenario)
+
+
+def test_tris_reviews_isolate_active_accounts(env, monkeypatch):
+    from app.services import tris_review
+    db, sent = env
+    monkeypatch.setenv("TALITRADE_MT_API_ENABLED", "true")
+    monkeypatch.setenv("TALITRADE_ACCOUNT_SETUP_ENABLED", "false")
+    user, other = (str(uuid.uuid4().int)[:14] for _ in range(2))
+
+    async def scenario():
+        now = datetime.now(timezone.utc)
+        host = uuid.uuid4().hex + ".example.test"
+        await _connect(db, user, host, "99001111", now)
+        await _connect(db, other, host, "99002222", now)
+        inactive = await _connect(db, user, host, "99003333", now)
+        async with db.begin() as conn:
+            await conn.execute(text("UPDATE mtapi_connections SET status='disconnected',disconnected_at=NOW() WHERE id=:id"),
+                               {"id": inactive})
+        for uid, own, foreign in [(user, "1111", "2222"), (other, "2222", "1111")]:
+            for view in ("review", "guardian"):
+                result, more = await tris_review.review(uid, view)
+                assert "••" + own in result and "••" + foreign not in result and "••3333" not in result
+                assert "9900" not in result and not more and "0.00" not in result
+                assert tris_review.WAIT not in result
+        assert not sent
+
+    run(db, scenario)

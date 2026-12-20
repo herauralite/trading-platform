@@ -1,4 +1,7 @@
 """Private Telegram navigation. Callback data names views, never accounts or consent changes."""
+import asyncio
+from functools import lru_cache
+import re
 import json
 import logging
 
@@ -8,7 +11,7 @@ from app.services import community_bot
 
 log = logging.getLogger(__name__)
 DASHBOARD = {"type": "web_app", "text": "Dashboard", "web_app": {"url": "https://www.talitrade.com/founder-beta"}}
-HOME = "💠 TaliTrade\nChoose a tool below. Send menu to bring the keyboard back."
+HOME = "TaliTrade · Trading desk\nCheck your accounts, review today’s trades or open Guardian.\n\nSend menu anytime to bring the buttons back."
 REPORTS = {"status": "Status", "today": "Today", "journal": "Journal", "summary": "Daily recap",
            "week": "Week", "payout": "Payout", "news": "News"}
 VIEWS = {
@@ -109,7 +112,7 @@ async def acknowledge(query_id, uid):
 
 
 # Native reply keyboard. Telegram sends the exact label as a normal message.
-LABELS = {
+_PREVIOUS = {
     "accounts": "💼 Accounts", "reports": "📊 Reports", "alerts": "🔔 Alerts",
     "guardian": "🛡 Guardian", "help": "💬 Help", "dashboard": "↗ Open TaliTrade",
     "status": "💠 Equity", "today": "☀️ Today", "week": "📅 Week", "journal": "📓 Journal",
@@ -118,27 +121,57 @@ LABELS = {
     "guardian_on": "✅ Enable Guardian", "guardian_off": "⏸ Disable Guardian",
     "back": "‹ Main menu", "hide": "⌨ Hide menu", "channel": "📢 Channel",
 }
-ROUTES = {label: key for key, label in LABELS.items()}
+LABELS = {
+    "accounts": "🗂️ Accounts", "reports": "📈 Reports", "alerts": "🛎️ Alerts",
+    "guardian": "🛡️ Guardian", "help": "🧭 Guide", "dashboard": "🔷 Open TaliTrade",
+    "status": "💳 Equity", "today": "🌤️ Today", "week": "🗓️ 7 days", "journal": "📘 Journal",
+    "review": "🔎 Day review", "news": "🌐 News", "payout": "🏦 Payout info",
+    "alerts_on": "🔔 Turn alerts on", "alerts_off": "🔕 Turn alerts off",
+    "checkins": "⏱️ Check-ins", "guardian_on": "🔔 Enable check-ins", "guardian_off": "🔕 Pause check-ins",
+    "back": "‹ Main menu", "hide": "⌨️ Hide menu", "channel": "📡 Channel",
+}
+ROUTES = {v: k for labels in (_PREVIOUS, LABELS) for k, v in labels.items()}
 HOME_ROWS = (("accounts", "reports", "alerts"), ("guardian", "help"), ("dashboard",))
-REPORT_ROWS = (("status", "today", "week"), ("journal", "summary"), ("news", "payout"), ("back",))
+REPORT_ROWS = (("status", "today", "week"), ("journal", "review"), ("news", "payout"), ("back",))
 HELP_ROWS = (("channel", "hide"), ("back",))
 
 
-def reply_keyboard(view="home", *, enabled=None):
+def route(label):
+    if label in ROUTES:
+        return ROUTES[label], 1
+    match = re.fullmatch(r"[‹›↻] (Guardian|Day review) · ([1-9][0-9]{0,3})", label)
+    if match:
+        return ("guardian" if match[1] == "Guardian" else "review"), int(match[2])
+    return None, 1
+
+
+def reply_keyboard(view="home", *, enabled=None, page=1, more=False, pilot=False):
     if view == "hide":
         return {"remove_keyboard": True}
     if view == "reports":
         rows = REPORT_ROWS
     elif view == "help":
         rows = HELP_ROWS
-    elif view in ("alerts", "guardian"):
-        rows = ((view + ("_off" if enabled else "_on"),), ("back",)) if enabled is not None else (("back",),)
+    elif view in ("alerts", "checkins"):
+        service = "alerts" if view == "alerts" else "guardian"
+        rows = ((service + ("_off" if enabled else "_on"),), ("back",)) if enabled is not None else (("back",),)
+    elif view in ("guardian", "review"):
+        name = "Guardian" if view == "guardian" else "Day review"
+        nav = [f"↻ {name} · {page}"]
+        if page > 1:
+            nav.insert(0, f"‹ {name} · {page - 1}")
+        if more and page < 9999:
+            nav.append(f"› {name} · {page + 1}")
+        rows = [nav, ("review", "accounts") if view == "guardian" else ("guardian", "reports")]
+        if pilot and view == "guardian":
+            rows.append(("checkins",))
+        rows.append(("back",))
     else:
         rows = HOME_ROWS
 
     def key(action):
-        button = {"text": LABELS[action]}
-        if action in ("dashboard", "back"):
+        button = {"text": LABELS.get(action, action)}
+        if action in ("dashboard", "back", "review"):
             button["style"] = "primary"
         elif action.endswith("_on"):
             button["style"] = "success"
@@ -148,20 +181,48 @@ def reply_keyboard(view="home", *, enabled=None):
 
     return {"keyboard": [[key(action) for action in row] for row in rows],
             "is_persistent": True, "resize_keyboard": True, "one_time_keyboard": False,
-            "input_field_placeholder": "TaliTrade · Choose an action"}
+            "input_field_placeholder": "TaliTrade · Choose a tool"}
 
 
-def message(uid, text, view="home", *, enabled=None):
-    return {"method": "sendMessage", "chat_id": uid, "text": text[:4050],
-            "reply_markup": reply_keyboard(view, enabled=enabled)}
+def message(uid, text, view="home", **options):
+    if len(text) > 4050:
+        text = text[:3980].rpartition("\n")[0] + "\nOpen TaliTrade for the full report."
+    header = text.split("\n", 1)[0]
+    return {"method": "sendMessage", "chat_id": uid, "text": text,
+            "entities": [{"type": "bold", "offset": 0, "length": len(header.encode("utf-16-le")) // 2}],
+            "reply_markup": reply_keyboard(view, **options)}
 
 
-def launch(uid):
-    # Reply-keyboard Web Apps receive no signed initData. An inline Web App
-    # launch preserves Telegram authentication and leaves the bottom grid in place.
-    return {"method": "sendMessage", "chat_id": uid, "text": "TaliTrade · Your trading dashboard",
-            "reply_markup": {"inline_keyboard": [[{"web_app": DASHBOARD["web_app"], "style": "primary",
-                                                    "text": "Open Dashboard ↗"}]]}}
+@lru_cache(maxsize=1)
+def _welcome_card():
+    from app.services.bot_banner import banner
+    return banner("Trading desk", "Welcome to TaliTrade", "Accounts   /   Reports   /   Guardian")
+
+
+async def welcome(uid):
+    # Only in response to Start. The card is static and contains no account data.
+    try:
+        photo = await asyncio.to_thread(_welcome_card)
+        async with httpx.AsyncClient(timeout=3) as client:
+            result = await asyncio.wait_for(community_bot.api(client, "sendPhoto",
+                data={"chat_id": uid, "caption": HOME.split("\n", 1)[1],
+                      "reply_markup": json.dumps(reply_keyboard())},
+                files={"photo": ("talitrade.png", photo, "image/png")}), timeout=4)
+        if isinstance(result, dict) and result.get("message_id"):
+            return {"ok": True}
+    except Exception as exc:
+        log.warning("Telegram welcome card unavailable (%s)", type(exc).__name__)
+    return message(uid, HOME)
+
+
+def launch(uid, *, founder=False):
+    # Signed launch remains restricted to the existing Mini App pilot.
+    target = {"web_app": DASHBOARD["web_app"]} if founder else {"url": "https://www.talitrade.com/app"}
+    result = message(uid, "TaliTrade · Dashboard\n" + (
+        "Open your workspace in Telegram." if founder else
+        "Sign in with this Telegram account. If prompted, open the link in your browser."))
+    result["reply_markup"] = {"inline_keyboard": [[{**target, "style": "primary", "text": "Open Dashboard ↗"}]]}
+    return result
 
 
 async def alerts_enabled(uid):
@@ -181,22 +242,22 @@ async def guardian_enabled(uid):
 async def settings(uid, action, number):
     """Opening a settings page never opts in. Separate explicit labels control each service."""
     from app.services import guardian_alerts
-    if not uid or uid != guardian_alerts.owner() or type(number) is not int or number <= 0:
+    if not uid or type(number) is not int or number <= 0:
         return {"ok": True}
     if action in {"alerts", "alerts_on", "alerts_off"}:
         if action != "alerts":
             await community_bot.subscribe(uid, action == "alerts_on", message_id=number)
         enabled = await alerts_enabled(uid)
         return message(uid, "TaliTrade · Alerts " + ("on" if enabled else "off") +
-                       "\nAccount and market updates. Guardian is controlled separately.",
+                       "\nPrivate account and market updates. Your accounts stay linked when alerts are off.",
                        "alerts", enabled=enabled)
-    if action in {"guardian", "guardian_on", "guardian_off"}:
-        command = "/guardian_status" if action == "guardian" else "/" + action
+    if uid == guardian_alerts.owner() and action in {"checkins", "guardian_on", "guardian_off"}:
+        command = "/guardian_status" if action == "checkins" else "/" + action
         result = await guardian_alerts.command(uid, command, number)
         enabled = await guardian_enabled(uid)
         note = result or "No change."
         if not enabled and command == "/guardian_status":
             note = "Check-ins are off. Enable them for future trading activity."
         return message(uid, "TaliTrade · Guardian\n" + note + "\nAccount and market alerts are separate.",
-                       "guardian", enabled=enabled)
+                       "checkins", enabled=enabled)
     return {"ok": True}
