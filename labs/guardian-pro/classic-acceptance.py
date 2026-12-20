@@ -204,7 +204,12 @@ def walkthrough(browser, width, height):
         page.on('pageerror', lambda exc: errors.append(str(exc)))
         page.on('request', lambda req: errors.append('nonlocal request')
                 if req.url.startswith(('http:', 'https:')) else None)
-        page.goto(output.as_uri())
+        # WebKit's offline transport rejects even file: navigation on Linux.
+        # Load the same document bytes into its blank page with networking still off.
+        if browser.browser_type.name == 'webkit':
+            page.set_content(output.read_text(encoding='utf-8'))
+        else:
+            page.goto(output.as_uri())
         page.locator('#gate').wait_for(state='hidden')
         page.locator('#gpPositions').click()
         expect(page.locator('#gpAccount')).to_contain_text('$359.75')
