@@ -557,3 +557,16 @@ def test_static_lower_checks_both_observations_and_rejects_trailing():
         assert Decimal(result["remaining"]) == min(balance, equity) - 90000
         assert result["status"] in ("limit_reached", "breached")
     assert not row(pg.build(facts(overall("trailing", "lower")), "UTC"), "overall_drawdown")["measurable"]
+
+
+def test_e8_midnight_proxy_withholds_daily_only_during_uncertain_switches():
+    profile = daily_profile(dailyReset="00:00", dailyResetZone="Europe/Athens", dailyFrom="sod_balance",
+                            dailyLoss=money(5, "percent", "starting"))
+    profile["programChoice"] = {"firm": "e8", "program": "e8Classic"}
+    f = firm_day(facts(profile, broker_name="E8 Markets"), "-200")
+    rules = profile["firmRules"]
+    assert pg.daily_loss_row(f, rules, Decimal("100000"))["measurable"]
+    for month, day in ((3, 20), (10, 27), (11, 1)):
+        f.summary_at = f.now = datetime(2027, month, day, tzinfo=UTC)
+        r = pg.daily_loss_row(f, rules, Decimal("100000"))
+        assert not r["measurable"] and r["status_label"] == "Check reset"

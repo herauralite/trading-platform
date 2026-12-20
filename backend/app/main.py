@@ -1906,6 +1906,20 @@ async def update_companion(action: challenge_companion.Action, response: Respons
         return await challenge_companion.profile(conn, uid, action, tz=tz)
 
 
+@app.get("/auth/me/avatar")
+async def founder_avatar(response: Response, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    """No caller-selected identity, third-party URL or file identifier."""
+    from fastapi.concurrency import run_in_threadpool
+    from app.core import auth_rate_limit
+    from app.services.telegram_avatar import read_avatar
+
+    if not discipline_routes.is_single_founder(principal.user_id):
+        raise HTTPException(404, "Not found", headers={"Cache-Control": "private, no-store"})
+    response.headers["Cache-Control"] = "private, no-store"
+    await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.Policy("founder_avatar", 6, 300))
+    return {"jpeg": await run_in_threadpool(read_avatar, str(principal.user_id))}
+
+
 @app.get("/auth/me")
 async def get_me(session_user_id: str = Depends(get_required_telegram_user_id)):
     resolved_uid = str(session_user_id).strip()
