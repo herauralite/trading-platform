@@ -235,7 +235,9 @@ for(const funded of [false,true])test('first visit, reviewed '+(funded?'funded p
   assert.equal(profile.firmRules.dailyLoss.base,'sod_higher');assert.equal(profile.firmRules.overall.value,'10');
   assert.equal(puts[0].profile.status,'saved');assert.deepEqual(puts[0].profile.draft,{});
   if(funded){await until(()=>q(w,'#dialog').textContent.includes('changed elsewhere'));await pause(60);assert.equal(puts.length,1);assert.equal(q(w,'#linkRules'),null)}
-  else{await until(()=>q(w,'#overlay').hidden);assert.equal(puts.length,1)}
+  else{await until(()=>q(w,'#overlay').hidden);assert.equal(puts.length,1)
+   assert.equal(w.eval('page'),'home');assert.equal(w.eval('selected'),'mtapi:7')
+  }
  }finally{w.close()}
 });
 test('revoked founder access prevents token submission even with the reconnect sheet open',async()=>{
@@ -1421,3 +1423,40 @@ test('portal handles configuration failure without opening the workspace or retr
   assert.equal(attempts,2);assert.equal(q(w,'#portalAction [role=alert]'),null)
  }finally{w.close()}
 })
+
+const oidcVisit={callback:true,url:'https://www.talitrade.com/app#id_token=fixture-id&state=fixture-state'}
+test('fresh Telegram entry opens the first firm chooser once, offers setup later and never connects silently',async()=>{
+ const a=api(),w=await boot(a,oidcVisit)
+ try{
+  await until(()=>q(w,'#linkWelcome'))
+  assert.equal(q(w,'#linkWelcome h2').textContent,'Choose your firm')
+  assert.equal(q(w,'#connectAccountForm [name=token]').value,'')
+  const later=[...w.document.querySelectorAll('#dialog [data-close]')].find(b=>b.textContent==='Set up later')
+  assert.ok(later);later.click()
+  await w.eval('refreshWorkspace()')
+  assert.ok(q(w,'#overlay').hidden);assert.ok(q(w,'#main .welcome [data-open=add]'))
+  assert.deepEqual(a.calls.filter(c=>c.method==='POST').map(c=>c.path),['/auth/telegram/oidc'])
+ }finally{w.close()}
+})
+for(const reason of ['restored','connected','missing listing','provider closed','archived','unknown legacy','invalid card']){
+ test('skip automatic account setup for '+reason,async()=>{
+  const a=api(),base=a.fetch
+  a.connected=reason==='connected';a.allowed=reason!=='provider closed'
+  a.fetch=async(url,opts={})=>{
+   const path=new URL(url).pathname,ok=data=>({ok:true,status:200,json:async()=>data})
+   if(path==='/account-workspace/state'&&reason==='archived')return ok({archived:['mtapi:7']})
+   if(path==='/auth/me'&&reason==='unknown legacy')return ok({user:{telegram_user_id:'900000001'},accounts:[{connector_type:'other'}]})
+   if(path==='/connectors/matchtrader-api/connections'){
+    if(reason==='missing listing')return ok({service:{accepting_connections:true}})
+    if(reason==='invalid card')return ok({service:{accepting_connections:true},connections:[{card:{}}]})
+   }
+   return base(url,opts)
+  }
+  const w=await boot(a,reason==='restored'?{token:session}:oidcVisit)
+  try{
+   await until(()=>w.eval('workspaceAccepted&&!workspaceBusy'))
+   assert.ok(q(w,'#overlay').hidden);assert.equal(q(w,'#connectAccountForm'),null)
+   assert.equal(w.eval('welcomePending'),false)
+  }finally{w.close()}
+ })
+}

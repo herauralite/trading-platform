@@ -164,7 +164,11 @@
     for(const a of legacy){const id=String(a.account_id??a.accountId);const report=Object.hasOwn(status?.accounts||{},id)?status.accounts[id]:Object.hasOwn(status?.stale_accounts||{},id)?status.stale_accounts[id]:null;const mapped=fromLegacy(a,report,now());if(mapped)accounts.push(mapped)}
     const newsReady=news?.available===true&&recent(news.fetched_at,now(),3600000)&&Array.isArray(news.events);
     const events=newsReady?news.events.slice(0,10).map(e=>({name:text(e.title),time:text(e.time_et),currency:text(e.currency),impact:text(e.impact),state:'Reported calendar event'})):[];
-    return {accounts,prefs,apiListingAvailable:Array.isArray(listing?.connections),user:{name:text(me.user.first_name??me.user.firstName,'Trader'),photo:me.user.photo_url??me.user.photoUrl??''},news:{available:newsReady,events,source:text(news?.source,'Calendar'),validUntil:newsReady?Date.parse(news.fetched_at)+3600000:0},partial:!Array.isArray(listing?.connections)||cards.filter(c=>c.status==='active').length>loaded.size||[...loaded.values()].some(x=>!x.s)||!!legacy.length&&!status};
+    // Only two explicitly empty account sources qualify for first-account setup.
+    // Never infer an empty workspace from missing or filtered-out rows.
+    const firstAccount=Array.isArray(me.accounts)&&!me.accounts.length&&Array.isArray(listing?.connections)&&
+      !listing.connections.length&&listing.service?.accepting_connections===true&&!prefs.archived.length;
+    return {accounts,prefs,firstAccount,apiListingAvailable:Array.isArray(listing?.connections),user:{name:text(me.user.first_name??me.user.firstName,'Trader'),photo:me.user.photo_url??me.user.photoUrl??''},news:{available:newsReady,events,source:text(news?.source,'Calendar'),validUntil:newsReady?Date.parse(news.fetched_at)+3600000:0},partial:!Array.isArray(listing?.connections)||cards.filter(c=>c.status==='active').length>loaded.size||[...loaded.values()].some(x=>!x.s)||!!legacy.length&&!status};
   }
   function performanceCloses(account,days,now=Date.now()){
     if(![0,7,14,30].includes(days)||!account?.currency||account.connectionStatus!=='active'||

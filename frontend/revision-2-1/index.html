@@ -1697,6 +1697,38 @@ body:has(#overlay[data-portal]){overflow:hidden}
   @keyframes portalReveal{from{opacity:0;transform:scale(.99)}to{opacity:1;transform:none}}
   #shell.portalReveal{animation:portalReveal .45s cubic-bezier(.23,1,.32,1)}
 }
+
+/* The sign-in portal opens into the same landscape as the next screen. */
+#entryWelcome{position:fixed;inset:0;margin:auto;box-sizing:border-box;border:0;padding:0;
+ width:min(720px,calc(100% - 32px));max-width:none;max-height:calc(100dvh - 24px);
+ color:white;background:#14273f;border-radius:22px;box-shadow:0 28px 90px #050e1f75;overflow:auto}
+#entryWelcome::backdrop{background:#17212b}
+#entryWelcome .horizon{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;
+ justify-content:space-between;align-items:flex-start;gap:48px;min-height:clamp(250px,37vh,350px);padding:clamp(24px,5vw,42px)}
+#entryWelcome .skyArt{position:absolute;inset:0;max-width:none;width:100%;height:100%;z-index:-2;opacity:1;transform:none}
+#entryWelcome .horizon:before{content:"";position:absolute;inset:0;z-index:-1;
+ background:linear-gradient(90deg,#091b35bc,transparent 90%),linear-gradient(0deg,#081c38be,transparent 70%)}
+#entryWelcome .portalBrand{color:white;margin:0;font-size:16px;gap:10px}
+#entryWelcome h2{font-size:clamp(29px,5vw,42px);letter-spacing:-.04em;line-height:1.12;margin:0 0 9px;
+ max-width:100%;overflow-wrap:anywhere;color:white}
+#entryWelcome .arrivalCopy{min-width:0;max-width:100%;color:#e4f2ff;font-size:15px;line-height:1.45}
+#entryWelcome button{color:white;display:flex;align-items:center;gap:8px;margin:14px 0 -8px;
+ min-height:44px;padding:0 6px 0 0;border:none;background:none;font-weight:600;font-size:14px}
+#entryWelcome button svg{width:17px;height:17px}
+@media(prefers-reduced-motion:no-preference){
+ #portalAction .preparingWelcome{color:#bde5fc}
+ body:not(.reduce) .preparingWelcome:after{content:"";display:block;height:2px;border-radius:2px;margin:10px auto 0;
+   background:linear-gradient(90deg,transparent,#70caff,transparent);background-size:50% 100%;background-repeat:no-repeat;
+   animation:welcomeSweep 1.2s ease-in-out infinite}
+ @keyframes welcomeSweep{from{background-position:-100% 0}to{background-position:200% 0}}
+ body:not(.reduce) #entryWelcome[open] .skyArt{animation:welcomeSky 2.1s cubic-bezier(.22,.65,.35,1) both}
+ body:not(.reduce) #entryWelcome[open] .portalBrand{animation:wizUp .36s ease-out both}
+ body:not(.reduce) #entryWelcome[open] .arrivalCopy{animation:wizUp .42s .11s ease-out both}
+ body:not(.reduce) #entryWelcome.unlocking,body:not(.reduce) #entryWelcome.unlocking::backdrop{animation:gateOut .45s cubic-bezier(.23,1,.32,1) forwards}
+ @keyframes welcomeSky{from{transform:scale(1.1);opacity:.5}to{transform:none;opacity:1}}
+ @keyframes gateOut{from{opacity:1;transform:scale(1)}to{opacity:0;transform:scale(1.04)}}
+ body:not(.reduce) #main.setupReveal{animation:portalReveal .45s cubic-bezier(.23,1,.32,1)}
+}
 </style></head><body><div class="layout" id="shell"><aside class="rail" id="rail"></aside><div><header class="top" id="top"></header><main id="main" class="page" tabindex="-1"></main></div><nav class="bottomnav" id="mobile" aria-label="Main navigation"></nav></div><div class="overlay" id="overlay" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" id="dialog"></section></div><div class="sr" role="status" id="announce"></div><dialog id="guardianPro" aria-label="Guardian Pro">
   <div class="proBar"><button id="guardianProBack" type="button" autofocus>← Back to TaliTrade</button><span>Paper trading only</span></div>
   <div id="guardianProBody"></div>
@@ -1728,7 +1760,8 @@ function priorityFor(accounts,selected){
 
 const $=s=>document.querySelector(s), esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons={home:'<path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/>',accounts:'<rect x="3" y="5" width="18" height="15" rx="3"/><path d="M3 10h18M7 15h4"/>',guardian:'<path d="m12 3-8 3v6c0 5 4 8 8 10 4-2 8-5 8-10V6z"/><path d="m9 12 2 2 4-4"/>',trade:'<path d="M6 3v18m6-18v18m6-18v18"/><rect x="4" y="7" width="4" height="7" rx="1"/><rect x="10" y="11" width="4" height="6" rx="1"/><rect x="16" y="5" width="4" height="7" rx="1"/>',review:'<path d="M3 3v18h18M7 15l5-5 4 3 5-8"/>',bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12h4"/>',chev:'<path d="m8 10 4 4 4-4"/>',close:'<path d="m6 6 12 12M18 6 6 18"/>',arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',plus:'<path d="M12 5v14M5 12h14"/>',settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/>'};const icon=k=>`<svg viewBox="0 0 24 24" aria-hidden="true">${icons[k]||icons.home}</svg>`;
-let accounts=[],selected=null,page=globalThis.TaliRevisionEntry?.initialPage(location.pathname)||'home',accountFilter='All',view='Cards',activity='Open',resultFilter='All',symbolFilter='All',opener=null,scenario='initial',timer=null;
+const entryPage=globalThis.TaliRevisionEntry?.initialPage(location.pathname)||'home';
+let accounts=[],selected=null,page=entryPage,accountFilter='All',view='Cards',activity='Open',resultFilter='All',symbolFilter='All',opener=null,scenario='initial',timer=null;
 const nav=[['home','Home'],['accounts','Accounts'],['trade','Activity'],['discipline','Review']];
 icons.discipline='<rect x="4" y="3" width="16" height="18" rx="3"/><path d="m8 10 2 2 5-5M8 16h8"/>';icons.intelligence='<path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z"/>';icons.more='<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>';
 const current=()=>accounts.find(a=>a.id===selected),money=(x,c='USD',signed=false)=>Number.isFinite(x)?(signed&&x>0?'+':'')+new Intl.NumberFormat('en-US',c?{style:'currency',currency:c}:{minimumFractionDigits:2,maximumFractionDigits:2}).format(x)+(c?'':' (currency unconfirmed)'):'—',color=x=>x>0?'green':x<0?'red':'neutral',pill=(t,c)=>`<span class="pill ${c}"><i class="dot"></i>${esc(t)}</span>`,btn=(label,attr,style='')=>`<button class="btn ${style}" ${attr}>${label}</button>`;
@@ -2930,6 +2963,54 @@ function render(keep=false){
  if(next&&focus){next.focus({preventScroll:true});next.setSelectionRange(...focus)}
  const chart=$('.lensPlot');if(chart)chart.scrollLeft=offset??chart.scrollWidth;
  scrollTo(0,keep?y:0);if(founderPilot)school.enterPage(keep)}
+// A fresh Telegram exchange may introduce one workspace. Reloads and polls never do.
+const motionOK=()=>!document.body.classList.contains('reduce')&&!document.hidden&&!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+let welcomePending=false;
+function clearWelcome(){
+ const gate=$('#entryWelcome');
+ if(!gate)return;
+ clearTimeout(gate.exitTimer);clearTimeout(gate.cleanupTimer);
+ if(gate.open)gate.close();
+ gate.remove();
+}
+function welcomeAfterLogin(first){
+ if(!motionOK()||typeof HTMLDialogElement==='undefined'||!HTMLDialogElement.prototype.showModal)return;
+ const scene=first?'arctic':viewScene,phase=first?2:viewSky;
+ const gate=document.createElement('dialog');
+ gate.id='entryWelcome';gate.setAttribute('aria-labelledby','entryGreeting');
+ const name=workspaceUser.name==='Trader'?'':', '+workspaceUser.name;
+ const greeting=(first?'Welcome':'Welcome back')+name;
+ gate.innerHTML='<section class="horizon dawn" data-scene="'+scene+'" data-light="'+phase+'">'+
+   renderLandscape(scene,'greeting')+'<div class="portalBrand"><span aria-hidden="true">T</span>TaliTrade</div>'+
+   '<div class="arrivalCopy"><h2 id="entryGreeting">'+esc(greeting)+'</h2>'+
+   (first?'Let’s connect your first account.':'Opening your workspace…')+
+   '<button type="button">Continue '+icon('arrow')+'</button></div></section>';
+ const finish=()=>{
+   if(!gate.isConnected)return;
+   clearWelcome();
+   const focus=$('#overlay').hidden?$('#main'):$('#dialog button');
+   focus?.focus({preventScroll:true});
+ };
+ const unlock=()=>{
+   if(!gate.isConnected||gate.classList.contains('unlocking'))return;
+   gate.classList.add('unlocking');
+   gate.cleanupTimer=setTimeout(finish,500);
+ };
+ gate.addEventListener('animationend',e=>{if(e.target===gate&&e.animationName==='gateOut'&&!e.pseudoElement)finish()});
+ gate.addEventListener('cancel',e=>{e.preventDefault();finish()});
+ gate.querySelector('button').onclick=finish;
+ document.body.append(gate);
+ try{gate.showModal()}catch{gate.remove();return}
+ gate.exitTimer=setTimeout(unlock,1600);
+}
+function revealSavedHome(){
+ page='home';render();
+ const main=$('#main');
+ main.classList.add('setupReveal');
+ main.focus({preventScroll:true});
+ setTimeout(()=>main.classList.remove('setupReveal'),500);
+ workspaceRetryAt=0;void refreshWorkspace();
+}
 function showPortal(body){
  const overlay=$('#overlay'),dialog=$('#dialog');
  if(!overlay.hasAttribute('data-portal')){
@@ -3012,7 +3093,7 @@ document.addEventListener('click',e=>{let b=e.target.closest('button');if($('#li
   return
  }
  if('close'in d){closeDialog();return}if('reviewRefresh'in d){routineDrafts={};reviewPending={};loadReview({lesson:true});return}if(d.page){closeDialog();page=d.page==='review'?'discipline':d.page;render();if(page==='discipline')loadReview({lesson:true});return}if(d.open){open(d.open);return}if(d.guardian){const a=accounts.find(x=>x.id===d.guardian);if(a)seenRisk.add(riskKey(a));select(d.guardian,'guardian');return}if(d.select){select(d.select);return}if(d.activity){historyPage=0;activityLimit=12;activity=d.activity;render(true);return}if(d.filter){accountFilter=d.filter;render(true);return}if(d.view){view=d.view;render(true);return}if(d.result){resultFilter=d.result;render(true);return}if(d.symbol){symbolFilter=d.symbol;render(true);return}if('reset'in d){reset();return}if('detail'in d||'recent'in d){const a=current();if(!a)return;const t=({Open:a.positions,Pending:a.pending,Closed:a.closed}['recent'in d?'Closed':activity]||[])[Number(d.detail??d.recent)];if(t)openDialog(t.symbol+' · '+t.side,`<div class="metricgrid">${metric('Size',t.lots,'Lots')}${metric('Price',t.entry,activity==='Pending'?'Order price':'Entry price')}${t.exit?metric('Exit',t.exit,'Closed price'):''}${Number.isFinite(t.pnl)?metric('P&L',money(t.pnl,a.currency,true),'Reported value',color(t.pnl)):''}</div><p class="note">Read-only activity. No order execution.</p>`);return}});
-document.addEventListener('keydown',e=>{if($('#overlay').hidden)return;if($('#portalAction')){
+document.addEventListener('keydown',e=>{if($('#entryWelcome')||$('#overlay').hidden)return;if($('#portalAction')){
   if(e.key==='Escape'&&widgetCleanup){entryEpoch++;widgetCleanup();showSignInRequired('Sign-in cancelled. You can try again.')}
   return;
  }if(e.key==='Escape'&&!$('#linkRules[aria-busy="true"]'))closeDialog();if(e.key==='Tab'){const f=[...$('#dialog').querySelectorAll('button:not(:disabled),select:not(:disabled),input:not(:disabled),textarea:not(:disabled),[href]')];if(e.shiftKey&&document.activeElement===f[0]){e.preventDefault();f.at(-1).focus()}else if(!e.shiftKey&&document.activeElement===f.at(-1)){e.preventDefault();f[0].focus()}}});
@@ -3108,7 +3189,6 @@ const school=(()=>{
 const allowed=()=>founderPilot&&workspaceAccepted&&acceptedToken&&acceptedToken===storedToken();
 const scopeKey=()=>current()?.id||'no-account';
 const usd=v=>money(v,'USD');
-const motionOK=()=>!document.body.classList.contains('reduce')&&!document.hidden&&!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const row=(a,b)=>'<div class="row apart">'+a+b+'</div>';
 const hint=t=>'<p class="muted small">'+t+'</p>';
 const action=(t,k,c='link')=>btn(t,'data-course="'+k+'"',c);
@@ -3723,7 +3803,9 @@ document.addEventListener('submit',async e=>{
 // Unpublished candidate. Do not deploy or expose the QA harness.
 function clearWorkspace(){closePro();ownerAccess=false;if(page==='discipline')page='home';avatarAttempt=null;journalOpen=null;setupDraft=null;backToCheck=false;deskView="Performance";reviewChoice=null;if(page==='guardianReview')page='home';openTrace=null;activeRoutine='';weekBack=0;historyPage=historyPeriod=0;symbolFilter=resultFilter='All';activityLimit=12;historyDays=30;school.reset();journalCue='';lens=null;workspaceAccepted=false;clearReview();accounts=[];archivedAccounts=[];archivedIds=new Set();accountOrder=[];prefsAvailable=false;prefsEpoch++;archiveUndo=null;selectionChain=Promise.resolve();rememberedId=null;selectionSeq++;selectionFailed=null;selected=null;workspaceUser={name:'Trader'};workspaceNews={available:false,events:[],validUntil:0};seenRisk.clear();closeDialog();render();}
 function storedToken(){if(!canonicalEntry())return null;try{const stored=localStorage.getItem('tali_session_token_v1')||null;return telegramLaunch.recognized&&stored!==verifiedLaunchSession?null:stored}catch(_){return null}}
-function invalidateWorkspace(token){
+function invalidateWorkspace(token,fromTelegram=false){
+  clearWelcome();welcomePending=fromTelegram&&!privateEntry;
+  if(welcomePending)page=entryPage;
   entryEpoch++;entryConfig=null;widgetCleanup?.();
   workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;
   acceptedToken=token;workspaceFailures=0;workspaceRetryAt=0;clearWorkspace();
@@ -3833,7 +3915,7 @@ async function completeLogin(path,payload,epoch){
     if(epoch!==entryEpoch||storedToken())return;
     const token=TaliRevisionEntry.sessionToken(data);
     localStorage.setItem('tali_session_token_v1',token);verifiedLaunchSession=token;
-    invalidateWorkspace(token);loginBusy=false;await refreshWorkspace();
+    invalidateWorkspace(token,true);loginBusy=false;await refreshWorkspace();
   }catch(_){if(epoch===entryEpoch&&!storedToken())showSignInRequired('Telegram sign-in could not be verified. Please retry.')}
   finally{loginBusy=false;}
 }
@@ -3864,7 +3946,7 @@ async function miniAppEntry(){
     if(epoch!==entryEpoch)return;
     if(res?.ok){
       const issued=TaliRevisionEntry.sessionToken(data);miniAppInitData='';
-      localStorage.setItem('tali_session_token_v1',issued);verifiedLaunchSession=issued;invalidateWorkspace(issued);miniAppBusy=false;await refreshWorkspace();return;
+      localStorage.setItem('tali_session_token_v1',issued);verifiedLaunchSession=issued;invalidateWorkspace(issued,true);miniAppBusy=false;await refreshWorkspace();return;
     }
     failure=TaliRevisionEntry.webAppFailure(res?res.status:0,data?.reason);
   }catch(_){forgetStoredSession();failure={retry:false,text:'Telegram sign-in could not be completed. Close TaliTrade and open it again from Telegram.'}}
@@ -4021,7 +4103,7 @@ function openTrial(ctx){
    if(!currentFlow())return;
    if(r?.version!==ctx.version+1||r.profile?.type!=='trial'||r.profile.status!=='saved')throw Error();
    workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;
-   closeDialog();switchContext(key);page='home';render();workspaceRetryAt=0;void refreshWorkspace();
+   closeDialog();switchContext(key);revealSavedHome();
    $('#announce').textContent='E8 trial saved.';
   }catch(err){
    if(!currentFlow())return;
@@ -4635,7 +4717,7 @@ function runSetupFlow(ctx,{edit=false}={}){
       if(!currentFlow())return;
       if(saved?.version!==version+1||saved.profile?.status!=='saved')throw Error();
 
-      invalidateRules();closeDialog();switchContext(key);page='home';render();workspaceRetryAt=0;void refreshWorkspace();
+      invalidateRules();closeDialog();switchContext(key);revealSavedHome();
       $('#announce').textContent='Account rules saved.';
     }catch(e){
       if(!currentFlow())return;
@@ -4658,7 +4740,7 @@ function runSetupFlow(ctx,{edit=false}={}){
   }
   move(['e8','pipster'].includes(initial.firm)&&ctx.profile?.status==='in_progress'||needsSplit(initial)||waitingForModel()||S.presetQuestions(initial).length&&!customRules?0:S.firstStep(initial));
 }
-async function openConnectionForm(existing=null){
+async function openConnectionForm(existing=null,first=false){
   if(connectionBusy)return;
   const rotation=existing?Number(existing.id.slice(6)):null;
   if(existing&&(!founderPilot||!Number.isSafeInteger(rotation)||rotation<=0||existing.id!=='mtapi:'+rotation||existing.connectionStatus!=='needs_reauth'))return;
@@ -4668,6 +4750,9 @@ async function openConnectionForm(existing=null){
   try{
     const data=await entryRequest('/connectors/matchtrader-api/connections?view=cards',{token});
     if(epoch!==entryEpoch||token!==storedToken())return;
+    if(first&&(!Array.isArray(data.connections)||data.connections.length||accounts.length||archivedAccounts.length||!confirmedEmpty)){
+      closeDialog();workspaceRetryAt=0;void refreshWorkspace();return;
+    }
     if(existing&&!data.connections?.some(x=>x.card?.id===rotation&&x.card.account_key===existing.id&&x.card.status==='needs_reauth')){openDialog('Reconnect','<p>Account status changed. Refresh and check Accounts.</p>');return}
     if(!existing&&!TaliRevisionEntry.canConnect(data.service)){openDialog('Add account','<p class="small muted">New Match-Trader connections are unavailable for this session. Existing accounts are unaffected.</p>');return;}
     openDialog(existing?'Reconnect Match-Trader':'Add account',(founderPilot?stepHeader(1,existing?existing.firm+' · '+existing.number:'Link your account',!!existing):'')+
@@ -4682,6 +4767,7 @@ async function openConnectionForm(existing=null){
     $('#dialog').scrollTop=0;
     $('#connectAccountForm').onsubmit=e=>submitConnection(e,existing);
     if(founderPilot)embedLinkSteps($('#connectAccountForm'),!!existing);
+    if(first)$('#connectAccountForm').insertAdjacentHTML('beforeend',btn('Set up later','type="button" data-close','link'));
   }catch(e){if(epoch!==entryEpoch||token!==storedToken())return;if(e.status===401){rejectSession(token);return;}openDialog(existing?'Reconnect Match-Trader':'Add account','<p class="small muted">Provider availability could not be verified. No connection was requested.</p>'+(existing?btn('View accounts','data-page="accounts"'):btn('Retry','data-open="add"')));}
 }
 // The landing illustration receives only a drawing context and time.
@@ -4862,7 +4948,8 @@ async function refreshWorkspace(){
     else showPortal('<p role="alert">Reconnect to check your sign-in.</p>'+btn('Retry','data-reset','primary'));
     return;
   }
-  if(!workspaceAccepted&&!privateEntry&&($('#overlay').hidden||$('#portalAction')))showPortal('<p role="status">Checking your sign-in…</p>');
+  if(!workspaceAccepted&&!privateEntry&&($('#overlay').hidden||$('#portalAction')))showPortal(welcomePending?
+    '<p role="status" class="preparingWelcome">Opening your workspace…</p>':'<p role="status">Checking your sign-in…</p>');
   const mine=++workspaceGeneration,controller=new AbortController();workspaceController=controller;
   workspaceBusy=true;
   const request=async path=>{
@@ -4895,6 +4982,8 @@ async function refreshWorkspace(){
     }
     ownerAccess=owner;
     const initial=!workspaceAccepted;
+    const welcome=initial&&welcomePending;
+    welcomePending=false;
     confirmedEmpty=next.apiListingAvailable===true&&!next.partial&&next.accounts.length===0;
     workspaceAccepted=true;
     // Preferences read before an archive write finished are stale: keep what the write returned.
@@ -4923,6 +5012,12 @@ async function refreshWorkspace(){
       reviewChoice=null;page='guardianReview';
     }
     renderSync();
+    if(welcome){
+      const first=page==='home'&&confirmedEmpty&&next.firstAccount&&!accounts.length&&!archivedAccounts.length;
+      if(first)void openConnectionForm(null,true);
+      // A visual transition must never interrupt a verified workspace.
+      try{welcomeAfterLogin(first)}catch{clearWelcome()}
+    }
     $('#announce').textContent=next.partial?'Some account data is unavailable.':'Account data refreshed.';
     if(ownerAccess&&page!=='guardianReview'&&(initial||page==='discipline'||routineState)&&!reviewBusy&&$('#overlay').hidden)void loadReview({lesson:page==='discipline'});
   }catch(e){
