@@ -95,6 +95,15 @@ Vercel production READY on the main SHA above at baseline; Railway API and Postg
 - Only after Phase 1 acceptance and separate product approval, explore journal/analytics-based learning, personalized feedback, richer connector coverage and sustainable growth.
 - No autonomous trading, unapproved financial integrations, unsupported risk predictions, or promises of profitability. Proposals are not authorization to implement.
 
+### Guardian Pro · separate paper experiment (December 20, 2026 Pacific)
+
+The owner requested a separate branch to evaluate paid automation while keeping the current product free. Codex and the engineering and QA agents built [draft #283](https://github.com/herauralite/trading-platform/pull/283) from 0fe50046. No change to the launch sequence or the read-only production mandate.
+
+- Evaluate configurable stop tightening and exits near the stricter daily or overall floor. Keep a separate explicit permission for each action. A subscription grants neither. Include an account-specific pause, global halt, revocation and reconciliation after an uncertain fill.
+- Check the offline experience against the SQLite service with synthetic long and short US30 positions. Local evidence covers seven price paths, two accounts and both tiers. The TRIS rehearsal calls the existing verified-warning policy on a fixed synthetic rule. See #283 for exact revisions, test counts and review results.
+- A simulated stop can fill at a worse price, even beyond the equity floor. No guaranteed protection. One net position and fixed example limits do not establish portfolio safety. No broker writes, checkout, real credentials, subscription charges, feature flags or production deployments. Keep this branch unmerged.
+- Before proposing any live pilot, the owner would need to authorize a separate scope after firm and provider permission checks, account-wide risk design, payment provider selection, independent security and recovery review, and isolated sandbox acceptance. Production execution, Discipline and general release remain **NO-GO**.
+
 ## 4. Release blocker register
 
 All items remain open unless new, attributable evidence closes them. Use exact candidate SHA, environment, date, actor, result and redacted evidence. A local pass or green CI alone never closes an explicitly live gate.
