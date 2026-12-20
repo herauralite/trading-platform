@@ -115,11 +115,19 @@ with sync_playwright() as pw:
    assert state['trial']['trial']==dict(target='6',daily='4',overall='6')
    # Let the post-save read complete before navigation. WebKit treats a
    # cancelled cross-origin preflight during reload as a page error.
-   p.wait_for_function("() => !workspaceBusy && accounts.some(a=>a.id==='mtapi:8' && a.type==='Free trial')")
-   assert not errors,errors
+   def check_trial_sync():
+    # Use the same polling strategy as the history recovery check. The
+    # workspace's CSP intentionally prohibits JS string evaluation.
+    for _ in range(100):
+     if p.evaluate("typeof workspaceAccepted!=='undefined' && workspaceAccepted && !workspaceBusy && accounts.some(a=>a.id==='mtapi:8' && a.type==='Free trial')"):
+      break
+     p.wait_for_timeout(50)
+    else:
+     raise AssertionError('Trial profile was not loaded')
+    assert not errors,errors
+   check_trial_sync()
    p.reload()
-   p.wait_for_function("() => workspaceAccepted && !workspaceBusy && accounts.some(a=>a.id==='mtapi:8' && a.type==='Free trial')")
-   assert not errors,errors
+   check_trial_sync()
    p.locator('[data-page=accounts]:visible').first.click()
    p.locator('.walletCard [data-profile-id="mtapi:8"]').first.click();check('E8 free trial')
    assert 'your saved terms' in p.inner_text('#trialPreview').casefold()
