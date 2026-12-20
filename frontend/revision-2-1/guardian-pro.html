@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Guardian Pro · TaliTrade paper trading</title>
+<style>*{box-sizing:border-box} :root{--ink:#edf6ff;--muted:#9eb4ca;--sky:#66caff;--green:#64e5bb;--red:#ff9b98;--gold:#ffcd80;--line:#26394b;--panel:#132131;--bg:#0b1521;font:15px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:var(--ink);background:var(--bg);font-variant-numeric:tabular-nums}body,h1,h2,h3,p{margin:0}body{background:radial-gradient(ellipse 70% 650px at 55% 0,#122c40,transparent)}header{background:#0d1926da;border-bottom:1px solid var(--line)}.shell{max-width:1180px;margin:auto;padding:0 30px}.bar,.brand,.row,.between,.controls,.workspace,.actions,.seg{display:flex;align-items:center;gap:12px}.bar{height:76px}.brand{font-size:23px;font-weight:680;letter-spacing:-.8px;gap:6px}.brand b,.brand svg,.link,em{color:var(--sky)}.tag,.badge{padding:4px 9px;font-size:12px;font-weight:550;color:#c1d3e3;background:#8cbbeb12;border-radius:6px}.badge{background:#6dcaff13;color:var(--sky)}.spacer{flex:1}.between,.workspace{justify-content:space-between}button,select,input{font:inherit;cursor:pointer;accent-color:var(--sky);color:inherit}button,select{border:1px solid transparent;background:transparent;border-radius:10px;padding:10px 15px;font-size:14px;font-weight:600;transition:background .2s,transform .2s}button:hover{background:#284158;transform:translateY(-1px)}button:active{transform:translateY(1px)}:focus-visible{outline:3px solid #b8e7ff;outline-offset:3px}button:disabled{cursor:default;opacity:.5;transform:none}select,.square,.outline{background:#152537;border-color:#304255}select{padding:9px 11px;font-size:14px;font-weight:500}option{background:var(--panel)}.kill{color:var(--red);background:#f7888610;border-color:#f7888638}.kill:hover{background:#6b313e}.primary{background:#68ceff;color:#072338;border:0;box-shadow:inset 0 1px #def6ff70,0 3px 15px #2aabee17}.primary:hover{background:#99dfff}.primary span{margin-left:14px}.secondary{color:var(--sky);background:#207aba29;border-color:#2a90cf55}.link{font-size:14px;padding:7px 4px}.link:hover{background:transparent;color:#c0eeff}
+.hero{position:relative;isolation:isolate;overflow:hidden;margin-top:26px;border:1px solid #356181;border-radius:21px;background:#102638;box-shadow:0 14px 34px -14px #0004}.heroText{padding:33px 40px;width:53%}.overline{font-size:11px;letter-spacing:2.3px;font-weight:700;color:#96e5f7;display:flex;align-items:center;gap:10px}.overline i{width:7px;height:7px;border-radius:8px;background:#7fffd2;box-shadow:0 0 14px #62ffbf}h1{font-size:clamp(36px,4vw,52px);font-weight:660;line-height:1.15;letter-spacing:-2px;margin:8px 0}em{font-style:normal}.hero p{font-size:16px;color:#c1d6e6;max-width:412px}.hero button{margin-top:21px;padding:12px 20px}#art,#art svg,#art:after{position:absolute;inset:0;width:100%;height:100%;z-index:-1}#art:after{content:"";background:linear-gradient(90deg,#102338 5%,#102338f7 22%,#10233800 72%)}.aurora{animation:light 12s ease-in-out infinite alternate;transform-origin:80% 40%}@keyframes light{to{transform:translateX(-18px) skewX(-7deg);opacity:.58}}
+h2{font-size:24px;letter-spacing:-.8px}h3{font-size:18px;font-weight:620;letter-spacing:-.35px}.workspace{margin:30px 0 15px}.grid{display:grid;grid-template-columns:1.82fr 1fr;gap:18px}.panel{border-radius:18px;background:var(--panel);border:1px solid var(--line);min-width:0;padding:22px 24px}.trade{display:flex;flex-direction:column}.trade .row strong{font-size:18px}.seg{gap:1px;background:#0b1824;padding:3px;border-radius:9px}.seg button{font-size:13px;color:var(--muted);padding:5px 11px;border-radius:7px}.seg button[aria-pressed=true]{color:#afe1ff;background:#224462}.readout{display:grid;grid-template-columns:1.15fr 1fr 1fr;margin:20px 0 9px}.readout strong{font-size:clamp(19px,2vw,26px);font-weight:580;letter-spacing:-.6px}small,.fine,footer{font-size:13px;color:var(--muted)}small{display:block}.green{color:var(--green)}.red{color:var(--red)}.gold{color:var(--gold)}.sky{color:var(--sky)}#chart{height:208px;position:relative}#chart svg{display:block;width:100%;height:100%;overflow:visible;touch-action:pan-y}.legend{font-size:12px;color:var(--muted);gap:17px}.legend span:nth-child(-n+3):before{content:"";display:inline-block;width:12px;border-top:2px solid var(--green);vertical-align:middle;margin-right:6px}.legend span:nth-child(2):before{border-color:var(--sky)}.legend span:nth-child(3):before{border-top:2px dashed var(--gold)}.controls{gap:8px;margin:19px 0 12px}.controls button{height:39px;padding:0 9px}.controls .primary{min-width:100px}.square{min-width:39px}input[type=range]{width:100%;min-width:0;margin:0}#scrub{flex:1;margin:0 5px}#caption{font-size:14px;min-height:41px;color:#c9d9e6}#compare{padding:11px 0 0;border-top:1px solid var(--line);font-size:13px;display:flex;gap:8px 17px;flex-wrap:wrap;color:var(--muted);margin-top:auto}#compare b{color:var(--ink)}.rule{border-bottom:1px solid var(--line);padding:21px 0}.rule svg,.icon{color:var(--sky);width:22px;height:22px;flex-shrink:0}.rule .row{font-size:16px;gap:9px}.rule p,.limit{font-size:14px;color:#b3c7d9;margin:8px 0 0;line-height:1.55}.rule span:last-child{font-size:12px}.limit{margin:22px 0}.limit strong{color:var(--ink);font-size:18px}.meter{height:9px;background:#354353;margin:13px 0;border-radius:6px;position:relative}.meter div{height:100%;border-radius:6px;background:var(--green);transition:width .25s}.meter b{height:17px;width:2px;background:var(--gold);position:absolute;top:-4px}.actions{margin-top:18px;flex-wrap:wrap;gap:6px 14px}.journal{margin-top:18px}.event{display:grid;grid-template-columns:65px 120px 1fr;gap:9px;align-items:center;border-top:1px solid var(--line);padding:14px 0;font-size:14px;color:#c2d2e3}.event b{text-transform:capitalize}.event small{color:#91aac3}#events{margin-top:14px}footer{padding:24px 0 40px;line-height:1.7;max-width:900px}dialog{padding:28px;width:min(480px,94%);max-height:90dvh;overflow:auto;border:1px solid #385574;border-radius:20px;background:#142436;color:var(--ink);box-shadow:0 24px 95px #0008}dialog::backdrop{background:#020813ac;backdrop-filter:blur(6px)}dialog[open]{animation:up .25s ease-out}@keyframes up{from{opacity:0;transform:translateY(16px)}}dialog h2{line-height:1.2}dialog p{margin:13px 0;color:#b7ccdd;font-size:14px}.block{margin:16px 0;padding:16px;background:#0c1c2b;border-radius:13px;border:1px solid var(--line)}.block.selected{border-color:#3c96ca;background:#1442674d}.block p:last-child{margin-bottom:0}dialog label{display:block;cursor:pointer}dialog label.row{display:flex;align-items:flex-start;font-weight:550}input[type=checkbox]{width:19px;height:19px;flex-shrink:0;margin:2px 0}.range{margin-top:15px}.range span{font-size:14px}.range output{font-weight:650;color:var(--sky)}dialog .bottom{display:flex;gap:10px;margin-top:20px}dialog .primary{flex:1}.close{width:36px;padding:2px 0;font-size:23px;font-weight:400;color:var(--muted)}[hidden]{display:none!important}
+@media(max-width:930px){.grid{grid-template-columns:1fr}.shell{padding-inline:20px}.heroText{width:68%;padding:30px}#art:after{background:linear-gradient(90deg,#102338 3%,#102338ea 32%,#10233811 88%)}.readout strong{font-size:24px}#rules{display:grid;grid-template-columns:1fr 1fr;gap:22px}}
+@media(max-width:610px){.shell{padding-inline:13px}.bar{height:63px;gap:7px}.brand{font-size:18px;gap:3px}.brand svg{width:25px}.bar button{font-size:12px;padding:8px}.bar .tag{display:none}.hero{margin-top:13px;border-radius:16px}.heroText{width:100%;padding:22px 19px 27px}.hero p{font-size:14px;max-width:72%}#art:after{background:linear-gradient(90deg,#102338ef,#102338b8 48%,#1023380a)}.hero button{font-size:13px;margin-top:15px;padding:11px 14px}.workspace{margin:20px 0 12px}.workspace .row{display:block}h2{font-size:20px}.workspace select{max-width:49%}.badge{font-size:11px;padding:2px 0;background:none}.grid{gap:12px}.panel{padding:15px 14px;border-radius:15px}.trade .row{gap:6px}.trade .row strong{font-size:15px}.seg button{padding:5px 7px}.between{gap:5px}.trade select{width:44%;min-width:0}select{font-size:12px;padding:9px 5px}.readout{margin:14px 0 5px;grid-template-columns:1.05fr .95fr 1fr}.readout strong{font-size:18px}.readout small,.legend{font-size:11px}.legend{gap:10px}.legend .spacer,#side{display:none}#chart{height:182px}.controls{gap:4px}.controls .primary{min-width:72px}.controls button{font-size:13px;padding:0 6px}.square{min-width:33px}#caption{font-size:13px;margin-bottom:9px}#rules{display:block}.journal{margin-top:12px}.event{grid-template-columns:62px 1fr;gap:5px}.event span{grid-column:1/-1}.rule{padding:15px 0}.limit{margin:17px 0}.link,.fine,small,footer{font-size:12px}dialog{padding:19px}.overline{font-size:10px;letter-spacing:1.6px}.block{padding:13px}dialog .bottom button{padding:10px;font-size:13px}}
+@media(max-width:370px){.trade .between:first-child{flex-wrap:wrap}.trade select{width:100%}.brand svg{display:none}.bar button{padding:7px 5px}.legend{gap:7px;font-size:10px}.readout strong{font-size:16px}.hero p{max-width:87%}.workspace select{max-width:46%}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+</style></head>
+<body>
+<header><div class="shell bar"><div class="brand"><svg viewBox="0 0 36 36" width="33" aria-hidden="true"><path d="M3 7h21v6h-7v18h-6V13H3z" fill="currentColor"/><path d="M16 7h17v6h-5v18h-6V13h-6z" fill="currentColor" opacity=".42"/></svg><span>Tali<b>Trade</b></span></div>
+<span class="tag">Paper trading</span><span class="spacer"></span>
+<button id="plan" class="outline">View plans</button><button id="kill" class="kill">Pause all</button></div></header>
+<main class="shell">
+<section class="hero"><div id="art"></div><div class="heroText"><div class="overline"><i></i> PAPER MODE &nbsp; / &nbsp; AUTOMATIONS</div>
+<h1>Guardian <em>Pro</em></h1><p>Trail a winning trade. Set an early exit near your loss limit. See how both work on the same price moves.</p>
+<button id="start" class="primary">Set up protection <span>→</span></button></div></section>
+<div class="workspace"><div class="row"><h2>Trade replay</h2><span class="badge" role="status" id="mode"></span></div>
+<select id="account" aria-label="Paper account"><option value="alpine">Alpine · $10,000</option><option value="summit">Summit · $50,000</option></select></div>
+<div class="grid"><section class="panel trade"><div class="between">
+<div class="row"><strong>US30</strong><div class="seg"><button id="long">Long</button><button id="short">Short</button></div></div>
+<select id="scenario" aria-label="Scenario"></select></div>
+<div class="readout"><div><small id="pnlLabel">Net P&amp;L</small><strong id="pnl"></strong></div>
+<div><small>Last stop</small><strong id="stop"></strong></div><div><small>Room to limit</small><strong id="room"></strong></div></div>
+<div id="chart"></div>
+<div class="between legend"><span>Price</span><span id="stopLegend">Venue stop</span><span id="lineLegend">Exit buffer</span><span class="spacer"></span><span id="side"></span></div>
+<div class="controls"><button class="primary" id="play">Play</button><button class="square" id="step" aria-label="Next quote" title="Next quote">▷|</button><button class="square" id="restart" aria-label="Restart replay" title="Restart replay">↺</button><input aria-label="Replay position" type="range" min="0" value="0" id="scrub"><button id="speed" class="square">1×</button></div>
+<div id="caption"></div><div id="compare"></div>
+</section>
+<aside class="panel" id="settings"><div class="between"><h3>Protection rules</h3><button id="edit" class="link">Edit</button></div>
+<div id="rules"></div>
+<div class="limit"><div class="between"><span id="bound"></span><strong id="equity"></strong></div>
+<div class="meter"><div id="fill"></div><b id="threshold"></b></div>
+<div class="between fine"><span id="floor"></span><span id="trigger"></span></div>
+</div>
+<div class="actions"><button class="secondary" id="toggle"></button><button class="link" id="access">Permissions</button></div></aside></div>
+<section class="panel journal"><div class="between"><div class="row"><h3>Activity</h3><span id="count" class="tag"></span></div><button class="link" id="export">Export replay ↓</button></div><div id="events"></div><button class="link" id="more">Show all events</button></section>
+<footer>Simulated US30 · One position · $10 per point · $4 fee · 2-point spread. Includes 1 point of slippage, or 3 in the gap scenario. All limits are examples. Stops can fill beyond the requested price and losses can exceed the limit.</footer>
+</main>
+<dialog id="dialog" aria-labelledby="title"></dialog>
+<script>/**
+ * One synthetic net position, one fixed rule window, no I/O or clock.
+ * Prices are integer points, cash is integer cents. The caller owns account
+ * isolation, entitlement, consent, session resets and the ordered quote tape.
+ * An accepted stop belongs to the paper venue even after Guardian is paused.
+ */
+(function (root) {
+  'use strict';
+
+  const MAX_PRICE = 100_000_000;
+  const MAX_AGE_MS = 3000;
+  const integer = (value, low, high) => Number.isSafeInteger(value) && value >= low && value <= high;
+  const sign = c => c.side === 'long' ? 1 : -1;
+  const event = (s, kind, text) => s.events.push({ seq: s.seq, kind, text });
+
+  function validate(c) {
+    if (!c || typeof c.accountId !== 'string' || !c.accountId.trim() || c.accountId.length > 128)
+      throw new TypeError('Invalid paper account');
+    if (!['long', 'short'].includes(c.side)) throw new TypeError('Invalid side');
+    for (const k of ['entry', 'initialStop', 'activation', 'distance']) {
+      if (!integer(c[k], 1, MAX_PRICE)) throw new RangeError('Invalid ' + k);
+    }
+    if (sign(c) * (c.entry - c.initialStop) <= 0) throw new RangeError('Invalid initialStop for side');
+    if (!integer(c.pointValue, 1, 1_000_000)) throw new RangeError('Invalid pointValue');
+    for (const k of ['balance', 'dayFloor', 'totalFloor', 'fee', 'buffer']) {
+      if (!integer(c[k], k === 'balance' ? 1 : 0, 1e14)) throw new RangeError('Invalid ' + k);
+    }
+    for (const k of ['trail', 'protect', 'pro', 'consent']) {
+      if (typeof c[k] !== 'boolean') throw new TypeError('Invalid ' + k);
+    }
+  }
+
+  // Keep fractional cents in the paper ledger until combining both legs.
+  // Six halvings give a minimum lot of 1/64, exact within the price/value bounds.
+  function gross(c, price, size) {
+    return sign(c) * (price - c.entry) * c.pointValue * size;
+  }
+
+  function breach(s, seq) {
+    if (s.breached) return;
+    s.breached = true;
+    event(s, 'breach', 'The simulated equity floor was reached on quote ' + seq +
+      '. An exit cannot undo a breach.');
+  }
+
+  function mark(s) {
+    const c = s.config;
+    s.pnl = Math.floor(s.realizedGross + gross(c, s.price, s.remaining)) - c.fee;
+    s.equity = c.balance + s.pnl;
+    s.floor = Math.max(c.dayFloor, c.totalFloor);
+    s.room = s.equity - s.floor;
+    if (s.verified && s.room <= 0) breach(s, s.seq);
+  }
+
+  function create(config) {
+    validate(config);
+    const s = {
+      config: { ...config }, seq: 0, stop: config.initialStop, high: config.entry,
+      price: config.entry, remaining: 1, realizedGross: 0, exit: null,
+      status: 'open', pending: null, residual: null, breached: false, verified: false,
+      events: [{ seq: 0, kind: 'open', text: 'Paper position opened. Initial stop at ' + config.initialStop + '.' }]
+    };
+    mark(s);
+    return s;
+  }
+
+  function settle(s, order, outcome) {
+    const adjustment = order.kind === 'trail';
+    if (outcome === 'timeout') {
+      s.pending = order;
+      s.status = 'pending';
+      event(s, 'pending', 'Confirmation missing. New requests are blocked until reconciliation.');
+      return;
+    }
+    if (outcome === 'reject' || (outcome === 'partial' && (adjustment || s.remaining <= 1 / 64))) {
+      s.status = 'rejected';
+      event(s, 'rejected', adjustment
+        ? 'Stop change rejected. The previous stop remains in place.'
+        : 'Exit rejected. Exposure remains open. Check the next quote.');
+      return;
+    }
+    if (adjustment) {
+      s.stop = order.price;
+      event(s, 'trail', 'Stop moved to ' + s.stop + ' after a favorable price move.');
+      return;
+    }
+    const quantity = outcome === 'partial' ? s.remaining / 2 : s.remaining;
+    s.realizedGross += gross(s.config, order.price, quantity);
+    s.remaining -= quantity;
+    s.exit = order.price;
+    s.residual = s.remaining ? order.kind : null;
+    s.status = s.remaining ? 'partial' : 'closed';
+    event(s, s.remaining ? 'partial' : 'fill', s.remaining
+      ? 'Partial fill at ' + s.exit + '. ' + (s.remaining * 100) + '% still open.'
+      : 'Paper position closed at ' + s.exit + '.');
+    mark(s);
+  }
+
+  function step(previous, tick) {
+    const c = previous.config;
+    validate(c);
+    if (!tick || !integer(tick.seq, 1, Number.MAX_SAFE_INTEGER)) throw new RangeError('Invalid sequence');
+    if (tick.accountId !== undefined && tick.accountId !== c.accountId) throw new Error('Account mismatch');
+    if (tick.seq <= previous.seq || previous.status === 'closed') return previous;
+    const { outcome = 'fill', slippage = 0, reconcile } = tick;
+    // A fixture must supply freshness and rule evidence on every quote.
+    const ageMs = Object.hasOwn(tick, 'ageMs') ? tick.ageMs : undefined;
+    const verified = Object.hasOwn(tick, 'verified') && tick.verified === true;
+    if (!['fill', 'reject', 'partial', 'timeout'].includes(outcome)) throw new TypeError('Invalid outcome');
+    if (reconcile !== undefined && !['filled', 'rejected'].includes(reconcile)) throw new TypeError('Invalid reconciliation');
+    if (!integer(slippage, 0, MAX_PRICE)) throw new RangeError('Invalid slippage');
+    const s = { ...previous, seq: tick.seq, events: previous.events.slice() };
+    const dir = sign(c);
+    if (!integer(ageMs, 0, MAX_AGE_MS) || !integer(tick.bid, 1, MAX_PRICE) ||
+        !integer(tick.ask, 1, MAX_PRICE) || tick.bid > tick.ask) {
+      s.verified = false;
+      s.status = s.pending ? 'pending' : 'stale';
+      if (s.events.at(-1).kind !== 'stale')
+        event(s, 'stale', 'Quote delayed or invalid. Last known values retained.');
+      return s;
+    }
+    s.verified = verified === true;
+    s.price = dir === 1 ? tick.bid : tick.ask;
+    s.status = 'open';
+    const crossed = stop => dir * (s.price - stop) <= 0;
+    function exitOrder(kind) {
+      const price = s.price - dir * slippage;
+      if (!integer(price, 1, MAX_PRICE)) throw new RangeError('Invalid execution price');
+      return { kind, price, seq: s.seq };
+    }
+    if (s.pending) {
+      const pending = s.pending;
+      const revision = pending.kind === 'trail';
+      if (!reconcile && revision && crossed(s.stop)) {
+        // A confirmed venue stop takes precedence over a pending amendment.
+        // Once triggered, the outstanding amendment can no longer apply.
+        s.pending = null;
+        event(s, 'reconciled', 'The venue stop superseded the outstanding change.');
+      } else if (!reconcile) {
+        // A delayed acknowledgement must not erase a stop crossing. Hold the
+        // first conditional fill until the venue tells us which order stood.
+        const conditionalStop = revision ? pending.price : s.stop;
+        if (!pending.crossing && crossed(conditionalStop))
+          s.pending = { ...pending, crossing: exitOrder('stop') };
+        if (revision && !s.pending.crossing) {
+          mark(s);
+        } else {
+          // A rejected exit may leave exposure through the entire outage.
+          // A confirmed early fill must not inherit later hypothetical losses.
+          const exposed = c.balance + Math.floor(s.realizedGross + gross(c, s.price, s.remaining)) - c.fee;
+          if (s.verified && !pending.possibleBreach && (revision || !pending.crossing) && exposed <= s.floor)
+            s.pending = { ...s.pending, possibleBreach: s.seq };
+          s.price = previous.price;
+        }
+        s.status = 'pending';
+        return s;
+      } else {
+        s.pending = null;
+        event(s, 'reconciled', 'Paper venue confirmed the earlier request was ' + reconcile + '.');
+        settle(s, pending, reconcile === 'filled' ? 'fill' : 'reject');
+        if (s.status === 'closed') return s;
+        if (s.verified && reconcile === 'rejected' && pending.possibleBreach) breach(s, pending.possibleBreach);
+        if (pending.crossing && revision === (reconcile === 'filled')) {
+          event(s, 'stop', 'Venue confirmed the stop triggered on quote ' + pending.crossing.seq + '.');
+          settle(s, pending.crossing, 'fill');
+          return s;
+        }
+      }
+    }
+    mark(s);
+    // No new Guardian action on a reconciliation tick. A venue stop can
+    // still execute even if automation was revoked in the meantime.
+    const allowed = c.pro && c.consent && tick.armed === true && verified === true;
+    const stopped = crossed(s.stop) || s.residual === 'stop';
+    if (stopped || (!previous.pending && allowed && c.protect && (s.room <= c.buffer || s.residual === 'limit'))) {
+      const kind = stopped ? 'stop' : 'limit';
+      event(s, kind, stopped ? 'Venue stop triggered at ' + s.stop + '.'
+        : s.residual ? 'Requesting an exit for the remaining exposure.'
+          : 'Equity entered the ' + (c.dayFloor >= c.totalFloor ? 'daily' : 'overall') + ' loss buffer.');
+      settle(s, exitOrder(kind), outcome);
+      return s;
+    }
+    if (previous.pending) return s;
+    if (!allowed || (!c.trail && !c.protect) || (s.residual && !c.protect)) {
+      s.status = 'paused';
+      if (previous.status !== 'paused' || verified !== true) {
+        event(s, 'paused', verified !== true ? 'Unverified rules. Guardian actions paused.'
+          : 'Monitoring only. The last accepted stop stays in place.');
+      }
+      return s;
+    }
+    if (previous.status === 'stale' || previous.status === 'paused')
+      event(s, 'resumed', 'Fresh data and permissions confirmed. Guardian resumed.');
+    if (!c.trail) return s;
+    if (dir * (s.price - s.high) > 0) s.high = s.price;
+    const candidate = s.high - dir * c.distance;
+    if (dir * (s.high - c.entry) >= c.activation && dir * (candidate - s.stop) > 0 &&
+        dir * (s.price - candidate) > 0) {
+      settle(s, { kind: 'trail', price: candidate, seq: s.seq }, outcome);
+    }
+    return s;
+  }
+
+  const api = Object.freeze({ create, step });
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.GuardianEngine = api;
+})(globalThis);
+</script><script>/* One synthetic US30 position per account. Price in whole points; money in USD cents. */
+(function(root){
+'use strict'
+const cases = {
+  rally: ['Rally & reversal','Watch the stop tighten after a run-up, then compare both exits.',
+    [0,-3,1,4,2,7,10,8,14,18,16,23,29,26,31,34,31,36,41,39,44,47,45,42,39,36,31,26,18,12,4,-4,-11,-17,-24,-32,-45,-54,-65]],
+  limit: ['Loss limit','Equity falls toward the daily floor. Watch the exit buffer.',
+    [0,3,2,5,1,-2,-6,-5,-7,-11,-15,-12,-16,-20,-18,-23,-26,-29,-33,-37,-39,-41,-43,-45,-47,-49,-52,-56,-61,-67]],
+  gap: ['Price gap','A jump skips both the exit buffer and the stop. Check the actual fill.',
+    [0,3,1,-4,-3,-6,-10,-14,-12,-17,-19,-22,-25,-28,-30,-75,-79,-81]],
+  outage: ['Stale quotes','A delayed feed pauses new actions. The existing stop stays in place.',
+    [0,3,6,10,8,13,17,21,24,27,32,35,41,44,47,54,57,65,60,55,48,41,34,27,20,13,3,-5,-15,-23,-40,-65]],
+  partial: ['Partial fill','Only part of the exit fills at first. Track the remaining position.',
+    [0,1,3,-1,-6,-9,-14,-17,-22,-20,-25,-29,-33,-36,-39,-41,-43,-44,-46,-49,-52,-60,-65]],
+  reject: ['Rejected order','A rejected exit leaves the position open until another request fills.',
+    [0,2,4,-1,-4,-9,-15,-21,-25,-23,-27,-31,-34,-39,-41,-43,-45,-47,-49,-53,-61,-65]],
+  timeout: ['Missing confirmation','The first exit is unconfirmed. Reconcile it before sending another.',
+    [0,1,2,4,-2,-7,-11,-16,-21,-24,-29,-32,-35,-39,-41,-43,-44,-45,-48,-51,-59,-66]]
+}
+const defaults = {activation:18,distance:12,buffer:10000,trail:true,protect:true}
+function config(accountId,side,rules,pro){
+  const large=accountId==='summit'
+  return {accountId,side,entry:42800,pointValue:1000,initialStop:side==='long'?42740:42860,
+    balance:large?5000000:1000000,dayFloor:large?4910000:950000,totalFloor:large?4950000:900000,
+    fee:400,activation:rules.activation,distance:rules.distance,buffer:rules.buffer,trail:rules.trail,
+    protect:rules.protect,pro,consent:pro}
+}
+function tick(name,i,cfg,armed){
+  const d=cases[name][2][i-1],long=cfg.side==='long'
+  if(!Number.isInteger(d))throw RangeError('No such tick')
+  const p=cfg.entry+(long?d:-d)
+  const t={seq:i,ageMs:0,verified:true,bid:p-(long?0:2),ask:p+(long?2:0),armed,slippage:name==='gap'?3:1}
+  if(name==='outage' && i>=11 && i<=18)t.ageMs=12000
+  const trigger=cases[name][2].findIndex(x=>cfg.balance+x*cfg.pointValue-cfg.fee<=Math.max(cfg.dayFloor,cfg.totalFloor)+cfg.buffer)+1
+  if(i===trigger&&['partial','reject','timeout'].includes(name))t.outcome=name
+  if(name==='timeout'&&i===trigger+2)t.reconcile='filled'
+  return t
+}
+const api = {cases,defaults,config,tick}
+if(typeof module==='object')module.exports=api
+else root.Examples=api
+})(globalThis)
+</script><script>function arctic(){
+ let seed=321
+ const rand=()=>((seed=seed*16807%2147483647)/2147483647)
+ let stars='',peaks='',trees='',lake=''
+ for(let i=0;i<170;i++) stars+=`<circle cx="${(rand()*1060)|0}" cy="${(rand()*131)|0}" r="${(.2+rand()*.96).toFixed(2)}" fill="#dcfaff" opacity="${rand().toFixed(2)}"/>`
+ for(const [x,y,w,h,col] of [[578,132,242,99,'#7496c3'],[970,115,200,130,'#577aa9'],[742,101,156,137,'#659bca'],[644,142,192,103,'#4477a3'],[861,73,198,165,'#4087b7'],[1011,148,163,100,'#346491']]){
+  peaks+=`<g transform="translate(${x},${y}) scale(${w/200},${h/164})">
+  <path fill="${col}" d="M-207 164L-172 129 -130 115 -95 65 -79 67 -64 50 -42 45 -32 27 -24 28 0 0 11 14 20 15 43 49 67 54 91 80 114 89 122 103 151 113 201 164Z"/>
+  <path fill="#183a64" d="M0 0 11 14 20 15 43 49 67 54 91 80 114 89 122 103 151 113 201 164H-66L-23 110 -34 100 -15 69 -20 65 1 34 -6 23Z"/>
+  <path fill="#d8f3ff" d="M-130 115 -95 65 -79 67 -64 50 -42 45 -32 27 -24 28 0 0 -6 23 1 34 -21 52 -15 43 -52 78 -43 57 -67 71 -61 64 -82 80 -83 72Z"/>
+  <path fill="#aedaff" d="M-5 38 -28 78 -74 120 -39 81 -44 82ZM-50 92 -132 148 -88 106 -99 107 -65 81 -79 104Z"/>
+  <path fill="#4875a0" d="M0 0 11 14 20 15 43 49 67 54 91 80 114 89 129 111 73 77 42 58 52 81 18 32 11 39Z"/>
+  <path fill="#88c3e0" d="M0 0 8 15 21 19 43 49 31 39 36 53 14 26 10 28ZM55 54 69 58 86 77 61 64Z"/>
+  <path fill="#102c4e" d="M0 42 14 77 44 106 58 142 91 157H6L-11 149 -3 131 8 135 -21 103 -3 113 -14 82 3 99 -2 68Z"/></g>`
+ }
+ for(let i=0;i<125;i++)lake+=`<path stroke="#8adedf" opacity="${(.04+rand()*.27).toFixed(2)}" d="M${(rand()*1080)|0} ${(218+rand()*78)|0}h${(rand()*79)|0}"/>`
+ for(let i=0;i<185;i++){
+   const x=rand()*1110,h=5+rand()*15+Math.max(0,x-938)*rand()*.5
+   const y=224+Math.sin(x/77)*5+Math.max(0,x-940)*.19
+   trees+=`<path fill="#091f31" transform="translate(${x|0},${y|0}) scale(${(h/44).toFixed(2)})" d="M0 -44 -6 -24 -3 -25 -9 -13 -5 -15 -12 -2 -1 -4 -1 1H1V-4L12 -2 5 -15 9 -13 3 -25 6 -24Z"/>`
+ }
+ return `<svg viewBox="0 0 1100 292" preserveAspectRatio="xMaxYMid slice" aria-hidden="true"><defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#08132f"/><stop offset=".37" stop-color="#235082"/><stop offset=".64" stop-color="#7b93c7"/><stop offset="1" stop-color="#b8f7f5"/></linearGradient>
+ <linearGradient id="light" x2=".16" y2="1"><stop stop-color="#4995ff" stop-opacity="0"/><stop offset=".67" stop-color="#27edc3" stop-opacity=".26"/><stop offset="1" stop-color="#6dffce" stop-opacity=".88"/></linearGradient>
+ <linearGradient id="water" x2=".05" y2="1"><stop stop-color="#336590"/><stop offset="1" stop-color="#0b2439"/></linearGradient>
+ <filter id="blur"><feGaussianBlur stdDeviation="6"/></filter></defs><path fill="url(#sky)" d="M0 0h1100v292H0z"/>
+ ${stars}<g class="aurora" filter="url(#blur)"><path fill="url(#light)" d="M370 111 Q538 126 616 64 T805 33 Q923 77 1040 -22L1020 -115H330Z"/>
+ <path fill="url(#light)" d="M694 -50 Q775 114 958 69 T1160 3L1150 -69Z"/>
+ <path fill="url(#light)" d="M520 -55 Q451 127 616 109T847 54 Q704 90 670 -47Z"/></g>
+ <circle fill="#c5edff" opacity=".19" cx="965" cy="65" r="29" filter="url(#blur)"/><circle cx="965" cy="65" fill="#e2f5ff" r="15"/>
+ ${peaks}<path fill="#123451" d="M0 212Q605 114 720 191T1100 178V241H0Z"/><path fill="url(#water)" d="M0 214H1100V292H0Z"/>${lake}
+ <path fill="#091f31" d="M0 197L600 192 648 200 685 210 752 223 841 229 600 234 0 267ZM1100 177L1010 209 917 231 972 234 870 244 1100 251Z"/>${trees}
+ <path fill="#081a2d" d="M1100 241L993 254 937 272 752 292H1100Z"/></svg>`
+}
+
+/* The offline browser is an interactive paper client, never an authority for paid access. */
+'use strict'
+const $=id=>document.getElementById(id)
+const bind=(id,fn)=>$(id).onclick=fn
+const {cases,defaults,config,tick}=Examples, engine=GuardianEngine
+const num=v=>v.toLocaleString('en-US'), money=v=>(v<0?'−':'')+'$'+num(Math.abs(v)/100)
+const signed=v=>(v>0?'+':'')+money(v)
+const choice=id=>$(id).selectedOptions[0].textContent
+const icons={
+  trail:'<path d="M3 17 9 11l4 4L22 5M15 5h7v7M3 21h7v-2h6v-2h5"/>',
+  protect:'<path d="M12 2 3 6v6q0 7 9 10 9-3 9-10V6Z"/><path d="m8 12 3 3 5-6"/>'}
+function icon(k){return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]}</svg>`}
+$('art').innerHTML=arctic()
+$('scenario').innerHTML=Object.entries(cases).map(([k,[label]])=>`<option value="${k}">${label}</option>`).join('')
+const key='tt.pro.paper.v1'
+let memory
+try{memory=JSON.parse(localStorage.getItem(key))}catch{}
+function readRules(id){
+ const r=memory?.[id]
+ return r&&typeof r.trail==='boolean'&&typeof r.protect==='boolean'&&(r.trail||r.protect)&&
+   [['distance',2,30],['activation',5,40],['buffer',5000,35000]].every(([k,min,max])=>Number.isInteger(r[k])&&r[k]>=min&&r[k]<=max)?
+   {activation:r.activation,distance:r.distance,buffer:r.buffer,trail:r.trail,protect:r.protect}:{...defaults}
+}
+const storedRules={alpine:readRules('alpine'),summit:readRules('summit')}
+let killed=memory?.killed===true, paid=false, example=!killed&&!memory, consent=false, armed=example
+let account='alpine', side='long', name='rally', rules=example?{...defaults}:storedRules.alpine
+let frame=0,frames,quotes,free,states,timer=null,speed=1,expanded=false,notes=[],draft
+function save(){
+ try{localStorage.setItem(key,JSON.stringify({...storedRules,killed}));return true}catch{return false}
+}
+function note(text){notes.push({seq:frame,kind:'control',text})}
+function pausePlayback(){clearInterval(timer);timer=null}
+function reset(n=0){
+ pausePlayback()
+ frame=0;expanded=false;notes=[]
+ const cfg=config(account,side,rules,example||paid)
+ cfg.consent=example||consent
+ frames=cases[name][2].length;quotes=[]
+ states=[engine.create(cfg)];free=[engine.create({...cfg,pro:false,consent:false})]
+ note(example?'Preset Pro example. No account permissions granted.':armed?'Paper automation armed for this account.':'Monitoring only. No new automated actions.')
+ while(frame<n) advance()
+ render()
+}
+function advance(){
+ if(frame>=frames)return
+ const s=states[frame],f=free[frame]
+ const q=tick(name,frame+1,s.config,!!s.remaining&&armed&&!killed&&(example||(paid&&consent)))
+ if(!s.pending)delete q.reconcile
+ const ns=engine.step(s,q)
+ quotes.push(q); states.push(ns)
+ free.push(engine.step(f,{...q,armed:false,reconcile:undefined}))
+ frame++
+ if((ns.status==='stale'||!ns.verified)&&armed){armed=false;note('Data interrupted. Resume manually after a fresh quote.')}
+}
+function play(){
+ if(timer){pausePlayback();render();return}
+ if(frame>=frames)reset()
+ timer=setInterval(()=>{advance();if(frame>=frames)pausePlayback();render()},540/speed)
+ render()
+}
+function seek(i){
+ pausePlayback()
+ if(i<frame){
+  quotes.length=i;states.length=i+1;free.length=i+1
+  notes=notes.filter(e=>e.seq<=i)
+  frame=i
+  note('Replay rewound. Current permission controls still apply.')
+ }
+ while(frame<i)advance()
+ render()
+}
+function newExample(){
+ if(killed)return unlock()
+ paid=false;example=true;consent=false;armed=true;rules={...defaults}
+ name='rally';side='long';$('scenario').value=name;closeDialog();reset(0);play();focusReplay()
+}
+function focusReplay(){document.querySelector('.workspace').scrollIntoView({block:'start'})}
+function enabled(s,k){
+ return armed&&!killed&&(example||(paid&&consent))&&rules[k]&&s.remaining>0&&!s.pending
+}
+function draw(){
+ const s=states[frame],c=s.config
+ const w=Math.max(230,$('chart').clientWidth),h=$('chart').clientHeight||190,pad=13,right=w-53
+ const bullish=side==='long',dir=bullish?1:-1
+ const boundary=c.entry+dir*(s.floor+(enabled(s,"protect")?c.buffer:0)-c.balance+c.fee)/c.pointValue
+ const max= Math.max(c.entry+18,boundary,c.initialStop,...quotes.map(q=>q.ask))+5
+ const min= Math.min(c.entry-18,boundary,c.initialStop,...quotes.map(q=>q.bid))-5
+ const x=i=>8+(right-16)*i/frames, y=p=>pad+(max-p)/(max-min)*(h-2*pad)
+ const cut=frame<1?0:Math.min(frame,s.seq)
+ let svg='',path=`M${x(0)} ${y(c.initialStop)}`,prev=c.entry
+ const rule=(p,col,dash='',txt=num(Math.round(p)))=>`<path d="M0 ${y(p)}H${right}" stroke="${col}" stroke-dasharray="${dash}"/><text x="${w-1}" y="${y(p)+4}" fill="${col==='#273b50'?'#95abc3':col}" text-anchor="end">${txt}</text>`
+ const labels=[s.stop,boundary]
+ for(let i=1;i<=5;i++){
+  let v=Math.round((min+(max-min)*i/6)/5)*5
+  if(labels.every(l=>Math.abs(y(v)-y(l))>16)){svg+=rule(v,'#273b50');labels.push(v)}
+ }
+ svg+=`<rect x="0" y="${bullish?y(boundary):0}" height="${bullish?h-y(boundary):y(boundary)}" width="${right}" fill="#f4966b" opacity=".045"/>`
+ svg+=rule(boundary,'#f5be76','4 5')
+ const bw=Math.max(2,Math.min(12,(right-16)/frames*.62))
+ for(let i=1;i<=frame;i++){
+   const q=quotes[i-1],v=bullish?q.bid:q.ask
+   if(q.ageMs>3000){svg+=`<rect x="${x(i)-bw/2}" width="${bw}" height="${h}" opacity=".06" fill="#ffcb92"/>`;continue}
+   const col=v>=prev?'#64e5bb':'#f58991', b=Math.min(y(v),y(prev)),size=Math.max(2,Math.abs(y(v)-y(prev)))
+   svg+=`<g opacity="${i>cut?.38:1}"><path d="M${x(i)} ${b-3}v${size+6}" stroke="${col}" stroke-width="1.3"/><rect x="${x(i)-bw/2}" y="${b}" width="${bw}" height="${size}" rx="1.3" fill="${col}"><title>Quote ${i} · ${num(v)}</title></rect></g>`
+   prev=v
+ }
+ for(let i=1;i<=cut;i++)path+=`H${x(i)}V${y(states[i].stop)}`
+ svg+=`<path d="${path} H${cut===0?right:x(cut)+3}" stroke="#66caff" stroke-width="2.2" stroke-linejoin="round" fill="none"/>`
+ if(Math.abs(y(s.stop)-y(boundary))>14)svg+=`<text x="${w-1}" y="${y(s.stop)+4}" text-anchor="end" fill="#66caff">${num(s.stop)}</text>`
+ if(s.status==='closed')svg+=`<circle cx="${x(cut)}" cy="${y(s.exit)}" r="5" stroke="#e2f9ff" stroke-width="2" fill="#147eb2"><title>Filled at ${num(s.exit)}</title></circle>`
+ $('chart').innerHTML=`<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="US30 ${side}. Quote ${frame} of ${frames}. Last stop ${s.stop}." font-size="11">${svg}</svg>`
+}
+function render(){
+ const s=states[frame],f=free[frame],c=s.config
+ const active=enabled(s,'trail')||enabled(s,'protect')
+ const state=s.pending?'Confirmation pending':s.status==='stale'?'Stale quote':!s.remaining?'Closed':s.status==='rejected'?'Rejected':s.status==='partial'?'Partial fill':active?'Armed':paid||example?'Paused':'Read only'
+ $('mode').textContent=(example?'Pro example':paid?'Paper Pro':'Free')+' · '+state
+ $('kill').textContent=killed?'Reset pause':'Pause all'
+ $('plan').textContent=paid?'Paper Pro':'View plans'
+ $('start').innerHTML=(paid?'Review my rules':'Set up protection')+' <span>→</span>'
+ for(const id of ['long','short'])$(id).setAttribute('aria-pressed',side===id)
+ $('pnlLabel').textContent=s.pending||s.status==='stale'?'Last net P&L':s.remaining?'Net P&L':'Realized P&L'
+ $('pnl').textContent=signed(s.pnl);$('pnl').className=s.pnl<0?'red':'green'
+ $('stop').textContent=num(s.stop)
+ $('room').textContent=money(s.room);$('room').className=s.room<=0?'red':s.room<=c.buffer?'gold':''
+ $('side').textContent=(side==='long'?'Bid ':'Ask ')+num(s.price)
+ $('stopLegend').textContent=enabled(s,'trail')?'Trailing stop':'Venue stop'
+ $('lineLegend').textContent=enabled(s,'protect')?'Exit buffer':'Loss floor'
+ $('play').textContent=timer?'Pause':frame===frames?'Replay':'▶ Play'
+ $('step').disabled=frame>=frames
+ $('scrub').max=frames;$('scrub').value=frame
+ $('speed').textContent=speed+'×'
+ const guide=!active?'Monitoring only. The last accepted stop remains in place.':
+  !rules.protect&&name!=='rally'?'Limit exit off. Only an accepted stop can close this trade.':
+  !rules.trail&&name==='rally'?'Trailing off. The venue stop stays at the original price.':cases[name][1]
+ const alert=s.breached?'Equity reached the loss floor. A stop cannot guarantee the exit price.':s.pending?'Waiting for confirmation. No duplicate request will be sent.':s.status==='stale'?'Feed delayed. Values frozen until a fresh quote arrives.':!s.remaining?'Filled at '+num(s.exit)+' on quote '+s.seq+'. Later prices show what happened next.':s.status==='partial'?'Partially filled. '+100*s.remaining+'% remains open.':s.status==='rejected'?'Request rejected. The position is still open.':guide
+ $('caption').innerHTML=`<b class="${s.breached?'red':'sky'}">${frame} / ${frames}</b> &nbsp; ${alert}`
+ $('compare').innerHTML=`<span>Free · initial stop <b>${signed(f.pnl)}</b></span>${example||paid?`<span>With Pro <b>${signed(s.pnl)}</b></span><span>Difference <b>${signed(s.pnl-f.pnl)}</b></span>`:'<span>Free monitors only</span>'}`
+ $('rules').innerHTML=['trail','protect'].map(k=>`<div class="rule"><div class="row">${icon(k)}<b>${k==='trail'?'Trailing stop':'Limit exit'}</b><span class="spacer"></span><span class="${active&&rules[k]?'green':'fine'}">${!rules[k]?'Off':!s.remaining?'Ended':s.pending?'Pending':active?'On':'Inactive'}</span></div><p>${k==='trail'?`Activate at +${rules.activation} points. Follow the best price by ${rules.distance} points. Never loosen the stop.`:`Pro can request an exit with ${money(rules.buffer)} left before the stricter equity floor.`}</p></div>`).join('')
+ $('bound').textContent=(c.dayFloor>=c.totalFloor?'Daily':'Overall')+' · equity'
+ $('equity').textContent=money(s.equity)
+ const base=c.balance-s.floor
+ $('fill').style.width=Math.max(0,Math.min(100,s.room/base*100))+'%'
+ $('fill').style.background=s.breached?'var(--red)':s.room<c.buffer?'var(--gold)':'var(--green)'
+ $('threshold').style.left=c.buffer/base*100+'%';$('threshold').hidden=!enabled(s,'protect')
+ $('floor').textContent='Floor '+money(s.floor)
+ $('trigger').textContent=enabled(s,'protect')?'Request at '+money(s.floor+c.buffer):!s.remaining?'Trade closed':s.pending?'Awaiting fill':'Auto-exit off'
+ $('toggle').textContent=killed?'Reset pause':!consent&&!example?'Set up Pro':!s.remaining?'New replay':armed?'Pause rules':'Resume rules'
+ $('toggle').disabled=!killed&&!armed&&(s.pending!==null||s.status==='stale')
+ const ev=[...s.events,...notes].sort((a,b)=>a.seq-b.seq).reverse()
+ $('events').innerHTML=ev.slice(0,expanded?ev.length:4).map(e=>`<div class="event"><small>Tick ${String(e.seq).padStart(2,'0')}</small><b class="${['breach','rejected','stale'].includes(e.kind)?'red':e.kind==='fill'?'green':'sky'}">${e.kind}</b><span>${e.text}</span></div>`).join('')
+ $('more').hidden=ev.length<=4;$('more').textContent=expanded?'Show less':'Show all events'
+ $('count').textContent=ev.length
+ draw()
+}
+
+const modal=$('dialog')
+function closeDialog(){if(modal.open)modal.close()}
+function panel(title,inner){
+ pausePlayback();render()
+ modal.innerHTML=`<div class="between"><h2 id="title">${title}</h2><button class="close" id="cancel" aria-label="Close">×</button></div>${inner}`
+ bind('cancel',closeDialog)
+ if(!modal.open)modal.showModal()
+ $('cancel').focus()
+}
+function plans(){
+ panel('Choose a plan',`<p>Try either plan in this offline workspace. No checkout, billing or real account access.</p>
+ <div class="block ${paid?'':'selected'}"><div class="between"><h3>Free</h3><span class="tag">Read only</span></div>
+ <p>Account monitoring, reports, alerts and education stay free. The original stop stays at the paper venue.</p>
+ <button class="link" id="free">${paid?'End paper Pro and revoke access':'Run in Free mode'} →</button></div>
+ <div class="block ${paid?'selected':''}"><div class="between"><h3>Guardian <em>Pro</em></h3><span class="tag">Paid tier</span></div>
+ <p>Everything in Free, plus trailing stops and early exits. Choose permissions separately for each account.</p><p>Pricing is undecided. This trial is simulated.</p></div>
+ <div class="bottom"><button id="try" class="primary">${paid?'Configure rules':'Try Pro with paper funds'} →</button></div>${!paid?'<button id="sample" class="link">Play preset example</button>':''}`)
+ bind('free',()=>{
+   const drop=paid
+   paid=false;consent=false;example=false;armed=false;closeDialog()
+   if(drop){deauthorize('Plan ended. Rules disarmed and permissions removed.');return}
+   reset();focusReplay()
+ })
+ bind('try',setup);if($('sample'))bind('sample',newExample)
+}
+function setup(){
+ if(killed)return unlock()
+ draft={...(example?storedRules[account]:rules)}
+ edit()
+}
+function edit(){
+ const box=(key,label)=>`<label class="row"><input type="checkbox" id="d-${key}" ${draft[key]?'checked':''}>${label}</label>`
+ const slider=(k,label,min,max,step)=>`<label class="range"><span class="between">${label} <output id="o-${k}"></output></span><input type="range" id="d-${k}" min="${min}" max="${max}" step="${step}" value="${draft[k]}"></label>`
+ panel('1 · Choose your rules',`<p>${choice('account')} · US30 ${side} · Paper Pro</p>
+ <div class="block">${box('trail','Trail the stop')}
+ ${slider('activation','Activate after',5,40,1)}${slider('distance','Trail by',2,30,1)}
+ <p id="offset"></p></div>
+ <div class="block">${box('protect','Exit near the loss limit')}${slider('buffer','Exit buffer',5000,35000,1000)}<p id="thresholdText"></p></div>
+ <div class="bottom"><button class="outline" id="back">Plans</button><button class="primary" id="next">Review permissions →</button></div>`)
+ function preview(){
+  for(const k of ['trail','protect'])draft[k]=$('d-'+k).checked
+  for(const k of ['activation','distance','buffer']){
+   draft[k]=+$('d-'+k).value;$('d-'+k).disabled=k==='buffer'?!draft.protect:!draft.trail
+   $('o-'+k).textContent=k==='buffer'?money(draft[k]):draft[k]+' pts'
+  }
+  const s=states[0],c=s.config,move=draft.activation-draft.distance
+  const p=c.entry+(side==='long'?move:-move)
+  $('offset').textContent=draft.trail?'First target stop at '+num(p)+' if activation hits exactly. Net at that stop before slippage '+signed(move*c.pointValue-c.fee)+'.':'The initial stop stays at '+num(c.initialStop)+'.'
+  $('thresholdText').textContent=draft.protect?`Request an exit at ${money(s.floor+draft.buffer)} equity. The ${c.dayFloor>=c.totalFloor?'daily':'overall'} floor is ${money(s.floor)}.`:'Only the venue stop can exit this trade.'
+  $('next').disabled=!draft.trail&&!draft.protect
+ }
+ for(const el of modal.querySelectorAll('input'))el.oninput=preview
+ preview();bind('back',plans);bind('next',review)
+}
+function review(){
+ const c=states[0].config
+ panel('2 · Review access',`<p>${choice('account')} · ${choice('scenario')} · ${side} · US30</p>
+ <div class="block selected"><h3>Paper Pro · No charge</h3>
+ <p>${draft.trail?`Move stops after +${draft.activation} points, trailing by ${draft.distance}.`:''}
+ ${draft.protect?`Close the open position at ${money(states[0].floor+draft.buffer)} equity or below.`:''}</p>
+ <p>Daily floor ${money(c.dayFloor)} · Overall floor ${money(c.totalFloor)}</p></div>
+ <p>These permissions apply to all long and short replays on this paper account until you switch accounts, reload, revoke or leave Pro. They cannot open trades or withdraw funds.</p>
+ ${draft.trail?'<p><label class="row"><input id="move" type="checkbox">Allow tightening my simulated stop.</label></p>':''}
+ ${draft.protect?'<p><label class="row"><input id="exit" type="checkbox">Allow closing simulated positions on this account.</label></p>':''}
+ <p class="gold">Gaps, slippage or a delayed order can still cause a loss or a limit breach. Applying these settings starts a new replay.</p>
+ <div class="bottom"><button class="outline" id="prev">Back</button><button class="primary" id="confirm" disabled>Arm paper rules & play</button></div>`)
+ const checks=[...modal.querySelectorAll('input')]
+ checks.forEach(el=>el.onchange=()=>{$('confirm').disabled=!checks.every(e=>e.checked)})
+ bind('prev',edit)
+ bind('confirm',()=>{
+   if(killed||!checks.every(e=>e.checked))return
+   rules=storedRules[account]={...draft};paid=true;consent=true;example=false;armed=true
+   closeDialog();reset()
+   note(save()?'Settings saved on this device. Permissions end on reload.':'Settings are held for this session only.')
+   play();focusReplay()
+ })
+}
+function deauthorize(text){
+ armed=consent=example=false
+ note(text)
+ render()
+}
+function access(){
+ panel('Account permissions',`<p>${choice('account')} · ${example?'Preset replay only':paid?'Paper Pro':'Free'}</p>
+ <div class="block"><b>Read prices and equity</b><p>Always available in simulation.</p></div>
+ <div class="block"><b>Change stops · ${consent&&rules.trail?'Allowed':'Off'}</b><p>Only tighten the existing stop.</p>
+ <b>Close exposure · ${consent&&rules.protect?'Allowed':'Off'}</b><p>Only reduce this position near a verified limit.</p></div>
+ <p>Pausing or revoking access leaves the last accepted stop in place. An outstanding order can still fill.</p>
+ <div class="bottom">${consent?'<button id="revoke" class="kill">Revoke</button>':''}<button id="change" class="primary">Configure permissions</button></div>`)
+ if(consent)bind('revoke',()=>{closeDialog();deauthorize('Access revoked. Existing stops stay active.')})
+ bind('change',setup)
+}
+function unlock(){
+ panel('All rules paused',`<p>No new stop changes or limit exits will be sent. The last accepted stop and pending requests stay at the paper venue.</p><p>Resetting the pause keeps automation off until you resume manually.</p><div class="bottom"><button id="lift" class="primary">Reset pause</button></div>`)
+ bind('lift',()=>{killed=false;armed=false;save();closeDialog();note('Global pause reset. Manual resume required.');render()})
+}
+bind('kill',()=>{
+ if(killed)return unlock()
+ pausePlayback();killed=true;armed=false;save();note('All automated actions paused. The last stop stays active.');render()
+})
+bind('plan',plans);bind('edit',setup);bind('start',setup);bind('access',access)
+bind('toggle',()=>{
+ pausePlayback()
+ if(killed)return unlock()
+ if(!example&&!consent)return setup()
+ if(!states[frame].remaining){reset();return}
+ if(!armed&&['pending','stale'].includes(states[frame].status))return
+ armed=!armed;note(armed?'Paper automation resumed manually.':'Rules paused. The accepted stop remains in place.');render()
+})
+bind('more',()=>{expanded=!expanded;render()})
+bind('play',play);bind('restart',()=>reset());bind('step',()=>seek(frame+1))
+bind('speed',()=>{const running=timer;pausePlayback();speed=speed===1?2:speed===2?4:1;if(running)play();else render()})
+$('scrub').oninput=e=>seek(+e.target.value)
+$('account').onchange=e=>{
+ account=e.target.value;example=consent=armed=false;rules=storedRules[account];reset()
+ note('Account switched. Confirm permissions separately for this account.');render()
+}
+$('scenario').onchange=e=>{name=e.target.value;reset()}
+for(const dir of ['long','short'])bind(dir,()=>{if(side!==dir){side=dir;reset()}})
+bind('export',()=>{
+ const payload={format:'TaliTrade paper replay v1',account,name,side,example,paid,rules,frames:frame,
+  quotes,events:[...states[frame].events,...notes].sort((a,b)=>a.seq-b.seq),
+  netCents:states[frame].pnl,freeNetCents:free[frame].pnl}
+ const link=document.createElement('a')
+ link.href=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}))
+ link.download='Guardian-'+account+'-'+name+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000)
+})
+window.addEventListener('resize',draw)
+document.addEventListener('visibilitychange',()=>{if(document.hidden){pausePlayback();render()}})
+reset(example?22:0)
+</script></body></html>

@@ -1,27 +1,10 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { resolve } from 'path'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import { readFile, writeFile, mkdir, copyFile } from 'node:fs/promises'
 
-function dashboardVersion() {
-  const marker = 'name="talitrade-app-version" content=""'
-  return {
-    name: 'talitrade-dashboard-version',
-    apply: 'build',
-    async writeBundle({ dir }) {
-      const dashboardPath = resolve(dir, 'app.html')
-      const html = await readFile(dashboardPath, 'utf8')
-      if (!html.includes(marker)) throw new Error('Dashboard version marker is missing')
-
-      const version = randomUUID()
-      await writeFile(dashboardPath, html.replace(marker, `name="talitrade-app-version" content="${version}"`))
-      await writeFile(resolve(dir, 'talitrade-app-version.json'), JSON.stringify({ version }))
-    },
-  }
-}
-
-// Temporary founder beta: package only reviewed runtime files, never the offline/test harness.
+// One version and one workspace for both entry points. Only ship reviewed runtime assets.
 function founderBeta() {
   return {
     name: 'talitrade-founder-beta',
@@ -37,13 +20,22 @@ function founderBeta() {
         html = html.replace(original, '<script src="/revision-2-1/' + name + '"></script>')
         await copyFile(resolve(source, name), resolve(assets, name))
       }
+      const paper = await readFile(resolve(source, 'guardian-pro.html'))
+      if (createHash('sha256').update(paper).digest('hex') !== 'f8f68811088fb7327557284daf62d3c4f34a0f8dc7b68e281cb6a20556715d32') {
+        throw new Error('Unexpected Guardian Pro version')
+      }
+      await writeFile(resolve(assets, 'guardian-pro.html'), paper)
+      const version = randomUUID()
+      html = html.replace('<head>', `<head><meta name="talitrade-app-version" content="${version}">`)
+      await writeFile(resolve(dir, 'app.html'), html)
       await writeFile(resolve(dir, 'founder-beta.html'), html)
+      await writeFile(resolve(dir, 'talitrade-app-version.json'), JSON.stringify({ version }))
     },
   }
 }
 
 export default defineConfig({
-  plugins: [react(), dashboardVersion(), founderBeta()],
+  plugins: [react(), founderBeta()],
   build: {
     rollupOptions: {
       input: resolve(__dirname, 'src/index.html'),

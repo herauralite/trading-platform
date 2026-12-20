@@ -94,6 +94,7 @@ test('Discipline complete loop, rest day, private late reflection and concurrent
   if(!path.startsWith('/discipline/')&&path!=='/challenges/companion')return base(url,opts);
   assert.equal(opts.headers.Authorization,'Bearer '+session);
   if(denied)return reply({},404);
+  if(path==='/discipline/founder-access')return reply({allowed:true});
   if(path==='/discipline/today')return reply(state);
   if(path==='/challenges/companion'){if(method==='POST'){assert.equal(JSON.parse(opts.body).period,date);answer={correct:false,why:'Learning participation counts.'};state.activities.learn={at:date+'T12:00:00Z'};}return reply(quiz());}
   const kind=path.split('/').pop(),body=JSON.parse(opts.body),target=body.date===date?state:state.previous_day;
@@ -108,18 +109,18 @@ test('Discipline complete loop, rest day, private late reflection and concurrent
   await until(()=>w.eval('workspaceAccepted&&!!routineState&&!workspaceBusy'));
   w.eval("page='discipline';render();loadReview({lesson:true})");await until(()=>w.eval('!!lessonState'));
   const form=k=>q(w,'form[data-routine="'+k+'"]');
-  const put=(k,name,value)=>{const field=form(k).elements[name];field.value=value;field.dispatchEvent(new w.Event('input',{bubbles:true}));};
+  const put=(k,name,value)=>{const field=form(k).querySelector('[name="'+name+'"][value="'+value+'"]')||form(k).elements[name];if(field.type==='radio')field.checked=true;else field.value=value;field.dispatchEvent(new w.Event('input',{bubbles:true}));};
   const submit=async(k,done)=>{form(k).dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await until(()=>done()&&!w.eval('reviewBusy'))};
-  put('prepare','intention','Wait for my setup');await submit('prepare',()=>!!state.activities.prepare);
-  put('plan','dayType','rest');put('plan','notes','Intentional rest');await submit('plan',()=>!!state.activities.plan);
+  put('prepare','intention','No new positions');await submit('prepare',()=>!!state.activities.prepare);
+  put('plan','dayType','rest');await submit('plan',()=>!!state.activities.plan);
   form('learn').querySelector('input[value="0"]').checked=true;await submit('learn',()=>!!state.activities.learn);
-  put('reflect','followed','Not applicable');put('reflect','lesson','Rest was intentional');await submit('reflect',()=>!!state.activities.reflect);
+  put('reflect','followed','Not applicable');put('reflect','lesson','Observe only');await submit('reflect',()=>!!state.activities.reflect);
   assert.equal(w.eval('progress()'),4);assert.equal(state.plan.data.day_type,'rest');assert.equal(answer.correct,false);
   put('late-reflect','lesson','Yesterday was different');await submit('late-reflect',()=>!!state.previous_day.activities.reflect);
-  assert.equal(state.previous_day.reflect.data.lesson,'Yesterday was different');assert.equal(state.reflect.data.lesson,'Rest was intentional');
-  put('reflect','lesson','Unsaved local edit');state.reflect={revision:2,data:{lesson:'Other tab edit'}};
+  assert.equal(state.previous_day.reflect.data.lesson,'Yesterday was different');assert.equal(state.reflect.data.lesson,'Observe only');
+  put('reflect','lesson','Check limits first');state.reflect={revision:2,data:{lesson:'Other tab edit'}};
   await w.eval('loadReview({lesson:true})');assert.equal(w.eval('reviewConflict'),true);
-  denied=true;await w.eval('loadReview({lesson:true})');assert.equal(w.eval('routineState'),null);assert.ok(!q(w,'#main').textContent.includes('Other tab edit'));assert.ok(!q(w,'#main').textContent.includes('Unsaved local edit'));
+  denied=true;await w.eval('loadReview({lesson:true})');assert.equal(w.eval('routineState'),null);assert.ok(!q(w,'#main').textContent.includes('Other tab edit'));assert.equal(w.eval('Object.keys(routineDrafts).length'),0);assert.equal(q(w,'#routine-reflect [name=lesson]:checked'),null);
  }finally{w.close()}
 })
 
@@ -873,7 +874,7 @@ test('First visit shortcuts keep the selected connection and gated setup flow',a
   const profile=()=>click(w,'button.profile-avatar')
   profile()
   assert.deepEqual(Array.from(w.document.querySelectorAll('#dialog .menurow b'),b=>b.textContent),
-   ['Phase & limits','Add account','Workspace settings','Sign out on this browser'])
+   ['Phase & limits','Guardian Pro','Add account','Workspace settings','Sign out on this browser'])
   assert.match(q(w,'.menurow[data-profile-id="mtapi:7"]').textContent,/1234/)
   click(w,'.menurow[data-profile-id]')
   await until(()=>q(w,'#linkRules'))

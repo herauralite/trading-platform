@@ -1,0 +1,192 @@
+"""Run after the frontend build. Real dist files, synthetic sessions, no network."""
+import hashlib
+import json
+from pathlib import Path
+import runpy
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+HERE = Path(__file__).resolve().parent
+DIST = HERE.parent / "dist"
+FIXTURE = runpy.run_path(str(HERE / "chromium-acceptance.py"))
+SITE, API, SESSION = (FIXTURE[key] for key in ("SITE", "API", "SESSION"))
+TOKEN = "tali_session_token_v1"
+ORIGINAL = "f8f68811088fb7327557284daf62d3c4f34a0f8dc7b68e281cb6a20556715d32"
+PRO = "/revision-2-1/guardian-pro.html"
+ROUTES = {
+    row["source"]: DIST / row["destination"].lstrip("/")
+    for row in json.loads((HERE.parent / "vercel.json").read_text())["rewrites"]
+    if row["source"] in ("/app", "/founder-beta")
+}
+
+
+def check(browser, width, founder):
+    context = browser.new_context(
+        viewport={"width": width, "height": 844 if width == 390 else 900},
+        reduced_motion="reduce",
+        storage_state={"cookies": [], "origins": [
+            {"origin": SITE, "localStorage": [{"name": TOKEN, "value": SESSION}]}
+        ]},
+    )
+    # Ensure the fetch of the paper workspace explicitly omits credentials.
+    context.add_cookies([{"url": SITE, "name": "fixture", "value": "private"}])
+    errors, reads, paper_requests = [], [], []
+
+    def intercept(route):
+        request = route.request
+        url = urlsplit(request.url)
+        origin, path = f"{url.scheme}://{url.netloc}", url.path
+        if request.method not in ("GET", "OPTIONS"):
+            errors.append(f"Unexpected {request.method} {path}")
+            return route.abort()
+        if not request.is_navigation_request() and request.frame.parent_frame:
+            errors.append(f"Paper workspace attempted a request to {path}")
+            return route.abort()
+        if origin == SITE:
+            if path in ROUTES:
+                return route.fulfill(path=ROUTES[path], content_type="text/html")
+            if path == "/session-transition":
+                return route.fulfill(body="<!doctype html>", content_type="text/html")
+            if path == PRO:
+                paper_requests.append(path)
+                headers = request.all_headers()
+                if url.query or "authorization" in headers or "cookie" in headers:
+                    errors.append("Credentials or query sent with paper workspace")
+                return route.fulfill(path=DIST / path[1:], content_type="text/html; charset=utf-8")
+            if path.startswith("/revision-2-1/") and path.endswith(".js") and ".." not in path:
+                return route.fulfill(path=DIST / path[1:], content_type="application/javascript")
+            return route.fulfill(status=404, body="")
+        if origin != API:
+            errors.append(f"Unexpected host {origin}")
+            return route.abort()
+
+        def reply(payload, status=200):
+            return route.fulfill(status=status, json=payload, headers={
+                "access-control-allow-origin": SITE,
+                "access-control-allow-headers": "authorization,content-type",
+                "access-control-allow-methods": "GET,OPTIONS",
+                "cache-control": "no-store",
+            })
+
+        if not founder and path.startswith("/discipline/") and path != "/discipline/founder-access":
+            errors.append(f"Non-founder requested private route {path}")
+            return reply({}, 403)
+        if request.method == "OPTIONS":
+            return reply({})
+        if request.headers.get("authorization") != "Bearer " + SESSION:
+            return reply({}, 401)
+        if path == "/discipline/founder-access":
+            return reply({"allowed": True}) if founder else reply({}, 404)
+        reads.append(path)
+        if path == "/auth/me":
+            uid = "900000001" if founder else "900000002"
+            return reply({"user": {"telegram_user_id": uid, "first_name": "Fixture"}, "accounts": []})
+        if path == "/connectors/matchtrader-api/connections":
+            return reply({"connections": [{"card": FIXTURE["card"](i)} for i in (7, 8)],
+                          "service": {"accepting_connections": False}})
+        if path.endswith("/snapshot"):
+            return reply(FIXTURE["snapshot"](int(path.split("/")[-2])))
+        if path.endswith("/trades"):
+            return reply({"trades": [], "has_more": False})
+        if path == "/account-setup/profiles":
+            return reply({"profiles": []})
+        if path == "/extension/news":
+            return reply({"available": False})
+        return reply({}, 404)
+
+    context.route("**/*", intercept)
+    page = context.new_page()
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.set_default_timeout(8000)
+    home = page.locator("#main .sessionHome")
+    launch = page.locator("#main [data-guardian-pro]").first
+    dialog = page.locator("dialog#guardianPro")
+    iframe = page.locator("iframe#guardianProFrame")
+    paper = page.frame_locator("#guardianProFrame")
+
+    try:
+        page.goto(SITE + "/founder-beta")
+        if founder:
+            expect(home).to_be_visible()
+            expect(launch).to_be_visible()
+        else:
+            expect(page.locator("#dialogTitle")).to_have_text("Founder access unavailable")
+            expect(launch).to_have_count(0)
+            assert not reads and not paper_requests, reads
+
+        reads.clear()
+        paper_requests.clear()
+        page.goto(SITE + "/app")
+        expect(page).to_have_url(SITE + "/app")
+        expect(home).to_be_visible()
+        expect(launch).to_be_visible()
+        assert "/auth/me" in reads and any(path.endswith("/snapshot") for path in reads)
+        tabs = ["Home", "Accounts", "Activity"] + (["Review"] if founder else []) + ["Learn"]
+        expect(page.locator("#mobile .navitem")).to_have_text(tabs)
+        expect(page.locator("#mobile [data-guardian-pro], #rail nav [data-guardian-pro]")).to_have_count(0)
+        expect(iframe).to_have_count(0)
+
+        launch.click()
+        expect(dialog).to_be_visible()
+        expect(paper.locator("#chart svg").first).to_be_visible()
+        assert paper_requests == [PRO], paper_requests
+        assert set(iframe.get_attribute("sandbox").split()) == {"allow-scripts", "allow-downloads"}
+        source = iframe.get_attribute("srcdoc")
+        assert hashlib.sha256(source.encode()).hexdigest() == ORIGINAL
+        assert SESSION not in source and "TEST-7" not in source
+        bounds = iframe.bounding_box()
+        assert bounds and bounds["x"] >= -1 and bounds["x"] + bounds["width"] <= width + 1
+        for selector in ("#plan", "#try", "#next"):
+            paper.locator(selector).click()
+        confirm = paper.locator("#confirm")
+        expect(confirm).to_be_disabled()
+        paper.locator("#move").check()
+        expect(confirm).to_be_disabled()
+        paper.locator("#exit").check()
+        expect(confirm).to_be_enabled()
+        confirm.click()
+        expect(paper.locator("#mode")).to_contain_text("Paper Pro")
+        paper.locator("#kill").click()
+        expect(paper.locator("#mode")).to_contain_text("Paused")
+
+        page.locator("#guardianProBack").click()
+        expect(dialog).to_be_hidden()
+        expect(iframe).to_have_count(0)
+        expect(home).to_be_visible()
+        launch.click()
+        expect(paper.locator("#mode")).to_contain_text("Pro example")
+        # Trigger the browser's own storage event from a second same-origin tab.
+        sibling = context.new_page()
+        sibling.goto(SITE + "/session-transition")
+        sibling.evaluate("(key) => localStorage.removeItem(key)", TOKEN)
+        sibling.close()
+        expect(dialog).to_be_hidden()
+        expect(iframe).to_have_count(0)
+        expect(page.locator("#dialogTitle")).to_have_text("Sign in required")
+        expect(page.locator("[data-sign-in]")).to_be_visible()
+        expect(launch).to_have_count(0)
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+def main():
+    assert ROUTES["/app"].name == "app.html"
+    assert ROUTES["/founder-beta"].name == "founder-beta.html"
+    assert ROUTES["/app"].read_bytes() == ROUTES["/founder-beta"].read_bytes()
+    assert hashlib.sha256((DIST / PRO[1:]).read_bytes()).hexdigest() == ORIGINAL
+    with sync_playwright() as pw:
+        for engine in (pw.chromium, pw.webkit):
+            browser = engine.launch(headless=True)
+            try:
+                for width in (390, 1280):
+                    for founder in (False, True):
+                        check(browser, width, founder)
+                        print(f"PASS Guardian Pro {engine.name} width={width} founder={founder}")
+            finally:
+                browser.close()
+
+
+if __name__ == "__main__":
+    main()
