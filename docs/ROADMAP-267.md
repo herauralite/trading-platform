@@ -41,3 +41,11 @@ Independent code review of the application at `072ba341` cleared the draft-resum
 Local checks passed for 221 frontend tests, 136 workspace tests, six profile tests, build, cutover rehearsal and offline packaging. Browser evidence belongs to hosted CI. The additional browser scenario at `8018ed24` exercises trial save, reload and masked account identity with intercepted requests. Require green hosted results on the final revision.
 
 Recovery baseline is `c682e3cd1750e71655a805f6aab960db2749a7f6`. Deployment identifiers are recorded privately. Roll back the frontend first on regression and retain the compatible server write protections. Reconcile any new saved profiles before reverting the API. Verify aliases, readiness, login, active owner and control-user isolation. Live S1–S5 acceptance remains separate from synthetic checks.
+
+## Founder deployment · [Merged #272](https://github.com/herauralite/trading-platform/pull/272)
+
+The reviewed head `b11825c00a9c5d83478e01d8443b3053a8974902` passed independent review, five required PR workflows and Vercel with zero review threads. A WebKit startup timeout passed on an unchanged rerun. [Browser evidence](https://github.com/herauralite/trading-platform/actions/runs/50579577515) covers intercepted E8 trial save, reload, all three figures, correct login, recovery and removal in Chromium and WebKit at 320, 390, 820 and 1280 pixels. [Isolated PostgreSQL verification](https://github.com/herauralite/trading-platform/actions/runs/50579577493) passed 879 tests. Two skips require the dedicated private bot test database and Python 3.13 strict TLS defaults. Database-dependent tests skipped in the unit job run in the integration job.
+
+Owner-authorized production merge `354a38068ee16ca2c2c584f8410c462e8c5a936b` is serving on Vercel and Railway. Both canonical web aliases and the founder bundle were checked. API startup and database readiness returned OK. No pilot or flag changes. Track main checks separately on the [merge commit](https://github.com/herauralite/trading-platform/commit/354a38068ee16ca2c2c584f8410c462e8c5a936b).
+
+Pending private acceptance requires normal owner authentication, a matching E8 login, completed first sync, broker reconciliation and live S1–S5. Do not infer trial limit protection or payout eligibility. No public rollout or broader provider approval.
