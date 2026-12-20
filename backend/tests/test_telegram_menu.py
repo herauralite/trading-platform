@@ -12,7 +12,6 @@ from app.services import bot_reports, community_bot as bot, guardian_alerts, gua
 _alerts_enabled = menu.alerts_enabled
 _guardian_enabled = menu.guardian_enabled
 _subscribe = bot.subscribe
-_claim_once = bot.claim_once
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +22,6 @@ def isolated(monkeypatch):
     monkeypatch.setattr(bot, "api", AsyncMock(return_value=True))
     monkeypatch.setattr(bot, "accounts", AsyncMock(return_value="Linked"))
     monkeypatch.setattr(bot, "subscribe", AsyncMock())
-    monkeypatch.setattr(bot, "claim_once", AsyncMock(return_value=True))
     monkeypatch.setattr(menu, "alerts_enabled", AsyncMock(return_value=False))
     monkeypatch.setattr(menu, "guardian_enabled", AsyncMock(return_value=False))
     monkeypatch.setattr(bot_reports, "api_report", AsyncMock(return_value="Private report"))
@@ -146,7 +144,7 @@ def test_guardian_status_and_explicit_stop(monkeypatch):
     guardian_alerts.command.assert_awaited_once_with("1234", "/guardian_status", 7)
     command("/stop")
     guardian_alerts.command.assert_awaited_with("1234", "/stop", 6)
-    bot.subscribe.assert_awaited_once_with("1234", False)
+    bot.subscribe.assert_awaited_once_with("1234", False, message_id=6)
 
 
 @pytest.mark.parametrize("owner", ["", "9999", "1234,9999", "true"])
@@ -165,7 +163,7 @@ def test_other_chats_keep_their_existing_menu(monkeypatch, owner):
 def test_founder_stop(command_text):
     command(command_text)
     guardian_alerts.command.assert_awaited_once_with("1234", "/stop", 6)
-    bot.subscribe.assert_awaited_once_with("1234", False)
+    bot.subscribe.assert_awaited_once_with("1234", False, message_id=6)
 
 
 @pytest.mark.parametrize("action", ["/guardian_off", "/guardian_slow"])
@@ -248,12 +246,10 @@ def test_alerts_are_explicit_and_separate():
     bot.subscribe.assert_not_awaited()
     menu.alerts_enabled.return_value = True
     assert menu.LABELS["alerts_off"] in keys(press("alerts_on"))
-    bot.subscribe.assert_awaited_once_with("1234", True)
+    bot.subscribe.assert_awaited_once_with("1234", True, message_id=6)
     menu.alerts_enabled.return_value = False
     assert menu.LABELS["alerts_on"] in keys(press("alerts_off"))
-    bot.subscribe.assert_awaited_with("1234", False)
-    bot.claim_once.return_value = False
-    press("alerts_on")
+    bot.subscribe.assert_awaited_with("1234", False, message_id=6)
     assert bot.subscribe.await_count == 2
     guardian_alerts.command.assert_not_awaited()
 
@@ -312,7 +308,6 @@ def test_keyboard_preferences_in_isolated_database(monkeypatch):
         monkeypatch.setattr(menu, "alerts_enabled", _alerts_enabled)
         monkeypatch.setattr(menu, "guardian_enabled", _guardian_enabled)
         monkeypatch.setattr(bot, "subscribe", _subscribe)
-        monkeypatch.setattr(bot, "claim_once", _claim_once)
         try:
             async with db.begin() as conn:
                 await conn.execute(text("CREATE TABLE telegram_alert_preferences (user_id TEXT PRIMARY KEY)"))
@@ -326,9 +321,13 @@ def test_keyboard_preferences_in_isolated_database(monkeypatch):
             assert await menu.alerts_enabled("1234")
             await menu.settings("1234", "alerts_off", 12)
             await menu.settings("1234", "alerts_on", 11)
+            await menu.settings("1234", "alerts_on", 10)  # unseen delayed enable
             assert not await menu.alerts_enabled("1234")
             assert await menu.guardian_enabled("1234")
             assert await menu.alerts_enabled("9876")
+            assert await bot.subscribe("1234", True, message_id=13)
+            assert not await bot.subscribe("1234", False, message_id=12)
+            assert await menu.alerts_enabled("1234")
         finally:
             await db.dispose()
 

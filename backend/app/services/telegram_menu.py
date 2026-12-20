@@ -185,8 +185,7 @@ async def settings(uid, action, number):
         return {"ok": True}
     if action in {"alerts", "alerts_on", "alerts_off"}:
         if action != "alerts":
-            if action == "alerts_off" or await community_bot.claim_once(uid, f"keyboard-alerts-on:{number}"):
-                await community_bot.subscribe(uid, action == "alerts_on")
+            await community_bot.subscribe(uid, action == "alerts_on", message_id=number)
         enabled = await alerts_enabled(uid)
         return message(uid, "TaliTrade · Alerts " + ("on" if enabled else "off") +
                        "\nAccount and market updates. Guardian is controlled separately.",

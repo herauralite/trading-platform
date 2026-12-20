@@ -2942,7 +2942,15 @@ async def telegram_webhook(request: Request):
     if not name:
         return reply("Send /help for available commands.") if cmd.startswith("/") else {"ok":True}
     if name in {"alerts","stop"}:
-        await community_bot.subscribe(tg_uid, name == "alerts")
+        if founder:
+            number = message.get("message_id")
+            if type(number) is not int or number <= 0:
+                return reply("Could not verify the request. Send the command again.")
+            changed = await community_bot.subscribe(tg_uid, name == "alerts", message_id=number)
+            if changed is False:
+                return reply("That request was already handled or superseded. Open Alerts to check.")
+        else:
+            await community_bot.subscribe(tg_uid, name == "alerts")
         return reply("Private account and market alerts enabled. Send /stop to turn them off." if name=="alerts" else "Subscribed account and market alerts are off.")
     if name == "start":
         await db_upsert_user({key: tg_from.get(key) for key in ("id","username","first_name","last_name")})
