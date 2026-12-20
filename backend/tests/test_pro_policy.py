@@ -218,4 +218,35 @@ def test_buffer_requires_current_tris_history(age, status):
     data["freshness"]["closed_positions"]["last_success_at"] = stamp
     daily = next(r for r in data["guardian_progress"]["rows"] if r["id"] == "daily_loss")
     daily["trades_synced_at"] = stamp
-    assert policy.evaluate(data, 7, NOW, policy.DEFAULTS)["status"] == status
+    result = policy.evaluate(data, 7, NOW, policy.DEFAULTS)
+    assert result["status"] == status
+    if age < 60:
+        assert result["summary"]["sources"]["history_age_seconds"] == age
+    else:
+        assert "60 seconds" in result["reason"] and result["state"] is None
+
+
+def test_mismatched_history_stops_only_account_rules():
+    data = snapshot(trade())
+    data["guardian_progress"]["reconciliation"].update(status="mismatch", adds_up=False)
+    result = policy.evaluate(data, 7, NOW, policy.DEFAULTS)
+    assert result["status"] == "paused" and "Balance and history" in result["reason"]
+    stops = policy.evaluate(data, 7, NOW, STOPS)
+    assert stops["status"] == "watching"
+    assert set(stops["summary"]["sources"]) == {"positions_at", "equity_at"}
+
+
+def test_successful_history_refreshes_cover_two_minutes_and_near_limit():
+    state = None
+    for t in range(0, 121, 5):
+        now = NOW + timedelta(seconds=t)
+        data = snapshot(trade(), equity="47599" if t == 120 else "50000", now=now)
+        stamp = pg.iso(now - timedelta(seconds=t % 35))
+        for resource in ("closed_positions", "ledgers"):
+            data["freshness"][resource]["last_success_at"] = stamp
+        daily = next(r for r in data["guardian_progress"]["rows"] if r["id"] == "daily_loss")
+        daily["trades_synced_at"] = stamp
+        result = policy.evaluate(data, 7, now, policy.DEFAULTS, state)
+        assert result["status"] == ("triggered" if t == 120 else "watching"), result["reason"]
+        assert result["summary"]["sources"]["history_age_seconds"] == t % 35
+        state = result["state"]

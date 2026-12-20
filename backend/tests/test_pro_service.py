@@ -214,3 +214,98 @@ async def test_owned_concurrent_paper_lifecycle_postgresql(monkeypatch, enabled)
         async with db.begin() as conn:
             await conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
         await db.dispose()
+
+
+FRESH = "TALITRADE_GUARDIAN_PRO_FRESH_HISTORY_ENABLED"
+
+
+@pytest.mark.asyncio
+async def test_history_promotion_requires_eligible_watch_and_limits_retries(enabled, monkeypatch):
+    now = datetime.now(timezone.utc)
+    until = now + timedelta(minutes=1)
+    calls = []
+
+    class Recorder:
+        async def scalar(self, sql, params):
+            calls.append(params)
+            return 1
+
+    async def advance(rules=policy.DEFAULTS, status="watching", age=30, previous=None, expiry=until):
+        result = dict(status=status, state={}, summary={"sources": {"history_age_seconds": age}})
+        ok = await store._advance_history(Recorder(), {"u": OWNER, "id": 1}, 1, expiry, rules, result, previous, now)
+        return result["state"] if ok else None
+
+    monkeypatch.delenv(FRESH, raising=False)
+    assert not await advance()
+    monkeypatch.setenv(FRESH, "true")
+    assert not await advance(RULES)
+    assert not await advance(status="paused")
+    assert not await advance(status="triggered")
+    assert not await advance(expiry=None)
+    assert not await advance(expiry=now)
+    assert not await advance(age=29)
+    assert not calls
+    first = await advance()
+    assert first["history_request"] == now.isoformat()
+    now += timedelta(seconds=29)
+    assert not await advance(previous=first)
+    now += timedelta(seconds=1)
+    assert await advance(dict(RULES, profit=True), previous=first)
+    monkeypatch.delenv(FLAG)
+    assert not await advance()
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not DB or not any(x in (make_url(DB).database or "").lower() for x in ("test", "disposable")),
+                    reason="requires isolated TALITRADE_TEST_DATABASE_URL")
+async def test_watch_only_promotes_healthy_idle_history_postgresql(monkeypatch, enabled):
+    monkeypatch.setenv(FRESH, "true")
+    schema = "pro_test_" + uuid.uuid4().hex
+    db = create_async_engine(DB, poolclass=NullPool, connect_args={"server_settings": {"search_path": schema}})
+    async with db.begin() as conn:
+        await conn.execute(text(f"CREATE SCHEMA {schema}"))
+    try:
+        sql = SqlStore(lambda: db)
+        await sql.ensure_schema()
+        async with db.begin() as conn:
+            await conn.execute(text("""INSERT INTO mtapi_connections
+                (user_id,platform_host,external_login,next_history_sync_at,next_live_sync_at)
+                VALUES ('1001','test.invalid','a',now()+interval '120 seconds',now()+interval '90 seconds'),
+                       ('2002','test.invalid','b',now()+interval '120 seconds',now()+interval '90 seconds')"""))
+            await conn.execute(text("""INSERT INTO mtapi_sync_state(connection_id,resource,last_success_at)
+                VALUES (1,'closed_positions',now()),(1,'ledgers',now())"""))
+
+        async def schedule(conn, owner=OWNER, generation=1):
+            now = datetime.now(timezone.utc)
+            result = dict(status="watching", state={}, summary={"sources": {"history_age_seconds": 40}})
+            return await store._advance_history(conn, {"u": owner, "id": 1}, generation,
+                                                now + timedelta(minutes=5), policy.DEFAULTS, result, None, now)
+
+        async with db.begin() as conn:
+            assert not await schedule(conn)
+            await conn.execute(text("UPDATE mtapi_sync_state SET last_success_at=now()-interval '40 seconds'"))
+            assert not await schedule(conn, OTHER)
+            assert not await schedule(conn, generation=2)
+            await conn.execute(text("UPDATE mtapi_sync_state SET last_error_code='busy' WHERE resource='ledgers'"))
+            assert not await schedule(conn)
+            await conn.execute(text("UPDATE mtapi_sync_state SET last_error_code=NULL, last_attempt_at=now()"))
+            assert not await schedule(conn)
+            await conn.execute(text("UPDATE mtapi_sync_state SET last_attempt_at=last_success_at"))
+            await conn.execute(text("UPDATE mtapi_connections SET lease_owner='worker', lease_expires_at=now()+interval '1 minute'"))
+            assert not await schedule(conn)
+            await conn.execute(text("UPDATE mtapi_connections SET lease_owner=NULL, lease_expires_at=NULL"))
+        assert not await sql.due_connections()
+        async with db.begin() as busy, db.begin() as conn:
+            await busy.execute(text("SELECT id FROM mtapi_connections WHERE id=1 FOR UPDATE"))
+            await conn.execute(text("SET LOCAL lock_timeout='1s'"))
+            assert not await schedule(conn)
+        async with db.begin() as conn:
+            assert await schedule(conn)
+            assert not await schedule(conn)
+            assert await conn.scalar(text("SELECT history_requested_at FROM mtapi_connections WHERE id=1")) is None
+        assert await sql.due_connections() == [dict(id=1, history_due=True, live_due=False, sync_requested=False)]
+    finally:
+        async with db.begin() as conn:
+            await conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        await db.dispose()

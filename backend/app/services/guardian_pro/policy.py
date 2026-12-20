@@ -94,6 +94,8 @@ def _account(snapshot, cid, now, buffer):
         raise ValueError
     rec = report["reconciliation"]
     equity, balance = tris._cash(summary["equity"]), tris._cash(summary["balance"])
+    if rec["status"] == "mismatch":
+        raise _Pause("Balance and history don’t match. Check the next sync before restarting.")
     if (rec["status"] != "reconciled" or rec["adds_up"] is not True or rec["gaps"] != []
             or tris._cash(rec["difference"]) != 0 or tris._cash(rec["broker_balance"]) != balance
             or rec["balance_at"] != summary["fetched_at"]):
@@ -121,6 +123,8 @@ def _account(snapshot, cid, now, buffer):
     daily_room = _room(daily, equity)
     decision = tris.evaluate(report, cid, now)
     if daily["status"] == "near":
+        if now >= closed + _LIVE:
+            raise _Pause("Trade history is at least 60 seconds old near the daily limit. Wait for a fresh sync and restart.")
         if not decision or decision.status != "near" or decision.connection != cid or decision.reset != start:
             raise _Pause("TRIS needs a fresh, verified daily limit before restarting.")
     elif decision is not None:
@@ -138,7 +142,7 @@ def _account(snapshot, cid, now, buffer):
             raise ValueError
         room = min(daily_room, _room(overall, current))
         binding.extend([basis, overall["floor"]])
-    return binding, room, _cents(equity - baseline)
+    return binding, room, _cents(equity - baseline), closed
 
 
 def _price(value):
@@ -233,10 +237,12 @@ def _watch(snapshot, cid, now, rules, state):
     if len(rows) > 200:
         raise _Pause("This rehearsal supports up to 200 positions per account.")
     binding = [cid, conn["currency"], rules]
+    sources = {"positions_at": progress.iso(observed), "equity_at": progress.iso(fetched)}
     room = profit = peak = None
     if rules["buffer"] or rules["profit"]:
         try:
-            evidence, room, profit = _account(snapshot, cid, now, rules["buffer"])
+            evidence, room, profit, closed = _account(snapshot, cid, now, rules["buffer"])
+            sources.update(history_at=progress.iso(closed), history_age_seconds=int((now - closed).total_seconds()))
         except (TypeError, KeyError, ValueError, ArithmeticError, AttributeError) as exc:
             raise _Pause("Account rules need confirmed USD limits and a verified daily reset. Try stop rules only.") from exc
         binding.extend(evidence)
@@ -257,7 +263,7 @@ def _watch(snapshot, cid, now, rules, state):
         if profit is not None:
             peak = max(peak, state["peak"])
 
-    summary = {"room_cents": room, "profit_cents": profit, "peak_cents": peak, "positions": []}
+    summary = {"sources": sources, "room_cents": room, "profit_cents": profit, "peak_cents": peak, "positions": []}
     events, book = [], {}
     reason = "Watching synced positions." if rows else "Waiting for an open position."
     next_state = {"binding": link, "book": book, "peak": peak, "observed": progress.iso(observed),

@@ -73,7 +73,10 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     }catch(err){
       if(seq===readSeq&&match(a,context())){
         publish(a,null,err.status!==404)
-        if(panel?.mode==='status'&&panel.root.isConnected)notice(panel,'Status unavailable. Reopen to check your paper watch.')
+        if(panel?.mode==='status'&&valid(panel)){
+          panel.root.querySelector('[data-title]').textContent='Check status'
+          notice(panel,'Status unavailable. Refresh to check your paper watch.')
+        }
       }
     }
   }
@@ -89,12 +92,22 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     dialog.scrollTop=0
     p.root.focus({preventScroll:true})
   }
+  function sourceAges(d){
+    const src=d.summary?.sources
+    if(!src)return ''
+    const names=[['positions_at','Positions'],['equity_at','Equity'],['history_at','History']]
+    const fields=names.filter(([key])=>key in src).map(([key,name])=>{
+      const age=Math.floor((Date.parse(d.checked_at)-Date.parse(src[key]))/1000)
+      return name+' '+(Number.isFinite(age)&&age>=0?age+'s':'unknown')
+    })
+    return fields.length?'<div><small>Data age at check</small><br><small>'+fields.join(' · ')+'</small></div>':''
+  }
   function statusContent(d){
     const s=d.summary, date=stamp(d.checked_at)
     const history=d.events.slice(0,15).map(x=>'<li><time>'+e(stamp(x.at))+'</time>'+e(x.message)+'</li>').join('')
     const stops=(s?.positions||[]).map(x=>'<li><strong>'+e(x.symbol)+' · '+e(x.side)+'</strong><span>'+e(x.reason)+'</span><b>'+e(x.stop??'—')+'</b></li>').join('')
-    return '<p>'+e(d.reason)+'</p><small>Last check · '+e(date)+'</small>'+
-      (s?'<div class="gpStats">'+[['Limit room',s.room_cents],['Session',s.profit_cents],['Peak',s.peak_cents]].map(([name,n])=>'<div><small>'+name+'</small><b>'+dollars(n)+'</b></div>').join('')+'</div>':'')+
+    return '<p>'+e(d.reason)+'</p><small>Last check · '+e(date)+'</small>'+sourceAges(d)+
+      (s?.profit_cents!=null?'<div class="gpStats">'+[['Limit room',s.room_cents],['Session',s.profit_cents],['Peak',s.peak_cents]].map(([name,n])=>'<div><small>'+name+'</small><b>'+dollars(n)+'</b></div>').join('')+'</div>':'')+
       (stops?'<h3>Simulated stops</h3><ul class="gpStops">'+stops+'</ul>':'')+
       (history?'<h3>Decision history</h3><ol class="gpLog">'+history+'</ol>':'')
   }
@@ -191,6 +204,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const allowed=p.data?.entitled&&Date.parse(p.data.expires_at)>Date.now()
     const foot=allowed?
       '<p>Runs on server syncs until paused, stopped or access expires. A new session can require a fresh start. Test access ends '+e(new Date(p.data.expires_at).toLocaleDateString())+'.</p>'+
+      (p.data.fresh_history&&(r.buffer||r.profit)?'<p>During this watch, TaliTrade may sync trade history more often.</p>':'')+
       '<label class="gpConsent"><input type="checkbox" data-consent><span>Simulate these rules on this account, including new positions, while I’m away. No orders will be sent.</span></label>':
       '<p>'+e(p.problem||'This account has no active Pro test plan. You can still explore the original trade replay.')+'</p>'
     paint(p,'review','<div class="gpLead"><h3>Review paper watch</h3></div>'+scenario(r)+describe(r)+

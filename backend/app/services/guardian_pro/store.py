@@ -24,6 +24,54 @@ def enabled():
             and setup.enabled() and config.worker_enabled())
 
 
+def fresh_history_enabled():
+    return enabled() and os.getenv("TALITRADE_GUARDIAN_PRO_FRESH_HISTORY_ENABLED", "").strip().lower() == "true"
+
+
+async def _advance_history(conn, params, generation, until, rules, result, previous, now):
+    """Request one earlier ordinary pass. Only call after rechecking the grant and account.
+
+    Keep the retry clock across ticks even if no broker response arrives. Do not
+    fabricate a successful sync, bypass a lease or reset a failed resource.
+    """
+    if (result["status"] != "watching" or not (rules["buffer"] or rules["profit"])
+            or not fresh_history_enabled() or not until or until <= now):
+        return False
+    state = result["state"]
+    last = (previous or {}).get("history_request")
+    if last:
+        state["history_request"] = last
+        if now - datetime.fromisoformat(last) < timedelta(seconds=30):
+            return False
+    if result["summary"]["sources"]["history_age_seconds"] < 30:
+        return False
+    # SKIP LOCKED also covers a writer acquiring a lease between snapshot and decision.
+    advanced = await conn.scalar(text("""
+        WITH due AS (
+            SELECT c.id FROM mtapi_connections c
+            JOIN mtapi_sync_state h ON h.connection_id=c.id AND h.resource='closed_positions'
+            JOIN mtapi_sync_state l ON l.connection_id=c.id AND l.resource='ledgers'
+            WHERE c.id=:id AND c.user_id=:u AND c.generation=:gen AND c.status='active'
+              AND CAST(:expiry AS timestamptz) > clock_timestamp()
+              AND c.next_history_sync_at > NOW()
+              AND (c.lease_owner IS NULL OR c.lease_expires_at < NOW())
+              AND h.last_success_at <= NOW() - interval '30 seconds'
+              AND l.last_success_at IS NOT NULL
+              AND h.consecutive_failures=0 AND l.consecutive_failures=0
+              AND h.last_error_code IS NULL AND l.last_error_code IS NULL
+              AND (h.last_attempt_at IS NULL OR h.last_attempt_at <= h.last_success_at)
+              AND (l.last_attempt_at IS NULL OR l.last_attempt_at <= l.last_success_at)
+            FOR UPDATE OF c SKIP LOCKED
+        )
+        UPDATE mtapi_connections c SET next_history_sync_at=NOW()
+        FROM due WHERE c.id=due.id RETURNING c.id
+    """), dict(**params, gen=generation, expiry=until))
+    if advanced is None:
+        return False
+    state["history_request"] = now.isoformat()
+    return True
+
+
 def beta_expiry(user):
     """Explicit, time-limited grants for isolated beta identities only."""
     try:
@@ -120,7 +168,7 @@ async def _save(conn, params, row, rules, result, ctx, now, until, *, tick):
 
 
 def _public(row, until):
-    return dict(mode="paper", entitled=bool(until), expires_at=until, **{
+    return dict(mode="paper", entitled=bool(until), expires_at=until, fresh_history=fresh_history_enabled(), **{
         k: row[k] for k in ("revision", "status", "reason", "rules", "events", "summary", "checked_at")
     })
 
@@ -147,7 +195,7 @@ async def account(user, cid, action="read", *, revision=None, rules=None, checke
                 before = None
 
     async with engine().begin() as conn:
-        # Same lock as archive/restore. No locks on the free sync worker's rows.
+        # Same per-owner lock as archive/restore. Optional history scheduling skips busy rows.
         await conn.execute(text("SELECT pg_advisory_xact_lock(26001, hashtext(:u))"), params)
         if not enabled():
             raise read_models.NotFound()
@@ -185,9 +233,16 @@ async def account(user, cid, action="read", *, revision=None, rules=None, checke
                                      row["memory"] if tick else None)
             if not tick:
                 result["events"].insert(0, dict(kind="arm", message="You approved paper monitoring."))
-        saved = await _save(conn, params, row, rules if action == "arm" else row["rules"], result,
+        effective = rules if action == "arm" else row["rules"]
+        advanced = await _advance_history(conn, params, ctx[0] if ctx else None, until, effective,
+                                          result, row.get("memory") if tick else None, now)
+        saved = await _save(conn, params, row, effective, result,
                             ctx or (row["generation"], row["setup_version"]), now, until, tick=tick)
-        return _public(saved, until)
+    if advanced:
+        # The durable schedule is visible before the worker wakes.
+        from app.services.matchtrader_api import worker
+        worker.nudge()
+    return _public(saved, until)
 
 
 async def pause_archived(conn, user, cid):

@@ -118,3 +118,28 @@ test('the private offline workspace opens Pro without any live requests',async()
     rmSync(dir,{force:true,recursive:true})
   }
 })
+
+test('reports source ages at evaluation and marks a lost connection',async()=>{
+  const {data,pro,q,intercept,dom}=fixture()
+  data.status='watching'
+  const checked=Date.now()-10000
+  data.checked_at=new Date(checked).toISOString()
+  data.summary={positions:[],sources:{
+    positions_at:new Date(checked-2000).toISOString(),equity_at:new Date(checked-4000).toISOString(),
+    history_at:new Date(checked-32000).toISOString()}}
+  await pro.open()
+  assert.match(q('[data-record]').textContent,/Positions 2s · Equity 4s · History 32s/)
+  assert.equal(q('.gpStats'),null)
+  dom.window.Date.now=()=>checked+20000
+  intercept(()=>{throw Error('offline')})
+  await pro.sync()
+  assert.equal(q('[data-title]').textContent,'Check status')
+})
+test('discloses the optional extra history reads before consent',async()=>{
+  const {data,pro,q}=fixture()
+  data.fresh_history=true
+  await pro.open()
+  q('[data-pro="review"]').click()
+  assert.match(q('#dialog').textContent,/sync trade history more often/)
+  assert.ok(q('[data-pro="arm"]').disabled)
+})
