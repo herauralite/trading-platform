@@ -233,11 +233,17 @@ def test_failed_alert_send_does_not_block_other_accounts_or_open_pass(transport,
     state, use = transport
     state["mode"] = mode
     observed = datetime.now(timezone.utc)
-    end = observed - timedelta(seconds=30)
     scopes = [dict(id=cid, generation=1, suffix=suffix, observed=observed, since=observed - timedelta(hours=1),
                    snapshot_at=observed, range_to=int(observed.timestamp() * 1000), enabled_since=since)
               for cid, suffix in ((11, "1111"), (22, "2222"))]
     receipts = set()
+
+    # Exercise both eligibility reads through the real signal detector. The
+    # review path may also collect the exact legs when rechecking a claim.
+    closes = [dict(trade(start, finish), uid=str(i),
+                   open_time=observed + timedelta(seconds=start),
+                   close_time=observed + timedelta(seconds=finish))
+              for i, (start, finish) in enumerate([(-330, -280), (-244, -200), (-134, -30)])]
 
     def handler(sql, params):
         if "INSERT INTO telegram_alert_receipts" in sql:
@@ -247,16 +253,15 @@ def test_failed_alert_send_does_not_block_other_accounts_or_open_pass(transport,
             return 1
         if "UPDATE telegram_guardian_pilot" in sql:
             return []
+        if "FROM mtapi_closed_positions" in sql and "id" in params:
+            return closes
         return scopes                # the eligibility scan
     use(handler)
 
-    async def signals(conn, scope):
-        return [("INDEX", end)]
     opened = []
 
     async def monitor(uid):
         opened.append(uid)
-    monkeypatch.setattr(g, "_signals", signals)
     monkeypatch.setattr(g, "monitor_open", monitor)
 
     asyncio.run(g.check())
