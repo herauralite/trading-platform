@@ -116,7 +116,8 @@ with sync_playwright() as pw:
    p.reload()
    p.locator('[data-page=accounts]:visible').first.click()
    p.locator('.walletCard [data-profile-id="mtapi:8"]').first.click();check('E8 free trial')
-   assert 'Your saved terms' in p.inner_text('#trialPreview')
+   assert 'your saved terms' in p.inner_text('#trialPreview').casefold()
+   assert p.locator('#trialPreview .trialFigures strong').all_inner_texts()==['6%','4%','6%']
    assert '…5678' in p.inner_text('#ticket') and '…1234' not in p.inner_text('#ticket')
    p.click('[data-close]')
    actions=p.locator('.walletCard [data-wallet="mtapi:8"]').first
