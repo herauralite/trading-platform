@@ -17,6 +17,7 @@ def test_private_commands(monkeypatch, name):
     monkeypatch.setattr(bot_releases, "published", AsyncMock(return_value=[]))
     report = AsyncMock(return_value="Private account report")
     monkeypatch.setattr(bot_reports, "api_report", report)
+    monkeypatch.setattr(community_bot, "api", AsyncMock(return_value=True))
     monkeypatch.setattr(community_bot, "accounts", AsyncMock(return_value="Connected"))
     monkeypatch.setattr(community_bot, "subscribe", AsyncMock())
     monkeypatch.setattr(main, "db_upsert_user", AsyncMock())
@@ -24,7 +25,7 @@ def test_private_commands(monkeypatch, name):
     async def run():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
             response = await client.post("/telegram/webhook", headers={"X-Telegram-Bot-Api-Secret-Token":community_bot.webhook_secret("unit")},
-                json={"message":{"chat":{"id":1234,"type":"private"},"from":{"id":1234},"text":"/"+name}})
+                json={"message":{"message_id":7,"chat":{"id":1234,"type":"private"},"from":{"id":1234},"text":"/"+name}})
             reply = response.json()
             assert reply["method"] == "sendMessage" and reply["chat_id"] == "1234" and reply["text"]
     asyncio.run(run())

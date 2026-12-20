@@ -63,7 +63,7 @@ def test_home(text):
     reply = command(text)
     kb = reply["reply_markup"]
     assert [len(row) for row in kb["keyboard"]] == [3, 2, 1]
-    assert keys(reply) == ["💼 Accounts", "📊 Reports", "🔔 Alerts", "🛡 Guardian", "💬 Help", "↗ Open TaliTrade"]
+    assert keys(reply) == ["🗂️ Accounts", "📈 Reports", "🛎️ Alerts", "🛡️ Guardian", "🧭 Guide", "🔷 Open TaliTrade"]
     assert kb["keyboard"][-1][0]["style"] == "primary"
     assert kb["is_persistent"] and kb["resize_keyboard"] and not kb["one_time_keyboard"]
     assert "inline_keyboard" not in kb
@@ -148,15 +148,19 @@ def test_guardian_status_and_explicit_stop(monkeypatch):
 
 
 @pytest.mark.parametrize("owner", ["", "9999", "1234,9999", "true"])
-def test_other_chats_keep_their_existing_menu(monkeypatch, owner):
+def test_all_chats_get_keyboard_but_no_founder_access(monkeypatch, owner):
     monkeypatch.setenv(guardian_alerts.discipline.ENV_FLAG, owner)
-    assert command("menu") == {"ok": True}
-    assert "reply_markup" not in command("/help")
-    assert "reply_markup" not in command("/status")
-    assert len(buttons(command("/start"))) == 2
+    assert keys(command("menu")) == keys(command("/help")) == keys(command("/start"))
+    assert "reply_markup" in command("/status")
+    assert buttons(press("dashboard")) == [{"url": "https://www.talitrade.com/app",
+                                            "style": "primary", "text": "Open Dashboard ↗"}]
     assert webhook({"callback_query": tap("menu:accounts")})["method"] == "answerCallbackQuery"
     bot.accounts.assert_not_awaited()
-    bot.api.assert_not_awaited()
+    assert bot.api.await_count == 1 and bot.api.await_args.args[1] == "sendPhoto"
+    for key in ("checkins", "guardian_on", "guardian_off"):
+        assert press(key) == {"ok": True}
+    guardian_alerts.command.assert_not_awaited()
+    bot.subscribe.assert_not_awaited()
 
 
 @pytest.mark.parametrize("command_text", ["/stop\tnow", "/stop\nnow", "/stop@TaliTradeBot all"])
@@ -212,7 +216,7 @@ def press(key):
 
 
 def test_keyboard_navigation_and_signed_launch():
-    assert press("accounts")["text"] == "Linked"
+    assert press("accounts")["text"].endswith("Linked")
     bot.accounts.assert_awaited_once_with("1234")
     assert keys(press("back")) == keys(command("menu"))
     assert keys(press("help")) == [menu.LABELS[k] for k in ("channel", "hide", "back")]
@@ -229,15 +233,15 @@ def test_real_report_routes(monkeypatch):
     monkeypatch.setattr(bot_releases, "published", AsyncMock(return_value=[]))
     monkeypatch.setattr(main, "upcoming_news", AsyncMock(return_value="Calendar"))
     panel = press("reports")
-    assert set(keys(panel)) == {menu.LABELS[k] for k in (*menu.REPORTS, "back")}
+    assert set(keys(panel)) == {menu.LABELS[k] for k in (*set(menu.REPORTS).difference({"summary"}), "review", "back")}
     for key in menu.REPORTS:
-        reply = press(key)
+        reply = command("📈 Recap") if key == "summary" else press(key)
         assert keys(reply) == keys(panel)
         if key == "news":
-            assert reply["text"] == "Calendar"
+            assert reply["text"].endswith("Calendar")
         else:
             bot_reports.api_report.assert_awaited_with("1234", key)
-            assert reply["text"] == "Private report"
+            assert reply["text"].endswith("Private report")
     bot.subscribe.assert_not_awaited()
 
 
@@ -255,7 +259,7 @@ def test_alerts_are_explicit_and_separate():
 
 
 def test_guardian_keyboard():
-    assert menu.LABELS["guardian_on"] in keys(press("guardian"))
+    assert menu.LABELS["guardian_on"] in keys(press("checkins"))
     guardian_alerts.command.assert_awaited_once_with("1234", "/guardian_status", 6)
     menu.guardian_enabled.return_value = True
     assert menu.LABELS["guardian_off"] in keys(press("guardian_on"))
@@ -266,7 +270,7 @@ def test_guardian_keyboard():
     bot.subscribe.assert_not_awaited()
 
 
-@pytest.mark.parametrize("field", ["forward_origin", "via_bot", "group", "bot", "other", "mismatch", "trailing"])
+@pytest.mark.parametrize("field", ["forward_origin", "via_bot", "group", "bot", "business_connection_id", "sender_chat", "forward_date", "mismatch", "trailing"])
 def test_no_keyboard_actions_outside_original_private_message(field):
     for label in menu.LABELS.values():
         m = {"from": {"id": 1234, "is_bot": False}, "chat": {"type": "private", "id": 1234},
@@ -275,8 +279,6 @@ def test_no_keyboard_actions_outside_original_private_message(field):
             m["chat"]["type"] = "group"
         elif field == "bot":
             m["from"]["is_bot"] = True
-        elif field == "other":
-            m["from"]["id"] = m["chat"]["id"] = 777
         elif field == "mismatch":
             m["from"]["id"] = 777
         elif field == "trailing":
@@ -332,3 +334,51 @@ def test_keyboard_preferences_in_isolated_database(monkeypatch):
             await db.dispose()
 
     asyncio.run(scenario())
+
+
+def ordinary(label, number=23):
+    return webhook({"message": {"from": {"id": 777, "is_bot": False}, "chat": {"type": "private", "id": 777},
+                                "message_id": number, "text": label}})
+
+
+def test_welcome_card_and_fallback():
+    bot.api.return_value = {"message_id": 9}
+    assert ordinary("/start") == {"ok": True}
+    call = bot.api.await_args
+    assert call.args[1] == "sendPhoto" and call.kwargs["data"]["chat_id"] == "777"
+    assert call.kwargs["files"]["photo"][1].startswith(b"\x89PNG")
+    assert json.loads(call.kwargs["data"]["reply_markup"]) == menu.reply_keyboard()
+    bot.api.side_effect = RuntimeError("private")
+    assert keys(ordinary("/start")) == keys(ordinary("menu"))
+    bot.subscribe.assert_not_awaited()
+
+
+def test_ordinary_consent_and_previous_keyboard():
+    ordinary("💼 Accounts")
+    bot.accounts.assert_awaited_once_with("777")
+    ordinary("🔔 Alerts")
+    ordinary("/alerts@TaliTradeBot\toff")
+    ordinary(menu.LABELS["alerts_on"], 0)
+    bot.subscribe.assert_not_awaited()
+    ordinary(menu.LABELS["alerts_on"])
+    bot.subscribe.assert_awaited_once_with("777", True, message_id=23)
+    ordinary("/stop@TaliTradeBot\nnow", 24)
+    bot.subscribe.assert_awaited_with("777", False, message_id=24)
+    guardian_alerts.command.assert_not_awaited()
+
+
+def test_review_pages_and_pilot_gate(monkeypatch):
+    from app.services import tris_review
+    read = AsyncMock(return_value=("Private check", True))
+    monkeypatch.setattr(tris_review, "review", read)
+    for name, title in (("review", "Day review"), ("guardian", "Guardian")):
+        first = ordinary(menu.LABELS[name])
+        assert "Private check" in first["text"] and first["chat_id"] == "777"
+        assert menu.LABELS["checkins"] not in keys(first)
+        assert f"› {title} · 2" in keys(first)
+        assert f"‹ {title} · 1" in keys(ordinary(f"› {title} · 2"))
+        read.assert_awaited_with("777", name, 2)
+        assert menu.route(f"› {title} · 20000") == (None, 1)
+    assert menu.LABELS["checkins"] in keys(press("guardian"))
+    bot.subscribe.assert_not_awaited()
+    guardian_alerts.command.assert_not_awaited()

@@ -21,14 +21,15 @@ async def api_report(user, command):
         if not await conn.scalar(text("SELECT to_regclass('mtapi_connections') IS NOT NULL")):
             return None
         accounts = (await conn.execute(text("""SELECT c.id, coalesce(c.broker_name,'Match-Trader') AS broker,
-            right(c.external_login,4) AS ending, c.account_currency AS currency, s.equity, s.fetched_at
+            CASE WHEN length(c.external_login)>4 THEN right(c.external_login,4) ELSE '' END AS ending,
+            c.account_currency AS currency, s.equity, s.fetched_at
             FROM mtapi_connections c LEFT JOIN mtapi_account_summary s ON s.connection_id=c.id
             WHERE c.user_id=:u AND c.disconnected_at IS NULL ORDER BY c.id"""), {"u":user})).mappings().all()
         if not accounts:
             return None
         if command == "payout":
             return "Match-Trader supplies balances and trade history. Payout eligibility requires the firm’s rules and payout records. Check the payout page in your firm’s portal."
-        labels = {a["id"]:f"{a['broker']} · ending {a['ending']}" for a in accounts}
+        labels = {a["id"]:f"{a['broker']} · ••{a['ending']}" for a in accounts}
         if command == "status":
             return "\n\n".join(labels[a["id"]] + ("\nWaiting for equity snapshot" if a["equity"] is None else
                 f"\nRecorded equity {a['equity']:,.2f} {a['currency'] or ''} · {a['fetched_at']:%d %b %H:%M %Z}") for a in accounts)

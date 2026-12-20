@@ -286,8 +286,8 @@ async def accounts(user_id):
             FROM trading_accounts WHERE user_id=:u AND is_active ORDER BY id"""), {"u":user_id})).scalars().all()
         if await conn.scalar(text("SELECT to_regclass('mtapi_connections') IS NOT NULL")):
             summaries = await conn.scalar(text("SELECT to_regclass('mtapi_account_summary') IS NOT NULL"))
-            query = """SELECT COALESCE(c.broker_name,'Match-Trader') || ' · ending ' ||
-                right(c.external_login,4) AS label, c.account_currency AS currency, """
+            query = """SELECT COALESCE(c.broker_name,'Match-Trader') || ' · ••' ||
+                CASE WHEN length(c.external_login)>4 THEN right(c.external_login,4) ELSE '' END AS label, c.account_currency AS currency, """
             query += ("s.equity, s.fetched_at, NOW() - s.fetched_at AS age FROM mtapi_connections c "
                       "LEFT JOIN mtapi_account_summary s ON s.connection_id=c.id " if summaries else
                       "NULL AS equity, NULL AS fetched_at, NULL AS age FROM mtapi_connections c ")
