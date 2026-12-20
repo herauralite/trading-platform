@@ -1,0 +1,192 @@
+"""Synthetic webhook tests only. No Telegram, database, or broker connection."""
+import asyncio
+import json
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app import main
+from app.services import bot_reports, community_bot as bot, guardian_alerts, guardian_review, telegram_menu as menu
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "unit")
+    monkeypatch.setattr(main, "TELEGRAM_BOT_USERNAME", "TaliTradeBot")
+    monkeypatch.setattr(main, "db_upsert_user", AsyncMock())
+    monkeypatch.setattr(bot, "api", AsyncMock(return_value=True))
+    monkeypatch.setattr(bot, "accounts", AsyncMock(return_value="Linked"))
+    monkeypatch.setattr(bot, "subscribe", AsyncMock())
+    monkeypatch.setattr(bot_reports, "api_report", AsyncMock(return_value="Private report"))
+    monkeypatch.setenv(guardian_alerts.discipline.ENV_FLAG, "1234")
+    monkeypatch.setattr(guardian_alerts, "command", AsyncMock(return_value="Pilot status"))
+
+
+def tap(data):
+    return {"id": "tap", "message": {"message_id": 7, "chat": {"type": "private", "id": 1234},
+            "from": {"is_bot": True, "username": "TaliTradeBot"}},
+            "from": {"id": 1234, "is_bot": False}, "data": data}
+
+
+def webhook(update, secret=True):
+    class Request:
+        headers = {"X-Telegram-Bot-Api-Secret-Token": bot.webhook_secret("unit")} if secret else {}
+
+        async def json(self):
+            return update
+
+    return asyncio.run(main.telegram_webhook(Request()))
+
+
+def command(text):
+    return webhook({"message": {"chat": {"type": "private", "id": 1234},
+                                "from": {"id": 1234}, "message_id": 6, "text": text}})
+
+
+def buttons(reply):
+    return [b for row in reply["reply_markup"]["inline_keyboard"] for b in row]
+
+
+@pytest.mark.parametrize("text", ["/start", "/help", "/menu@TaliTradeBot"])
+def test_home(text):
+    reply = command(text)
+    assert [b["text"] for b in buttons(reply)] == ["Dashboard", "Accounts", "Reports", "Alerts", "Guardian", "Help"]
+    assert buttons(reply)[0]["web_app"]["url"] == "https://www.talitrade.com/founder-beta"
+    assert "/" not in reply["text"]
+    assert main.db_upsert_user.await_count == int(text == "/start")
+    bot.subscribe.assert_not_awaited()
+
+
+@pytest.mark.parametrize("key", sorted(menu.ACTIONS))
+def test_all_buttons(key, monkeypatch):
+    from app.services import bot_releases
+    monkeypatch.setattr(bot_releases, "published", AsyncMock(return_value=[]))
+    monkeypatch.setattr(main, "upcoming_news", AsyncMock(return_value="Calendar"))
+    reply = webhook({"callback_query": tap("menu:" + key)})
+    assert reply["chat_id"] == "1234"
+    assert reply["method"] == ("editMessageText" if key in menu.VIEWS else "sendMessage")
+    assert bot.api.await_args_list[0].args[1] == "answerCallbackQuery"
+    assert bot.api.await_args_list[0].kwargs["data"] == {"callback_query_id": "tap"}
+    if key == "accounts":
+        bot.accounts.assert_awaited_once_with("1234")
+    if key in menu.REPORTS and key != "news":
+        bot_reports.api_report.assert_awaited_once_with("1234", key)
+    if key != "back":
+        assert buttons(reply)[-1]["callback_data"] == "menu:back"
+    for button in buttons(reply):
+        if "callback_data" in button:
+            assert button["callback_data"] in {"menu:" + k for k in menu.ACTIONS}
+    if key == "guardian":
+        guardian_alerts.command.assert_awaited_once_with("1234", "/guardian_status", 7)
+    else:
+        guardian_alerts.command.assert_not_awaited()
+    bot.subscribe.assert_not_awaited()
+
+
+@pytest.mark.parametrize("case", ["other", "bot", "group", "inline", "foreign", "forward", "expired", "write", "extra"])
+def test_refused_taps_never_read_or_change_accounts(case):
+    q = tap("menu:accounts")
+    if case == "other":
+        q["from"]["id"] = 9876
+    elif case == "bot":
+        q["from"]["is_bot"] = True
+    elif case == "group":
+        q["message"]["chat"]["type"] = "group"
+    elif case == "inline":
+        q["inline_message_id"] = "inline"
+    elif case == "foreign":
+        q["message"]["from"]["username"] = "Elsewhere"
+    elif case == "forward":
+        q["message"]["forward_origin"] = {}
+    elif case == "expired":
+        q["message"]["date"] = 0
+    elif case == "write":
+        q["data"] = "menu:guardian_on"
+    else:
+        q["data"] += ":9876"
+    assert webhook({"callback_query": q})["method"] == "answerCallbackQuery"
+    bot.api.assert_not_awaited()
+    bot.accounts.assert_not_awaited()
+    bot.subscribe.assert_not_awaited()
+    guardian_alerts.command.assert_not_awaited()
+
+
+def test_webhook_auth_and_existing_review(monkeypatch):
+    q = tap("gr:review:old")
+    monkeypatch.setattr(guardian_review, "callback", AsyncMock(return_value={"ok": True}))
+    with pytest.raises(main.HTTPException) as exc:
+        webhook({"callback_query": q}, False)
+    assert exc.value.status_code == 403
+    assert webhook({"callback_query": q})["method"] == "answerCallbackQuery"
+    guardian_review.callback.assert_awaited_once_with(q)
+    guardian_review.callback.return_value = {"method": "answerCallbackQuery", "text": "Already reviewed"}
+    assert webhook({"callback_query": q}) == guardian_review.callback.return_value
+
+
+def test_guardian_status_and_explicit_stop(monkeypatch):
+    monkeypatch.setattr(guardian_alerts, "owner", lambda: "1234")
+    assert webhook({"callback_query": tap("menu:guardian")})["text"] == "Pilot status"
+    guardian_alerts.command.assert_awaited_once_with("1234", "/guardian_status", 7)
+    command("/stop")
+    guardian_alerts.command.assert_awaited_with("1234", "/stop", 6)
+    bot.subscribe.assert_awaited_once_with("1234", False)
+
+
+@pytest.mark.parametrize("owner", ["", "9999", "1234,9999", "true"])
+def test_other_chats_keep_their_existing_menu(monkeypatch, owner):
+    monkeypatch.setenv(guardian_alerts.discipline.ENV_FLAG, owner)
+    assert command("menu") == {"ok": True}
+    assert "reply_markup" not in command("/help")
+    assert "reply_markup" not in command("/status")
+    assert len(buttons(command("/start"))) == 2
+    assert webhook({"callback_query": tap("menu:accounts")})["method"] == "answerCallbackQuery"
+    bot.accounts.assert_not_awaited()
+    bot.api.assert_not_awaited()
+
+
+@pytest.mark.parametrize("command_text", ["/stop\tnow", "/stop\nnow", "/stop@TaliTradeBot all"])
+def test_founder_stop(command_text):
+    command(command_text)
+    guardian_alerts.command.assert_awaited_once_with("1234", "/stop", 6)
+    bot.subscribe.assert_awaited_once_with("1234", False)
+
+
+@pytest.mark.parametrize("action", ["/guardian_off", "/guardian_slow"])
+def test_qualified_opt_out(action):
+    command(action + "@TaliTradeBot now")
+    guardian_alerts.command.assert_awaited_once_with("1234", action, 6)
+
+
+@pytest.mark.parametrize("action", ["/alerts off", "/alerts@TaliTradeBot\tno", "/guardian_on no",
+                                    "/guardian_test no", "/stop@otherbot"])
+def test_no_unintended_consent_or_send(action):
+    command(action)
+    guardian_alerts.command.assert_not_awaited()
+    bot.subscribe.assert_not_awaited()
+
+
+@pytest.mark.parametrize("current", ["commands", "default", "web_app", "unknown"])
+def test_only_a_confirmed_founder_tap_can_replace_the_native_button(current):
+    command("menu")
+    bot.api.assert_not_awaited()
+    bot.api.side_effect = [True, {"type": current}, True]
+    webhook({"callback_query": tap("menu:reports")})
+    calls = bot.api.await_args_list
+    assert calls[0].args[1] == "answerCallbackQuery" and calls[1].args[1] == "getChatMenuButton"
+    assert calls[1].kwargs["data"] == {"chat_id": "1234"}
+    if current in {"commands", "default"}:
+        assert calls[2].args[1] == "setChatMenuButton"
+        data = calls[2].kwargs["data"]
+        assert data["chat_id"] == "1234" and json.loads(data["menu_button"]) == menu.DASHBOARD
+    else:
+        assert len(calls) == 2
+
+
+@pytest.mark.parametrize("stage", [0, 1, 2])
+def test_callback_and_shortcut_outage_keep_navigation(stage):
+    import httpx
+    bot.api.side_effect = [True, {"type": "commands"}][:stage] + [httpx.ConnectError("offline")]
+    reply = webhook({"callback_query": tap("menu:reports")})
+    assert reply["method"] == "editMessageText" and buttons(reply)[-1]["callback_data"] == "menu:back"
+    assert bot.api.await_count == stage + 1
+    assert "reply_markup" in command("menu")
