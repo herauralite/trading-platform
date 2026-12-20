@@ -1659,6 +1659,44 @@ body:has(#guardianPro[open]){overflow:hidden}
 #guardianProBody{flex:1;min-height:0;display:grid;grid-template-rows:minmax(0,1fr);place-items:center}
 #guardianProFrame{border:none;width:100%;height:100%;min-width:0;display:block}
 @media(max-width:759px){#guardianPro{width:100%;height:100vh;height:100dvh;border-radius:0;border:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}}
+
+/* Original /app sign-in. Keep the whole workspace out of view and tab order. */
+body:has(#overlay[data-portal]){overflow:hidden}
+#overlay[data-portal]{
+  z-index:1000;align-items:stretch;overflow:auto;overscroll-behavior:contain;
+  padding:max(24px,env(safe-area-inset-top)) clamp(14px,5vw,24px) max(24px,env(safe-area-inset-bottom));
+  background:linear-gradient(#2aabee08 1px,transparent 1px) 0 0/40px 40px,
+    linear-gradient(90deg,#2aabee08 1px,transparent 1px) 0 0/40px 40px,
+    radial-gradient(circle 350px at 50% calc(20% + 250px),#2aabee12,transparent 65%),#17212b;
+}
+#overlay[data-portal] #dialog{
+  margin:auto;width:100%;max-width:380px;max-height:none;padding:0;overflow:visible;
+  background:none;box-shadow:none;border:none;border-radius:0;color:#e8f4fd;letter-spacing:normal;
+}
+.portalBrand{display:flex;gap:12px;align-items:center;margin-bottom:40px;font-size:17px;font-weight:700;letter-spacing:.2px;line-height:1.22}
+.portalBrand span{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#2aabee,#1a8bc4);box-shadow:0 8px 24px #2aabee4d;color:white;font-size:18px}
+.portalBrand small{display:block;font-size:11px;letter-spacing:.4px;font-weight:500;color:#2aabee}
+.portalCard{background:#1e2c3a;border:1px solid #ffffff0f;border-radius:16px;padding:clamp(16px,6vw,28px);box-shadow:0 40px 80px #0006}
+.portalCard #dialogTitle{margin:0 0 6px;font-size:20px;line-height:1.25;font-weight:700;letter-spacing:-.3px;outline:none}
+.portalIntro{color:#93aec2;font-size:13px;line-height:1.5;margin-bottom:28px}
+#portalAction{min-height:50px;text-align:center;display:grid;align-content:center;justify-items:center;grid-template-columns:minmax(0,1fr)}
+#portalAction p{margin:0;color:#93aec2;font-size:13px}
+#portalAction [role=alert]{color:#f28b8b;margin-bottom:12px}
+#portalAction [role=status]:empty{display:none}
+#portalAction [hidden]{display:none!important}
+#portalAction button{margin:6px auto 0;max-width:100%}
+#telegramWidget{width:100%;display:flex;justify-content:center}
+#telegramWidget iframe{flex:none}
+.portalPrivacy{color:#93aec2;font-size:11px;text-align:center;margin-top:20px;line-height:1.45}
+.portalPrivacy a{color:#2aabee;text-decoration:none}
+.portalPrivacy a:hover{text-decoration:underline}
+.portalFoot{text-align:center;margin-top:24px;font-size:10px;color:#2b3a4d;letter-spacing:.5px;text-transform:uppercase}
+@media(prefers-reduced-motion:no-preference){
+  .portalCard{animation:portalIn .3s cubic-bezier(.23,1,.32,1) both}
+  @keyframes portalIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  @keyframes portalReveal{from{opacity:0;transform:scale(.99)}to{opacity:1;transform:none}}
+  #shell.portalReveal{animation:portalReveal .45s cubic-bezier(.23,1,.32,1)}
+}
 </style></head><body><div class="layout" id="shell"><aside class="rail" id="rail"></aside><div><header class="top" id="top"></header><main id="main" class="page" tabindex="-1"></main></div><nav class="bottomnav" id="mobile" aria-label="Main navigation"></nav></div><div class="overlay" id="overlay" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" id="dialog"></section></div><div class="sr" role="status" id="announce"></div><dialog id="guardianPro" aria-label="Guardian Pro">
   <div class="proBar"><button id="guardianProBack" type="button" autofocus>← Back to TaliTrade</button><span>Paper trading only</span></div>
   <div id="guardianProBody"></div>
@@ -2892,8 +2930,29 @@ function render(keep=false){
  if(next&&focus){next.focus({preventScroll:true});next.setSelectionRange(...focus)}
  const chart=$('.lensPlot');if(chart)chart.scrollLeft=offset??chart.scrollWidth;
  scrollTo(0,keep?y:0);if(founderPilot)school.enterPage(keep)}
-function openDialog(title,body){if($('#overlay').hidden)opener=document.activeElement;$('#dialog').scrollTop=0;$('#dialog').innerHTML=`<div class="sectionhead"><h2 id="dialogTitle">${esc(title)}</h2><button class="iconbtn" data-close aria-label="Close">${icon('close')}</button></div>${body}`;$('#overlay').hidden=false;$('#shell').inert=true;$('#dialog button').focus()}
+function showPortal(body){
+ const overlay=$('#overlay'),dialog=$('#dialog');
+ if(!overlay.hasAttribute('data-portal')){
+  $('#shell').classList.remove('portalReveal');
+  overlay.setAttribute('data-portal','');
+  dialog.innerHTML=`<div class="portalBrand"><span aria-hidden="true">T</span><div>TaliTrade<small>Sign in</small></div></div>
+   <div class="portalCard">
+    <h2 id="dialogTitle" tabindex="-1">Sign in with Telegram</h2>
+    <div class="portalIntro">Sign in to open your workspace and connect your trading accounts.</div>
+    <div id="portalAction"></div>
+    <div class="portalPrivacy">We use your Telegram ID to sign you in, link your accounts, and deliver alerts. <a href="/privacy">Privacy</a></div>
+   </div><div class="portalFoot" aria-hidden="true">TaliTrade</div>`;
+  overlay.hidden=false;$('#shell').inert=true;opener=null;
+  $('#dialogTitle').focus({preventScroll:true});
+ }
+ $('#portalAction').innerHTML=body;
+}
+function openDialog(title,body){
+ if(title==='Sign in required'&&canonicalEntry()&&!privateEntry){showPortal(body);return}
+ $('#overlay').removeAttribute('data-portal');
+ if($('#overlay').hidden)opener=document.activeElement;$('#dialog').scrollTop=0;$('#dialog').innerHTML=`<div class="sectionhead"><h2 id="dialogTitle">${esc(title)}</h2><button class="iconbtn" data-close aria-label="Close">${icon('close')}</button></div>${body}`;$('#overlay').hidden=false;$('#shell').inert=true;$('#dialog button').focus()}
 function closeDialog(){if($('#overlay').hidden)return;
+ $('#overlay').removeAttribute('data-portal');
  const updateDirectory=(page==='accounts'&&$('#ticket'))||syncBehindDialog;
  entryEpoch++;entryConfig=null;widgetCleanup?.();$('#overlay').hidden=true;$('#dialog').replaceChildren();$('#shell').inert=false;if(opener?.isConnected)opener.focus();opener=null;if(updateDirectory)renderSync()}
 icons.unplug='<path d="M4 8h16M9 8V5h6v3M6 8l1 12h10l1-12m-8 4v4m4-4v4"/>';
@@ -2909,7 +2968,7 @@ function select(id,destination){if(!accounts.some(a=>a.id===id))return;switchCon
 function open(name){const a=current();if(name==='performance-evidence'){performanceEvidence();return}if(name==='more'){moreMenu();return}if(name==='discipline'){closeDialog();page=name;render();return}if(name==='switch')openDialog('Switch account',`<p class="small muted">Select a trading account.</p><div class="switch-list">${accountPicker()}</div>`+switchActions(a));else if(name==='notifications'){noticeTab='All';openDialog('Notifications',notificationContent())}else if(name==='profile')profileDialog();else if(name==='add')discoveryDialog();else if(name==='settings')workspaceSettings();
  else if(name==='checkins'){noticeTab='Account alerts';openDialog('Private check-ins',notificationContent())};}
 function reset(){closeDialog();refreshWorkspace()}
-document.addEventListener('click',e=>{let b=e.target.closest('button');if($('#linkRules[aria-busy="true"]')&&(e.target===$('#overlay')||b?.hasAttribute('data-close')))return;if(!b){if(e.target===$('#overlay'))closeDialog();return}let d=b.dataset;
+document.addEventListener('click',e=>{let b=e.target.closest('button');if($('#linkRules[aria-busy="true"]')&&(e.target===$('#overlay')||b?.hasAttribute('data-close')))return;if(!b){if(e.target===$('#overlay')&&!$('#portalAction'))closeDialog();return}let d=b.dataset;
  if('guardianPro'in d){void openPro();return}
  if(!ownerAccess&&b.matches('[data-page="review"],[data-page="discipline"],[data-open="discipline"],[data-journal],[data-open-journal],[data-daily-lesson],[data-check-plan],[data-lens-id]'))return;
  if(ownerAccess&&workspaceAccepted&&d.switchRemove){
@@ -2953,7 +3012,10 @@ document.addEventListener('click',e=>{let b=e.target.closest('button');if($('#li
   return
  }
  if('close'in d){closeDialog();return}if('reviewRefresh'in d){routineDrafts={};reviewPending={};loadReview({lesson:true});return}if(d.page){closeDialog();page=d.page==='review'?'discipline':d.page;render();if(page==='discipline')loadReview({lesson:true});return}if(d.open){open(d.open);return}if(d.guardian){const a=accounts.find(x=>x.id===d.guardian);if(a)seenRisk.add(riskKey(a));select(d.guardian,'guardian');return}if(d.select){select(d.select);return}if(d.activity){historyPage=0;activityLimit=12;activity=d.activity;render(true);return}if(d.filter){accountFilter=d.filter;render(true);return}if(d.view){view=d.view;render(true);return}if(d.result){resultFilter=d.result;render(true);return}if(d.symbol){symbolFilter=d.symbol;render(true);return}if('reset'in d){reset();return}if('detail'in d||'recent'in d){const a=current();if(!a)return;const t=({Open:a.positions,Pending:a.pending,Closed:a.closed}['recent'in d?'Closed':activity]||[])[Number(d.detail??d.recent)];if(t)openDialog(t.symbol+' · '+t.side,`<div class="metricgrid">${metric('Size',t.lots,'Lots')}${metric('Price',t.entry,activity==='Pending'?'Order price':'Entry price')}${t.exit?metric('Exit',t.exit,'Closed price'):''}${Number.isFinite(t.pnl)?metric('P&L',money(t.pnl,a.currency,true),'Reported value',color(t.pnl)):''}</div><p class="note">Read-only activity. No order execution.</p>`);return}});
-document.addEventListener('keydown',e=>{if($('#overlay').hidden)return;if(e.key==='Escape'&&!$('#linkRules[aria-busy="true"]'))closeDialog();if(e.key==='Tab'){const f=[...$('#dialog').querySelectorAll('button:not(:disabled),select:not(:disabled),input:not(:disabled),textarea:not(:disabled),[href]')];if(e.shiftKey&&document.activeElement===f[0]){e.preventDefault();f.at(-1).focus()}else if(!e.shiftKey&&document.activeElement===f.at(-1)){e.preventDefault();f[0].focus()}}});
+document.addEventListener('keydown',e=>{if($('#overlay').hidden)return;if($('#portalAction')){
+  if(e.key==='Escape'&&widgetCleanup){entryEpoch++;widgetCleanup();showSignInRequired('Sign-in cancelled. You can try again.')}
+  return;
+ }if(e.key==='Escape'&&!$('#linkRules[aria-busy="true"]'))closeDialog();if(e.key==='Tab'){const f=[...$('#dialog').querySelectorAll('button:not(:disabled),select:not(:disabled),input:not(:disabled),textarea:not(:disabled),[href]')];if(e.shiftKey&&document.activeElement===f[0]){e.preventDefault();f.at(-1).focus()}else if(!e.shiftKey&&document.activeElement===f.at(-1)){e.preventDefault();f[0].focus()}}});
 
 let confirmedEmpty=false;
 // Archive is workspace organization only: archived logins keep syncing, their key, history, rules and
@@ -3671,10 +3733,11 @@ function rejectSession(token){
   invalidateWorkspace(storedToken());
   if(!acceptedToken)showSignInRequired();else refreshWorkspace();
 }
-function showSignInRequired(message='Sign in with Telegram to open your private workspace.'){
+function showSignInRequired(message=''){
   if(!canonicalEntry()){openDialog('Sign in required','<p>This unpublished candidate cannot contact live services from a preview. Use an isolated QA harness for testing.</p>');return;}
   if(privateEntry){openDialog('Sign in required','<p class="small muted">Sign in normally at TaliTrade, then return to this founder beta. Access requires the server-approved owner session.</p><a class="btn primary" href="/app">Open TaliTrade sign-in</a>');return;}
-  openDialog('Sign in required','<p class="small muted" role="status">'+esc(message)+'</p>'+btn('Continue with Telegram','data-sign-in','primary'));
+  if(!message){void startSignIn();return}
+  showPortal('<p role="alert">'+esc(message)+'</p>'+btn('Retry sign-in','data-sign-in','primary'));
 }
 function denyFounder(token){
   if(!privateEntry||storedToken()!==token)return;
@@ -3715,10 +3778,10 @@ async function startSignIn(){
     const c=TaliRevisionEntry.authConfig(await entryRequest('/auth/telegram/config'),location);
     if(epoch!==entryEpoch||storedToken())return;
     entryConfig=c;
-    if(c.mode==='oidc'){openDialog('Sign in required','<p class="small muted">Continue securely with Telegram.</p>'+btn('Continue with Telegram','data-oidc-start','primary'));return;}
+    if(c.mode==='oidc'){showPortal(btn('Continue with Telegram','data-oidc-start','primary'));return;}
     // Render Telegram's legacy login frame directly. Its script wrapper compiles
     // the callback attribute as code, which the workspace CSP deliberately prohibits.
-    openDialog('Sign in required','<p class="small muted">Continue securely with Telegram.</p><div id="telegramWidget"></div><p id="entryNotice" class="small muted" role="status">Loading Telegram…</p>'+btn('Retry sign-in','data-sign-in','link'));
+    openDialog('Sign in required','<div id="telegramWidget"></div><p id="entryNotice" class="small muted" role="status">Loading Telegram…</p>'+btn('Retry sign-in','data-sign-in hidden','link'));
     const host=$('#telegramWidget'),notice=$('#entryNotice');
     const url=new URL('/embed/'+c.bot,'https://oauth.telegram.org');
     url.search=new URLSearchParams({origin:location.origin,return_to:location.origin+'/app',size:'large',radius:'10',request_access:'write'}).toString();
@@ -3727,7 +3790,7 @@ async function startSignIn(){
     frame.style.cssText='display:block;border:0;max-width:100%;width:100%;height:50px';
     const active=()=>epoch===entryEpoch&&frame.isConnected&&frame.parentElement===host&&!storedToken()&&!loginBusy;
     const timeout=setTimeout(()=>{
-      if(active())notice.textContent='If the Telegram button is missing, retry or open this page in your browser.';
+      if(active()){notice.textContent='If the Telegram button is missing, retry or open this page in your browser.';$('#portalAction [data-sign-in]').hidden=false}
     },10000);
     function cleanup(){
       clearTimeout(timeout);
@@ -3740,10 +3803,11 @@ async function startSignIn(){
       let data=event.data;
       if(typeof data==='string'){try{data=JSON.parse(data)}catch{return}}
       if(data?.event==='resize'){
+        if(Number.isFinite(data.width)&&data.width>0)frame.style.width=Math.min(380,data.width)+'px';
         if(Number.isFinite(data.height))frame.style.height=Math.min(120,Math.max(44,data.height))+'px';
         notice.textContent='';clearTimeout(timeout);return;
       }
-      if(data?.event==='unauthorized'){notice.textContent='Sign-in cancelled. You can try again.';return}
+      if(data?.event==='unauthorized'){cleanup();showSignInRequired('Sign-in cancelled. You can try again.');return}
       if(data?.event!=='auth_user'||!data.auth_data||data.init)return;
       cleanup();
       void completeLogin('/auth/telegram',()=>TaliRevisionEntry.widgetPayload(data.auth_data),epoch);
@@ -3756,7 +3820,7 @@ async function startSignIn(){
   }catch(_){if(epoch===entryEpoch&&!storedToken()){widgetCleanup?.();showSignInRequired('Telegram sign-in is unavailable. Please retry.')}}
 }
 function beginOidc(){
-  if(privateEntry||!canonicalEntry()||storedToken()||entryConfig?.mode!=='oidc'||$('#dialogTitle')?.textContent!=='Sign in required')return;
+  if(privateEntry||!canonicalEntry()||storedToken()||entryConfig?.mode!=='oidc'||!$('#portalAction [data-oidc-start]'))return;
   try{const state=entryRandom(),nonce=entryRandom();sessionStorage.setItem('tali_revision_oidc_state',state);sessionStorage.setItem('tali_revision_oidc_nonce',nonce);location.assign(TaliRevisionEntry.oidcUrl(entryConfig,state,nonce))}
   catch(_){showSignInRequired('Telegram sign-in could not start. Please retry.')}
 }
@@ -4791,8 +4855,14 @@ async function refreshWorkspace(){
   const token=storedToken();
   if(token!==acceptedToken)invalidateWorkspace(token);
   if(workspaceBusy||loginBusy)return;
-  if(!token){if($('#dialogTitle')?.textContent!=='Sign in required')showSignInRequired();return;}
-  if(navigator.onLine===false){if(workspaceAccepted)markWorkspaceDelayed();else if(privateEntry)denyFounder(token);return;}
+  if(!token){if(!$('#portalAction')&&$('#dialogTitle')?.textContent!=='Sign in required')showSignInRequired();return;}
+  if(navigator.onLine===false){
+    if(workspaceAccepted)markWorkspaceDelayed();
+    else if(privateEntry)denyFounder(token);
+    else showPortal('<p role="alert">Reconnect to check your sign-in.</p>'+btn('Retry','data-reset','primary'));
+    return;
+  }
+  if(!workspaceAccepted&&!privateEntry&&($('#overlay').hidden||$('#portalAction')))showPortal('<p role="status">Checking your sign-in…</p>');
   const mine=++workspaceGeneration,controller=new AbortController();workspaceController=controller;
   workspaceBusy=true;
   const request=async path=>{
@@ -4840,7 +4910,11 @@ async function refreshWorkspace(){
     observePositions(current());
     workspaceFailures=0;workspaceRetryAt=Date.now()+10000;
     // Close the initial retry gate only after the server accepts the session.
-    if(initial&&['Sign in required','Workspace unavailable','Founder access unavailable'].includes($('#dialogTitle')?.textContent))closeDialog();
+    if(initial&&$('#portalAction')){
+      closeDialog();
+      $('#shell').classList.add('portalReveal');
+      $('#main').focus({preventScroll:true});
+    }else if(initial&&['Sign in required','Workspace unavailable','Founder access unavailable'].includes($('#dialogTitle')?.textContent))closeDialog();
     if(!$('#overlay').hidden&&['Switch account','Notifications','Private check-ins'].includes($('#dialogTitle')?.textContent))closeDialog();
     // No account identity travels in Telegram. Consume only after founder verification
     // and a session-consistent account read, without opening a routine or lesson.

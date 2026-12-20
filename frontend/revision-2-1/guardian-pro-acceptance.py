@@ -40,6 +40,7 @@ def check(browser, width, founder):
         if origin == "https://oauth.telegram.org" and path == "/embed/TaliTradeBot":
             # A real cross-origin child under the production CSP, with a synthetic identity.
             return route.fulfill(content_type="text/html", body="""<button>Sign in fixture</button>
+                <script>parent.postMessage(JSON.stringify({event:'resize',width:220,height:50}),'https://www.talitrade.com')</script>
                 <script>document.querySelector('button').onclick=()=>{
                   const message=JSON.stringify({event:'auth_user',auth_data:{id:900000002,
                     auth_date:1730000000,first_name:'Fixture',hash:'b'.repeat(64)}});
@@ -54,6 +55,10 @@ def check(browser, width, founder):
             errors.append(f"Paper workspace attempted a request to {path}")
             return route.abort()
         if origin == SITE:
+            if path == "/":
+                # Test the shipped landing link without running any analytics or external assets.
+                return route.fulfill(path=DIST / "landing.html", content_type="text/html",
+                                     headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"})
             if path in ROUTES:
                 return route.fulfill(path=ROUTES[path], content_type="text/html")
             if path == "/session-transition":
@@ -198,11 +203,23 @@ def check(browser, width, founder):
         sibling.close()
         expect(dialog).to_be_hidden()
         expect(iframe).to_have_count(0)
-        expect(page.locator("#dialogTitle")).to_have_text("Sign in required")
-        expect(page.locator("[data-sign-in]")).to_be_visible()
+        expect(page.locator("#dialogTitle")).to_have_text("Sign in with Telegram")
+        expect(page.locator("#shell[inert]")).to_have_count(1)
+        expect(page.locator("#dialog [data-close]")).to_have_count(0)
+        expect(page.locator("#telegramWidget iframe")).to_be_visible()
+        expect(page.locator("#entryNotice")).to_be_empty()
+        expect(page.locator("[data-sign-in]")).to_be_hidden()
+        card = page.locator(".portalCard").bounding_box()
+        assert abs(card["x"] + card["width"]/2 - width/2) < 2
+        assert card["y"] > 0 and card["y"] + card["height"] < page.viewport_size["height"]
         expect(launch).to_have_count(0)
         if not founder:
-            page.locator("[data-sign-in]").click()
+            reads.clear()
+            page.goto(SITE + "/")
+            page.get_by_role("link", name="Open TaliTrade").first.click()
+            expect(page).to_have_url(SITE + "/app")
+            expect(page.locator("#telegramWidget iframe")).to_be_visible()
+            assert not reads and not logins
             page.frame_locator("#telegramWidget iframe").get_by_text("Sign in fixture").click()
             expect(home).to_be_visible()
             assert len(logins) == 1 and logins[0]["id"] == 900000002
