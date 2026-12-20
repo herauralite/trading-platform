@@ -12,6 +12,12 @@ const icons={
 function icon(k){return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]}</svg>`}
 $('art').innerHTML=arctic()
 $('scenario').innerHTML=Object.entries(cases).map(([k,[label]])=>`<option value="${k}">${label}</option>`).join('')
+// The optional host supplies a frozen, sanitized baseline. It can never grant consent.
+const importedRules=/* PAPER_DRAFT */null
+const captured=/* ACCOUNT_SAMPLE */null
+const linkedRoom=captured?captured.balance-Math.max(captured.dayFloor,captured.totalFloor):0
+const linkedBuffer=Math.min(defaults.buffer,Math.max(100,Math.floor(linkedRoom/500)*100))
+const originalFoot=$('assumptions').textContent
 const key='tt.pro.paper.v1'
 let memory
 try{memory=JSON.parse(localStorage.getItem(key))}catch{}
@@ -23,17 +29,37 @@ function readRules(id){
 }
 const storedRules={alpine:readRules('alpine'),summit:readRules('summit')}
 let killed=memory?.killed===true, paid=false, example=!killed&&!memory, consent=false, armed=example
-let account='alpine', side='long', name='rally', rules=example?{...defaults}:storedRules.alpine
+if(captured){
+ const label=captured.sample?'TaliTrade sample · ':'Snapshot · '
+ const option=new Option(label+money(captured.balance),'linked')
+ $('account').appendChild(option)
+ if(!captured.sample)$('account').value='linked'
+ storedRules.linked={...defaults,buffer:linkedBuffer}
+}
+let account=$('account').value, side='long', name='rally', rules={...storedRules[account]}
+function configuration(r,pro){
+ const cfg=config(account,side,r,pro)
+ if(account==='linked')Object.assign(cfg,{balance:captured.balance,dayFloor:captured.dayFloor,totalFloor:captured.totalFloor})
+ return cfg
+}
+if(importedRules){
+ storedRules[account]=rules={...importedRules}
+}
 let frame=0,frames,quotes,free,states,timer=null,speed=1,expanded=false,notes=[],draft
 function save(){
- try{localStorage.setItem(key,JSON.stringify({...storedRules,killed}));return true}catch{return false}
+ try{
+   localStorage.setItem(key,JSON.stringify({alpine:storedRules.alpine,summit:storedRules.summit,killed}))
+   return account!=='linked'
+ }catch{return false}
 }
 function note(text){notes.push({seq:frame,kind:'control',text})}
 function pausePlayback(){clearInterval(timer);timer=null}
 function reset(n=0){
  pausePlayback()
  frame=0;expanded=false;notes=[]
- const cfg=config(account,side,rules,example||paid)
+ const cfg=configuration(rules,example||paid)
+ $('assumptions').textContent=account==='linked'?originalFoot.replace('All limits are examples.',captured.sample?
+   'Sample account limits. No live data.':'Frozen starting equity and limits. Refresh to start over with an updated snapshot. No live orders.'):originalFoot
  cfg.consent=example||consent
  frames=cases[name][2].length;quotes=[]
  states=[engine.create(cfg)];free=[engine.create({...cfg,pro:false,consent:false})]
@@ -71,7 +97,7 @@ function seek(i){
 }
 function newExample(){
  if(killed)return unlock()
- paid=false;example=true;consent=false;armed=true;rules={...defaults}
+ paid=false;example=true;consent=false;armed=true;rules={...defaults,buffer:account==='linked'?linkedBuffer:defaults.buffer}
  name='rally';side='long';$('scenario').value=name;closeDialog();reset(0);play();focusReplay()
 }
 function focusReplay(){document.querySelector('.workspace').scrollIntoView({block:'start'})}
@@ -83,8 +109,10 @@ function draw(){
  const w=Math.max(230,$('chart').clientWidth),h=$('chart').clientHeight||190,pad=13,right=w-53
  const bullish=side==='long',dir=bullish?1:-1
  const boundary=c.entry+dir*(s.floor+(enabled(s,"protect")?c.buffer:0)-c.balance+c.fee)/c.pointValue
- const max= Math.max(c.entry+18,boundary,c.initialStop,...quotes.map(q=>q.ask))+5
- const min= Math.min(c.entry-18,boundary,c.initialStop,...quotes.map(q=>q.bid))-5
+ const onChart=Math.abs(boundary-c.entry)<=130
+ const visibleBoundary=onChart?boundary:c.entry
+ const max= Math.max(c.entry+18,visibleBoundary,c.initialStop,...quotes.map(q=>q.ask))+5
+ const min= Math.min(c.entry-18,visibleBoundary,c.initialStop,...quotes.map(q=>q.bid))-5
  const x=i=>8+(right-16)*i/frames, y=p=>pad+(max-p)/(max-min)*(h-2*pad)
  const cut=frame<1?0:Math.min(frame,s.seq)
  let svg='',path=`M${x(0)} ${y(c.initialStop)}`,prev=c.entry
@@ -94,8 +122,8 @@ function draw(){
   let v=Math.round((min+(max-min)*i/6)/5)*5
   if(labels.every(l=>Math.abs(y(v)-y(l))>16)){svg+=rule(v,'#273b50');labels.push(v)}
  }
- svg+=`<rect x="0" y="${bullish?y(boundary):0}" height="${bullish?h-y(boundary):y(boundary)}" width="${right}" fill="#f4966b" opacity=".045"/>`
- svg+=rule(boundary,'#f5be76','4 5')
+ if(onChart)svg+=`<rect x="0" y="${bullish?y(boundary):0}" height="${bullish?h-y(boundary):y(boundary)}" width="${right}" fill="#f4966b" opacity=".045"/>`
+ if(onChart)svg+=rule(boundary,'#f5be76','4 5')
  const bw=Math.max(2,Math.min(12,(right-16)/frames*.62))
  for(let i=1;i<=frame;i++){
    const q=quotes[i-1],v=bullish?q.bid:q.ask
@@ -113,7 +141,7 @@ function draw(){
 function render(){
  const s=states[frame],f=free[frame],c=s.config
  const active=enabled(s,'trail')||enabled(s,'protect')
- const state=s.pending?'Confirmation pending':s.status==='stale'?'Stale quote':!s.remaining?'Closed':s.status==='rejected'?'Rejected':s.status==='partial'?'Partial fill':active?'Armed':paid||example?'Paused':'Read only'
+ const state=s.pending?'Confirmation pending':s.status==='stale'?'Stale quote':!s.remaining?'Closed':s.status==='rejected'?'Rejected':s.status==='partial'?'Partial fill':active?(example&&account==='linked'?'Preview':'Armed'):paid||example?'Paused':'Read only'
  $('mode').textContent=(example?'Pro example':paid?'Paper Pro':'Free')+' · '+state
  $('kill').textContent=killed?'Reset pause':'Pause all'
  $('plan').textContent=paid?'Paper Pro':'View plans'
@@ -125,7 +153,7 @@ function render(){
  $('room').textContent=money(s.room);$('room').className=s.room<=0?'red':s.room<=c.buffer?'gold':''
  $('side').textContent=(side==='long'?'Bid ':'Ask ')+num(s.price)
  $('stopLegend').textContent=enabled(s,'trail')?'Trailing stop':'Venue stop'
- $('lineLegend').textContent=enabled(s,'protect')?'Exit buffer':'Loss floor'
+ $('lineLegend').textContent=(enabled(s,'protect')?'Exit buffer':'Loss floor')+(Math.abs((s.floor+(enabled(s,'protect')?c.buffer:0)-c.balance+c.fee)/c.pointValue)>130?' · off chart':'')
  $('play').textContent=timer?'Pause':frame===frames?'Replay':'▶ Play'
  $('step').disabled=frame>=frames
  $('scrub').max=frames;$('scrub').value=frame
@@ -164,7 +192,7 @@ function panel(title,inner){
  $('cancel').focus()
 }
 function plans(){
- panel('Choose a plan',`<p>Try either plan in this offline workspace. No checkout, billing or real account access.</p>
+ panel('Choose a plan',`<p>Try either plan with a simulated trade. No checkout, charges or broker actions.</p>
  <div class="block ${paid?'':'selected'}"><div class="between"><h3>Free</h3><span class="tag">Read only</span></div>
  <p>Account monitoring, reports, alerts and education stay free. The original stop stays at the paper venue.</p>
  <button class="link" id="free">${paid?'End paper Pro and revoke access':'Run in Free mode'} →</button></div>
@@ -184,6 +212,19 @@ function setup(){
  draft={...(example?storedRules[account]:rules)}
  edit()
 }
+// Evaluate both sides of the same tape while the user edits. The preview
+// never mutates playback, stored settings, a pending fill or a grant.
+function previewRun(pro){
+ const cfg=configuration(draft,pro)
+ let s=engine.create(cfg),armed=pro
+ for(let i=1;i<=cases[name][2].length;i++){
+  const q=tick(name,i,cfg,armed)
+  if(!s.pending)delete q.reconcile
+  s=engine.step(s,q)
+  if(!s.verified)armed=false
+ }
+ return s
+}
 function edit(){
  const box=(key,label)=>`<label class="row"><input type="checkbox" id="d-${key}" ${draft[key]?'checked':''}>${label}</label>`
  const slider=(k,label,min,max,step)=>`<label class="range"><span class="between">${label} <output id="o-${k}"></output></span><input type="range" id="d-${k}" min="${min}" max="${max}" step="${step}" value="${draft[k]}"></label>`
@@ -191,7 +232,8 @@ function edit(){
  <div class="block">${box('trail','Trail the stop')}
  ${slider('activation','Activate after',5,40,1)}${slider('distance','Trail by',2,30,1)}
  <p id="offset"></p></div>
- <div class="block">${box('protect','Exit near the loss limit')}${slider('buffer','Exit buffer',5000,35000,1000)}<p id="thresholdText"></p></div>
+ <div class="block">${box('protect','Exit near the loss limit')}${account==='linked'?slider('buffer','Exit buffer',100,Math.min(1000000,Math.floor((linkedRoom-401)/100)*100),100):slider('buffer','Exit buffer',5000,35000,1000)}<p id="thresholdText"></p></div>
+ <div id="whatIf" class="block"></div>
  <div class="bottom"><button class="outline" id="back">Plans</button><button class="primary" id="next">Review permissions →</button></div>`)
  function preview(){
   for(const k of ['trail','protect'])draft[k]=$('d-'+k).checked
@@ -203,6 +245,8 @@ function edit(){
   const p=c.entry+(side==='long'?move:-move)
   $('offset').textContent=draft.trail?'First target stop at '+num(p)+' if activation hits exactly. Net at that stop before slippage '+signed(move*c.pointValue-c.fee)+'.':'The initial stop stays at '+num(c.initialStop)+'.'
   $('thresholdText').textContent=draft.protect?`Request an exit at ${money(s.floor+draft.buffer)} equity. The ${c.dayFloor>=c.totalFloor?'daily':'overall'} floor is ${money(s.floor)}.`:'Only the venue stop can exit this trade.'
+  const planned=previewRun(true),original=previewRun(false),delta=planned.pnl-original.pnl
+  $('whatIf').innerHTML=`<div class="between"><b>${choice('scenario')}</b><b class="${delta<0?'red':delta>0?'green':'sky'}">${signed(delta)} vs Free</b></div><p>Final paper P&L with these rules <b>${signed(planned.pnl)}</b> · Original stop <b>${signed(original.pnl)}</b></p>${planned.breached?'<p class="gold">The replay still reaches the loss floor.</p>':''}`
   $('next').disabled=!draft.trail&&!draft.protect
  }
  for(const el of modal.querySelectorAll('input'))el.oninput=preview

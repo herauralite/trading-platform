@@ -2,6 +2,12 @@ name: Guardian Pro paper tests
 on:
   pull_request:
     paths:
+      - 'frontend/guardian-pro/**'
+      - 'frontend/vite.config.js'
+      - 'frontend/public/app.html'
+      - 'backend/app/services/guardian_pro.py'
+      - 'backend/app/services/matchtrader_api/routes.py'
+      - 'backend/tests/test_guardian_pro.py'
       - 'labs/guardian-pro/**'
       - '.github/workflows/guardian-pro-paper.yml'
 permissions:
@@ -18,6 +24,12 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci --prefix frontend --ignore-scripts
+      - name: Verify default build omits the paper feature
+        run: |
+          npm run build --prefix frontend
+          test ! -e frontend/dist/tali-guardian-pro.js
+          ! grep guardianPro frontend/dist/app.html
+      - run: VITE_GUARDIAN_PRO_PAPER=1 npm run build --prefix frontend
       - run: node --test labs/guardian-pro/*.test.js
       - uses: actions/setup-python@v5
         with:
@@ -26,3 +38,4 @@ jobs:
       - run: PYTHONPATH=backend python -m unittest discover -s labs/guardian-pro -p tris_bridge_test.py
       - run: python -m playwright install --with-deps chromium webkit
       - run: python labs/guardian-pro/acceptance.py
+      - run: python labs/guardian-pro/classic-acceptance.py

@@ -1,0 +1,7 @@
+/* In-app replay adopts TaliTrade's dashboard tokens. The standalone keeps its Arctic scene. */
+:root{--ink:#e8f4fd;--muted:#a3c0d4;--sky:#79ceff;--green:#4dcd8a;--red:#ef7676;--panel:#1e2c3a;--line:#2b3a4d;--bg:#17212b;background:var(--bg);font-size:14px}
+body{background:var(--bg)}.brand,.hero{display:none}header{background:var(--bg);border:0}
+.bar{height:52px}.bar:before{content:'Guardian Pro';color:var(--ink);font-weight:700;font-size:16px}
+.workspace{margin:6px 0 13px}.panel{border-radius:12px}.panel,dialog{background:var(--panel)}
+dialog{max-height:92dvh}h2{font-size:19px}.primary{color:#fff;background:#1a8bc4}
+@media(max-width:400px){.bar:before{font-size:13px}}
