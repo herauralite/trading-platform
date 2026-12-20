@@ -1020,7 +1020,7 @@ def verify_telegram_auth(data: dict) -> tuple[bool, str]:
     if not token:
         return False, "missing_bot_token"
     check_hash = data.get("hash", "")
-    if not check_hash:
+    if not isinstance(check_hash, str) or not check_hash:
         return False, "missing_hash"
     data_check = {k: v for k, v in data.items() if k != "hash" and v is not None}
     data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(data_check.items()))
@@ -1028,11 +1028,13 @@ def verify_telegram_auth(data: dict) -> tuple[bool, str]:
     computed   = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
     try:
         auth_age = datetime.now(timezone.utc).timestamp() - int(data.get("auth_date", 0))
-        if auth_age > 86400:
+        if auth_age < -telegram_webapp_auth.FUTURE_SKEW_SECONDS:
+            return False, "auth_future"
+        if auth_age > telegram_webapp_auth.DEFAULT_MAX_AGE_SECONDS:
             return False, "auth_expired"
     except Exception:
         return False, "invalid_auth_date"
-    if not hmac.compare_digest(computed, check_hash):
+    if not check_hash.isascii() or not hmac.compare_digest(computed, check_hash):
         return False, "hash_mismatch"
     return True, "ok"
 
@@ -1833,12 +1835,19 @@ async def telegram_login(data: TelegramAuthData):
     payload = data.dict(exclude_none=True)
     is_valid, reason = verify_telegram_auth(payload)
     if not is_valid:
-        logger.warning("Telegram login rejected: reason=%s user_id=%s username=%s", reason, data.id, data.username)
+        logger.warning("Telegram login rejected: reason=%s", reason)
         return JSONResponse(status_code=401, content={"detail": "Invalid Telegram auth data", "reason": reason, "hint": "Check bot username, bot token, and BotFather login domain for www.talitrade.com"})
+    # A signed widget login is single-use across workers. Keep its receipt separate
+    # from Mini App launches and store no raw Telegram fields.
+    digest = hashlib.sha256(b"tali-widget-auth\0" + data.hash.encode()).hexdigest()
+    expiry = data.auth_date + telegram_webapp_auth.DEFAULT_MAX_AGE_SECONDS + telegram_webapp_auth.FUTURE_SKEW_SECONDS
+    if not await telegram_webapp_auth.claim_digest(digest, expiry):
+        return JSONResponse(status_code=401, headers={"Cache-Control": "no-store"},
+                            content={"detail": "Sign in again with Telegram", "reason": "replayed"})
     await db_upsert_user({"id": data.id, "username": data.username, "first_name": data.first_name, "last_name": data.last_name, "photo_url": data.photo_url})
     await hydrate_fundingpips_canonical_state(str(data.id), trigger="auth_telegram")
     accounts = await db_get_user_accounts(str(data.id))
-    logger.info("Telegram legacy login: %s (%s accounts)", data.username or data.id, len(accounts))
+    logger.info("Telegram widget login accepted")
     return build_auth_success_payload(str(data.id), data.username, data.first_name, data.last_name, data.photo_url, accounts)
 
 
@@ -1883,7 +1892,7 @@ async def telegram_login_oidc(data: TelegramOidcAuthData):
     await db_upsert_user(tg_profile)
     await hydrate_fundingpips_canonical_state(tg_profile["id"], trigger="auth_telegram_oidc")
     accounts = await db_get_user_accounts(tg_profile["id"])
-    logger.info("Telegram OIDC login: %s (%s accounts)", tg_profile.get("username") or tg_profile["id"], len(accounts))
+    logger.info("Telegram OIDC login accepted")
     return build_auth_success_payload(tg_profile["id"], tg_profile.get("username"), tg_profile.get("first_name"), tg_profile.get("last_name"), tg_profile.get("photo_url"), accounts)
 
 
@@ -2966,6 +2975,7 @@ async def _telegram_keyboard(uid, action, number, page=1):
                             "1  Open TaliTrade and link an account from Profile.\n"
                             "2  Check Accounts for your last equity update.\n"
                             "3  Open Guardian for daily limits or Reports for a UTC day review.\n\n"
+                            + menu.PRO_GUIDE + "\n\n"
                             "Alerts are optional. Send /stop to unsubscribe. For older connections, try /status legacy.",
                             "help")
     if action == "channel":
@@ -2976,6 +2986,8 @@ async def _telegram_keyboard(uid, action, number, page=1):
     if action in ("guardian", "review"):
         from app.services import tris_review
         body, more = await tris_review.review(uid, action, page)
+        if action == "guardian" and page == 1 and len(body) < 3800:
+            body += "\n\n" + menu.PRO_GUIDE
         return menu.message(uid, "TaliTrade · " + menu.LABELS[action] + "\n" + body, action,
                             page=page, more=more, pilot=founder)
     if action in menu.REPORTS or action == "accounts":

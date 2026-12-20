@@ -224,7 +224,7 @@ def test_keyboard_navigation_and_signed_launch():
     assert press("hide")["reply_markup"] == {"remove_keyboard": True}
     assert len(keys(command("menu"))) == 6
     assert buttons(press("dashboard")) == [{"text": "Open Dashboard ↗", "style": "primary",
-                                          "web_app": {"url": "https://www.talitrade.com/founder-beta"}}]
+                                          "web_app": {"url": "https://www.talitrade.com/app"}}]
     assert not any("web_app" in b for row in command("menu")["reply_markup"]["keyboard"] for b in row)
 
 
@@ -382,3 +382,34 @@ def test_review_pages_and_pilot_gate(monkeypatch):
     assert menu.LABELS["checkins"] in keys(press("guardian"))
     bot.subscribe.assert_not_awaited()
     guardian_alerts.command.assert_not_awaited()
+
+
+@pytest.mark.parametrize("owner", ["1234", ""])
+def test_current_dashboard_and_paper_guide(monkeypatch, owner):
+    from app.services import tris_review
+    monkeypatch.setenv(guardian_alerts.discipline.ENV_FLAG, owner)
+    monkeypatch.setattr(tris_review, "review", AsyncMock(return_value=("Read only", False)))
+    launch = buttons(press("dashboard"))[0]
+    assert launch.get("web_app", launch)["url"] == "https://www.talitrade.com/app"
+    assert ("web_app" in launch) == bool(owner)
+    for view in ("help", "guardian"):
+        reply = press(view)
+        assert "Guardian Pro" in reply["text"] and "paper replay" in reply["text"]
+        assert menu.LABELS["back"] in keys(reply)
+    assert keys(press("back")) == keys(command("menu"))
+    bot.subscribe.assert_not_awaited()
+    guardian_alerts.command.assert_not_awaited()
+
+
+@pytest.mark.parametrize("url,replace", [("https://www.talitrade.com/founder-beta", True),
+                                         ("https://www.talitrade.com/custom", False)])
+def test_only_the_previous_talitrade_shortcut_is_migrated(url, replace):
+    bot.api.side_effect = [True, {"type": "web_app", "text": "Dashboard", "web_app": {"url": url}}, True]
+    webhook({"callback_query": tap("menu:reports")})
+    assert bot.api.await_count == (3 if replace else 2)
+    if replace:
+        call = bot.api.await_args
+        assert call.args[1] == "setChatMenuButton"
+        assert call.kwargs["data"]["chat_id"] == "1234"
+        assert json.loads(call.kwargs["data"]["menu_button"])["web_app"]["url"] == "https://www.talitrade.com/app"
+

@@ -31,13 +31,23 @@ def check(browser, width, founder):
     )
     # Ensure the fetch of the paper workspace explicitly omits credentials.
     context.add_cookies([{"url": SITE, "name": "fixture", "value": "private"}])
-    errors, reads, paper_requests = [], [], []
+    errors, reads, paper_requests, logins = [], [], [], []
 
     def intercept(route):
         request = route.request
         url = urlsplit(request.url)
         origin, path = f"{url.scheme}://{url.netloc}", url.path
-        if request.method not in ("GET", "OPTIONS"):
+        if origin == "https://oauth.telegram.org" and path == "/embed/TaliTradeBot":
+            # A real cross-origin child under the production CSP, with a synthetic identity.
+            return route.fulfill(content_type="text/html", body="""<button>Sign in fixture</button>
+                <script>document.querySelector('button').onclick=()=>{
+                  const message=JSON.stringify({event:'auth_user',auth_data:{id:900000002,
+                    auth_date:1730000000,first_name:'Fixture',hash:'b'.repeat(64)}});
+                  parent.postMessage(message,'https://www.talitrade.com');
+                  parent.postMessage(message,'https://www.talitrade.com');
+                }</script>""")
+        exchange = origin == API and path == "/auth/telegram" and request.method == "POST"
+        if not exchange and request.method not in ("GET", "OPTIONS"):
             errors.append(f"Unexpected {request.method} {path}")
             return route.abort()
         if not request.is_navigation_request() and request.frame.parent_frame:
@@ -65,7 +75,7 @@ def check(browser, width, founder):
             return route.fulfill(status=status, json=payload, headers={
                 "access-control-allow-origin": SITE,
                 "access-control-allow-headers": "authorization,content-type",
-                "access-control-allow-methods": "GET,OPTIONS",
+                "access-control-allow-methods": "GET,POST,OPTIONS",
                 "cache-control": "no-store",
             })
 
@@ -74,6 +84,13 @@ def check(browser, width, founder):
             return reply({}, 403)
         if request.method == "OPTIONS":
             return reply({})
+        if path == "/auth/telegram/config":
+            return reply({"authMode":"legacy_widget","hasBotToken":True,
+                          "loginDomain":"www.talitrade.com","canonicalLoginDomain":"www.talitrade.com",
+                          "botUsername":"TaliTradeBot","canonicalBotUsername":"TaliTradeBot"})
+        if exchange:
+            logins.append(request.post_data_json)
+            return reply({"ok":True,"access_token":SESSION})
         if request.headers.get("authorization") != "Bearer " + SESSION:
             return reply({}, 401)
         if path == "/discipline/founder-access":
@@ -184,6 +201,13 @@ def check(browser, width, founder):
         expect(page.locator("#dialogTitle")).to_have_text("Sign in required")
         expect(page.locator("[data-sign-in]")).to_be_visible()
         expect(launch).to_have_count(0)
+        if not founder:
+            page.locator("[data-sign-in]").click()
+            page.frame_locator("#telegramWidget iframe").get_by_text("Sign in fixture").click()
+            expect(home).to_be_visible()
+            assert len(logins) == 1 and logins[0]["id"] == 900000002
+            assert page.url == SITE + "/app"
+            print("PASS strict CSP widget sign-in with one exchange and signed workspace")
         assert not errors, errors
     finally:
         context.close()

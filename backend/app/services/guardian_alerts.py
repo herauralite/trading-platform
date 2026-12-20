@@ -120,6 +120,16 @@ async def _send(uid, message, *, markup=None):
     return round(1000 * (time.monotonic() - start))
 
 
+async def _deliver(uid, message, **options):
+    """A failed Telegram delivery must not skip other already eligible checks.
+    Receipts are claimed before sending. Never retry an ambiguous delivery."""
+    try:
+        return await _send(uid, message, **options)
+    except (httpx.HTTPError, bot.TelegramApiError, asyncio.TimeoutError, ValueError, KeyError) as exc:
+        log.warning("Guardian notification unavailable (%s)", type(exc).__name__)
+        return None
+
+
 async def command(uid, name, number):
     if uid != owner() or not uid or type(number) is not int or number <= 0:
         return None
@@ -299,8 +309,10 @@ async def notify(uid, scope, symbol, end):
     message = (f"Guardian · {label} · …{suffix}\nThree separate losing intervals ended within "
                      "10 minutes. Both re-entries were within 90 seconds. Take a moment to check your plan?\n"
                      f"Last exit {end:%H:%M:%S} UTC · imported history may lag.\n"
-                     "https://www.talitrade.com/founder-beta\n/guardian_off to stop")
-    ms = await _send(uid, message, markup=markup) if markup else await _send(uid, message)
+                     "https://www.talitrade.com/app\n/guardian_off to stop")
+    ms = await _deliver(uid, message, **({"markup": markup} if markup else {}))
+    if ms is None:
+        return
     if token:
         guardian_review.schedule(params, token)
     async with bot.engine.begin() as conn:
@@ -371,8 +383,10 @@ async def _probe(uid, row):
         """), dict(u=uid,probe=row["probe_at"],armed=row["fast_since"],id=row["id"],gen=row["generation"]))
     if not started:
         return
-    ms = await _send(uid, "Guardian · Sync timing test only\nA fresh position snapshot arrived. "
+    ms = await _deliver(uid, "Guardian · Sync timing test only\nA fresh position snapshot arrived. "
                      "No trade event or order. /guardian_status for timing.")
+    if ms is None:
+        return
     async with bot.engine.begin() as conn:
         await conn.execute(text("""UPDATE telegram_guardian_pilot SET last_test_ms=:ms,
           probe_ms=CAST(extract(epoch FROM clock_timestamp()-CAST(:start AS timestamptz))*1000 AS integer)
@@ -411,9 +425,11 @@ async def _profit(uid, row):
         stop = claimed["sl_price"]
         detail = ("Trailing stop reported. Check your exit plan." if trail and trail.is_finite() and trail > 0 else
                   "Stop price reported. Does your plan call for trailing it?" if stop and stop.is_finite() and stop > 0 else "Stop status unconfirmed. Review your exit plan.")
-        await _send(uid, f"Guardian · {label} · …{suffix}\nPositive open net P&L observed at "
+        ms = await _deliver(uid, f"Guardian · {label} · …{suffix}\nPositive open net P&L observed at "
                     f"{claimed['snapshot_at']:%H:%M:%S} UTC. {detail} "
                     "Prices can change. No order changed.\n/guardian_slow to stop profit reminders.")
+        if ms is None:
+            continue
         async with bot.engine.begin() as conn:
             await conn.execute(text("""UPDATE telegram_guardian_pilot SET
                 profit_ms=CAST(extract(epoch FROM clock_timestamp()-CAST(:sample AS timestamptz))*1000 AS integer)

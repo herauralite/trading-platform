@@ -167,6 +167,7 @@ def run(c, scenario):
         await main.ensure_connector_tables()
         await ingest_auth.ensure_integration_tokens_table()
         await auth_rate_limit.ensure_schema()
+        await main.telegram_webapp_auth.ensure_schema()
         try:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as http:
                 c.http = http
