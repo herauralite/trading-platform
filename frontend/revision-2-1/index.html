@@ -798,16 +798,6 @@ function stepHeader(n,label,replace=false){
  const progress='<div class="ticketProgress" aria-hidden="true">'+[1,2,3,4].map(step=>'<i class="'+(step<=n?'fill':'')+'"></i>').join('')+'</div>';
  return '<div id="ticket">'+top+art+identity+'<div id="ruleTotals"></div>'+progress+'</div>';
 }
-function paintTicket(flow,currency){
- const usd=n=>money(n,currency),hint=t=>'<div class="small muted">'+esc(t)+'</div>';
- const v=k=>flow.elements.namedItem(k).value, amount=Number(v('size')),stage=v('stage')
- $('#cashSize').textContent=amount>0?usd(amount):currency
- const [basics,limits]=flow.querySelectorAll('.linkGrid');
- if(!basics.hidden||limits.hidden)return
- const vals=[['Target','target',true],['Daily loss','daily',v('basis')==='starting'],['Max loss','overall',v('mode')==='static']]
- $('#ruleTotals').innerHTML='<div class="dollars">'+vals.filter(([,k])=>(k!=='target'||stage!=='funded')&&(k!=='daily'||!TaliRevisionEntry.setup.noDaily({firm:v('firm'),program:v('program'),stage,count:v('count'),variant:v('variant')}))).map(([label,k,fixed])=>'<div>'+hint(label)+'<b>'+(!v(k)||+v(k)>100||+v(k)<=0?'—':fixed?usd(amount*Number(v(k))/100):esc(v(k))+'%')+'</b></div>').join('')+'</div>'
-}
-
 function connectorArt(){
  return '<div class="connectorArt" aria-hidden="true"><span>'+icon('accounts')+'</span><i></i><b>'+brandLogo.split('</svg>')[0]+'</svg></b></div>'
 }
@@ -2496,6 +2486,16 @@ function pipTerms(v,currency){
  return pipsterTerms({firm:'pip',currency,size:Number(v.size),model:v.program,
     stage:v.stage==='funded'?'funded':'evaluation',phase:Number(v.stage),count:Number(v.count),edition:v.variant});
 }
+function paintTicket(flow,currency){
+ const usd=n=>money(n,currency),hint=t=>'<div class="small muted">'+esc(t)+'</div>';
+ const v=k=>flow.elements.namedItem(k).value, amount=Number(v('size')),stage=v('stage')
+ $('#cashSize').textContent=amount>0?usd(amount):currency
+ const [basics,limits]=flow.querySelectorAll('.linkGrid');
+ if(!basics.hidden||limits.hidden)return
+ const vals=[['Target','target',true],['Daily loss','daily',v('basis')==='starting'],['Max loss','overall',v('mode')==='static']]
+ $('#ruleTotals').innerHTML='<div class="dollars">'+vals.filter(([,k])=>(k!=='target'||stage!=='funded')&&(k!=='daily'||!TaliRevisionEntry.setup.noDaily({firm:v('firm'),program:v('program'),stage,count:v('count'),variant:v('variant')}))).map(([label,k,fixed])=>'<div>'+hint(label)+'<b>'+(!v(k)||+v(k)>100||+v(k)<=0?'—':fixed?usd(amount*Number(v(k))/100):esc(v(k))+'%')+'</b></div>').join('')+'</div>'
+}
+
 function runSetupFlow(ctx,{edit=false}={}){
   const {key,path,card,currentFlow,token}=ctx;
   const S=TaliRevisionEntry.setup;
