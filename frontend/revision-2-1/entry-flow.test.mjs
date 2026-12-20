@@ -1342,3 +1342,61 @@ test('ordinary /app can disconnect its own key only after confirmation, without 
   await until(()=>opts.removed&&w.eval('accounts.length===0')&&q(w,'#overlay').hidden)
  }finally{w.close()}
 })
+
+async function legacyWidget(){
+ const a=api(),base=a.fetch,posts=[]
+ a.fetch=async(url,opts={})=>{
+  const path=new URL(url).pathname,ok=body=>({ok:true,status:200,json:async()=>body})
+  if(path==='/auth/telegram/config')return ok({loginDomain:config.loginDomain,canonicalLoginDomain:config.loginDomain,
+    authMode:'legacy_widget',botUsername:'TaliTradeBot',canonicalBotUsername:'TaliTradeBot',hasBotToken:true})
+  if(path==='/auth/telegram'){
+   posts.push(JSON.parse(opts.body))
+   assert.equal(opts.method,'POST');assert.equal(opts.credentials,'omit')
+   return ok({ok:true,access_token:session})
+  }
+  return base(url,opts)
+ }
+ const w=await boot(a)
+ await until(()=>q(w,'[data-sign-in]'));click(w,'[data-sign-in]')
+ const frame=()=>q(w,'#telegramWidget iframe')
+ await until(frame)
+ const data={id:123,auth_date:1730000000,hash:'b'.repeat(64),first_name:'Test'}
+ const send=(source,origin='https://oauth.telegram.org',body={event:'auth_user',auth_data:data})=>{
+  w.dispatchEvent(new w.MessageEvent('message',{origin,source,data:JSON.stringify(body)}))
+ }
+ return {w,posts,frame,send,data}
+}
+
+test('legacy login accepts a single signed payload only from the active Telegram frame under strict CSP',async()=>{
+ const {w,posts,frame,send,data}=await legacyWidget()
+ try{
+  const src=new URL(frame().src),source=frame().contentWindow
+  assert.equal(src.origin,'https://oauth.telegram.org');assert.equal(src.pathname,'/embed/TaliTradeBot')
+  assert.equal(src.searchParams.get('origin'),w.location.origin)
+  assert.equal(src.searchParams.get('return_to'),w.location.origin+'/app')
+  assert.ok(!html.includes('unsafe-eval')&&!html.includes('data-onauth'))
+  send(source,'https://oauth.telegram.org.invalid');send(w);send(source,'null')
+  send(source,undefined,{event:'auth_user',init:true,auth_data:data})
+  assert.equal(posts.length,0)
+  click(w,'[data-sign-in]');await until(()=>frame()&&frame().contentWindow!==source)
+  send(source);assert.equal(posts.length,0)
+  const fresh=frame().contentWindow
+  send(fresh);send(fresh)
+  await until(()=>w.eval('workspaceAccepted'))
+  assert.deepEqual(posts,[data]);assert.equal(frame(),null)
+  assert.equal(w.localStorage.getItem('tali_session_token_v1'),session)
+  assert.ok(!w.location.href.includes(data.hash))
+ }finally{w.close()}
+})
+test('closing the login prompt invalidates a pending callback, malformed data never reaches the API',async()=>{
+ const {w,posts,frame,send}=await legacyWidget()
+ try{
+  const first=frame().contentWindow
+  send(first,undefined,{event:'auth_user',auth_data:{id:123,hash:'bad'}})
+  await until(()=>q(w,'[data-sign-in]')&&!frame())
+  click(w,'[data-sign-in]');await until(frame)
+  const second=frame().contentWindow
+  click(w,'#dialog [data-close]');send(second);send(first)
+  assert.equal(posts.length,0);assert.equal(w.localStorage.getItem('tali_session_token_v1'),null)
+ }finally{w.close()}
+})

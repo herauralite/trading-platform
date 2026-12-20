@@ -10,14 +10,16 @@ import httpx
 from app.services import community_bot
 
 log = logging.getLogger(__name__)
-DASHBOARD = {"type": "web_app", "text": "Dashboard", "web_app": {"url": "https://www.talitrade.com/founder-beta"}}
+DASHBOARD = {"type": "web_app", "text": "Dashboard", "web_app": {"url": "https://www.talitrade.com/app"}}
+PRO_GUIDE = ("Home → Guardian Pro opens a paper replay. Try a trailing stop or an early exit near a loss limit. "
+             "The replay cannot change your real positions.")
 HOME = "TaliTrade · Trading desk\nCheck your accounts, review today’s trades or open Guardian.\n\nSend menu anytime to bring the buttons back."
 REPORTS = {"status": "Status", "today": "Today", "journal": "Journal", "summary": "Daily recap",
            "week": "Week", "payout": "Payout", "news": "News"}
 VIEWS = {
     "back": HOME,
     "reports": "Reports\nChoose a view. Reports use linked API accounts first.",
-    "help": ("Link an account in Dashboard, then check Accounts or Reports. "
+    "help": ("Open TaliTrade → Profile → Add account. Check Accounts or Reports.\n\n" + PRO_GUIDE + "\n\n"
              "For older accounts, send /status legacy or add legacy to a report command. "
              "Send /stop to stop subscribed alerts. Your trading accounts stay connected."),
     "alerts": ("Account and market alerts\nSend /alerts to opt in or /stop to stop subscribed alerts. "
@@ -97,14 +99,17 @@ async def acknowledge(query_id, uid):
         return
 
     # Only a verified founder tap proves button delivery. Never edit bot-wide
-    # command lists, the webhook filter or an existing custom Web App.
+    # command lists, the webhook filter or a user-defined shortcut.
     from app.services import guardian_alerts
     if uid != guardian_alerts.owner() or not uid:
         return
     try:
         async with httpx.AsyncClient(timeout=1.5) as client:
             current = await community_bot.api(client, "getChatMenuButton", data={"chat_id": uid})
-            if isinstance(current, dict) and current.get("type") in {"commands", "default"}:
+            old_dashboard = {"type": "web_app", "text": "Dashboard",
+                             "web_app": {"url": "https://www.talitrade.com/founder-beta"}}
+            if isinstance(current, dict) and (current.get("type") in {"commands", "default"}
+                                              or current == old_dashboard):
                 await community_bot.api(client, "setChatMenuButton",
                                         data={"chat_id": uid, "menu_button": json.dumps(DASHBOARD)})
     except (httpx.HTTPError, community_bot.TelegramApiError):
@@ -217,7 +222,7 @@ async def welcome(uid):
 
 def launch(uid, *, founder=False):
     # Signed launch remains restricted to the existing Mini App pilot.
-    target = {"web_app": DASHBOARD["web_app"]} if founder else {"url": "https://www.talitrade.com/app"}
+    target = {"web_app": DASHBOARD["web_app"]} if founder else {"url": DASHBOARD["web_app"]["url"]}
     result = message(uid, "TaliTrade · Dashboard\n" + (
         "Open your workspace in Telegram." if founder else
         "Sign in with this Telegram account. If prompted, open the link in your browser."))

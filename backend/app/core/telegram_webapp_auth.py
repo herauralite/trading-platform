@@ -146,6 +146,11 @@ async def ensure_schema() -> None:
 
 async def claim_once(launch: VerifiedLaunch) -> bool:
     """Record this launch as used. False if it was already exchanged (a replay)."""
+    return await claim_digest(launch.replay_digest, launch.expires_at)
+
+
+async def claim_digest(digest: str, expires_at: int) -> bool:
+    """Atomically consume a verified login. Each login protocol prefixes its digest input."""
     from app.core.database import engine
     async with engine.begin() as conn:
         await conn.execute(text("DELETE FROM telegram_webapp_auth_uses WHERE expires_at < NOW()"))
@@ -153,5 +158,5 @@ async def claim_once(launch: VerifiedLaunch) -> bool:
             INSERT INTO telegram_webapp_auth_uses (digest, expires_at)
             VALUES (:d, to_timestamp(:e))
             ON CONFLICT (digest) DO NOTHING
-        """), {"d": launch.replay_digest, "e": launch.expires_at})
+        """), {"d": digest, "e": expires_at})
         return claimed.rowcount == 1
