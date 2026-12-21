@@ -142,7 +142,7 @@ async def _stripe(path, *, form=None, params=None, key=None):
     if key:
         headers["Idempotency-Key"] = key
     async with httpx.AsyncClient(base_url="https://api.stripe.com/v1/", auth=(_key(), ""),
-                                 timeout=4, follow_redirects=False, trust_env=False) as client:
+                                 timeout=4, follow_redirects=False) as client:
         response = await client.request("POST" if form is not None else "GET", path,
                                         data=form, params=params, headers=headers)
         response.raise_for_status()

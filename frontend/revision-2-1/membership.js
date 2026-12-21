@@ -1,5 +1,14 @@
 /* Web plan UI. Only the server grants access, including after a hosted return. */
 globalThis.createMembership = function ({session, request, show, openRules, addAccount, art, mini, linked, close}) {
+  // Telegram consumes its launch fragment on first entry. Preserve the
+  // sales restriction across reloads of the same Mini App tab.
+  const inApp=()=>{
+    if(mini()){
+      try{sessionStorage.setItem('tali_mini_billing','hidden')}catch{}
+      return true
+    }
+    try{return sessionStorage.getItem('tali_mini_billing')==='hidden'}catch{return true}
+  }
   const base = '/guardian-pro/plan/'
   const action = (key,label,primary=false) => '<button type="button" data-plan="'+key+'" class="btn '+(primary?'primary':'link')+'">'+label+'</button>'
   const money = q => new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(q.amount/100)
@@ -47,7 +56,7 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
     const leave=()=>back?back():close()
     function paint(){
       const p=plan
-      const billing=!mini()
+      const billing=!inApp()
       const sandbox=p.mode==='sandbox'&&billing?'<small class="mpSandbox">Test mode · No real charges</small>':''
       const tools=canManage(p)&&billing?action('portal','Manage subscription'):''
       const end=action('back',back?'Back to rules':'Close')
@@ -94,7 +103,7 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
       try{plan=await status(token);if(valid())paint()}catch(e){failed(e)}finally{busy=false}
     }
     async function hosted(key){
-      if(mini()||busy||!valid()||!plan||plan.action!==key)return
+      if(inApp()||busy||!valid()||!plan||plan.action!==key)return
       const checkout=key==='checkout'
       if(checkout?(!offer(plan)||!linked()||state!=='checkout'):!canManage(plan))return
       busy=true
@@ -104,7 +113,7 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
           body:checkout?{quote:plan.quote}:undefined})
         const url=new URL(data.url)
         if(data.mode!==plan.mode||url.username||url.password||url.origin!==(checkout?'https://checkout.stripe.com':'https://billing.stripe.com'))throw Error()
-        if(valid()&&!mini())location.assign(url.href)
+        if(valid()&&!inApp())location.assign(url.href)
       }catch(e){
         state='plan'
         render('<p role="alert">'+(e.status===409?'Access or pricing changed. Review the current plan.':'Stripe could not open. Check your plan before trying again.')+'</p>'+action('refresh','Review plan',true)+action('back','Close'))
@@ -134,6 +143,7 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
     try{sessionStorage.setItem(saved,JSON.stringify([incoming,Date.now()+600000]))}catch{}
   }
   function login(available){
+    const embedded=inApp()
     let view=incoming
     try{
       const [key,deadline]=JSON.parse(sessionStorage.getItem(saved)||'[]')
@@ -146,8 +156,8 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
       history.replaceState(history.state,'',url.pathname+url.search+url.hash)
     }
     incoming=null
-    if(available&&intents.includes(view)&&!mini())present(view)
+    if(available&&intents.includes(view)&&!embedded)present(view)
     else void status(session()).catch(()=>{})
   }
-  return {present,status,clear,login,label,mini}
+  return {present,status,clear,login,label,mini:inApp}
 }

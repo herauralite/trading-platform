@@ -125,10 +125,11 @@ async def _context(conn, params):
 
 async def _grant(conn, user, now):
     until = beta_expiry(user)
-    if not until or until <= now:
-        until = await membership.grant_expiry(conn, user, now) if membership.enabled() else None
+    # A listed member's paper watch should survive a separate subscription ending.
     if (not until or until <= now) and community.enabled():
         until = await community.grant_expiry(conn, user, now)
+    if not until or until <= now:
+        until = await membership.grant_expiry(conn, user, now) if membership.enabled() else None
     return until if until and until > now else None
 
 

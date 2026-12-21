@@ -78,3 +78,22 @@ async def test_bad_config_never_opens_checkout(configured, monkeypatch, key, val
     with pytest.raises(HTTPException) as err:
         await c.check(OWNER)
     assert err.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_permanent_access_survives_paid_cancellation(configured, monkeypatch):
+    from app.services.guardian_pro import store
+
+    monkeypatch.setenv(c.PREFIX + "USER_IDS", OWNER)
+    monkeypatch.setattr(membership, "enabled", lambda: True)
+    now = datetime.now(timezone.utc)
+
+    async def paid(conn, user_id, date):
+        return now + timedelta(days=10)
+
+    monkeypatch.setattr(membership, "grant_expiry", paid)
+    assert await store._grant(None, OWNER, now) == c.PERMANENT
+    assert await store._grant(None, OTHER, now) == now + timedelta(days=10)
+    monkeypatch.setattr(membership, "enabled", lambda: False)
+    assert await store._grant(None, OWNER, now + timedelta(days=60)) == c.PERMANENT
+    assert await store._grant(None, OTHER, now + timedelta(days=60)) is None
