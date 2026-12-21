@@ -42,6 +42,8 @@
     ['deposit_type','The broker did not tag the first credit as a standard deposit.'],
     ['deposit_size','The first deposit differs from the saved starting balance.'],
     ['cash_entries','The ledger does not show just one opening deposit. Check for other balance entries.'],
+    ['charge_record','Some commissions or swaps lack complete closed trade details.'],
+    ['charge_mismatch','Commission or swap amounts differ from the charges in closed trades.'],
     ['trade_times','The first trade opening time could not be verified.'],
     ['chronology','The deposit and trade dates do not confirm funding before trading.'],
     ['trade_results','The broker has not supplied every closed trade result.'],
@@ -65,6 +67,12 @@
       else if(['estimated','stale','missing'].includes(ref?.status))result.note='The opening balance or equity could not be verified at reset.';
     }else if(r.status==='unconfirmed'||r.unconfirmed_reason){
       const funding=r.measurement_issue==='opening_unidentified'&&fundingIssues.get(r.funding_issue);
+      if(funding&&r.funding_issue==='cash_entries'&&Array.isArray(r.extra_entries)){
+        const names=new Map([['DEPOSIT','deposit'],['WITHDRAWAL','withdrawal'],['CREDIT_IN','credit in'],['CREDIT_OUT','credit out'],
+          ['COMMISSION','commission'],['SWAP','swap'],['AGENT_COMMISSION','agent commission'],['OTHER','unclassified entry']]);
+        const kinds=r.extra_entries.map(k=>names.get(k)).filter(Boolean);
+        if(kinds.length){result.note='Check other balance entries ('+kinds.join(', ')+').';return result}
+      }
       result.note=funding||drawdownIssues.get(r.measurement_issue)||'The account history could not be verified for this drawdown.';
     }
     if(!result.note&&r.status==='pending')result.note='Waiting for the next account update.';
@@ -76,6 +84,22 @@
       const rows=ready&&Array.isArray(p.rows)?p.rows.filter(x=>x?.id===id):[];
       const r=rows.length===1?rows[0]:null;
       const ref=r?.reference;
+      if(id==='daily_loss'&&r?.dashboard_day){
+        const expiry=Date.parse(r.expires_at);
+        if(!/^\d{4}-\d\d-\d\d$/.test(r.dashboard_day)||expiry!==Date.parse(r.dashboard_day+'T20:00:00Z')||
+           !(expiry>now&&expiry-now<=22*3600000)||p.features?.firm_reset!==false||p.currency!=='USD'||
+           r.alert_eligible!==false||r.counted_from!=='sod_higher')return missingRule(name,null);
+        const offer={...missingRule(name,null),dashboardDay:r.dashboard_day,expiry};
+        if(r.measurement_issue||r.status==='pending'||r.stale===true)return {...missingRule(name,null),
+          note:r.measurement_issue==='dashboard_cash'?'Check balance movements since reset.':'Waiting for updated broker data.'};
+        if(!r.measurable)return {...offer,note:'Enter today’s starting equity and daily threshold from FundingPips.'};
+        const status=({within:'within',near:'caution',breached:'breached',limit_reached:'reached'})[r.status];
+        if(ref?.status!=='confirmed_manual'||ref.source!=='entered_threshold'||ref.kind!=='dashboard'||
+           ref.reset_conflict||ref.reset_uncertain||r.equity_at!==s.summary?.fetched_at||
+           r.measurable!==true||r.stale!==false||!status||number(r.remaining)===null||
+           !(number(r.floor)>0&&number(r.limit)>0&&number(r.used)>=0)||number(r.used)===null)return missingRule(name,null);
+        return {...offer,status,manual:true,remaining:number(r.remaining),limit:number(r.limit),floor:number(r.floor),used:number(r.used)};
+      }
       if(r?.measurement_issue||r?.unconfirmed_reason||ref?.reset_uncertain||ref?.reset_conflict||
          (ref?.status!=null&&ref.status!=='verified')||
          (r?.counted_from==='sod_higher'&&ref?.status!=='verified'))
@@ -156,7 +180,7 @@
     const available=fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&closed?.has_more===false&&Array.isArray(closed.trades)&&closed.trades.length===s.history.closed_entry_count&&closed.trades.every(t=>typeof t?.entry_key==='string'&&t.entry_key.startsWith(card.account_key+':')&&number(t.net_profit)!==null)&&new Set(closed.trades.map(t=>t.entry_key)).size===closed.trades.length&&matchesLedger(closed.trades,s.history.period_stats);
     const measured=fresh&&stage!=='Free trial'?rules(s,now):rules(null,now);
     const checked=dayEnd>now&&profile?.status==='saved'&&stage&&stage!=='Free trial';
-    if(checked&&p.features?.firm_reset===false&&profile.firmRules?.dailyLoss?.base==='sod_higher'&&measured[0].status==='unknown'){
+    if(checked&&p.features?.firm_reset===false&&profile.firmRules?.dailyLoss?.base==='sod_higher'&&measured[0].status==='unknown'&&!p.rows?.some?.(r=>r?.id==='daily_loss'&&r.dashboard_day)){
       measured[0].note=profile.firmRules.dailyReset&&profile.firmRules.dailyResetZone
         ?'Opening balance and equity tracking is off for this account. Check the daily limit with your firm.'
         :'The reset is unconfirmed and opening balance and equity tracking is off. Check the daily limit with your firm.';
@@ -164,7 +188,7 @@
     return {id:card.account_key,connectionStatus:card.status,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
       phaseTarget,starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
       ...(profile?.status==='saved'?measuredRules(profile.firmRules,profile):{setupDetail:null,dailyConfigured:false}),setupStatus:profile?.status==='saved'?'saved':profile?.status==='in_progress'?'in_progress':'none',limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
-      validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd):summaryUntil,rules:measured,historyRecovery:checked?historyRecovery(s,p,now):null,positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd,measured[0].expiry??Infinity):summaryUntil,rules:measured,historyRecovery:checked?historyRecovery(s,p,now):null,positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
       pendingUntil:fresh&&resources(s,'pending_orders',now)?Date.parse(s.freshness.pending_orders.last_success_at)+60000:0,
       positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,

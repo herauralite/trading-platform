@@ -910,6 +910,21 @@ class SqlStore(FastOps):
                              "ob": ref.get("opening_balance"), "oe": ref.get("opening_equity"), "base": ref.get("amount"),
                              "npos": ref.get("positions_open_at_reset"), "unsure": bool(ref.get("reset_uncertain"))})
 
+    async def save_dashboard_opening(self, connection_id, user_id, day, equity, source):
+        # Never replace a pilot reading or an entry from another workflow.
+        rows = await self._one("""
+            INSERT INTO mtapi_firm_day_references AS r
+                (connection_id, firm_day, firm_opening_equity, firm_shown_at, firm_entered_at)
+            SELECT c.id, CAST(:day AS date), :eq, :source, NOW()
+            FROM mtapi_connections c WHERE c.id=:id AND c.user_id=:user AND c.status='active'
+              AND NOW() >= (CAST(:day AS date) - INTERVAL '2 hours') AT TIME ZONE 'UTC'
+              AND NOW() < (CAST(:day AS date) + INTERVAL '20 hours') AT TIME ZONE 'UTC'
+            ON CONFLICT (connection_id, firm_day) DO UPDATE SET
+                firm_opening_equity=EXCLUDED.firm_opening_equity, firm_entered_at=NOW()
+            WHERE r.firm_shown_at=:source AND r.firm_opening_balance IS NULL AND r.status IS NULL
+            RETURNING 1""", {"id": connection_id, "user": user_id, "day": _as_date(day), "eq": equity, "source": source})
+        return bool(rows)
+
     async def save_firm_entry(self, connection_id: int, user_id: str, *, firm_day: str, opening_balance, opening_equity,
                               firm_shown_at: str | None) -> bool:
         """The firm's own opening figures for one firm day, as the trader copied them from the firm's

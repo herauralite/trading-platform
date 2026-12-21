@@ -1852,6 +1852,7 @@ function guardianState(a){
  if(critical)return {tone:'red',label:rules.some(r=>r.status==='breached')?'Limit breached':'Limit reached',detail:'A reported rule requires attention. Review the rule details.'};
  if(caution)return {tone:'amber',label:'Approaching a limit',detail:'Review remaining allowance before your next decision.'};
  if(!rules.length||rules.some(r=>r.status!=='within'))return {tone:'neutral',label:'Not fully measured',detail:'One or more rule measurements are unavailable or unconfirmed.'};
+ if(rules.some(r=>r.manual))return {tone:'neutral',label:'Dashboard comparison',detail:'Daily room uses the threshold you entered. Check Trading Objectives for the official reading.'};
  return {tone:'green',label:'Within monitored limits',detail:'No detected violations in the available, current rule measurements.'};
 }
 function comparableTotals(accounts){
@@ -2084,7 +2085,7 @@ document.addEventListener('click',e=>{
   (manageLink(a)?row('settings','Manage account',canRemove(a)?'Archive or disconnect this login':'Archive or restore this login',`data-manage="${key}"`):''));
 });
 function accountList(list){return list.length?`<div class="accountgrid">${list.map(accountCard).join('')}</div>`:'<div class="empty">No accounts match this filter.</div>'}
-function rule(a,r){const stale=a.freshness!=='fresh',available=a.freshness!=='disconnected'&&r.remaining!==null&&r.status!=='unknown';const tone=!available?'neutral':r.status==='breached'||r.status==='reached'?'red':stale?'amber':r.status==='caution'?'amber':'green';return `<div class="rule"><div class="row"><h3>${esc(r.name)} allowance</h3>${pill(!available?'Not measured':stale?'Last known':({within:'Within limit',caution:'Close to limit',breached:'Breached',reached:'Reached'}[r.status]||'Unknown'),tone)}</div><div class="value num ${tone}">${!available?'—':r.remaining<0?money(-r.remaining,a.currency)+' past limit':money(r.remaining,a.currency)+' left'}</div>${available?`<div class="bar ${tone}"><i style="width:${Math.max(0,Math.min(100,(1-r.remaining/r.limit)*100))}%"></i></div><p class="small muted">${money(r.limit-r.remaining,a.currency)} used of ${money(r.limit,a.currency)}${stale?' · Last known':''}</p>`:'<p class="small muted">'+esc(!stale&&r.note?r.note:'No verified measurement available.')+'</p>'}</div>`}
+function rule(a,r){const stale=a.freshness!=='fresh',available=a.freshness!=='disconnected'&&r.remaining!==null&&r.status!=='unknown';const tone=!available?'neutral':r.status==='breached'||r.status==='reached'?'red':stale?'amber':r.status==='caution'?'amber':'green';return `<div class="rule"><div class="row"><h3>${esc(r.name)}${r.manual?' · entered threshold':' allowance'}</h3>${pill(!available?'Not measured':stale?'Last known':({within:'Within limit',caution:'Close to limit',breached:'Breached',reached:'Reached'}[r.status]||'Unknown'),tone)}</div><div class="value num ${tone}">${!available?'—':r.remaining<0?money(-r.remaining,a.currency)+' past limit':money(r.remaining,a.currency)+' left'}</div>${available?`<div class="bar ${tone}"><i style="width:${Math.max(0,Math.min(100,(1-r.remaining/r.limit)*100))}%"></i></div><p class="small muted">${money(r.manual?r.used:Math.max(0,r.limit-r.remaining),a.currency)} used of ${money(r.limit,a.currency)}${stale?' · Last known':''}</p>`:'<p class="small muted">'+esc(!stale&&r.note?r.note:'No verified measurement available.')+'</p>'}</div>`}
 function phaseProgress(a){
  const t=a?.phaseTarget;
  if(!founderPilot||!t||a.freshness!=='fresh'||!(a.validUntil>Date.now()))return '';
@@ -2093,6 +2094,54 @@ function phaseProgress(a){
  '<progress aria-label="Profit target progress" max="100" value="'+progress+'"></progress><p class="small muted">'+
  (t.reached?'Target reached. Your firm still needs to confirm the phase result.':money(t.remaining,a.currency)+' remaining · Closed results only')+'</p></div>';
 }
+function dashboardOffer(a){
+ const day=a?.rules?.[0];
+ if(!founderPilot||!workspaceAccepted||!day?.dashboardDay||!(day.expiry>Date.now())||
+    a.id!==selected||!/^mtapi:[1-9]\d*$/.test(a.id)||a.currency!=='USD'||a.type!=='Evaluation'||
+    a.connectionStatus!=='active'||a.freshness!=='fresh'||!(a.validUntil>Date.now()))return '';
+ return '<div class="note"><b>FundingPips · Daily threshold</b><p>'+
+   (day.manual?'Equity compared with your entered floor of '+money(day.floor,a.currency)+'. ':'Use the two figures under Maximum Daily Loss. ')+
+   'Expires at 20:00 UTC on '+esc(day.dashboardDay)+'. Confirm again after 22:00 UTC while reset times disagree.</p>'+
+   btn(day.manual?'Update daily figures':'Enter daily figures','data-dashboard-day="'+esc(a.id)+'"')+'</div>';
+}
+function reviewDashboardDay(id){
+ const a=current(),token=acceptedToken,day=a?.rules?.[0]?.dashboardDay;
+ const matches=()=>page==='guardian'&&acceptedToken===token&&storedToken()===token&&current()?.id===id&&
+   current().number===a.number&&current().rules?.[0]?.dashboardDay===day&&!!dashboardOffer(current());
+ if(!token||!a||!matches())return;
+ openDialog('Confirm FundingPips figures','<h3>'+esc(a.firm)+' · #'+esc(a.number)+'</h3>'+
+   '<p>Copy both amounts from Trading Objectives → Maximum Daily Loss. Use today’s starting equity, not current equity or remaining room.</p>'+
+   '<label>Today’s starting equity (USD)<input id="firmOpen" inputmode="decimal" autocomplete="off"></label>'+
+   '<label>Daily balance threshold (USD)<input id="firmFloor" inputmode="decimal" autocomplete="off"></label>'+
+   '<p class="small muted">Saved in TaliTrade for this firm day only. This comparison does not enable alerts or trades.</p>'+
+   '<p id="firmResult" role="status"></p>'+btn('Save daily figures','id="saveFirmDay"','primary')+btn('Cancel','data-close','link'));
+ const save=$('#saveFirmDay'),status=$('#firmResult');
+ save.addEventListener('click',async()=>{
+   if(save.disabled)return;
+   const valid=()=>save.isConnected&&matches();
+   if(!valid()){status.textContent='The account or day changed. Review it again.';return}
+   const values=['#firmOpen','#firmFloor'].map(k=>$(k).value.trim().replace(/^\$/,''));
+   if(values.some(v=>!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(v))){
+     status.textContent='Enter both amounts with up to two decimal places.';return
+   }
+   const [opening_equity,threshold]=values.map(v=>v.replace(/,/g,''));
+   save.disabled=true;status.textContent='Checking the daily threshold…';
+   try{
+     const r=await entryRequest('/connectors/matchtrader-api/connections/'+id.slice(6)+'/dashboard-opening',
+       {token,method:'PUT',body:{firm_day:day,opening_equity,threshold},guard:valid});
+     if(!valid())return;
+     if(r?.saved!==true||r.firm_day!==day||r.connection_id!==Number(id.slice(6)))throw Error();
+     closeDialog();workspaceRetryAt=0;void refreshWorkspace();
+   }catch(err){
+     if(err.status===401&&token===storedToken()){rejectSession(token);return}
+     if(save.isConnected){save.disabled=false;status.textContent=err.status===422?'Those figures do not match the 3% daily rule. Check both amounts.':'Save unconfirmed. Refresh and check the firm day.'}
+   }
+ });
+}
+document.addEventListener('click',e=>{
+ const button=e.target.closest('button[data-dashboard-day]');
+ if(button?.isConnected)reviewDashboardDay(button.dataset.dashboardDay);
+});
 function historyOffer(a){
  if(!founderPilot||!workspaceAccepted||!a||a.id!==selected||!/^mtapi:[1-9]\d*$/.test(a.id)||
     a.connectionStatus!=='active'||a.freshness!=='fresh'||!(a.validUntil>Date.now()))return '';
@@ -2143,7 +2192,7 @@ document.addEventListener('click',e=>{
 });
 function guardianCard(a,full=false){
  if(a?.type==='Free trial')return '<section class="card riskPanel '+(full?'span8':'span5')+'">'+section('Risk & limits')+'<h3>E8 free trial</h3><p class="muted">Practice account · Check E8 for live limits. Trial alerts and payouts are off.</p>'+setupActions(a)+'</section>';
- if(!a)return `<section class="card"><div class="empty">Connect an account to view rule information.</div></section>`;const g=guardianState(a);return `<section class="card riskPanel ${full?'span8':'span5'}">${section('Risk & limits',pill(g.label,g.tone))}<p class="small muted">${esc(g.detail)}</p>${phaseProgress(a)}${a.rules.map(r=>rule(a,r)).join('')}${full?historyOffer(a):''}${a.limitAlerts===false?'<div class="note"><b>Limit alerts: not available for this account.</b> Check daily loss and drawdown on the dashboard. TaliTrade does not send a warning as these limits approach.</div>':'<div class="note">Alert capability is not confirmed in this account.</div>'}${!full?btn('View risk details '+icon('arrow'),'data-page="guardian"','link'):''}</section>`}
+ if(!a)return `<section class="card"><div class="empty">Connect an account to view rule information.</div></section>`;const g=guardianState(a);return `<section class="card riskPanel ${full?'span8':'span5'}">${section('Risk & limits',pill(g.label,g.tone))}<p class="small muted">${esc(g.detail)}</p>${phaseProgress(a)}${a.rules.map(r=>rule(a,r)).join('')}${full?dashboardOffer(a)+historyOffer(a):''}${a.limitAlerts===false?'<div class="note"><b>Limit alerts: not available for this account.</b> Check daily loss and drawdown on the dashboard. TaliTrade does not send a warning as these limits approach.</div>':'<div class="note">Alert capability is not confirmed in this account.</div>'}${!full?btn('View risk details '+icon('arrow'),'data-page="guardian"','link'):''}</section>`}
 // In-memory observations of the selected position set. Never infer pre-session prices.
 let openTrace=null;
 function observePositions(a,now=Date.now()){

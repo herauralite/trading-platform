@@ -285,12 +285,16 @@ def test_late_funding_only_supports_the_owners_static_floor_after_full_import(ct
         acct = ctx.broker.accounts[TOKEN_A]
         acct["details"]["brokerName"] = "FundingPips"
         acct["account"]["createTime"] = now - 40 * day
-        acct["ledgers"] = [{"id": "Funding", "amount": 100000, "timestamp": now - 30 * day, "type": "DEPOSIT"}]
+        acct["ledgers"] = [{"id": "Funding", "amount": 100000, "timestamp": now - 30 * day, "type": "DEPOSIT"},
+                           {"id": "Fee1", "amount": -0.5, "timestamp": now - 20 * day, "type": "COMMISSION"},
+                           {"id": "Fee2", "amount": -0.5, "timestamp": now - day, "type": "COMMISSION"}]
         acct["closed"] = [closed("t1", "P1", now - 20 * day, net="-410"), closed("t2", "P2", now - day, net="175")]
         acct["summary"].update(balance=99765, equity=99765, profit=0)
         cid = (await connect(ctx)).json()["connection"]["id"]
         await rounds(ctx, 2)
-        profile = {**EVAL, "firmRules": {**EVAL["firmRules"], "overallRef": "lower"}}
+        profile = {**EVAL, "firmRules": {**EVAL["firmRules"], "overallRef": "lower",
+                   "overall": {"value": "6", "base": "starting", "unit": "percent"},
+                   "dailyLoss": {"value": "3", "base": "sod_higher", "unit": "percent"}}}
         put = await ctx.http.put(f"/account-setup/connections/{cid}", headers=auth(ALICE),
                                  json={"base_version": 0, "save_id": "save-static-01", "profile": profile})
         assert put.status_code == 200, put.text
@@ -304,9 +308,36 @@ def test_late_funding_only_supports_the_owners_static_floor_after_full_import(ct
         assert (await until_settled(ctx, cid))["state"] == "imported"
         await rounds(ctx, 2)
         dd = await floor()
-        assert dd["status"] == "within" and dd["remaining"] == "9765.00", dd
+        assert dd["status"] == "within" and dd["remaining"] == "5765.00", dd
         assert dd["opening"]["basis"] == "static_balance_reconciliation" and not dd["alert_eligible"]
         assert (await ctx.http.get(f"{P}/{cid}/progress", headers=auth(BOB))).status_code == 404
+        # Only this owner may record an opening. The DB clock independently
+        # rejects an expired firm day even if the request began earlier.
+        day_key = (datetime.now(timezone.utc) + timedelta(hours=2)).date().isoformat()
+        url = f"{P}/{cid}/dashboard-opening"
+        body = {"firm_day": day_key, "opening_equity": "100000", "threshold": "97000"}
+        assert (await ctx.http.put(url, headers=auth(BOB), json=body)).status_code == 404
+        assert (await ctx.http.put(url, headers=auth(ALICE), json={**body, "firm_day": "2001-01-01"})).status_code == 409
+        from app.services.matchtrader_api.routes import get_store
+        db = get_store()
+        assert not await db.save_dashboard_opening(cid, ALICE, "2001-01-01", pg.Decimal("100000"), pg.DASHBOARD_SOURCE)
+        assert not await db.save_dashboard_opening(cid, BOB, day_key, pg.Decimal("100000"), pg.DASHBOARD_SOURCE)
+        # Exercise the successful SQL write during the common window. The
+        # pure tests separately check seasons and the two exact cutoffs.
+        clock = datetime.now(timezone.utc)
+        end = datetime.fromisoformat(day_key + "T20:00:00+00:00")
+        start = end - timedelta(hours=22)
+        if start + timedelta(minutes=2) < clock < end - timedelta(minutes=2):
+            with monkeypatch.context() as m:
+                m.setattr(pg, "dashboard_window", lambda f: (start, end) if f.dashboard_owner else None)
+                bad = {**body, "threshold": "96999.99"}
+                assert (await ctx.http.put(url, headers=auth(ALICE), json=bad)).status_code == 422
+                for _ in range(2):
+                    saved = await ctx.http.put(url, headers=auth(ALICE), json=body)
+                    assert saved.status_code == 200, saved.text
+                report = (await ctx.http.get(f"{P}/{cid}/progress", headers=auth(ALICE))).json()
+                daily = next(r for r in report["rows"] if r["id"] == "daily_loss")
+                assert daily["remaining"] == "2765.00" and not daily["alert_eligible"]
         # Isolate the read path from worker scheduling. Verify the new snapshot
         # is actually observed before asserting the one-cent rejection.
         async with ctx.db.begin() as conn:

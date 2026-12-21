@@ -456,6 +456,37 @@ async def progress(connection_id: int, response: Response, tz: str = "UTC",
 FIRM_DAY_MAX_AGE_DAYS = 35          # matches how long balance readings are kept
 
 
+class DashboardOpening(BaseModel):
+    firm_day: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    opening_equity: Decimal = Field(gt=1, le=Decimal("10000000000"), decimal_places=2)
+    threshold: Decimal = Field(gt=0, le=Decimal("10000000000"), decimal_places=2)
+
+
+@router.put("/connections/{connection_id}/dashboard-opening")
+async def save_dashboard_opening(connection_id: int, body: DashboardOpening, response: Response,
+                                 principal: Principal = Depends(ingest_auth.require_session_principal)):
+    """Store only a cross-checked, current-day dashboard reading for this owner."""
+    from app.services.account_setup import config as setup_config
+    from app.services.matchtrader_api import progress as pg
+    from app.routers.discipline import is_single_founder
+    store = get_store()
+    await _owned(store, connection_id, principal)
+    if not setup_config.enabled() or not is_single_founder(principal.user_id):
+        raise HTTPException(403, "Dashboard entry unavailable")
+    report = await get_read_models().read_owned_progress(connection_id, principal.user_id, tz="UTC", setup_enabled=True)
+    row = next((r for r in report["rows"] if r["id"] == "daily_loss"), {})
+    if row.get("dashboard_day") != body.firm_day or row.get("status") == "pending" or row.get("measurement_issue"):
+        raise HTTPException(409, "Refresh the account and check the firm day")
+    if pg.dashboard_floor(body.opening_equity) != body.threshold:
+        raise HTTPException(422, "Confirm both figures against the firm's 3% rule")
+    saved = await store.save_dashboard_opening(connection_id, principal.user_id, body.firm_day,
+                                               body.opening_equity, pg.DASHBOARD_SOURCE)
+    if not saved:
+        raise HTTPException(409, "Check the current account and firm day")
+    _private(response)
+    return {"connection_id": connection_id, "firm_day": body.firm_day, "saved": True}
+
+
 class FirmDayBody(BaseModel):
     """The firm's own opening figures for one firm day, copied from the firm's dashboard."""
     firm_day: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -470,6 +501,9 @@ async def put_firm_day_reference(connection_id: int, body: FirmDayBody, response
     """Record the opening balance/equity the firm shows for one of its trading days, so the daily
     loss reference for that day can be verified. Stored in TaliTrade only; nothing is sent to the
     broker or the firm. Owner from the session only; another user's connection answers 404."""
+    from app.services.matchtrader_api.progress import DASHBOARD_SOURCE
+    if body.firm_shown_at == DASHBOARD_SOURCE:
+        raise HTTPException(422, "Invalid display time")
     if body.opening_balance is None and body.opening_equity is None:
         raise HTTPException(status_code=422, detail="Enter the opening balance, the opening equity, or both")
     try:
