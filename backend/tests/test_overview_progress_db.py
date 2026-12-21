@@ -274,6 +274,8 @@ def test_late_funding_only_supports_the_owners_static_floor_after_full_import(ct
     from tests.test_history_import import until_settled
     monkeypatch.setenv("TALITRADE_MT_API_INITIAL_BACKFILL_DAYS", "7")
     monkeypatch.setenv("TALITRADE_ACCOUNT_SETUP_ENABLED", "true")
+    # The lower-of rule requires the synthetic owner to be the sole founder.
+    monkeypatch.setenv("TALITRADE_DISCIPLINE", ALICE)
     store = setup_store(ctx, monkeypatch)
     day = 86_400_000
 
