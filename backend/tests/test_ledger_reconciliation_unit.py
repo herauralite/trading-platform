@@ -291,3 +291,26 @@ def test_late_deposit_without_independent_evidence_is_not_verified(change):
     dd = row(pg.build(f, "UTC"), "overall_drawdown")
     assert dd["status"] == "unconfirmed" and "opening" not in dd
     assert dd["fraction"] is None and dd["alert_eligible"] is False
+
+
+@pytest.mark.parametrize("change,code", [
+    (lambda f: setattr(f, "floor_inputs_fresh", False), "feeds"),
+    (lambda f: f.cash[0].update(type="DEPOSIT_ADJUSTMENT"), "deposit_type"),
+    (lambda f: f.cash[0].update(amount=D("99000")), "deposit_size"),
+    (lambda f: f.cash.append(entry("fee", "FEE", "-1", NOW)), "cash_entries"),
+    (lambda f: setattr(f, "first_trade_open", None), "trade_times"),
+    (lambda f: setattr(f, "first_trade_open", CREATED), "chronology"),
+    (lambda f: f.all_trades.update(unvalued=1), "trade_results"),
+    (lambda f: f.all_trades.update(net=D("-1099.76")), "balance"),
+    (lambda f: setattr(f.closed, "stale", True), "trades"),
+    (lambda f: setattr(f, "positions", None), "positions"),
+    (lambda f: f.positions.append({"open_time": CREATED}), "position_time"),
+    (lambda f: f.positions.append({"open_time": NOW - timedelta(hours=1)}), "position_result"),
+    (lambda f: setattr(f, "equity", f.balance - D("1")), "equity"),
+])
+def test_funding_diagnostic_never_authorizes_a_limit(change, code):
+    f = late_funded()
+    change(f)
+    dd = row(pg.build(f, "UTC"), "overall_drawdown")
+    assert dd["funding_issue"] == code and dd["measurement_issue"] == "opening_unidentified"
+    assert dd["status"] == "unconfirmed" and dd["alert_eligible"] is False and dd["fraction"] is None

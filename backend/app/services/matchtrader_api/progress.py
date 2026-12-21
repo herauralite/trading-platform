@@ -1216,7 +1216,7 @@ def daily_loss_higher(f: Facts, fr: dict, size: Decimal | None, row: dict, cash:
     return row
 
 
-def _static_funding_match(f: Facts, cash: Cash, size: Decimal) -> bool:
+def _static_funding_check(f: Facts, cash: Cash, size: Decimal) -> str:
     """Corroborate a late deposit for the static lower-of floor only.
 
     Broker account provisioning can precede funding. Never promote an amount
@@ -1224,34 +1224,47 @@ def _static_funding_match(f: Facts, cash: Cash, size: Decimal) -> bool:
     """
     p, t, deposit = f.profile or {}, f.all_trades, cash.ambiguous_opening
     created, cut = f.account_created_at, f.summary_at
-    if (not f.floor_inputs_fresh or f.summary_stale or not f.setup_enabled
-            or not re.fullmatch(r"funding[ -]?pips", (f.broker_name or "").strip(), re.I)
+    if not f.floor_inputs_fresh or f.summary_stale:
+        return "feeds"
+    if (not f.setup_enabled or not re.fullmatch(r"funding[ -]?pips", (f.broker_name or "").strip(), re.I)
             or not _observed_program(f) or p.get("status") != "saved"
             or p["evaluation"].get("currentPhase") != 1 or f.currency != "USD"
-            or (p.get("size") or {}).get("currency") != f.currency
-            or not created or not cut or cut > f.now or f.balance is None or f.equity is None
-            or not deposit or not deposit.get("id") or deposit["type"] != "DEPOSIT"
-            or size <= 0 or deposit["amount"] != size or len(f.cash) != 1
-            or cash.truncated or cash.duplicates or cash.flows or len(cash.unknown) != 1):
-        return False
+            or (p.get("size") or {}).get("currency") != f.currency):
+        return "profile"
+    if not created or not cut or cut > f.now or f.balance is None or f.equity is None:
+        return "summary"
+    if not deposit or not deposit.get("id") or deposit["type"] != "DEPOSIT":
+        return "deposit_type"
+    if size <= 0 or deposit["amount"] != size:
+        return "deposit_size"
+    if len(f.cash) != 1 or cash.truncated or cash.duplicates or cash.flows or len(cash.unknown) != 1:
+        return "cash_entries"
     at = deposit["at"]
-    if (not f.first_trade_open or not t.get("last") or not t.get("entries")
-            or not (created + FUNDING_WINDOW < at < f.first_trade_open <= t["last"] <= cut)
-            or t.get("unvalued") != 0 or t.get("net") is None or size + t["net"] != f.balance):
-        return False
-    for cov in (f.closed, f.ledgers):
+    if not f.first_trade_open or not t.get("last") or not t.get("entries"):
+        return "trade_times"
+    if not (created + FUNDING_WINDOW < at < f.first_trade_open <= t["last"] <= cut):
+        return "chronology"
+    if t.get("unvalued") != 0 or t.get("net") is None:
+        return "trade_results"
+    if size + t["net"] != f.balance:
+        return "balance"
+    for name, cov in (("trades", f.closed), ("ledger", f.ledgers)):
         if (cov.covers(created, cut) != "verified" or not _current_history(f, cov)
                 or cov.synced_at < t["last"] or cov.gaps or cov.queued):
-            return False
+            return name
     if f.positions is None:
-        return False
+        return "positions"
     net = Decimal(0)
     for pos in f.positions:
-        if not pos.get("open_time") or not at < pos["open_time"] <= cut or pos.get("net_profit") is None:
-            return False
+        if not pos.get("open_time") or not at < pos["open_time"] <= cut:
+            return "position_time"
+        if pos.get("net_profit") is None:
+            return "position_result"
         net += pos["net_profit"]
     # Summary equity and the live position feed must identify the same lower value.
-    return min(f.balance, f.equity) == min(f.balance, f.balance + net)
+    if min(f.balance, f.equity) != min(f.balance, f.balance + net):
+        return "equity"
+    return "matched"
 
 
 def overall_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash, opened: datetime | None) -> dict:
@@ -1299,12 +1312,14 @@ def overall_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash, opened: da
         row["cash_excluded"] = money(flow_sum(flows))
     if peak_kind == "starting_size":
         opening_note(row, cash, "starting_size")
-    if (mode == "static" and ref == "lower" and not confirmed and why == "opening_unidentified"
-            and _static_funding_match(f, cash, size)):
-        row["opening"] = {"amount": money(size), "at": iso(cash.ambiguous_opening["at"]),
-                          "basis": "static_balance_reconciliation"}
-        row["alert_eligible"] = False
-        return row
+    if mode == "static" and ref == "lower" and not confirmed and why == "opening_unidentified":
+        check = _static_funding_check(f, cash, size)
+        if check == "matched":
+            row["opening"] = {"amount": money(size), "at": iso(cash.ambiguous_opening["at"]),
+                              "basis": "static_balance_reconciliation"}
+            row["alert_eligible"] = False
+            return row
+        row["funding_issue"] = check
     if not confirmed:
         unconfirm(row, why)
     unexplained(row, cash.unknown, f)
