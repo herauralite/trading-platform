@@ -368,6 +368,7 @@ def check(browser, width, founder):
             page.frame_locator("#telegramWidget iframe").get_by_text("Sign in fixture").click()
             expect(page.locator("#entryWelcome.lifetime")).to_be_visible()
             expect(welcome.locator("h2")).to_have_text("You’ve unlocked lifetime Pro.")
+            expect(welcome).to_contain_text("Thank you for believing in TaliTrade from the start.")
             expect(welcome).to_contain_text("No payment required.")
             expect(page.locator("#linkWelcome h2")).to_have_text("Choose your firm")
             assert welcome.evaluate("d=>d.scrollWidth<=d.clientWidth+1")
