@@ -128,7 +128,10 @@ def check(browser, width, founder):
                     state.update(status="paused", reason="You paused paper monitoring.", summary=None)
             return reply(state)
         if path == "/guardian-pro/plan/status":
-            return reply(dict(mode="sandbox", action="portal" if founder else "checkout", entitled=founder))
+            return reply(dict(mode="sandbox", action="none" if founder else "checkout", entitled=founder,
+                              source="community" if founder else None,
+                              quote=None if founder else dict(price_id="price_preview", amount=1200,
+                                                             currency="usd", interval="month")))
         reads.append(path)
         if path == "/auth/me":
             uid = "900000001" if founder else "900000002"
@@ -196,7 +199,11 @@ def check(browser, width, founder):
             expect(page.locator("#dialog [data-confirm-remove]")).to_be_visible()
             page.locator("#dialog [data-close]").first.click()
             page.locator(".navitem[data-page=home]:visible").first.click()
-        launch.click()
+        shield = page.locator("#top [data-guardian-pro]")
+        expect(shield).to_be_visible()
+        expect(shield).to_have_accessible_name("Guardian Pro")
+        expect(page.locator("#top [data-reset]")).to_have_count(0)
+        shield.click()
         panel = page.locator("#gp")
         expect(panel).to_be_visible()
         expect(panel).to_contain_text("TEST-7")
@@ -210,6 +217,8 @@ def check(browser, width, founder):
         expect(panel).to_contain_text("0.65R")
         arm = panel.locator('[data-pro="arm"]')
         if founder:
+            expect(panel.locator('[data-pro="checkout"]')).to_have_count(0)
+            expect(panel).to_contain_text("Included with your community")
             expect(arm).to_be_disabled()
             panel.locator("[data-consent]").check()
             expect(arm).to_be_enabled()
@@ -227,6 +236,17 @@ def check(browser, width, founder):
             expect(gap).to_have_value("0.65")
         else:
             expect(arm).to_have_count(0)
+            panel.locator('[data-pro="checkout"]').click()
+            offer = page.locator("#mp")
+            expect(offer).to_contain_text("$12.00")
+            offer.locator('[data-plan="review"]').click()
+            expect(offer).to_contain_text("Renews monthly")
+            expect(offer.locator('[data-plan="checkout"]')).to_be_visible()
+            assert offer.evaluate("p=>p.scrollWidth<=p.clientWidth+1")
+            offer.locator('[data-plan="overview"]').click()
+            offer.locator('[data-plan="back"]').click()
+            expect(gap).to_have_value("0.65")
+            panel.locator('[data-pro="review"]').click()
             expect(panel.locator('[data-pro="checkout"]')).to_be_visible()
             assert not updates
         panel.locator('[data-pro="replay"]').click()

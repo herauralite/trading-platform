@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import jsdom from 'jsdom'
 const {JSDOM,requestInterceptor}=jsdom
 const html=fs.readFileSync(new URL('./index.html',import.meta.url),'utf8')
-const scripts=new Set(['workspace-data.js','protection.js','visual-data.js','review-data.js','entry-data.js'])
+const scripts=new Set(['workspace-data.js','protection.js','membership.js','visual-data.js','review-data.js','entry-data.js'])
 const resources=requestInterceptor(req=>{
  const u=new URL(req.url),name=u.pathname.split('/').pop()
  if(u.origin==='https://www.talitrade.com'&&scripts.has(name))return new Response(fs.readFileSync(new URL('./'+name,import.meta.url)),{headers:{'Content-Type':'application/javascript'}})
@@ -884,7 +884,7 @@ test('First visit shortcuts keep the selected connection and gated setup flow',a
   const profile=()=>click(w,'button.profile-avatar')
   profile()
   assert.deepEqual(Array.from(w.document.querySelectorAll('#dialog .menurow b'),b=>b.textContent),
-   ['Phase & limits','Guardian Pro','Add account','Workspace settings','Sign out on this browser'])
+   ['Phase & limits','Guardian Pro','Add account','Membership','Workspace settings','Sign out on this browser'])
   assert.match(q(w,'.menurow[data-profile-id="mtapi:7"]').textContent,/1234/)
   click(w,'.menurow[data-profile-id]')
   await until(()=>q(w,'#linkRules'))

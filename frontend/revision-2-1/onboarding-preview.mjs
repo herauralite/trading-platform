@@ -105,7 +105,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (u.pathname === '/landing/scenes.js') return send(200, fs.readFileSync(path.join(dir,'../public/landing/scenes.js')), TYPES['.js'])
     if (u.pathname === '/founder-beta') return send(200, page(), TYPES['.html'])
     if (u.pathname === '/__preview/reset') { backends[u.searchParams.get('scenario')] = null; return send(200, {ok: true}) }
-    if (['/entry-data.js', '/workspace-data.js','/protection.js','/visual-data.js', '/review-data.js'].includes(u.pathname)) return send(200, fs.readFileSync(path.join(dir, u.pathname.slice(1))), TYPES['.js'])
+    if (['/entry-data.js', '/workspace-data.js','/protection.js','/membership.js','/visual-data.js', '/review-data.js'].includes(u.pathname)) return send(200, fs.readFileSync(path.join(dir, u.pathname.slice(1))), TYPES['.js'])
     if (u.pathname.startsWith('/__preview/api/')) {
       const scenario = String(req.headers.authorization || '').replace(/^Bearer preview-/, '')
       if (!SCENARIOS[scenario]) return send(401, {detail: 'no preview session'})

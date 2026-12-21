@@ -37,6 +37,7 @@
     }
   ],
   "rewrites": [
+    { "source": "/pro", "destination": "/pro.html" },
     {
       "source": "/",
       "destination": "/landing.html"

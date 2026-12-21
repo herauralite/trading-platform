@@ -12,7 +12,7 @@ from sqlalchemy import text
 
 from app.services.account_setup import config as setup
 from app.services.matchtrader_api import config, read_models
-from app.services.guardian_pro import membership, policy
+from app.services.guardian_pro import community, membership, policy
 
 log = logging.getLogger(__name__)
 MAX_IDLE = timedelta(seconds=60)
@@ -125,6 +125,9 @@ async def _context(conn, params):
 
 async def _grant(conn, user, now):
     until = beta_expiry(user)
+    # A listed member's paper watch should survive a separate subscription ending.
+    if (not until or until <= now) and community.enabled():
+        until = await community.grant_expiry(conn, user, now)
     if not until or until <= now:
         until = await membership.grant_expiry(conn, user, now) if membership.enabled() else None
     return until if until and until > now else None

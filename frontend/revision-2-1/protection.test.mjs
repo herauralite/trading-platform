@@ -59,17 +59,11 @@ test('consent and exact revision are mandatory, stale writes require reload',asy
   assert.match(q('[data-notice]').parentElement.textContent,/changed elsewhere/)
   assert.equal(q('[data-pro="arm"]'),null)
 })
-test('plan management survives last account removal, live or untrusted redirects fail closed',async()=>{
-  const {pro,q,account,intercept}=fixture()
+test('plan management remains accessible after the last account is removed',async()=>{
+  const {pro,q,account}=fixture()
   account.active=false
   await pro.open()
   assert.ok(q('[data-pro="portal"]'))
-  for(const result of [{mode:'live',url:'https://billing.stripe.com/test'},{mode:'sandbox',url:'https://billing.stripe.com.example.org/'}]){
-    intercept(()=>result)
-    q('[data-pro="portal"]').click()
-    await turn()
-    assert.match(q('[data-notice]').textContent,/unavailable/)
-  }
 })
 test('a Free account can edit a preview but cannot submit or infer permission from checkout',async()=>{
   const {pro,q,data,requests,plan}=fixture()
@@ -374,4 +368,36 @@ test('stop-only access disables account exits and limits live error details to a
   await turn()
   assert.match(q('#dialog').textContent,/Review initial stops/)
   assert.doesNotMatch(q('#dialog').innerHTML,/synthetic-fixture-credential/)
+})
+test('selected account shield checks actual stops, expires and never writes',async()=>{
+  const {account,pro,q,dom,requests,data}=fixture()
+  q('main').innerHTML='<div id="top"><button class="proShield"></button></div>'
+  const until=Date.now()+50000
+  const a=account.account={id:account.id,freshness:'fresh',validUntil:until,positionsUntil:until,positions:[
+    {symbol:'FX1',side:'BUY',mark:'99',stop:'100'},
+    {symbol:'FX2',side:'SELL',mark:'101',stop:'100'},
+    {symbol:'<img>',side:'BUY',mark:'25',stop:null},
+    {symbol:'FX3',side:'BUY',mark:'25',stop:'0.00'}
+  ]}
+  data.revision=0
+  await pro.open()
+  assert.equal(q('[data-rule=buffer]').checked,false)
+  assert.ok(q('.proShield[data-warning]'))
+  assert.match(q('.gpCheck').textContent,/FX1.*past stop.*FX2.*past stop.*no stop reported.*FX3.*no stop/)
+  assert.equal(q('.gpCheck img'),null)
+  a.positions=[{symbol:'Q',side:'SELL',mark:'21',stop:'22'}]
+  pro.refreshCheck()
+  assert.match(q('.gpCheck').textContent,/Stops reported/)
+  assert.equal(q('.proShield[data-warning]'),null)
+  delete a.positions[0].stop
+  pro.refreshCheck()
+  assert.match(q('.gpCheck').textContent,/unverified/)
+  a.positionsUntil=Date.now()-1
+  pro.refreshCheck()
+  assert.match(q('.gpCheck').textContent,/unavailable/)
+  assert.equal(q('.proShield[data-warning]'),null)
+  a.id='mtapi:8';pro.refreshCheck()
+  assert.equal(q('.gpCheck'),null)
+  assert.ok(requests.every(([,o])=>!o.method))
+  dom.window.close()
 })

@@ -14,7 +14,7 @@ function founderBeta() {
       const assets = resolve(dir, 'revision-2-1')
       await mkdir(assets, { recursive: true })
       let html = await readFile(resolve(source, 'index.html'), 'utf8')
-      for (const name of ['workspace-data.js','protection.js','visual-data.js', 'review-data.js', 'entry-data.js']) {
+      for (const name of ['workspace-data.js','protection.js','membership.js','visual-data.js', 'review-data.js', 'entry-data.js']) {
         const original = '<script src="./' + name + '"></script>'
         if (!html.includes(original)) throw new Error('Founder beta script marker missing')
         html = html.replace(original, '<script src="/revision-2-1/' + name + '"></script>')
