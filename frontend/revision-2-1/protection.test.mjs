@@ -449,3 +449,22 @@ test('paper account explains firm restriction without asking for an execution ke
   assert.match(q('[data-access]').textContent,/FundingPips/)
   assert.equal(q('[data-broker-token]'),null)
 })
+
+test('firm authorization can allow stops while refusing account exits even with fresh history',async t=>{
+  const f=liveFixture(),{dom,data,btn,q,pro,consents}=f
+  t.after(()=>dom.window.close())
+  data.live.review.allow_exits=false
+  data.live.review.approval_until='2099-01-01T00:00:00Z'
+  data.fresh_history=true
+  await pro.open()
+  for(const key of ['buffer','profit']){
+    const input=q('[data-rule='+key+']')
+    assert.equal(input.disabled,true)
+    assert.equal(input.checked,false)
+  }
+  assert.match(q('#dialog').textContent,/stop adjustments only/)
+  btn('review').click()
+  assert.equal(consents().length,1)
+  assert.match(q('#dialog').textContent,/Approval ends/)
+  assert.doesNotMatch(q('#dialog').textContent,/close covered positions/)
+})

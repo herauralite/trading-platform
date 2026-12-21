@@ -124,3 +124,59 @@ def test_manual_stop_change_blocks_account_exit():
     data = snapshot(trade(stop="95"), equity="47580", now=now)
     with pytest.raises(ex.Halt, match="broker stop changed"):
         ex.evaluate(data, 7, now, policy.DEFAULTS, APPROVAL, memory)
+
+
+def _firm_fixture():
+    account = dict(ACCOUNT, broker_name="Funding-Pips", setup_version=5)
+    review = {k: account[k] for k in ("id", "generation", "setup_version", "account_type",
+                                       "broker_name", "platform_host")}
+    review.update(hosted_matchtrader=True, program="Synthetic evaluation", reference="synthetic-only",
+                  actions="tighten_stops", expires_at=(NOW + timedelta(minutes=15)).isoformat())
+    cfg = dict(broker=account["broker_name"], host=account["platform_host"], account_type="DEMO",
+               generation=account["generation"], owner=OWNER, hosted_automation_approved=True,
+               expires_at=APPROVAL.until.isoformat(), instruments={"US30": dict(tick="1", min_distance="0")})
+    return account, cfg, review
+
+
+@pytest.mark.parametrize("change", [
+    None, dict(hosted_matchtrader=False), dict(hosted_matchtrader=1), dict(id=8), dict(generation=True),
+    dict(generation=3), dict(setup_version=4), dict(account_type="REAL"), dict(platform_host="other.invalid"),
+    dict(broker_name="Other"), dict(reference=" "), dict(program=""), dict(actions="full"),
+    dict(expires_at=NOW.isoformat()), dict(expires_at="2099-01-01"), dict(expires_at=None),
+])
+def test_firm_clearance_rejects_broad_expired_or_mismatched_approval(monkeypatch, change):
+    account, cfg, review = _firm_fixture()
+    if change is not None:
+        cfg["firm_clearance"] = {**review, **change}
+    monkeypatch.setenv(ex.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"7": cfg}))
+    with pytest.raises(ex.Halt):
+        ex.permission(account, NOW)
+
+
+def test_firm_clearance_limits_actions_and_invalidates_changed_consent(monkeypatch):
+    account, cfg, review = _firm_fixture()
+    cfg["firm_clearance"] = review
+
+    def read():
+        monkeypatch.setenv(ex.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"7": cfg}))
+        return ex.permission(account, NOW)
+
+    approval = read()
+    assert approval.until == NOW + timedelta(minutes=15) and not approval.allow_exits
+    data = snapshot(trade("110"))
+    result, actions = ex.evaluate(data, 7, NOW, STOPS, approval)
+    assert actions == [("tighten", "sensitive-ticket", Decimal("100"))]
+    for rules in (policy.DEFAULTS, dict(STOPS, profit=True)):
+        with pytest.raises(ex.Halt, match="tightening stops only"):
+            ex.evaluate(data, 7, NOW, rules, approval)
+    old = live._review(account, approval, 0, data, NOW)
+    assert not old["allow_exits"] and review["reference"] not in str(old)
+    review["actions"] = "tighten_stops_and_close"
+    updated = read()
+    assert updated.allow_exits and updated.fingerprint != approval.fingerprint
+    assert old["scope"] != live._review(account, updated, 0, data, NOW)["scope"]
+    with pytest.raises(ex.Halt):
+        ex.permission(account, approval.until)
+    del cfg["firm_clearance"]
+    with pytest.raises(ex.Halt):
+        read()
