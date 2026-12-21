@@ -62,6 +62,66 @@ async def ensure_schema():
             )
         """))
 
+        # Keep the receipt independent of grants. Existing roster rows need no backfill.
+        await conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS guardian_pro_welcomes (
+                owner_id TEXT NOT NULL,
+                member_id TEXT NOT NULL,
+                seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(owner_id, member_id),
+                FOREIGN KEY(owner_id, member_id)
+                    REFERENCES guardian_pro_founders(owner_id, member_id) ON DELETE CASCADE
+            )
+        """))
+
+
+def _welcome_scope(member):
+    owner = os.getenv(discipline.ENV_FLAG, "").strip()
+    if not can_manage_founders(owner) or not valid_id(member) or member == owner:
+        return None
+    return {"owner": owner, "member": member}
+
+
+async def welcome_pending(member):
+    """Only an active roster entry can trigger the founding-member greeting."""
+    params = _welcome_scope(member)
+    if not params:
+        return False
+    try:
+        async with _engine().connect() as conn:
+            return bool(await conn.scalar(text("""
+                SELECT 1 FROM guardian_pro_founders f
+                LEFT JOIN guardian_pro_welcomes w USING (owner_id, member_id)
+                WHERE f.owner_id=:owner AND f.member_id=:member
+                  AND f.revoked_at IS NULL AND w.seen_at IS NULL
+            """), params))
+    except Exception:
+        # A missing receipt must never block an otherwise valid plan.
+        return False
+
+
+async def acknowledge_welcome(member):
+    params = _welcome_scope(member)
+    if not params:
+        raise HTTPException(404, "Not Found")
+    try:
+        async with _engine().begin() as conn:
+            active = await conn.scalar(text("""
+                SELECT 1 FROM guardian_pro_founders
+                WHERE owner_id=:owner AND member_id=:member AND revoked_at IS NULL
+                FOR UPDATE
+            """), params)
+            if not active:
+                raise HTTPException(404, "Not Found")
+            await conn.execute(text("""
+                INSERT INTO guardian_pro_welcomes (owner_id, member_id) VALUES (:owner, :member)
+                ON CONFLICT (owner_id, member_id) DO NOTHING
+            """), params)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, "Could not save the welcome.") from None
+
 
 async def _lookup(user_id, conn=None):
     if not enabled():
