@@ -139,6 +139,44 @@ async def _secret(db):
         return await conn.scalar(text("SELECT secret FROM guardian_pro_live WHERE connection_id=1"))
 
 
+async def _history(db):
+    async with db.connect() as conn:
+        return (await conn.execute(text("""SELECT revision,event_kind,details
+            FROM guardian_pro_execution_audit WHERE connection_id=1 ORDER BY event_id"""))).all()
+
+
+async def test_failed_audit_prevents_broker_request(linked, monkeypatch):
+    db, _, broker, _ = linked
+    await _arm()
+    audit = live._audit
+
+    async def reject_reservation(conn, params, revision, kind, **details):
+        await audit(conn, params, revision, kind, **details)
+        if kind == "reserved":
+            raise RuntimeError("rollback")
+
+    monkeypatch.setattr(live, "_audit", reject_reservation)
+    await _move(db, broker)
+    await live.sweep()
+    assert not broker.writes and await _secret(db) is None
+    assert [r.event_kind for r in await _history(db)] == ["owner_consent", "interrupted"]
+
+
+async def test_restart_stops_once_and_history_outlives_ui_window(linked):
+    db, _, broker, _ = linked
+    await _arm()
+    await live.ensure_schema()
+    await live.ensure_schema()
+    assert not broker.writes and await _secret(db) is None
+    for _ in range(40):
+        await live.change(OWNER, 1, "stop", 0)
+    rows = await _history(db)
+    assert [r.event_kind for r in rows] == ["owner_consent", "restart"] + ["owner_stop"] * 40
+    assert rows[1].details == {"status": "stopped"}
+    async with db.connect() as conn:
+        assert len(await conn.scalar(text("SELECT events FROM guardian_pro_live"))) == 40
+
+
 async def test_linked_live_no_plan_owner_only_and_single_dispatch(linked, monkeypatch):
     db, prefs, broker, expires = linked
     with pytest.raises(read_models.NotFound):
@@ -170,6 +208,18 @@ async def test_linked_live_no_plan_owner_only_and_single_dispatch(linked, monkey
     assert stopped["status"] == "stopped" and await _secret(db) is None
     await live.sweep()
     assert len(broker.writes) == 1
+    rows = await _history(db)
+    assert [r.event_kind for r in rows] == [
+        "owner_consent", "reserved", "broker_readback", "batch_confirmed", "owner_stop"]
+    consent, reservation, confirmed, batch, _ = rows
+    action = reservation.details["actions"][0]
+    assert consent.details["positions"] == [action["position"]] and len(action["position"]) == 64
+    assert confirmed.details["action_id"] == action["action_id"]
+    assert batch.details["reserved_revision"] == confirmed.revision == reservation.revision
+    assert Decimal(confirmed.details["previous_stop"]) == 90
+    assert Decimal(confirmed.details["confirmed_stop"]) == Decimal(action["target_stop"]) == 115
+    assert TOKEN not in str(rows) and '"12345"' not in json.dumps([r.details for r in rows])
+    assert not any(key in str(rows) for key in ("external_login", "user_id", "secret", "ticket"))
     paper = await store.account(OWNER, 1, "arm", revision=0, rules=STOPS)
     assert paper["status"] == "watching"
     with pytest.raises(store.Conflict):
@@ -195,6 +245,9 @@ async def test_unknown_dispatch_cannot_retry_or_rearm(linked):
         await conn.execute(text("UPDATE guardian_pro_live SET checked_at=now()-interval '2 minutes'"))
     reviewed = await live.change(OWNER, 1, "acknowledge", state["revision"])
     assert reviewed["status"] == "stopped" and await _secret(db) is None
+    rows = await _history(db)
+    assert [r.event_kind for r in rows] == ["owner_consent", "reserved", "interrupted", "owner_review"]
+    assert rows[2].details["unresolved"] is True
 
 
 async def test_archive_undo_and_grant_revocation_do_not_restore_consent(linked, monkeypatch):
@@ -292,6 +345,10 @@ async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monk
     assert len(broker.writes) == 1
     assert (await live.read(OWNER, 1))["status"] == "stopped"
     assert await _secret(db) is None
+    rows = await _history(db)
+    assert rows[2].event_kind == "broker_readback" and rows[2].details["position_absent"]
+    assert rows[2].details["action_id"] == str(broker.writes[0][1])
+    assert rows[2].details["confirmed_stop"] is None
     await live._check(OWNER, 1, armed["revision"], checked, "active")
     assert len(broker.writes) == 1
 
@@ -354,6 +411,7 @@ async def test_stop_update_requires_matching_broker_readback(linked, monkeypatch
     state = await live.read(OWNER, 1)
     assert writes == [{"slPrice": 115}]
     assert paths[-2:] == [("PATCH", "/v1/positions/A"), ("GET", "/v1/positions")]
+    assert any(r.event_kind == "broker_readback" for r in await _history(db)) is applied
     if applied:
         assert state["status"] == "active" and "Broker confirmed" in state["reason"]
     else:
