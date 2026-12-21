@@ -404,3 +404,55 @@ def test_manual_daily_never_carries_over_or_enables_other_accounts(change):
     change(f)
     r = row(pg.build(f, "UTC"), "daily_loss")
     assert not r["measurable"] and not r["alert_eligible"] and "remaining" not in r
+
+
+def live_debit():
+    f = charged()
+    f.dashboard_owner = True
+    f.positions = [{"external_id": "P-open", "open_time": NOW - timedelta(hours=2),
+                    "profit": D("81"), "commission": D("0"), "swap": D("-0.75"), "net_profit": D("80.25")}]
+    f.equity = f.balance + D("80.25")
+    f.cash.append(entry("overnight", "SWAP", "-0.75", NOW - timedelta(minutes=45)))
+    return f
+
+
+def test_single_open_debit_only_adjusts_balance_and_expires_with_position():
+    f = live_debit()
+    def floor():
+        return row(pg.build(f, "UTC"), "overall_drawdown")
+    dd = floor()
+    assert dd["open_swap_in_balance"] and dd["remaining"] == "8899.50"
+    assert dd["current"] == "98899.50" and not dd["alert_eligible"]
+    f.positions[0].update(profit=D("-8900"), net_profit=D("-8900.75"))
+    f.equity = f.balance - D("8900.75")
+    dd = floor()
+    assert dd["remaining"] == "-0.50" and dd["status"] == "breached"
+    f.positions = []
+    assert floor()["status"] == "unconfirmed"
+    f.charge_totals[("SWAP", D("-0.75"))] = 1
+    f.balance = f.equity
+    f.all_trades.update(net=D("-10000.50"))
+    assert floor()["remaining"] == "-0.50" and "open_swap_in_balance" not in floor()
+
+
+@pytest.mark.parametrize("change", [
+    lambda f: setattr(f, "dashboard_owner", False),
+    lambda f: f.positions[0].update(net_profit=D("80.24")),
+    lambda f: f.positions[0].update(commission=None),
+    lambda f: f.positions[0].update(swap=None),
+    lambda f: f.positions[0].update(external_id=""),
+    lambda f: f.positions.append(f.positions[0].copy()),
+    lambda f: f.cash[-1].update(amount=D("-0.74")),
+    lambda f: f.cash[-1].update(at=NOW - timedelta(hours=3)),
+    lambda f: f.cash[-1].update(type="COMMISSION"),
+    lambda f: f.cash.append(entry("dup", "SWAP", "-0.75", NOW - timedelta(minutes=5))),
+    lambda f: f.cash.append(entry("credit", "CREDIT_IN", "0.75", NOW - timedelta(minutes=5))),
+    lambda f: setattr(f, "balance", f.balance - D("0.75")),
+    lambda f: setattr(f, "floor_inputs_fresh", False),
+    lambda f: setattr(f, "equity", f.balance - D("1")),
+])
+def test_unmatched_open_cost_keeps_floor_unconfirmed(change):
+    f = live_debit()
+    change(f)
+    dd = row(pg.build(f, "UTC"), "overall_drawdown")
+    assert "open_swap_in_balance" not in dd and not dd["alert_eligible"] and dd["status"] == "unconfirmed"
