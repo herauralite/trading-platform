@@ -328,14 +328,15 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const live=p.data.live
     const firm=String(context()?.account?.firm||p.name||'').toLowerCase().replace(/[^a-z]/g,'')
     const message=live&&!live.eligible?live.reason:!live?
-      (firm.includes('fundingpips')?'TaliTrade has not enabled hosted execution for FundingPips.':'Broker execution is off for this account.')+
+      (firm.includes('fundingpips')?'FundingPips live protection requires firm approval for your login. Execution is off.':'Broker execution is off for this account.')+
       ' Replacing your sync key cannot enable it. Manage stops in Match-Trader.':
       !reviewed(live)?'Refresh to review your current positions before setup.':''
     return message?'<details class="gpGuide" data-access><summary>Live setup unavailable</summary><p>'+e(message)+'</p></details>':''
   }
   function edit(p){
     const r=p.rules
-    const stopsOnly=p.live&&p.data.fresh_history===false
+    const restricted=p.live&&p.data.live?.review?.allow_exits===false
+    const stopsOnly=restricted||p.live&&p.data.fresh_history===false
     if(stopsOnly)r.buffer=r.profit=false
     const rows=fields.map(([key,title,help,spec])=>{
       if(p.live){
@@ -355,7 +356,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     paint(p,'edit','<div class="gpLead">'+modes+'<h3>Set your guardrails</h3><p>'+intro+'</p></div>'+
       accessNote(p)+
       (replaceKey&&eligible(context())&&!monitoring(p.data?.live)&&p.data?.status==='off'?button('replace-key','Replace linked API key'):'')+
-      (stopsOnly?'<p class="protectionOff">Account exits need faster history checks. You can still use stop rules.</p>':'')+
+      (restricted?'<p class="protectionOff">This login allows stop adjustments only. Guardian cannot close positions.</p>':
+       stopsOnly?'<p class="protectionOff">Account exits need faster history checks. You can still use stop rules.</p>':'')+
       '<div class="gpEditor"><div class="gpGuide"><div data-example>'+scenario(r,p.live)+'</div><small>1R is the distance from entry to the first protective stop Guardian observes. Entry excludes fees.</small></div>'+
       '<div class="gpRules">'+rows+'</div></div><div class="gpActions">'+button('review',p.live?'Review live rules':'Review rules',true)+
         button('replay','Trade replay')+'</div>'+
@@ -403,7 +405,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const r=p.rules,stops=r.breakeven||r.trail,exits=r.buffer||r.profit
     const review=p.data.live.review
     p.scope=review.scope
-    const positions='<h3>Covered positions · '+review.positions.length+'</h3><ul class="gpSummary" data-covered>'+
+    if(exits&&review.allow_exits===false)return edit(p)
+    const positions=(review.approval_until?'<small>Approval ends '+e(stamp(review.approval_until))+'</small>':'')+'<h3>Covered positions · '+review.positions.length+'</h3><ul class="gpSummary" data-covered>'+
       review.positions.map(x=>'<li>'+e(x.symbol)+' · '+e(x.side)+' · '+e(x.volume)+' lots<br>Entry '+e(x.open_price)+' · Stop '+e(x.sl_price||'None')+'</li>').join('')+'</ul>'
     const rights=[stops?'update positions':null,exits?'close positions':null].filter(Boolean).join(' and ')
     paint(p,'live-review','<div class="gpLead"><h3>Review live protection</h3>'+
@@ -490,7 +493,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       if(!p.live||p.mode!=='live-review'||!canArm(p.data)||!eligible(context())||!confirmed(p)||problem(p.rules))return
       const input=p.root.querySelector('[data-broker-token]')
       if(!input||!/^\S{20,4096}$/.test(input.value.trim()))return
-      if(!p.scope||p.scope!==l.review.scope){wipe(p);return open()}
+      if((l.review.allow_exits===false&&(p.rules.buffer||p.rules.profit))||!p.scope||p.scope!==l.review.scope){wipe(p);return open()}
       Object.assign(body,{scope:p.scope,rules:p.rules,consent:true,token:input.value.trim(),
         permissions:{stops:p.rules.breakeven||p.rules.trail,exits:p.rules.buffer||p.rules.profit}})
       wipe(p)

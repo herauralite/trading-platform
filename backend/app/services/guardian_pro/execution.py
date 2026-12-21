@@ -29,14 +29,41 @@ class Permission:
     until: datetime
     limits: dict
     fingerprint: str
+    allow_exits: bool = True
+
+
+def _firm_clearance(account, cfg, now, until):
+    """Only operator-reviewed records can describe a firm's written authorization."""
+    label = (account["platform_host"] + account["broker_name"]).casefold()
+    fundingpips = "fundingpips" in re.sub("[^a-z]", "", label)
+    if not fundingpips and "firm_clearance" not in cfg:
+        return until, True
+    reason = "Live protection needs current firm approval for this login and program."
+    review = cfg.get("firm_clearance")
+    require(isinstance(review, dict) and review.get("hosted_matchtrader") is True, reason)
+    for key in ("id", "generation", "setup_version"):
+        require(type(review.get(key)) is int and review[key] == account.get(key), reason)
+    for key in ("account_type", "broker_name", "platform_host"):
+        require(review.get(key) == account[key], reason)
+    for key in ("program", "reference"):
+        value = review.get(key)
+        require(isinstance(value, str) and value.isprintable() and 0 < len(value.strip()) <= 128, reason)
+    scope = review.get("actions")
+    require(scope in ("tighten_stops", "tighten_stops_and_close"), reason)
+    expires = datetime.fromisoformat(review["expires_at"].replace("Z", "+00:00"))
+    require(expires.utcoffset() is not None and expires > now, reason)
+    return min(until, expires), scope == "tighten_stops_and_close"
+
+
+def check_actions(approval, rules):
+    require(approval.allow_exits or not (rules["profit"] or rules["buffer"]),
+            "This login is approved for tightening stops only. Turn off both account exit rules.")
 
 
 def permission(account, now):
     """An independent operator approval. A plan, account type or user toggle cannot grant rights."""
     host, broker = account["platform_host"], account["broker_name"]
     require(host and host != "unverified" and broker, "Verify the broker identity first.")
-    require("fundingpips" not in re.sub("[^a-z]", "", (host + broker).lower()),
-            "FundingPips hosted execution is unavailable. Read-only monitoring is unchanged.")
     try:
         cfg = json.loads(os.environ[PREFIX+"EXECUTION_ACCOUNTS"])[str(account["id"])]
         if (cfg["owner"] != account["user_id"] or cfg["host"] != host or cfg["broker"] != broker
@@ -49,7 +76,8 @@ def permission(account, now):
                   for symbol, spec in cfg["instruments"].items()}
         if not limits or until <= now or until.utcoffset() is None:
             raise ValueError
-        return Permission(until, limits, policy._digest(json.dumps(cfg, sort_keys=True)))
+        until, allow_exits = _firm_clearance(account, cfg, now, until)
+        return Permission(until, limits, policy._digest(json.dumps(cfg, sort_keys=True, allow_nan=False)), allow_exits)
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         raise Halt("This account needs current broker and operator approval for live protection.") from None
 
@@ -75,6 +103,7 @@ def verify_positions(rows, positions):
 
 def evaluate(snapshot, cid, now, rules, approval, memory=None):
     """Return (policy output, ordered actions). A simulated stop crossing never causes a market order."""
+    check_actions(approval, rules)
     prior = memory and memory["state"]
     result = policy.evaluate(snapshot, cid, now, rules, prior)
     if result["status"] == "paused":

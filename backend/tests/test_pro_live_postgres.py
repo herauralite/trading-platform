@@ -361,3 +361,32 @@ async def test_stop_update_requires_matching_broker_readback(linked, monkeypatch
         assert "Broker confirmed" not in state["reason"]
     await live.sweep()
     assert len(writes) == 1
+
+
+async def test_scoped_firm_review_revoked_before_dispatch(linked, monkeypatch):
+    db, _, broker, expires = linked
+    key = live.PREFIX + "EXECUTION_ACCOUNTS"
+    approvals = json.loads(os.environ[key])
+    config = approvals["1"]
+    config["broker"] = broker.broker_name = "Funding-Pips"
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_connections SET broker_name='Funding-Pips' WHERE id=1"))
+    monkeypatch.setenv(key, json.dumps(approvals))
+    assert not (await live.read(OWNER, 1))["eligible"]
+    config["firm_clearance"] = dict(id=1, setup_version=0, generation=1, broker_name=config["broker"],
+        account_type="DEMO", platform_host=config["host"], hosted_matchtrader=True, program="Synthetic",
+        reference="test-only", expires_at=expires, actions="tighten_stops")
+    monkeypatch.setenv(key, json.dumps(approvals))
+    review = (await live.read(OWNER, 1))["review"]
+    assert not review["allow_exits"]
+    with pytest.raises(Halt, match="tightening stops only"):
+        await live.change(OWNER, 1, "arm", 0, rules=policy.DEFAULTS, token=TOKEN, scope=review["scope"])
+    assert not await _secret(db)
+    assert (await _arm())["status"] == "active"
+    await _move(db, broker)
+    del config["firm_clearance"]
+    monkeypatch.setenv(key, json.dumps(approvals))
+    await live.sweep()
+    state = await live.read(OWNER, 1)
+    assert state["status"] == "stopped" and not state["eligible"]
+    assert not broker.writes and not await _secret(db)

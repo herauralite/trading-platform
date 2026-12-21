@@ -19,7 +19,7 @@ from sqlalchemy import text
 from app.services.guardian_pro import policy, store
 from app.services.guardian_pro.broker import Broker, BrokerError
 from app.services.guardian_pro.execution import (
-    PREFIX, Halt, deadline, evaluate, inventory, permission, require, verify_exit, verify_positions,
+    PREFIX, Halt, check_actions, deadline, evaluate, inventory, permission, require, verify_exit, verify_positions,
 )
 from app.services.matchtrader_api import engine as mt, ratelimit, read_models, worker
 
@@ -116,6 +116,7 @@ async def _interrupt(conn, params, row, now, reason):
 
 def _validate(row, account, now):
     approval = _approval(account, now)
+    check_actions(approval, row["rules"])
     require(row["context"] == {**account, "approval": approval.fingerprint})
     require(now < row["expires_at"] and timedelta(0) <= now-row["checked_at"] < _IDLE,
             "Consent expired or checks were interrupted. Review positions before restarting.")
@@ -167,6 +168,7 @@ def _review(account, approval, revision, snapshot, now):
         raw = json.dumps([account, approval.fingerprint, revision, legs, stops],
                          sort_keys=True, allow_nan=False).encode()
         return {"scope": hmac.digest(_review_key, raw, "sha256").hex(),
+                "allow_exits": approval.allow_exits, "approval_until": approval.until.isoformat(),
                 "positions": [{k: r[k] for k in ("symbol", "side", "volume", "open_price", "sl_price")}
                               for r in rows]}
     except (KeyError, TypeError, ValueError, OverflowError, AttributeError, policy._Pause):
@@ -239,6 +241,7 @@ async def change(user, cid, action, revision, *, rules=None, token=None, scope=N
             raise store.Conflict()
 
     rules = policy.validate_rules(rules)
+    check_actions(approval, rules)
     require(not (rules["profit"] or rules["buffer"]) or store.fresh_history_enabled(),
             "Account exits need the faster history checks.")
     snapshot = await _snapshot(params)
@@ -295,7 +298,8 @@ async def _dispatch(params, row, account, approval, snapshot, result):
             current = await _load(conn, params)
             require(current["status"] == "dispatching" and current["revision"] == row["revision"]
                     and now < until and await _current(conn, params) == account)
-            _validate(current, account, now)
+            approved = _validate(current, account, now)
+            require(not closing or approved.allow_exits, "Account exit permission unavailable.")
             require(trigger_at is None or time.monotonic() - trigger_at < 5)
 
     secret = bytes(row["secret"])
