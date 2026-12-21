@@ -10,7 +10,7 @@ from sqlalchemy import text
 from app.services.account_setup import routes as setup_routes
 from app.services.account_setup.store import SetupStore
 from app.services.matchtrader_api import progress as pg
-from tests.mt_fakes import TOKEN_A, TOKEN_B, closed
+from tests.mt_fakes import TOKEN_A, TOKEN_B, closed, position
 from tests.test_history_import import rounds
 from tests.test_matchtrader_api_db import ALICE, BOB, P, auth, connect, ctx, pytestmark, q, run_db  # noqa: F401
 
@@ -287,9 +287,11 @@ def test_late_funding_only_supports_the_owners_static_floor_after_full_import(ct
         acct["account"]["createTime"] = now - 40 * day
         acct["ledgers"] = [{"id": "Funding", "amount": 100000, "timestamp": now - 30 * day, "type": "DEPOSIT"},
                            {"id": "Fee1", "amount": -0.5, "timestamp": now - 20 * day, "type": "COMMISSION"},
-                           {"id": "Fee2", "amount": -0.5, "timestamp": now - day, "type": "COMMISSION"}]
+                           {"id": "Fee2", "amount": -0.5, "timestamp": now - day, "type": "COMMISSION"},
+                           {"id": "S1", "amount": -0.75, "timestamp": now - 3 * 3600000, "type": "SWAP"}]
+        acct["positions"] = [position("P3", openTime=now - 4 * 3600000, profit=12, swap=-0.75, commission=0, netProfit=11.25)]
         acct["closed"] = [closed("t1", "P1", now - 20 * day, net="-410"), closed("t2", "P2", now - day, net="175")]
-        acct["summary"].update(balance=99765, equity=99765, profit=0)
+        acct["summary"].update(balance=99765, equity=99776.25, profit=11.25)
         cid = (await connect(ctx)).json()["connection"]["id"]
         await rounds(ctx, 2)
         profile = {**EVAL, "firmRules": {**EVAL["firmRules"], "overallRef": "lower",
@@ -308,7 +310,7 @@ def test_late_funding_only_supports_the_owners_static_floor_after_full_import(ct
         assert (await until_settled(ctx, cid))["state"] == "imported"
         await rounds(ctx, 2)
         dd = await floor()
-        assert dd["status"] == "within" and dd["remaining"] == "5765.00", dd
+        assert dd["status"] == "within" and dd["remaining"] == "5764.25" and dd["open_swap_in_balance"], dd
         assert dd["opening"]["basis"] == "static_balance_reconciliation" and not dd["alert_eligible"]
         assert (await ctx.http.get(f"{P}/{cid}/progress", headers=auth(BOB))).status_code == 404
         # Only this owner may record an opening. The DB clock independently
@@ -337,7 +339,7 @@ def test_late_funding_only_supports_the_owners_static_floor_after_full_import(ct
                     assert saved.status_code == 200, saved.text
                 report = (await ctx.http.get(f"{P}/{cid}/progress", headers=auth(ALICE))).json()
                 daily = next(r for r in report["rows"] if r["id"] == "daily_loss")
-                assert daily["remaining"] == "2765.00" and not daily["alert_eligible"]
+                assert daily["remaining"] == "2776.25" and not daily["alert_eligible"]
         # Isolate the read path from worker scheduling. Verify the new snapshot
         # is actually observed before asserting the one-cent rejection.
         async with ctx.db.begin() as conn:

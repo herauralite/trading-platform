@@ -231,7 +231,7 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
             f.balance, f.equity, f.floating, f.summary_at = D(s["balance"]), D(s["equity"]), D(s["profit"]), s["fetched_at"]
             f.summary_stale = bool(fresh["summary"].get("is_stale"))
     if fresh["positions"]["last_success_at"]:
-        rows = (await conn.execute(text("""SELECT external_id, symbol, alias, side, volume, open_price, current_price, sl_price, profit, open_time, net_profit
+        rows = (await conn.execute(text("""SELECT external_id, symbol, alias, side, volume, open_price, current_price, sl_price, profit, open_time, net_profit, commission, swap
                                             FROM mtapi_positions WHERE connection_id = :id ORDER BY open_time NULLS LAST, external_id"""), params)).mappings().all()
         f.positions = [dict(r) for r in rows]
         if f.positions and (await conn.execute(text("SELECT to_regclass('mtapi_market_symbols') IS NOT NULL"))).scalar():
@@ -1339,8 +1339,27 @@ def _check_charges(f: Facts, cash: Cash, deposit: dict) -> str | None:
         if f.charge_totals is None:
             return "charge_record"
         kinds = {k for k, _ in booked}
-        if booked != {key: n for key, n in f.charge_totals.items() if key[0] in kinds}:
-            return "charge_mismatch"
+        closed = Counter({key: n for key, n in f.charge_totals.items() if key[0] in kinds})
+        if booked != closed:
+            # Only one remaining debit on one position, never inferred from
+            # a balance difference. Require the position and ledger to agree.
+            if not f.dashboard_owner or not f.positions or len(f.positions) != 1:
+                return "charge_mismatch"
+            pos = f.positions[0]
+            swap = pos.get("swap")
+            if (swap is None or swap >= 0 or swap != swap.quantize(CENT)
+                    or booked != closed + Counter({("SWAP", swap): 1})
+                    or not pos.get("open_time") or not pos.get("external_id")
+                    or pos.get("profit") is None or pos.get("commission") != 0
+                    or pos["profit"] + swap != pos.get("net_profit")):
+                return "charge_mismatch"
+            # Without a trade key an identical closed swap would be ambiguous.
+            if closed[("SWAP", swap)] or not any(
+                c["type"] == "SWAP" and c["amount"] == swap and pos["open_time"] <= c["at"]
+                for c in extras
+            ):
+                return "charge_mismatch"
+            return "open_swap"
     return None
 
 
@@ -1366,7 +1385,7 @@ def _static_funding_check(f: Facts, cash: Cash, size: Decimal) -> str:
     if size <= 0 or deposit["amount"] != size:
         return "deposit_size"
     issue = _check_charges(f, cash, deposit)
-    if issue:
+    if issue not in (None, "open_swap"):
         return issue
     at = deposit["at"]
     if not f.first_trade_open or not t.get("last") or not t.get("entries"):
@@ -1393,7 +1412,7 @@ def _static_funding_check(f: Facts, cash: Cash, size: Decimal) -> str:
     # Summary equity and the live position feed must identify the same lower value.
     if min(f.balance, f.equity) != min(f.balance, f.balance + net):
         return "equity"
-    return "matched"
+    return "matched_open_swap" if issue == "open_swap" else "matched"
 
 
 def overall_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash, opened: datetime | None) -> dict:
@@ -1429,6 +1448,14 @@ def overall_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash, opened: da
         limit, limit_pct, _ = resolve(e, {"high_water": peak, "starting": size})
         if limit is None:
             return unavailable(row, "This limit's percent has no known reference.", ACT_OVERALL())
+    check = None
+    if mode == "static" and ref == "lower" and not confirmed and why == "opening_unidentified":
+        check = _static_funding_check(f, cash, size)
+        if check == "matched_open_swap":
+            # Closed net reconstructs the unadjusted balance exactly. Charge
+            # the debit to the balance side only. Equity already includes it.
+            current = min(f.balance + f.positions[0]["swap"], f.equity)
+            row["open_swap_in_balance"] = True
     used = max(peak - current, Decimal(0))
     status, label, tone = _status_limit(used, limit)
     frac, ratio = _fraction(used, limit)
@@ -1441,9 +1468,8 @@ def overall_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash, opened: da
         row["cash_excluded"] = money(flow_sum(flows))
     if peak_kind == "starting_size":
         opening_note(row, cash, "starting_size")
-    if mode == "static" and ref == "lower" and not confirmed and why == "opening_unidentified":
-        check = _static_funding_check(f, cash, size)
-        if check == "matched":
+    if check is not None:
+        if check in ("matched", "matched_open_swap"):
             row["opening"] = {"amount": money(size), "at": iso(cash.ambiguous_opening["at"]),
                               "basis": "static_balance_reconciliation"}
             row["alert_eligible"] = False
