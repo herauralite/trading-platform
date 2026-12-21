@@ -307,7 +307,13 @@ def test_late_funding_only_supports_the_owners_static_floor_after_full_import(ct
         assert dd["status"] == "within" and dd["remaining"] == "9765.00", dd
         assert dd["opening"]["basis"] == "static_balance_reconciliation" and not dd["alert_eligible"]
         assert (await ctx.http.get(f"{P}/{cid}/progress", headers=auth(BOB))).status_code == 404
-        acct["summary"].update(balance=99764.99, equity=99764.99)
-        await rounds(ctx)
-        assert (await floor())["measurement_issue"] == "opening_unidentified"
+        # Isolate the read path from worker scheduling. Verify the new snapshot
+        # is actually observed before asserting the one-cent rejection.
+        async with ctx.db.begin() as conn:
+            await conn.execute(text("""UPDATE mtapi_account_summary
+                SET balance=99764.99, equity=99764.99 WHERE connection_id=:id"""), {"id": cid})
+        mismatch = await floor()
+        assert mismatch["current"] == "99764.99", mismatch
+        assert mismatch["measurement_issue"] == "opening_unidentified" and mismatch["status"] == "unconfirmed"
+        assert mismatch["fraction"] is None and mismatch["alert_eligible"] is False
     run_db(ctx, scenario)
