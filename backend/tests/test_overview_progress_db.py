@@ -268,3 +268,52 @@ def test_guardian_bundle_cost_in_disposable_postgres(ctx, monkeypatch, capsys):
                 event.remove(engine, "begin", count_begin)
 
     run_db(ctx, scenario)
+
+
+def test_late_funding_only_supports_the_owners_static_floor_after_full_import(ctx, monkeypatch):
+    from tests.test_history_import import until_settled
+    monkeypatch.setenv("TALITRADE_MT_API_INITIAL_BACKFILL_DAYS", "7")
+    monkeypatch.setenv("TALITRADE_ACCOUNT_SETUP_ENABLED", "true")
+    # The lower-of rule requires the synthetic owner to be the sole founder.
+    monkeypatch.setenv("TALITRADE_DISCIPLINE", ALICE)
+    store = setup_store(ctx, monkeypatch)
+    day = 86_400_000
+
+    async def scenario():
+        await fresh_setup_table(ctx, store)
+        now = int(time.time() * 1000)
+        acct = ctx.broker.accounts[TOKEN_A]
+        acct["details"]["brokerName"] = "FundingPips"
+        acct["account"]["createTime"] = now - 40 * day
+        acct["ledgers"] = [{"id": "Funding", "amount": 100000, "timestamp": now - 30 * day, "type": "DEPOSIT"}]
+        acct["closed"] = [closed("t1", "P1", now - 20 * day, net="-410"), closed("t2", "P2", now - day, net="175")]
+        acct["summary"].update(balance=99765, equity=99765, profit=0)
+        cid = (await connect(ctx)).json()["connection"]["id"]
+        await rounds(ctx, 2)
+        profile = {**EVAL, "firmRules": {**EVAL["firmRules"], "overallRef": "lower"}}
+        put = await ctx.http.put(f"/account-setup/connections/{cid}", headers=auth(ALICE),
+                                 json={"base_version": 0, "save_id": "save-static-01", "profile": profile})
+        assert put.status_code == 200, put.text
+
+        async def floor():
+            report = (await ctx.http.get(f"{P}/{cid}/progress", headers=auth(ALICE))).json()
+            return next(r for r in report["rows"] if r["id"] == "overall_drawdown")
+
+        assert (await floor())["status"] == "unconfirmed"
+        await ctx.http.post(f"{P}/{cid}/history-import", headers=auth(ALICE))
+        assert (await until_settled(ctx, cid))["state"] == "imported"
+        await rounds(ctx, 2)
+        dd = await floor()
+        assert dd["status"] == "within" and dd["remaining"] == "9765.00", dd
+        assert dd["opening"]["basis"] == "static_balance_reconciliation" and not dd["alert_eligible"]
+        assert (await ctx.http.get(f"{P}/{cid}/progress", headers=auth(BOB))).status_code == 404
+        # Isolate the read path from worker scheduling. Verify the new snapshot
+        # is actually observed before asserting the one-cent rejection.
+        async with ctx.db.begin() as conn:
+            await conn.execute(text("""UPDATE mtapi_account_summary
+                SET balance=99764.99, equity=99764.99 WHERE connection_id=:id"""), {"id": cid})
+        mismatch = await floor()
+        assert mismatch["current"] == "99764.99", mismatch
+        assert mismatch["measurement_issue"] == "opening_unidentified" and mismatch["status"] == "unconfirmed"
+        assert mismatch["fraction"] is None and mismatch["alert_eligible"] is False
+    run_db(ctx, scenario)
