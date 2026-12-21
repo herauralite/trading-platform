@@ -1715,6 +1715,15 @@ body:has(#overlay[data-portal]){overflow:hidden}
 #entryWelcome button{color:white;display:flex;align-items:center;gap:8px;margin:14px 0 -8px;
  min-height:44px;padding:0 6px 0 0;border:none;background:none;font-weight:600;font-size:14px}
 #entryWelcome button svg{width:17px;height:17px}
+#entryWelcome.lifetime .horizon{gap:clamp(56px,13vh,124px);background:#10283f}
+#entryWelcome.lifetime .horizon:before{background:linear-gradient(180deg,#081e397a,transparent 26%,#081b32de 71%,#081b32 100%)}
+#entryWelcome.lifetime .arrivalCopy{max-width:31rem}
+#entryWelcome.lifetime .memberMark{display:flex;align-items:center;gap:8px;color:#ade4ff;font-size:13px;font-weight:650;margin:0 0 10px}
+#entryWelcome.lifetime .memberMark svg{width:19px;height:19px}
+#entryWelcome.lifetime button{margin:22px 0 0;padding:0 20px;border-radius:13px;background:#a5e2ff;color:#10273c;gap:12px}
+#entryWelcome.lifetime button:hover{background:#c7eeff}
+#entryWelcome.lifetime button:focus-visible{outline:2px solid white;outline-offset:4px}
+@media(max-width:480px){#entryWelcome.lifetime button{justify-content:center;width:100%}}
 @media(prefers-reduced-motion:no-preference){
  #portalAction .preparingWelcome{color:#bde5fc}
  body:not(.reduce) .preparingWelcome:after{content:"";display:block;height:2px;border-radius:2px;margin:10px auto 0;
@@ -3075,9 +3084,15 @@ function clearWelcome(){
  if(gate.open)gate.close();
  gate.remove();
 }
-function welcomeAfterLogin(first){
- if(!motionOK()||typeof HTMLDialogElement==='undefined'||!HTMLDialogElement.prototype.showModal)return;
- const scene=first?'arctic':viewScene,phase=first?2:viewSky;
+function welcomeAfterLogin(first,acknowledge=null,hasBilling=false){
+ if((!acknowledge&&!motionOK())||typeof HTMLDialogElement==='undefined'||!HTMLDialogElement.prototype.showModal)return;
+ if(acknowledge){
+   // Replace the timed greeting. Keep the selected handoff and any form underneath intact.
+   if(!$('#overlay').hidden&&!(first&&$('#dialogTitle')?.textContent==='Add account'))return;
+   if(document.querySelector('dialog[open]:not(#entryWelcome)')||document.activeElement?.matches('input,textarea,select'))return;
+   clearWelcome();
+ }
+ const scene=first||acknowledge?'arctic':viewScene,phase=first||acknowledge?2:viewSky;
  const gate=document.createElement('dialog');
  gate.id='entryWelcome';gate.setAttribute('aria-labelledby','entryGreeting');
  const name=workspaceUser.name==='Trader'?'':', '+workspaceUser.name;
@@ -3087,9 +3102,20 @@ function welcomeAfterLogin(first){
    '<div class="arrivalCopy"><h2 id="entryGreeting">'+esc(greeting)+'</h2>'+
    (first?'Let’s connect your first account.':'Opening your workspace…')+
    '<button type="button">Continue '+icon('arrow')+'</button></div></section>';
+ if(acknowledge){
+   gate.classList.add('lifetime');
+   gate.setAttribute('aria-describedby','lifetimeDetail');
+   gate.querySelector('.arrivalCopy').innerHTML=
+     '<div class="memberMark">'+icon('guardian')+'Founding member</div>'+
+     '<h2 id="entryGreeting">You’ve unlocked lifetime Pro.</h2>'+
+     '<div id="lifetimeDetail">As a founding member, you get Guardian Pro for life. It’s already active on your Telegram account.'+
+     (hasBilling?' Any existing subscription is separate. Check Membership for billing details.':' No payment required.')+'</div>'+
+     '<button type="button">Continue '+icon('arrow')+'</button>';
+ }
  const finish=()=>{
    if(!gate.isConnected)return;
    clearWelcome();
+   acknowledge?.();
    const focus=$('#overlay').hidden?$('#main'):$('#dialog button');
    focus?.focus({preventScroll:true});
  };
@@ -3103,7 +3129,7 @@ function welcomeAfterLogin(first){
  gate.querySelector('button').onclick=finish;
  document.body.append(gate);
  try{gate.showModal()}catch{gate.remove();return}
- gate.exitTimer=setTimeout(unlock,1600);
+ if(!acknowledge)gate.exitTimer=setTimeout(unlock,1600);
 }
 function revealSavedHome(){
  page='home';render();
@@ -5137,13 +5163,15 @@ async function refreshWorkspace(){
       reviewChoice=null;page='guardianReview';
     }
     renderSync();
+    const first=welcome&&page==='home'&&confirmedEmpty&&next.firstAccount&&!accounts.length&&!archivedAccounts.length;
     if(welcome){
-      const first=page==='home'&&confirmedEmpty&&next.firstAccount&&!accounts.length&&!archivedAccounts.length;
       if(first)void openConnectionForm(null,true);
       // A visual transition must never interrupt a verified workspace.
       try{welcomeAfterLogin(first)}catch{clearWelcome()}
     }
-    if(initial&&!privateEntry)membership.login($('#overlay').hidden);
+    if(initial&&!privateEntry)membership.login($('#overlay').hidden,(acknowledge,hasBilling)=>{
+      welcomeAfterLogin(first,acknowledge,hasBilling);
+    });
     $('#announce').textContent=next.partial?'Some account data is unavailable.':'Account data refreshed.';
     if(ownerAccess&&page!=='guardianReview'&&(initial||page==='discipline'||routineState)&&!reviewBusy&&$('#overlay').hidden)void loadReview({lesson:page==='discipline'});
   }catch(e){
