@@ -26,13 +26,29 @@ Stop-only approval allows break-even and trailing adjustments. Both session-gain
 
 ## Operations and isolation
 
-Use isolated test infrastructure only until separate live acceptance. The switch is off by default. The existing account setup, Match-Trader API and worker, and Guardian Pro paper infrastructure must be enabled. The execution pilot disables sandbox checkout and has no membership dependency. Keep the pilot to one API process and replica. The shared rate limiter and execution encryption key are process-local. Restart cancels active watches and sends incomplete batches to review. Database startup adds only `guardian_pro_live` and a due index. The existing read-only credential is never decrypted by this worker. The separate encrypted credential is cleared on stop, review, expiry or archive. If the application is down, encrypted remnants are unusable after process exit. Revoke the token in Match-Trader as an independent emergency stop.
+Use isolated test infrastructure only until separate live acceptance. The switch is off by default. The existing account setup, Match-Trader API and worker, and Guardian Pro paper infrastructure must be enabled. The execution pilot disables sandbox checkout and has no membership dependency. Keep the pilot to one API process and replica. The shared rate limiter and execution encryption key are process-local. Restart cancels active watches and sends incomplete batches to review. Execution startup adds `guardian_pro_live`, `guardian_pro_execution_audit` and their indexes. The existing read-only credential is never decrypted by this worker. The separate encrypted credential is cleared on stop, review, expiry or archive. If the application is down, encrypted remnants are unusable after process exit. Revoke the token in Match-Trader as an independent emergency stop.
 
 - `TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED` must explicitly equal `true`. Leave unset for ordinary deployments. For account-wide rules, enable and validate the [history refresh](GUARDIAN_PRO_PAPER.md) in isolation. Dollar exits also require supported verified USD limits and current firm-day evidence. An uncertain baseline stops setup.
 - `TALITRADE_GUARDIAN_PRO_EXECUTION_ACCOUNTS` is an operator-reviewed JSON object keyed by connection ID. Each record requires exact string fields `owner`, `host`, `broker`, `account_type` (DEMO or REAL), integer `generation`, timezone-aware `expires_at`, boolean `hosted_automation_approved` and `instruments` mapping each permitted symbol to decimal strings `tick` and `min_distance` in price units. Verify values with the broker. Never infer them from display precision. Do not commit actual records. Use only the correct linked account and authorized firm program. Changes require renewed consent. An activation lasts at most 24 hours.
 - `TALITRADE_GUARDIAN_PRO_HALT=true` prevents activation and further dispatches once loaded. To roll back, halt workers, revoke broker access, check pending actions against broker records, disable the execution switch and restart. Keep the journal for review. Do not assume editing an environment variable updates an already running worker. Disabling this switch alone does not reverse broker changes.
 
 The worker records intent and unique close IDs before mutation, rechecks consent before each write and requires a fresh position read after a 204. A complete account exit is one decision across a bounded batch. It is not atomic. It can stop after partial success. An uncertain batch retains its pending record for review and is never automatically resubmitted. Stop adjustments change only slPrice and never intentionally widen risk. A missed paper stop is never translated to a market close.
+
+## Private execution history
+
+The operator can retrieve a single connection’s events for a bounded UTC interval with an authorized read-only role. Verify the requester, ownership, scope and retention policy first. Keep the output private and review it before sharing. No public endpoint or automatic forwarding is provided.
+
+```sql
+SELECT event_id, occurred_at, revision, event_kind, details
+FROM guardian_pro_execution_audit
+WHERE connection_id = :connection_id
+  AND occurred_at >= :start_utc AND occurred_at < :end_utc
+ORDER BY event_id
+```
+
+Match the consent revision, approval fingerprint, setup version and generation to the private authorization record. Opaque position references connect consent to reservations within the watch. Match each action ID to its broker readback, even when the batch stopped partway through. A reservation records intent only. A missing readback requires broker reconciliation. A position disappearing does not establish fill price or cause. Never retry from these records.
+
+State transitions and reservations share a transaction with the watch. Each successful broker readback is recorded separately. If storage fails after a request, treat the outcome as unknown and check the broker. The UI keeps 40 events. The separate history survives disconnects and has no automatic purge. Before enabling the pilot, review access controls, retention, deletion and backup procedures, and rehearse a scoped retrieval in isolation. The application only appends events. Database administrators can still alter them.
 
 ## Release evidence still needed
 

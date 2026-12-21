@@ -53,11 +53,38 @@ async def ensure_schema():
         )"""))
         await conn.execute(text("""CREATE INDEX IF NOT EXISTS guardian_live_due
             ON guardian_pro_live(checked_at) WHERE status IN ('active','dispatching')"""))
-        await conn.execute(text("""UPDATE guardian_pro_live SET secret=NULL, memory=NULL,
-            revision=revision+1, reason=CASE WHEN status='dispatching' THEN :unknown
+        # The short UI timeline is not the audit trail. Keep evidence across restarts
+        # and account disconnects. No bearer keys, raw logins or provider responses.
+        await conn.execute(text("""CREATE TABLE IF NOT EXISTS guardian_pro_execution_audit (
+            event_id BIGSERIAL PRIMARY KEY, connection_id INTEGER NOT NULL, revision BIGINT NOT NULL,
+            occurred_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(), event_kind TEXT NOT NULL,
+            details JSONB NOT NULL
+        )"""))
+        await conn.execute(text("""CREATE INDEX IF NOT EXISTS guardian_pro_audit_connection
+            ON guardian_pro_execution_audit(connection_id,event_id)"""))
+        await conn.execute(text("""WITH interrupted AS (
+            UPDATE guardian_pro_live SET secret=NULL, memory=NULL,
+              checked_at=clock_timestamp(), revision=revision+1,
+              reason=CASE WHEN status='dispatching' THEN :unknown
                 ELSE 'Server restarted. Review positions before restarting.' END,
-            status=CASE WHEN status='dispatching' THEN 'review' ELSE 'stopped' END
-            WHERE status IN ('active','dispatching')"""), {"unknown": _UNKNOWN})
+              status=CASE WHEN status='dispatching' THEN 'review' ELSE 'stopped' END
+            WHERE status IN ('active','dispatching') RETURNING connection_id, revision, status
+        ) INSERT INTO guardian_pro_execution_audit(connection_id,revision,event_kind,details)
+            SELECT connection_id,revision,'restart',jsonb_build_object('status',status)
+            FROM interrupted"""), {"unknown": _UNKNOWN})
+
+
+def _position_ref(params, ticket):
+    raw = json.dumps(["audit", params["id"], ticket]).encode()
+    return hmac.digest(_review_key, raw, "sha256").hex()
+
+
+async def _audit(conn, params, revision, kind, **details):
+    """Fixed metadata only. Never serialize the watch row, request body, or raw errors."""
+    await conn.execute(text("""INSERT INTO guardian_pro_execution_audit
+        (connection_id,revision,event_kind,details) VALUES (:cid,:revision,:kind,CAST(:payload AS jsonb))"""),
+        {"cid": params["id"], "revision": revision, "kind": kind,
+         "payload": json.dumps(details, allow_nan=False)})
 
 
 async def _load(conn, params):
@@ -85,10 +112,13 @@ async def _lock(conn, params):
     return await conn.scalar(text("SELECT clock_timestamp()"))
 
 
-async def _save(conn, params, row, now, status, reason, *, record=True):
+async def _save(conn, params, row, now, status, reason, *, event=None, evidence=None, record=True):
     row.update(status=status, checked_at=now, reason=reason)
     if record:
         row["revision"] += 1
+        if not event:
+            raise ValueError("An execution transition needs an audit event.")
+        await _audit(conn, params, row["revision"], event, status=status, **(evidence or {}))
         row["events"] = ([{"at": now.isoformat(), "message": reason}] + row["events"])[:40]
     if status not in ("active", "dispatching"):
         row.update(secret=None, memory=None, expires_at=None)
@@ -109,9 +139,10 @@ async def _save(conn, params, row, now, status, reason, *, record=True):
             "revision", "status", "checked_at", "expires_at", "reason", "secret")}})).scalar_one()
 
 
-async def _interrupt(conn, params, row, now, reason):
+async def _interrupt(conn, params, row, now, reason, *, event="interrupted"):
     pending = row["status"] == "dispatching"
-    await _save(conn, params, row, now, "review" if pending else "stopped", _UNKNOWN if pending else reason)
+    await _save(conn, params, row, now, "review" if pending else "stopped", _UNKNOWN if pending else reason,
+                event=event, evidence={"unresolved": pending})
 
 
 def _validate(row, account, now):
@@ -133,7 +164,7 @@ async def archive(conn, params):
         row = await _load(conn, params)
         if row["status"] in ("active", "dispatching"):
             await _interrupt(conn, params, row, await conn.scalar(text("SELECT clock_timestamp()")),
-                             "Live protection stopped when the account was archived.")
+                             "Live protection stopped when the account was archived.", event="archived")
 
 
 async def _public(conn, params, row, account, now):
@@ -226,13 +257,15 @@ async def change(user, cid, action, revision, *, rules=None, token=None, scope=N
         row = await _load(conn, params)
         # Even a stop during the out-of-transaction setup probe fences that pending arm.
         if action == "stop" and row["status"] != "review":
-            await _interrupt(conn, params, row, now, "Live protection stopped. Existing broker stops remain.")
+            await _interrupt(conn, params, row, now, "Live protection stopped. Existing broker stops remain.",
+                             event="owner_stop")
             return await _public(conn, params, row, account, now)
         if row["revision"] != revision:
             raise store.Conflict()
         if action == "acknowledge" and row["status"] == "review":
             require(now-row["checked_at"] >= _IDLE, "Allow any in-flight request to settle, then check the broker.")
-            await _save(conn, params, row, now, "stopped", "You confirmed reviewing the account in Match-Trader.")
+            await _save(conn, params, row, now, "stopped", "You confirmed reviewing the account in Match-Trader.",
+                        event="owner_review")
             return await _public(conn, params, row, account, now)
         if action != "arm" or row["status"] in _BUSY:
             raise store.Conflict()
@@ -276,7 +309,13 @@ async def change(user, cid, action, revision, *, rules=None, token=None, scope=N
         row.update(context=context, rules=rules, expires_at=expires,
                    memory=dict(inventory=inventory(snapshot["positions"]), state=result["state"]),
                    secret=nonce + _vault.encrypt(nonce, token.encode(), _aad(context, rules, expires)))
-        await _save(conn, params, row, now, "active", "Live watch started. Token write rights are unconfirmed until use.")
+        await _save(conn, params, row, now, "active", "Live watch started. Token write rights are unconfirmed until use.",
+                    event="owner_consent", evidence={
+                        "generation": account["generation"], "setup_version": account["setup_version"],
+                        "review_scope": scope, "approval": approval.fingerprint, "rules": rules,
+                        "positions": [_position_ref(params, r["id"]) for r in snapshot["positions"]],
+                        "until": expires.isoformat(),
+                    })
         return await _public(conn, params, row, account, now)
 
 
@@ -324,6 +363,13 @@ async def _dispatch(params, row, account, approval, snapshot, result):
                 stop = await client.tighten(position, Decimal(action["stop"]))
                 result["state"]["book"][policy._digest(position.id)]["stop"] = read_models._money(stop)
                 messages.append(f"{position.symbol} stop {read_models._money(stop)}")
+            # Preserve the confirmed prefix of a batch if a later ticket fails.
+            # A concurrent stop wins control of the watch even if a readback arrives late.
+            async with store.engine().begin() as conn:
+                await _audit(conn, params, row["revision"], "broker_readback", action_id=action["key"],
+                             kind_requested=action["kind"], previous_stop=read_models._money(position.slPrice),
+                             confirmed_stop=None if closing else read_models._money(stop),
+                             position_absent=closing)
     async with store.engine().begin() as conn:
         now = await _lock(conn, params)
         current = await _load(conn, params)
@@ -334,7 +380,8 @@ async def _dispatch(params, row, account, approval, snapshot, result):
             current["memory"]["state"] = result["state"]
             current["memory"]["awaiting"] = result["state"]["observed"]
         await _save(conn, params, current, now, "stopped" if closing else "active",
-                    "Broker confirmed " + ", ".join(messages) + ".")
+                    "Broker confirmed " + ", ".join(messages) + ".", event="batch_confirmed",
+                    evidence={"reserved_revision": row["revision"], "count": len(messages)})
 
 
 async def _tick(params, revision, checked):
@@ -358,7 +405,13 @@ async def _tick(params, revision, checked):
         if actions:
             row["pending"] = [dict(ticket=ticket, kind=kind, stop=str(stop) if stop else None, key=str(uuid4()))
                               for kind, ticket, stop in actions]
-            await _save(conn, params, row, now, "dispatching", "Checking the broker before applying your rules.")
+            # This transaction must commit before any broker mutation. The opaque action
+            # identifier relates each individual readback to the original reservation.
+            await _save(conn, params, row, now, "dispatching", "Checking the broker before applying your rules.",
+                        event="reserved", evidence={"actions": [
+                            {"action_id": a["key"], "kind": a["kind"], "target_stop": a["stop"],
+                             "position": _position_ref(params, a["ticket"])}
+                            for a in row["pending"]]})
         else:
             advanced = await store._advance_history(conn, params, account["generation"], row["expires_at"],
                                                     row["rules"], result, memory["state"], now)
