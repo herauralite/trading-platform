@@ -349,3 +349,34 @@ test('a repeated account or profile cannot double the portfolio during recovery'
  assert.equal(stale.positions,null)
  assert.equal(stale.today,null)
 })
+
+test('risk cards explain independent failures without exporting broker text or estimates',()=>{
+ const ctx=vm.createContext({esc:String,pill:()=>'',money:String})
+ vm.runInContext(html.slice(html.indexOf('function rule(a,r)'),html.indexOf('function phaseProgress(')),ctx)
+ const [daily,overall]=snap.guardian_progress.rows
+ const read=(rows,meta={})=>D.fromApi(card,profile,{...snap,guardian_progress:{...snap.guardian_progress,rows,...meta}},closed,now)
+ const reset={...daily,measurable:false,status:'unavailable',measurement_issue:'reset_missing'}
+ const ledger={...overall,status:'unconfirmed',measurement_issue:'not_imported',unconfirmed_reason:'<private>'}
+ const a=read([reset,ledger])
+ assert.match(ctx.rule(a,a.rules[0]),/Confirm the daily reset/)
+ assert.match(ctx.rule(a,a.rules[1]),/full account period/)
+ assert.doesNotMatch(JSON.stringify(a.rules),/private|4000|2000/)
+ assert.ok(a.rules.every(r=>r.status==='unknown'&&r.remaining===null&&r.limit===null))
+ assert.equal(a.limitAlerts,false)
+ assert.equal(read([reset,overall]).rules[1].remaining,4000)
+ assert.equal(read([daily,ledger]).rules[0].remaining,100)
+ for(const [code,match] of [['not_permitted',/linked key/],['opening_unknown',/opening date/],
+   ['ledger_delayed',/catch up/],['opening_unidentified',/opening deposit/],['<private>',/history could not/]]){
+   const b=read([daily,{...ledger,measurement_issue:code}])
+   assert.match(ctx.rule(b,b.rules[1]),match)
+   assert.doesNotMatch(ctx.rule(b,b.rules[1]),/private|4000/)
+ }
+ assert.equal(read([daily,{...overall,measurement_issue:'unknown'}]).rules[1].remaining,null)
+ assert.match(read([{...daily,reference:{reset_conflict:true}},overall]).rules[0].note,/Check the reset/)
+ assert.match(read([{...reset,measurement_issue:'daily_disabled'},overall]).rules[0].note,/unavailable/)
+ for(const b of [read([reset,ledger],{connection_id:1}),read([reset,ledger],{server_time:'expired'}),
+   read([reset,reset,ledger,ledger]),D.staleAccount(a)]){
+   assert.ok(b.rules.every(r=>!r.note&&r.remaining===null))
+ }
+ assert.doesNotMatch(ctx.rule({...a,freshness:'delayed'},a.rules[1]),/full account period/)
+})

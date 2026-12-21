@@ -584,6 +584,7 @@
     "id": "daily_loss",
     "kind": "limit",
     "measurable": false,
+    "measurement_issue": "daily_disabled",
     "reason": "This daily limit is in a limited pilot and isn't turned on for this account.",
     "reset": "20:00",
     "reset_zone": "UTC",

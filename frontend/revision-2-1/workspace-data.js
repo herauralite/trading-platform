@@ -21,19 +21,49 @@
     const ttl=key==='closed_positions'?historyTTL(s):60000;
     return f?.status==='fresh'&&f.is_stale===false&&!f.last_error&&recent(f.last_success_at,now,ttl);
   };
+  // Only messages owned by this client may reach the risk card. Never copy broker
+  // text, server errors or amounts from an unconfirmed measurement.
+  const drawdownIssues=new Map([
+    ['not_permitted','The linked key cannot read deposit and withdrawal history.'],
+    ['not_imported','Deposit and withdrawal history does not cover the full account period.'],
+    ['importing','Deposit and withdrawal history is still importing.'],
+    ['pending','Waiting for the first deposit and withdrawal sync.'],
+    ['ledger_delayed','Waiting for deposit and withdrawal history to catch up with the balance.'],
+    ['gaps','Some deposit or withdrawal history is missing.'],
+    ['opening_unknown','The broker did not report the account opening date.'],
+    ['opening_unidentified','The opening deposit could not be identified.'],
+    ['unknown_type','An account balance entry could not be classified.'],
+    ['too_many','The complete deposit and withdrawal history could not be checked.']
+  ]);
+  function missingRule(name,r){
+    const result={name,status:'unknown',remaining:null,limit:null};
+    if(!r)return result;
+    const ref=r.reference;
+    if(r.stale===true)result.note='Waiting for a fresh measurement.';
+    else if(r.id==='daily_loss'){
+      if(r.measurement_issue==='reset_missing')result.note='Confirm the daily reset time and time zone in your account rules.';
+      else if(r.measurement_issue==='daily_disabled')result.note='Daily loss tracking is unavailable for this account.';
+      else if(ref?.reset_conflict||ref?.reset_uncertain||r.status_label==='Check reset')result.note='Check the reset time with your firm before relying on a daily limit.';
+      else if(['estimated','stale','missing'].includes(ref?.status))result.note='The opening balance or equity could not be verified at reset.';
+    }else if(r.status==='unconfirmed'||r.unconfirmed_reason){
+      result.note=drawdownIssues.get(r.measurement_issue)||'The account history could not be verified for this drawdown.';
+    }
+    if(!result.note&&r.status==='pending')result.note='Waiting for the next account update.';
+    return result;
+  }
   function rules(s,now){
     const p=s?.guardian_progress, ready=p&&p.connection_id===s.connection.id&&p.currency===s.connection.currency&&p.server_time===s.server_time&&recent(p.server_time,now)&&Date.parse(p.daily_pnl?.day_end)>now;
     return [['daily_loss','Daily loss'],['overall_drawdown','Overall drawdown']].map(([id,name])=>{
       const rows=ready&&Array.isArray(p.rows)?p.rows.filter(x=>x?.id===id):[];
       const r=rows.length===1?rows[0]:null;
       const ref=r?.reference;
-      if(r?.unconfirmed_reason||ref?.reset_uncertain||ref?.reset_conflict||
+      if(r?.measurement_issue||r?.unconfirmed_reason||ref?.reset_uncertain||ref?.reset_conflict||
          (ref?.status!=null&&ref.status!=='verified')||
          (r?.counted_from==='sod_higher'&&ref?.status!=='verified'))
-        return {name,status:'unknown',remaining:null,limit:null};
+        return missingRule(name,r);
       const status=({within:'within',near:'caution',breached:'breached',limit_reached:'reached'})[r?.status];
       const remaining=number(r?.remaining),limit=number(r?.limit);
-      return r?.measurable===true&&r.stale===false&&status&&remaining!==null&&limit>0?{name,status,remaining,limit}:{name,status:'unknown',remaining:null,limit:null};
+      return r?.measurable===true&&r.stale===false&&status&&remaining!==null&&limit>0?{name,status,remaining,limit}:missingRule(name,r);
     });
   }
   function trades(items,kind){

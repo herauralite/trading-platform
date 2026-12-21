@@ -405,6 +405,7 @@
     "limit_percent": "10.0",
     "measurable": true,
     "measured_on": "balance",
+    "measurement_issue": "unknown_type",
     "mode": "static",
     "notes": [],
     "ratio_percent": null,

@@ -565,6 +565,8 @@ UNCONFIRMED_WHY = {
 def unconfirm(row: dict, why: str) -> dict:
     """Figures are shown, but no settled status: the cash history behind them isn't complete."""
     row.update({"status": "unconfirmed", "status_label": "Unconfirmed", "tone": "neutral", "unconfirmed_reason": UNCONFIRMED_WHY.get(why, why)})
+    if row.get("id") == "overall_drawdown" and why in UNCONFIRMED_WHY:
+        row["measurement_issue"] = why
     if why == "not_imported" and "action" not in row:
         row["action"] = ACT_IMPORT()
     return row
@@ -879,6 +881,7 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     counted_from = base if base in ("sod_balance", "sod_equity") else fr.get("dailyFrom")
     row["counted_from"] = counted_from
     if not fr.get("dailyReset") or not zone(fr.get("dailyResetZone")):
+        row["measurement_issue"] = "reset_missing"
         return unavailable(row, "Needs the time your firm's trading day resets and its time zone.", ACT_DAILY("Add reset time"))
     # E8 publishes midnight UTC+2/+3 but not an exact transition calendar.
     # Athens is a seasonal proxy. Withhold only this row across uncertain switches.
@@ -898,6 +901,7 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     if base == "sod_higher":
         row["counted_from"] = "sod_higher"
         if not f.firm_reset_enabled:
+            row["measurement_issue"] = "daily_disabled"
             return unavailable(row, "This daily limit is in a limited pilot and isn't turned on for this account.", None, label="Not available yet")
     fd = f.firm_day
     # Freshness alone cannot tell whether a balance belongs to the new trading day.
