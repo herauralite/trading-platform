@@ -3,7 +3,7 @@
   "currency": "USD",
   "daily_pnl": {
    "basis": "realized_net",
-   "checked_through": "2026-11-17T20:29:30Z",
+   "checked_through": "2026-11-17T18:29:48Z",
    "closed_entries": 0,
    "coverage": "verified",
    "date": "2026-11-17",
@@ -181,7 +181,7 @@
     "status_label": "Estimated",
     "title": "Daily loss limit",
     "tone": "neutral",
-    "trades_synced_at": "2026-11-17T20:29:30Z",
+    "trades_synced_at": "2026-11-17T18:29:48Z",
     "used": "280.00"
    },
    {
@@ -233,7 +233,7 @@
   "currency": "USD",
   "daily_pnl": {
    "basis": "realized_net",
-   "checked_through": "2026-11-17T20:29:30Z",
+   "checked_through": "2026-11-17T18:29:48Z",
    "closed_entries": 0,
    "coverage": "verified",
    "date": "2026-11-17",
@@ -447,7 +447,7 @@
   "currency": "USD",
   "daily_pnl": {
    "basis": "realized_net",
-   "checked_through": "2026-11-17T20:29:30Z",
+   "checked_through": "2026-11-17T18:29:48Z",
    "closed_entries": 0,
    "coverage": "verified",
    "date": "2026-11-17",
@@ -642,7 +642,7 @@
   "currency": "USD",
   "daily_pnl": {
    "basis": "realized_net",
-   "checked_through": "2026-11-17T20:29:30Z",
+   "checked_through": "2026-11-17T18:29:48Z",
    "closed_entries": 0,
    "coverage": "verified",
    "date": "2026-11-17",
@@ -827,7 +827,7 @@
     "status_label": "Within limit",
     "title": "Daily loss limit",
     "tone": "green",
-    "trades_synced_at": "2026-11-17T20:29:30Z",
+    "trades_synced_at": "2026-11-17T18:29:48Z",
     "used": "300.00"
    },
    {

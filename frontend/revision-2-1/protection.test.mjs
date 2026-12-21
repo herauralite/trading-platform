@@ -401,3 +401,24 @@ test('selected account shield checks actual stops, expires and never writes',asy
   assert.ok(requests.every(([,o])=>!o.method))
   dom.window.close()
 })
+
+test('stop comparison keeps distinct ticks and refuses malformed prices',async t=>{
+  const {account,pro,q,dom}=fixture()
+  t.after(()=>dom.window.close())
+  const until=Date.now()+50000
+  const p={symbol:'FX',side:'BUY',mark:'12345.123456789012',stop:'12345.123456789011'}
+  account.account={id:account.id,freshness:'fresh',validUntil:until,positionsUntil:until,positions:[p]}
+  await pro.open()
+  assert.match(q('.gpCheck').textContent,/Stops reported/)
+  p.side='SELL'
+  pro.refreshCheck()
+  assert.match(q('.gpCheck').textContent,/past stop/)
+  p.stop=p.mark
+  pro.refreshCheck()
+  assert.match(q('.gpCheck').textContent,/past stop/)
+  for(const bad of [[],['12346'],'-5','1e-7',true,'9'.repeat(100)]){
+    p.stop=bad
+    pro.refreshCheck()
+    assert.match(q('.gpCheck').textContent,/unverified/)
+  }
+})

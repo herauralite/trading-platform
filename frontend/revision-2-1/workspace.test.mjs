@@ -312,3 +312,40 @@ test('missing reset preserves fresh activity and independent overall measurement
  assert.match(ctx.walletLimit(a),/Overall drawdown remaining.*4000/)
  assert.equal(ctx.walletLimit({...a,freshness:'delayed'}),'')
 })
+
+test('ambiguous and estimated daily limits cannot turn into a confirmed risk meter',()=>{
+ const [daily,overall]=snap.guardian_progress.rows
+ for(const inputs of [[daily,daily],[{...daily,reference:{status:'estimated'}}],
+    [{...daily,reference:{status:'verified',reset_conflict:true}}],
+    [{...daily,reference:{reset_uncertain:true}}],[{...daily,counted_from:'sod_higher'}],
+    [{...daily,unconfirmed_reason:'Deposit history missing'}]]){
+   const a=D.fromApi(card,profile,{...snap,guardian_progress:{...snap.guardian_progress,rows:[...inputs,overall]}},closed,now)
+   assert.equal(a.rules[0].status,'unknown')
+   assert.equal(a.rules[0].remaining,null)
+   assert.equal(a.rules[1].status,'within')
+ }
+})
+test('missing or repeated tickets do not look like an empty or covered book',()=>{
+ const item={id:'a',side:'BUY',symbol:'EURUSD',sl_price:'1.12',current_price:'1.15'}
+ const read=positions=>D.fromApi(card,profile,{...snap,positions},closed,now).positions
+ assert.equal(read([item,{...item,id:'b'}]).length,2)
+ assert.equal(read([item,{...item,sl_price:null}]),null)
+ assert.equal(read([{...item,id:''}]),null)
+ assert.equal(read([]).length,0)
+})
+test('a repeated account or profile cannot double the portfolio during recovery',async()=>{
+ const saved={connection_id:7,profile},old=D.fromApi(card,profile,snap,closed,now)
+ for(const [cards,profiles] of [[[card,card],[saved]],[[card],[saved,saved]]]){
+   const request=async path=>{
+     if(path==='/auth/me')return {user:{id:'test'},accounts:[]}
+     if(path.endsWith('?view=cards'))return {connections:cards.map(card=>({card}))}
+     if(path==='/account-setup/profiles')return {profiles}
+     return null
+   }
+   await assert.rejects(D.readWorkspace(request,{now:()=>now}),/Ambiguous account list/)
+ }
+ const stale=D.staleAccount(old)
+ assert.equal(stale.balance,old.balance)
+ assert.equal(stale.positions,null)
+ assert.equal(stale.today,null)
+})

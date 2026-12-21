@@ -24,7 +24,13 @@
   function rules(s,now){
     const p=s?.guardian_progress, ready=p&&p.connection_id===s.connection.id&&p.currency===s.connection.currency&&p.server_time===s.server_time&&recent(p.server_time,now)&&Date.parse(p.daily_pnl?.day_end)>now;
     return [['daily_loss','Daily loss'],['overall_drawdown','Overall drawdown']].map(([id,name])=>{
-      const r=ready&&Array.isArray(p.rows)?p.rows.find(x=>x.id===id):null;
+      const rows=ready&&Array.isArray(p.rows)?p.rows.filter(x=>x?.id===id):[];
+      const r=rows.length===1?rows[0]:null;
+      const ref=r?.reference;
+      if(r?.unconfirmed_reason||ref?.reset_uncertain||ref?.reset_conflict||
+         (ref?.status!=null&&ref.status!=='verified')||
+         (r?.counted_from==='sod_higher'&&ref?.status!=='verified'))
+        return {name,status:'unknown',remaining:null,limit:null};
       const status=({within:'within',near:'caution',breached:'breached',limit_reached:'reached'})[r?.status];
       const remaining=number(r?.remaining),limit=number(r?.limit);
       return r?.measurable===true&&r.stale===false&&status&&remaining!==null&&limit>0?{name,status,remaining,limit}:{name,status:'unknown',remaining:null,limit:null};
@@ -32,6 +38,10 @@
   }
   function trades(items,kind){
     if(!Array.isArray(items))return null;
+    if(kind==='open'){
+      const ids=items.map(t=>String(t?.id??'').trim());
+      if(ids.some(id=>!id)||new Set(ids).size!==ids.length)return null;
+    }
     // A gross profit is not interchangeable with net P&L, even for a single position.
     return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),netDecimal:kind==='closed'?String(t.net_profit):null,openTime:t.open_time,positionId:String((kind==='closed'?t.position_id:t.id)??'').trim(),...(kind==='open'?{stop:t.sl_price,mark:t.current_price}:{}),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
       pnl:kind==='pending'?null:number(t.net_profit),closeTime:kind==='closed'?t.close_time:null,day:kind==='closed'?text(t.close_time).slice(0,10):''}));
@@ -148,6 +158,10 @@
     const cards=(Array.isArray(listing?.connections)?listing.connections:[]).map(x=>x.card).filter(c=>Number.isSafeInteger(c?.id)&&c.id>0&&c.account_key==='mtapi:'+c.id);
     const profileMap=new Map((Array.isArray(profiles?.profiles)?profiles.profiles:[]).map(p=>[p.connection_id,p.profile]));
     const legacy=(Array.isArray(me.accounts)?me.accounts:[]).filter(a=>(a.connector_type??a.connectorType)==='fundingpips_extension');
+    // Never combine colliding balances or attach a different setup to a repeated key.
+    const keys=[...cards.map(c=>c.account_key),...legacy.map(a=>'legacy:'+String(a.account_id??a.accountId))];
+    if(new Set(keys).size!==keys.length||profileMap.size!==(Array.isArray(profiles?.profiles)?profiles.profiles.length:0))
+      throw Error('Ambiguous account list');
     const news=await optional('/extension/news');
     const status=legacy.length?await optional('/extension/status'):null;
     // Load the account on screen first, then the remembered one, then other visible accounts. Archived

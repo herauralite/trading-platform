@@ -83,13 +83,20 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
         title='Stop check unavailable'
         detail='Waiting for fresh positions. Check Match-Trader directly.'
       }else{
-        const price=x=>/^[0-9]+(?:[.][0-9]+)?$/.test(String(x))?Number(x):NaN
+        // Compare the broker's decimal strings exactly, including sub-cent tick differences.
+        const price=x=>{
+          if(typeof x!=='string'&&typeof x!=='number')return null
+          const raw=String(x)
+          if(!/^[0-9]{1,24}(?:[.][0-9]{1,24})?$/.test(raw))return null
+          const [units,fraction='']=raw.split('.')
+          return BigInt(units+fraction.padEnd(24,'0'))
+        }
         const risks=[]
         for(const item of positions){
           const stop=price(item.stop), mark=price(item.mark)
           const side=String(item.side).toUpperCase()
-          const problem=item.stop===null||stop===0?'no stop reported':
-            !(stop>0&&mark>0&&Number.isFinite(stop)&&Number.isFinite(mark))||!['BUY','SELL'].includes(side)?'stop unverified':
+          const problem=item.stop===null||stop===0n?'no stop reported':
+            !(stop>0n&&mark>0n)||!['BUY','SELL'].includes(side)?'stop unverified':
             (side==='BUY'?mark<=stop:mark>=stop)?'price at or past stop':''
           if(problem)risks.push((item.symbol||'Position')+' · '+problem)
         }

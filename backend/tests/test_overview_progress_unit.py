@@ -570,3 +570,13 @@ def test_e8_midnight_proxy_withholds_daily_only_during_uncertain_switches():
         f.summary_at = f.now = datetime(2027, month, day, tzinfo=UTC)
         r = pg.daily_loss_row(f, rules, Decimal("100000"))
         assert not r["measurable"] and r["status_label"] == "Check reset"
+
+
+def test_stale_cash_history_cannot_confirm_targets_or_drawdown():
+    for profile, metric in ((evaluation(), "phase_target"), (overall("static", "equity"), "overall_drawdown")):
+        f = facts(profile, ledgers=cov(stale=True))
+        report = pg.build(f, "UTC")
+        assert row(report, metric)["status"] == "unconfirmed"
+        assert report["reconciliation"]["status"] == "incomplete"
+        f.ledgers.stale = False
+        assert row(pg.build(f, "UTC"), metric)["status"] != "unconfirmed"
