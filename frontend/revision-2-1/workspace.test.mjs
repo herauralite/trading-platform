@@ -371,6 +371,17 @@ test('risk cards explain independent failures without exporting broker text or e
    assert.match(ctx.rule(b,b.rules[1]),match)
    assert.doesNotMatch(ctx.rule(b,b.rules[1]),/private|4000/)
  }
+ const late={...ledger,measurement_issue:'opening_unidentified',funding_issue:'cash_entries'}
+ for(const [code,match] of [['cash_entries',/other balance entries/],['chronology',/funding before trading/],
+   ['equity',/different drawdown/],['deposit_type',/standard deposit/],['balance',/closed trade results/],
+   ['<private>',/opening deposit/],['matched',/opening deposit/]]){
+   const b=read([daily,{...late,funding_issue:code}])
+   assert.match(ctx.rule(b,b.rules[1]),match)
+   assert.doesNotMatch(ctx.rule(b,b.rules[1]),/private|4000/)
+   assert.equal(b.rules[1].remaining,null)
+ }
+ assert.doesNotMatch(read([daily,{...late,stale:true}]).rules[1].note,/other balance entries/)
+ assert.doesNotMatch(read([daily,late],{connection_id:8}).rules[1].note||'',/other balance entries/)
  assert.equal(read([daily,{...overall,measurement_issue:'unknown'}]).rules[1].remaining,null)
  assert.match(read([{...daily,reference:{reset_conflict:true}},overall]).rules[0].note,/Check the reset/)
  assert.match(read([{...reset,measurement_issue:'daily_disabled'},overall]).rules[0].note,/unavailable/)

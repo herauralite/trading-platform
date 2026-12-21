@@ -35,6 +35,24 @@
     ['unknown_type','An account balance entry could not be classified.'],
     ['too_many','The complete deposit and withdrawal history could not be checked.']
   ]);
+  const fundingIssues=new Map([
+    ['feeds','Waiting for current balance, position and history updates.'],
+    ['profile','The saved program or currency does not support this opening deposit check.'],
+    ['summary','Waiting for the opening date and a current account summary.'],
+    ['deposit_type','The broker did not tag the first credit as a standard deposit.'],
+    ['deposit_size','The first deposit differs from the saved starting balance.'],
+    ['cash_entries','The ledger does not show just one opening deposit. Check for other balance entries.'],
+    ['trade_times','The first trade opening time could not be verified.'],
+    ['chronology','The deposit and trade dates do not confirm funding before trading.'],
+    ['trade_results','The broker has not supplied every closed trade result.'],
+    ['balance','The deposit plus closed trade results does not match the broker balance.'],
+    ['trades','Closed trade history is incomplete or behind the latest trade.'],
+    ['ledger','Deposit history is incomplete or behind the latest trade.'],
+    ['positions','Waiting for open positions to sync.'],
+    ['position_time','An open position could not be dated after funding.'],
+    ['position_result','An open position is missing its net result.'],
+    ['equity','The account summary and open positions give different drawdown amounts.']
+  ]);
   function missingRule(name,r){
     const result={name,status:'unknown',remaining:null,limit:null};
     if(!r)return result;
@@ -46,7 +64,8 @@
       else if(ref?.reset_conflict||ref?.reset_uncertain||r.status_label==='Check reset')result.note='Check the reset time with your firm before relying on a daily limit.';
       else if(['estimated','stale','missing'].includes(ref?.status))result.note='The opening balance or equity could not be verified at reset.';
     }else if(r.status==='unconfirmed'||r.unconfirmed_reason){
-      result.note=drawdownIssues.get(r.measurement_issue)||'The account history could not be verified for this drawdown.';
+      const funding=r.measurement_issue==='opening_unidentified'&&fundingIssues.get(r.funding_issue);
+      result.note=funding||drawdownIssues.get(r.measurement_issue)||'The account history could not be verified for this drawdown.';
     }
     if(!result.note&&r.status==='pending')result.note='Waiting for the next account update.';
     return result;
