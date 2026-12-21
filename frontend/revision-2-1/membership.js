@@ -192,7 +192,7 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
   if(intents.includes(incoming)){
     try{sessionStorage.setItem(saved,JSON.stringify([incoming,Date.now()+600000]))}catch{}
   }
-  function login(available){
+  function login(available,onWelcome){
     const embedded=inApp()
     let view=incoming
     try{
@@ -207,7 +207,22 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
     }
     incoming=null
     if(available&&intents.includes(view)&&!embedded)present(view)
-    else void status(session()).catch(()=>{})
+    else {
+      const token=session()
+      void status(token).then(p=>{
+        if(!current(token)||known?.p!==p||p.source!=='community'||p.entitled!==true||
+           p.lifetime_welcome!==true||p.can_manage_founders===true||!onWelcome)return
+        // The welcome is informational. Neither display nor dismissal starts a subscription or watch.
+        let sent=false
+        onWelcome(()=>{
+          if(sent||!current(token))return
+          sent=true
+          void request(base+'welcome/seen',{method:'POST',token,guard:()=>current(token),timeout:8000})
+            .then(()=>{if(current(token)&&known?.p===p)p.lifetime_welcome=false})
+            .catch(()=>{}) // Unconfirmed dismissal can be retried on the next visit.
+        },canManage(p)||p.billing_unavailable===true)
+      }).catch(()=>{})
+    }
   }
   return {present,status,clear,login,label,mini:inApp}
 }
