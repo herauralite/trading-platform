@@ -43,8 +43,10 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
   }
   const hero=(title,detail)=>'<div class="mpSky horizon" data-scene="arctic" data-light="2">'+art()+
     '<span>GUARDIAN <strong>PRO</strong></span><h3>'+title+'</h3><p>'+detail+'</p></div>'
-  const included='<ul class="mpList"><li>Test break-even and trailing stops on linked positions</li><li>Simulate exits near a loss limit or after a profit pullback</li><li>Review when each rule would have acted</li></ul>'
+  const included='<ul class="mpList"><li>Check synced positions for missing stops</li><li>Test break-even and trailing rules</li><li>Simulate exits near a loss limit or after a profit pullback</li><li>Review when each rule would have acted</li></ul>'
   const terms='<p class="mpNote">Paper monitoring on active Match-Trader accounts. No live orders or broker access are included. Limits need verified account rules.</p>'
+  const validId=id=>typeof id==='string'&&/^[1-9][0-9]{0,15}$/.test(id)&&Number(id)<2**52
+  const ownId=p=>validId(p.telegram_id)?'<div class="mpRow"><div>Your Telegram ID<b>'+p.telegram_id+'</b></div><button type="button" data-plan="copy">Copy ID</button></div>':''
   function present(state='plan',back=null){
     const token=session()
     if(!token)return
@@ -52,7 +54,7 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
     const root=document.getElementById('mp')
     const valid=()=>root.isConnected&&current(token)
     const render=html=>{if(valid()){root.innerHTML=html;root.closest('#dialog').scrollTop=0}}
-    let plan,busy=false
+    let plan,busy=false,change,members=[]
     const leave=()=>back?back():close()
     function paint(){
       const p=plan
@@ -63,11 +65,12 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
       const explorer=linked()?action('rules','Open Guardian Pro',true):action('connect','Connect an account',true)
       if(p.entitled){
         const member=p.source==='community'
-        render(hero(member?'You’re covered.':'Your plan is active.',member?'Founding community · Lifetime access':'Guardian Pro is ready in your workspace.')+
+        render(hero(member?'Welcome to Pro.':'Your plan is active.',member?'Founding community · Lifetime access':'Guardian Pro is ready in your workspace.')+
           (member?'<p>Your Telegram ID includes permanent Pro access. No purchase is needed.</p>':'')+
           (member&&canManage(p)?'<p>You also have a separate Stripe subscription. Community access does not cancel it.</p>':'')+
           (p.billing_unavailable?'<p>Billing could not be checked. Refresh before changing an existing subscription.</p>'+action('refresh','Check again'):'')+
-          included+terms+explorer+(tools?sandbox+tools:'')+end)
+          (p.can_manage_founders===true?action('members','Founding members'):'')+
+          included+terms+explorer+ownId(p)+(tools?sandbox+tools:'')+end)
       }else if(state==='success'){
         render(hero('Checking your subscription','Access starts after payment is confirmed.')+
           '<p>Confirmation can take a moment. Check again before starting another checkout.</p>'+action('refresh','Check access',true)+tools+end)
@@ -76,7 +79,7 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
           '<p>Pro access could not be confirmed. Check your subscription status.</p>'+sandbox+tools+action('refresh','Check access')+end)
       }else if(!billing||!offer(p)){
         render(hero('Free workspace','Monitoring, alerts and trade replay are included.')+
-          '<p>We couldn’t confirm a Pro membership for this Telegram account.</p>'+action('refresh','Check access again')+end)
+          (p.mode==='community'?'<p>Payments are off. Founding members can share their Telegram ID privately with the founder to unlock Pro.</p>':'<p>We couldn’t confirm a Pro membership for this Telegram account.</p>')+ownId(p)+action('refresh','Check access again')+end)
       }else if(state==='checkout'&&linked()){
         const price=money(p.quote)
         render(hero('Guardian Pro','Monthly membership · USD')+sandbox+
@@ -91,6 +94,43 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
           (linked()?action('review','Review checkout',true):action('connect','Connect Match-Trader first',true))+
           '<a href="/pro" target="_blank" rel="noopener noreferrer">Compare plans ↗</a>'+action('back',back?'Back to rules':'Stay on Free'))
       }
+    }
+    function rosterView(message=''){
+      change=null
+      render(hero('Founding members',members.length+' listed · No recurring charge')+
+        '<p>Ask each member for the ID in Profile → Membership. Access stays with that Telegram account until you remove it.</p>'+
+        '<label class="mpEntry">Telegram user ID<input data-member inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Enter digits only"></label>'+
+        '<div role="alert">'+message+'</div>'+action('add','Review access',true)+
+        members.map(id=>'<div class="mpRow"><b>'+id+'</b><button type="button" data-plan="remove" data-member-id="'+id+'" aria-label="Remove '+id+'">Remove</button></div>').join('')+
+        action('overview','Back to membership'))
+    }
+    async function roster(edit){
+      if(plan?.can_manage_founders!==true||busy||!valid())return
+      busy=true
+      change=null
+      render('<p role="status">Checking founding members…</p>')
+      try{
+        const data=await request(base+'founders',{token,guard:valid,timeout:22000,...(edit?{method:'POST',body:edit}:{})})
+        if(!valid())return
+        const ids=data.members.map(m=>m.id)
+        if(!ids.every(validId)||edit&&ids.includes(edit.id)!==(edit.action==='add'))throw Error()
+        members=ids
+        rosterView(!edit?'':edit.action==='add'?'Pro granted. Ask the member to check access.':'Founding access removed.')
+      }catch(err){
+        render('<p role="alert">'+(err.status===409?'This ID is managed separately.':'Could not verify the list. Refresh before making any more changes.')+'</p>'+action('members','Refresh list',true)+action('overview','Back to membership'))
+      }finally{busy=false}
+    }
+    function reviewMember(key,id){
+      if(plan?.can_manage_founders!==true)return
+      const add=key==='add'
+      if(!validId(id)||id===plan.telegram_id||members.includes(id)===add){
+        root.querySelector('[role=alert]').textContent=members.includes(id)?'Already on your list.':'Enter another member’s numeric Telegram ID.'
+        return
+      }
+      change={action:key,id}
+      render(hero(add?'Grant Pro access?':'Remove access?','Telegram ID · '+id)+
+        '<p>'+(add?'Check the exact ID. Access starts immediately, with no payment or permission to place trades.':'This removes founding access and pauses the member’s paper watches. It does not change any broker orders.')+'</p>'+
+        action('confirm',add?'Grant Pro':'Remove access',true)+action('cancel','Cancel'))
     }
     function failed(error){
       render('<h3>'+(error.status===404?'Memberships are unavailable':'Access needs another check')+'</h3>'+
@@ -123,6 +163,16 @@ globalThis.createMembership = function ({session, request, show, openRules, addA
       const key=event.target.closest('[data-plan]')?.dataset.plan
       if(!key||busy||!valid())return
       event.stopPropagation()
+      if(key==='copy'&&validId(plan?.telegram_id)){
+        const btn=event.target.closest('button')
+        Promise.resolve().then(()=>navigator.clipboard.writeText(plan.telegram_id)).then(()=>btn.textContent='Copied',()=>btn.textContent='Select ID to copy')
+        return
+      }
+      if(key==='members')return roster()
+      if(key==='add')return reviewMember(key,root.querySelector('[data-member]').value.trim())
+      if(key==='remove')return reviewMember(key,event.target.closest('button').dataset.memberId)
+      if(key==='confirm'&&change)return roster(change)
+      if(key==='cancel')return rosterView()
       if(key==='back')return leave()
       if(key==='rules')return back?back(true):openRules()
       if(key==='connect')return addAccount()

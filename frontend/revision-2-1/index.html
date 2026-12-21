@@ -1814,6 +1814,21 @@ body:has(#overlay[data-portal]){overflow:hidden}
 #gp .gpPlan{margin:12px 0 6px;padding:10px 14px;border:1px solid #8ed1ff26;border-radius:14px;display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;background:linear-gradient(124deg,#273e59,#1a3146)}
 #gp .gpPlan .btn{flex:none;background:none;color:var(--action);padding:4px;border:none}
 #gp .gpPlan small{margin:0;color:#c6dff1}
+.top .lab button.proShield{position:relative;color:var(--action);background:linear-gradient(145deg,#70caff1f,#70caff04);border-radius:14px;border:1px solid #70caff30}
+.top .lab button.proShield:hover{background:#70caff26}
+.top .proShield svg{width:23px;height:23px}
+.top .proShield[data-warning]::after{content:'';position:absolute;right:4px;top:4px;width:8px;height:8px;background:var(--amber);border-radius:50%;box-shadow:0 0 0 2px var(--card)}
+#gp .gpCheck{margin:12px 0;padding:13px 15px;border-radius:14px;background:#70caff0d;border:1px solid #70caff26;overflow-wrap:anywhere}
+#gp .gpCheck strong{display:block;color:var(--action);font-size:14px}
+#gp .gpCheck[data-warning]{background:#e8924a0d;border-color:#e8924a55}
+#gp .gpCheck[data-warning] strong{color:#ffbd82}
+#gp .gpCheck small{margin:4px 0 0;display:block;line-height:1.45}
+#mp .mpRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#mp .mpRow button{color:var(--action);padding:10px 6px;min-height:42px;font-size:14px}
+#mp .mpRow b{display:block;color:var(--text);user-select:all}
+#mp .mpEntry{display:grid;gap:8px;font-size:13px;color:var(--muted)}
+#mp .mpEntry input{width:100%;min-width:0;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit;font-size:16px;border-radius:12px;padding:14px}
+#mp [role=alert]{color:#ffbd82}
 </style></head><body><div class="layout" id="shell"><aside class="rail" id="rail"></aside><div><header class="top" id="top"></header><main id="main" class="page" tabindex="-1"></main></div><nav class="bottomnav" id="mobile" aria-label="Main navigation"></nav></div><div class="overlay" id="overlay" hidden><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle" id="dialog"></section></div><div class="sr" role="status" id="announce"></div><dialog id="guardianPro" aria-label="Guardian Pro">
   <div class="proBar"><button id="guardianProBack" type="button" autofocus>← Back to TaliTrade</button><span>Paper trading only</span></div>
   <div id="guardianProBody"></div>
@@ -1999,7 +2014,7 @@ function connectorArt(){
 }
 function discoveryDialog(){void openConnectionForm()}
 
-function shell(){const a=current();$('#rail').innerHTML=`<div class="brand">${brandLogo}</div><nav aria-label="Main navigation">${visibleNav().map(([id,n])=>navButton(id,n)).join('')}</nav><div class="railnote">${founderPilot?'<b>TaliTrade</b>Read-only monitoring':'<b>Premium design foundation</b>Adaptive workspace<br>Read-only candidate'}</div>`;$('#mobile').innerHTML=visibleNav().map(([id,n])=>navButton(id,n)).join('');$('#top').innerHTML=`<div class="mobile-brand" aria-label="TaliTrade">${brandLogo}</div><button class="acctpick" data-open="switch" aria-label="Switch account"><div><b class="num">${esc(accountIdentity(a))}</b><small class="muted">${a?esc(a.firm+' · '+a.provider):'Workspace'}</small><small class="${a?.freshness==='fresh'?'green':'amber'}">${a?(a.freshness==='fresh'?'Synced '+a.age:a.freshness==='delayed'?'Delayed · '+a.age:'Reconnect needed'):founderPilot&&!workspaceAccepted&&storedToken()?'Loading…':'No account'}</small></div><span class="chev muted">${icon('chev')}</span></button><div class="topright"><span class="lab"><span>${founderPilot?'Read-only':'REPLACEMENT · QA'}</span><button data-reset aria-label="Refresh account data" title="Refresh account data">${icon('refresh')}</button></span><button class="iconbtn bell" data-open="notifications" aria-label="Notifications">${icon('bell')}<i class="bell-dot"></i></button><button class="profile-avatar" data-open="profile" aria-label="Your profile">${avatarMarkup()}</button></div>`}
+function shell(){const a=current();$('#rail').innerHTML=`<div class="brand">${brandLogo}</div><nav aria-label="Main navigation">${visibleNav().map(([id,n])=>navButton(id,n)).join('')}</nav><div class="railnote">${founderPilot?'<b>TaliTrade</b>Read-only monitoring':'<b>Premium design foundation</b>Adaptive workspace<br>Read-only candidate'}</div>`;$('#mobile').innerHTML=visibleNav().map(([id,n])=>navButton(id,n)).join('');$('#top').innerHTML=`<div class="mobile-brand" aria-label="TaliTrade">${brandLogo}</div><button class="acctpick" data-open="switch" aria-label="Switch account"><div><b class="num">${esc(accountIdentity(a))}</b><small class="muted">${a?esc(a.firm+' · '+a.provider):'Workspace'}</small><small class="${a?.freshness==='fresh'?'green':'amber'}">${a?(a.freshness==='fresh'?'Synced '+a.age:a.freshness==='delayed'?'Delayed · '+a.age:'Reconnect needed'):founderPilot&&!workspaceAccepted&&storedToken()?'Loading…':'No account'}</small></div><span class="chev muted">${icon('chev')}</span></button><div class="topright"><span class="lab"><span>${founderPilot?'Read-only':'REPLACEMENT · QA'}</span><button type="button" class="proShield" data-guardian-pro aria-haspopup="dialog" aria-label="Guardian Pro" title="Guardian Pro">${icon('guardian')}</button></span><button class="iconbtn bell" data-open="notifications" aria-label="Notifications">${icon('bell')}<i class="bell-dot"></i></button><button class="profile-avatar" data-open="profile" aria-label="Your profile">${avatarMarkup()}</button></div>`}
 function navButton(id,n){return `<button class="navitem ${page===id||(page==='guardian'&&id==='accounts')?'active':''}" data-page="${id}" ${page===id?'aria-current="page"':''}>${icon(id)}<span>${n}</span></button>`}
 function priority(){const candidates=[...accounts.filter(a=>!(founderPilot&&workspaceAccepted&&a.connectionStatus==='needs_reauth')),...archivedAccounts.filter(archivedRisk)].filter(a=>!seenRisk.has(riskKey(a))&&(guardianState(a).tone==='red'||(scenario==='caution'&&a.freshness==='fresh'&&guardianState(a).tone==='amber'))),p=priorityFor(candidates,selected),a=p.account;if(!a)return '';return `<section class="card priority ${p.tone} span12" aria-label="Urgent account notice"><div class="statusIcon">${icon('guardian')}</div><div class="prioritybody"><div class="eyebrow">Account notice · ${esc(accountIdentity(a))}</div><h2>${esc(p.label)}</h2><p class="small">${esc(p.detail)}</p></div>${archivedIds.has(a.id)?pill('Archived','neutral')+btn('Restore to view','data-restore="'+esc(a.id)+'"'):setupActions(a)||btn('Review risk '+icon('arrow'),`data-guardian="${a.id}"`)}${btn('Acknowledge notice',`data-ack="${a.id}"`,'link')}</section>`}
 function metric(label,value,detail,tone=''){return `<div class="metric"><div class="small muted">${label}</div><div class="value num ${tone}">${value}</div><p class="small muted">${detail}</p></div>`}
@@ -3028,7 +3043,7 @@ function render(keep=false){
  if(lens&&(lens.id!==selected||page!=='discipline'))lens=null;
  const input=$('#lensAsk input'),focus=input&&document.activeElement===input?[input.selectionStart,input.selectionEnd]:null;
  const plot=$('.lensPlot'),offset=plot?.scrollLeft;
- let y=scrollY;shell();
+ let y=scrollY;shell();protection?.refreshCheck?.();
  if(keep&&page==='learn'&&workspaceAccepted&&$('#main .school,#main .player,#main .results'))return;
  if(archiveUndo&&archiveUndo.page!==page)archiveUndo=null;
  // Before the first accepted read there is no account list yet: say so instead of "No accounts connected".
@@ -3214,7 +3229,7 @@ const protection=globalThis.createProtection?.({
  context(){
    if(!workspaceAccepted||!acceptedToken||acceptedToken!==storedToken())return null;
    const a=current();
-   return {id:a?.id||'',active:a?.connectionStatus==='active',name:a? a.firm+' · #'+a.number:'No linked account',token:acceptedToken};
+   return {account:a,id:a?.id||'',active:a?.connectionStatus==='active',name:a? a.firm+' · #'+a.number:'No linked account',token:acceptedToken};
  },
  request:entryRequest,show:openDialog,replay:openPro,escape:esc
 });

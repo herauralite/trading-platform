@@ -39,3 +39,11 @@ A signed session resolves the Telegram ID automatically. Listed accounts have pe
 Test a listed identity, a nonmember, a simultaneous subscriber and a changed session in isolation. Verify that the first never gets a pay prompt, the second can review a server quote, the third retains management access and the fourth cannot inherit a grant. To correct a mistaken ID, pause checkout, replace the server list, restart and verify before reopening. Removing an ID removes its complimentary grant on the next check. Preserve paid plans.
 
 The design preview uses $12 per month. The site uses the actual configured Stripe Price and rechecks it before checkout. The preview never configures the provider.
+
+## Founding pilot without checkout
+
+Enable the paper worker and TALITRADE_GUARDIAN_PRO_FOUNDER_PILOT_ENABLED only on the existing single-owner deployment. Keep Stripe live and sandbox off, checkout paused, execution off and the broker halt on. Check the owner with a normal Telegram sign-in. Never expand Discipline access to configure this pilot. A missing or non-single owner blocks roster access. The owner automatically receives Pro. The optional environment list above is separate and cannot be edited in the roster.
+
+Each member signs in and privately shares their own numeric ID from Profile → Membership. The owner opens Founding members in the same panel, enters the exact ID, reviews and confirms. No Telegram group, broadcast or redeploy is needed. Members can check access again. Removing a roster entry pauses its active complimentary paper watches. Re-adding does not restart them. Leave the roster table intact on rollback.
+
+The top shield opens Guardian Pro on the selected account. The amber indicator checks synced positions for missing, unverifiable or crossed stops while the workspace is open. The indicator expires with the snapshot. Verify at the broker. Paper watches evaluate rules independently on the server after explicit consent. Neither feature grants broker authority. Broker automation needs the separate execution runbook and independent authorization.

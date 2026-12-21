@@ -86,3 +86,39 @@ test('a stale session or dismissed dialog cannot resume checkout',async()=>{
   assert.equal($('[data-plan=checkout]'),null)
   assert.equal(a.calls.length,1)
 })
+test('founder can review, cancel, grant and revoke numeric IDs without a checkout',async()=>{
+  const {api,a,$,click}=fixture({...community,can_manage_founders:true,telegram_id:'455'})
+  a.hosted={members:[]}
+  api.present();await turn()
+  assert.match($('#mp').textContent,/455/)
+  click('members');await turn()
+  for(const id of ['01','@user','455','4503599627370496','12345678901234567890']){
+    $('[data-member]').value=id
+    click('add')
+    assert.equal($('[data-plan=confirm]'),null)
+  }
+  const id='987654321'
+  $('[data-member]').value=id;click('add');click('cancel')
+  assert.equal(a.calls.length,2)
+  $('[data-member]').value=id;click('add')
+  a.hosted={members:[{id}]}
+  click('confirm');await turn()
+  assert.equal(a.calls.at(-1).path,'/guardian-pro/plan/founders')
+  assert.equal(a.calls.at(-1).opts.body.id,id)
+  assert.equal(a.calls.at(-1).opts.body.action,'add')
+  click('remove')
+  a.hosted={members:[]}
+  click('confirm');await turn()
+  assert.equal(a.calls.at(-1).opts.body.action,'remove')
+  assert.equal($('[data-plan=remove]'),null)
+  click('overview');a.token='new';click('members')
+  assert.equal(a.calls.length,4)
+})
+test('free and community members only see their own signed ID during the pilot',async()=>{
+  for(const entitled of [true,false]){
+    const {api,$}=fixture({...community,entitled,source:entitled?'community':null,telegram_id:'471'})
+    api.present();await turn()
+    assert.equal($('.mpRow b').textContent,'471')
+    assert.equal($('[data-plan=members],[data-plan=checkout]'),null)
+  }
+})

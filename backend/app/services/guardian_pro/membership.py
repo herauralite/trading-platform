@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+import json
 import logging
 import os
 import re
@@ -26,6 +27,7 @@ logger = logging.getLogger(__name__)
 OFFER = auth_rate_limit.Policy("pro_public_offer", limit=30, window_seconds=60)
 READ = auth_rate_limit.Policy("pro_plan_status", limit=30, window_seconds=60)
 WRITE = auth_rate_limit.Policy("pro_plan_hosted", limit=12, window_seconds=60)
+ROSTER = auth_rate_limit.Policy("pro_founder_roster", limit=30, window_seconds=60)
 
 
 def _key():
@@ -244,6 +246,7 @@ async def _hosted_url(action, customer, alias, deadline, quote=None):
 
 def _status(action, expires):
     return {"mode": _mode(), "action": action, "entitled": expires is not None,
+            "can_manage_founders": False,
             "source": "stripe" if expires else None, "quote": None,
             "expires_at": expires.isoformat() if expires else None}
 
@@ -380,7 +383,42 @@ async def status(principal: Principal = Depends(require_session_principal)):
             result["quote"] = await _quote()
         else:
             result["action"] = "none"
+    if community.pilot_enabled() and community.valid_id(owner):
+        result["telegram_id"] = owner
+    result["can_manage_founders"] = community.can_manage_founders(owner)
     return result
+
+
+async def _founder(principal: Principal = Depends(require_session_principal)):
+    if not community.can_manage_founders(principal.user_id):
+        raise HTTPException(404, "Not Found")
+    await auth_rate_limit.check_user(principal.user_id, ROSTER)
+    return principal.user_id
+
+
+@router.get("/founders")
+async def list_founders(owner: str = Depends(_founder)):
+    return await community.roster(owner)
+
+
+@router.post("/founders")
+async def update_founders(request: Request, owner: str = Depends(_founder)):
+    # Validate after authorization and keep invalid IDs out of validation responses.
+    try:
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            raise ValueError
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 512:
+                raise ValueError
+            raw.extend(chunk)
+        body = json.loads(raw)
+        if (not isinstance(body, dict) or set(body) != {"id", "action"}
+                or body["action"] not in ("add", "remove") or not community.valid_id(body["id"])):
+            raise ValueError
+    except (ValueError, RecursionError):
+        raise HTTPException(422, "Choose an action and enter a numeric Telegram ID.") from None
+    return await community.roster(owner, action=body["action"], member=body["id"])
 
 
 async def _has_active_account(owner: str) -> bool:

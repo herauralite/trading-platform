@@ -1,9 +1,14 @@
 """Synthetic membership checks. Never use Telegram or customer identities."""
 from datetime import datetime, timedelta, timezone
+import os
+from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.auth_session import create_session_token
 from app.services.guardian_pro import community as c, membership
@@ -97,3 +102,138 @@ async def test_permanent_access_survives_paid_cancellation(configured, monkeypat
     monkeypatch.setattr(membership, "enabled", lambda: False)
     assert await store._grant(None, OWNER, now + timedelta(days=60)) == c.PERMANENT
     assert await store._grant(None, OTHER, now + timedelta(days=60)) is None
+
+
+@pytest.fixture
+def pilot(monkeypatch):
+    monkeypatch.setenv("SECRET_KEY", "fixture")
+    monkeypatch.setenv(c.PILOT, "true")
+    monkeypatch.setenv(c.discipline.ENV_FLAG, OWNER)
+    monkeypatch.delenv(c.PREFIX + "ENABLED", raising=False)
+    monkeypatch.setattr(membership, "enabled", lambda: False)
+    app = FastAPI()
+    app.include_router(membership.router)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+def auth(uid):
+    return {"Authorization": "Bearer " + create_session_token(uid)}
+
+
+@pytest.mark.asyncio
+async def test_roster_owner_only_and_independent_of_fixed_list(pilot, monkeypatch):
+    async with pilot as client:
+        status = (await client.get("/plan/status", headers=auth(OWNER))).json()
+        assert status["entitled"] and status["can_manage_founders"] and status["expires_at"] is None
+        assert status["action"] == "none" and status["source"] == "community"
+        for headers in ({}, {"Authorization": "Bearer tti_fixture"}):
+            assert (await client.get("/plan/founders", headers=headers)).status_code == 401
+        monkeypatch.setenv(c.PREFIX + "ENABLED", "true")
+        monkeypatch.setenv(c.PREFIX + "USER_IDS", OTHER)
+        other = (await client.get("/plan/status", headers=auth(OTHER))).json()
+        assert other["entitled"] and not other["can_manage_founders"]
+        assert other["telegram_id"] == OTHER and status["telegram_id"] == OWNER
+        for verb in ("GET", "POST"):
+            res = await client.request(verb, "/plan/founders", headers=auth(OTHER),
+                                       params={"owner": OWNER}, json={"action": "add", "id": OTHER})
+            assert res.status_code == 404
+        for uid in (OWNER, OTHER):
+            for action in ("add", "remove"):
+                res = await client.post("/plan/founders", headers=auth(OWNER), json={"action": action, "id": uid})
+                assert res.status_code == 409 and uid not in res.text
+        for config in ("*", OWNER + "," + OTHER, "true", ""):
+            monkeypatch.setenv(c.discipline.ENV_FLAG, config)
+            assert (await client.get("/plan/founders", headers=auth(OWNER))).status_code == 404
+            assert (await client.get("/plan/status", headers=auth(OWNER))).status_code == 503
+        monkeypatch.setenv(c.discipline.ENV_FLAG, OWNER)
+        monkeypatch.delenv(c.PILOT)
+        assert (await client.get("/plan/founders", headers=auth(OWNER))).status_code == 404
+        assert not (await client.get("/plan/status", headers=auth(OWNER))).json()["entitled"]
+
+
+@pytest.mark.asyncio
+async def test_roster_validation_and_fail_closed_checkout(pilot, monkeypatch):
+    def down():
+        raise RuntimeError(OTHER)
+
+    monkeypatch.setattr(c, "_engine", down)
+    assert c.valid_id("1") and c.valid_id(str(2**52 - 1))
+    async with pilot as client:
+        for body in ([], {"id": OTHER}, {"action": "grant", "id": OTHER},
+                     {"action": "add", "id": OTHER, "owner": OWNER},
+                     *({"action": "add", "id": uid} for uid in
+                       (0, True, int(OTHER), "0", "01", "７", " " + OTHER, "1" * 513, str(2**52)))):
+            res = await client.post("/plan/founders", headers=auth(OWNER), json=body)
+            assert res.status_code == 422 and OTHER not in res.text
+        res = await client.post("/plan/founders", headers=auth(OWNER), json={"action": "add", "id": OTHER})
+        assert res.status_code == 503 and OTHER not in res.text
+        assert (await client.get("/plan/status", headers=auth(OTHER))).status_code == 503
+        monkeypatch.setattr(membership, "_selling", lambda: True)
+        quote = {"amount": 1200, "currency": "usd", "price_id": "price_sandbox", "interval": "month"}
+        for uid, code in ((OTHER, 503), (OWNER, 409)):
+            res = await client.post("/plan/checkout", headers=auth(uid), json={"quote": quote})
+            assert res.status_code == code and OTHER not in res.text
+
+
+@pytest.mark.asyncio
+async def test_worker_reuses_connection_and_rechecks_each_tick(pilot):
+    conn = AsyncMock()
+    conn.scalar.side_effect = [1, None]
+    now = datetime.now(timezone.utc)
+    assert await c.grant_expiry(conn, OTHER, now) == c.PERMANENT
+    assert await c.grant_expiry(conn, OTHER, now) is None
+    assert conn.scalar.await_args.args[1] == {"owner": OWNER, "member": OTHER}
+
+
+@pytest.mark.skipif(not os.getenv("TALITRADE_TEST_DATABASE_URL"), reason="requires disposable PostgreSQL")
+@pytest.mark.asyncio
+async def test_roster_persistence_revocation_and_owner_isolation(pilot, monkeypatch):
+    schema = "pro_roster_test_" + uuid4().hex
+    engine = create_async_engine(os.environ["TALITRADE_TEST_DATABASE_URL"],
+                                  connect_args={"server_settings": {"search_path": schema}})
+    from app.services.guardian_pro import store
+
+    monkeypatch.setattr(c, "_engine", lambda: engine)
+    monkeypatch.setattr(store, "engine", lambda: engine)
+    async with engine.begin() as conn:
+        await conn.execute(text(f"CREATE SCHEMA {schema}"))
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("CREATE TABLE mtapi_connections (id INTEGER PRIMARY KEY)"))
+            await conn.execute(text("INSERT INTO mtapi_connections VALUES (1), (2)"))
+        await store.ensure_schema()
+        async with engine.begin() as conn:
+            await conn.execute(text("""
+                INSERT INTO guardian_pro_paper (user_id, connection_id, revision, generation, setup_version,
+                    consent_until, checked_at, status, rules, reason, events)
+                VALUES (:member, 1, 1, 1, 1, :expiry, NOW(), 'watching', '{}', '', '[]'),
+                       (:owner, 2, 1, 1, 1, :expiry, NOW(), 'watching', '{}', '', '[]')
+            """), {"member": OTHER, "owner": OWNER, "expiry": c.PERMANENT})
+        await c.ensure_schema()
+        await c.ensure_schema()
+        async with pilot as client:
+            for action in ("add", "add", "remove", "remove", "add"):
+                expected = {"members": [{"id": OTHER}] if action == "add" else []}
+                res = await client.post("/plan/founders", headers=auth(OWNER), json={"action": action, "id": OTHER})
+                assert res.status_code == 200 and res.json() == expected
+                assert res.headers["cache-control"] == "no-store"
+                res = await client.get("/plan/founders", headers=auth(OWNER))
+                assert res.headers["cache-control"] == "no-store" and res.json() == expected
+                status = (await client.get("/plan/status", headers=auth(OTHER))).json()
+                assert status["entitled"] == (action == "add") and not status["can_manage_founders"]
+                async with engine.connect() as conn:
+                    expiry = await c.grant_expiry(conn, OTHER, datetime.now(timezone.utc))
+                    assert expiry == (c.PERMANENT if action == "add" else None)
+            async with engine.connect() as conn:
+                rows = (await conn.execute(text("""
+                    SELECT status, revision, consent_until FROM guardian_pro_paper ORDER BY connection_id
+                """))).all()
+                assert rows == [("paused", 2, None), ("watching", 1, c.PERMANENT)]
+            monkeypatch.setenv(c.discipline.ENV_FLAG, "700103")
+            assert await c.check(OTHER) is None
+            assert (await client.get("/plan/founders", headers=auth(OWNER))).status_code == 404
+            assert (await client.get("/plan/founders", headers=auth("700103"))).json() == {"members": []}
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        await engine.dispose()

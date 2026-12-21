@@ -37,6 +37,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     wipe(panel)
     panel?.root.replaceChildren()
     cache=panel=null
+    refreshCheck()
   }
   function problem(r){
     if(!r || !fields.some(([k])=>r[k])) return 'Choose at least one automation.'
@@ -67,6 +68,50 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       (d.entitled&&!d.live&&!(Date.parse(d.expires_at)>Date.now())))throw Error('Unexpected plan state')
     return d
   }
+  // Inspect only the selected signed account's current snapshot. A reported
+  // stop is not evidence of a fill. The monitor never submits broker requests.
+  let checkTimer
+  function refreshCheck(){
+    clearTimeout(checkTimer)
+    const a=context(), now=Date.now(), d=match(a,cache)&&!cache.failed&&cache.value
+    const account=a?.account, positions=account?.positions
+    const allowed=eligible(a)&&account?.id===a.id&&d?.entitled&&Date.parse(d.expires_at)>now
+    const until=Math.min(account?.positionsUntil,account?.validUntil,Date.parse(d?.expires_at))
+    let title='',detail='',warning=false
+    if(allowed){
+      if(account.freshness!=='fresh'||!Array.isArray(positions)||!(until>now)){
+        title='Stop check unavailable'
+        detail='Waiting for fresh positions. Check Match-Trader directly.'
+      }else{
+        const price=x=>/^[0-9]+(?:[.][0-9]+)?$/.test(String(x))?Number(x):NaN
+        const risks=[]
+        for(const item of positions){
+          const stop=price(item.stop), mark=price(item.mark)
+          const side=String(item.side).toUpperCase()
+          const problem=item.stop===null||stop===0?'no stop reported':
+            !(stop>0&&mark>0&&Number.isFinite(stop)&&Number.isFinite(mark))||!['BUY','SELL'].includes(side)?'stop unverified':
+            (side==='BUY'?mark<=stop:mark>=stop)?'price at or past stop':''
+          if(problem)risks.push((item.symbol||'Position')+' · '+problem)
+        }
+        warning=risks.length>0
+        title=warning?'Check Match-Trader now':positions.length?'Stops reported · '+positions.length:'No open positions'
+        detail=warning?risks.slice(0,4).join(' / ')+(risks.length>4?' and '+(risks.length-4)+' more':'')+'. Verify at the broker.':
+          'Last synced positions · Read-only stop check'
+        checkTimer=setTimeout(refreshCheck,Math.min(60001,until-now+1))
+      }
+    }
+    const shield=q('#top .proShield')
+    if(shield){
+      shield.toggleAttribute('data-warning',warning)
+      shield.title=warning?'Guardian Pro · Check stops':'Guardian Pro'
+      shield.setAttribute('aria-label',shield.title)
+    }
+    const slot=valid(panel)&&panel.root.querySelector('[data-stop-check]')
+    if(slot){
+      const html=title?'<div class="gpCheck"'+(warning?' data-warning':'')+'><strong>'+e(title)+'</strong><small>'+e(detail)+'</small></div>':''
+      if(slot.innerHTML!==html)slot.innerHTML=html
+    }
+  }
   function label(){
     const value=match(cache,context())&&cache.value
     if(!value)return match(cache,context())&&cache.failed?'Check status':'Explore'
@@ -91,6 +136,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       if(valid(panel)&&panel.mode==='live')panel.root.querySelector('[data-title]').textContent=label()
     }
     refreshLabel()
+    refreshCheck()
     if(value?.live?.status==='active'&&label()===liveLabels.active){
       const until=Math.min(Date.parse(value.live.checked_at)+idleMs,Date.parse(value.live.expires_at))
       staleTimer=setTimeout(refreshLabel,Math.max(0,until-Date.now()+1))
@@ -153,7 +199,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     wipe(p)
     p.mode=mode
     p.root.dataset.step=mode
-    p.root.innerHTML='<div class="gpIdentity"><span>'+e(p.name)+'</span><b>'+(p.live?(mode==='live'?'Broker account':'Live setup'):'Paper only')+'</b></div>'+body+'<div class="gpError" data-notice role="alert"></div>'
+    p.root.innerHTML='<div class="gpIdentity"><span>'+e(p.name)+'</span><b>'+(p.live?(mode==='live'?'Broker account':'Live setup'):'Paper only')+'</b></div><div role="status" data-stop-check></div>'+body+'<div class="gpError" data-notice role="alert"></div>'
+    refreshCheck()
     const dialog=q('#dialog')
     dialog.scrollTop=0
     p.root.focus({preventScroll:true})
@@ -192,6 +239,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const action=p.plan?.action
     if(membership?.mini()||!['sandbox','live','community'].includes(p.plan?.mode))return ''
     if(p.plan.source==='community')return '<div class="gpPlan"><small>Included with your community</small>'+button('portal','Membership')+'</div>'
+    if(p.plan.mode==='community')return '<div class="gpPlan"><small>Founding member access</small>'+button('portal','Membership')+'</div>'
     if(action==='portal')return '<div class="gpPlan"><small>'+(p.plan.entitled?'Pro member':'Review billing')+'</small>'+button('portal','Membership')+'</div>'
     if(action!=='checkout'||p.data?.entitled||!reviewing)return ''
     return '<div class="gpPlan"><small>Run paper watches with Pro</small>'+button('checkout','Explore Pro')+'</div>'
@@ -246,6 +294,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     if(p.data?.status==='watching'||p.data&&!p.data.live&&p.data.status!=='off')return status(p)
     p.live=canArm(p.data)
     p.rules={...(p.live?p.data.live.rules||defaults:p.draft||p.data?.rules||defaults)}
+    // Exit rules need verified history and limits. Preserve any saved choices.
+    if(!p.live&&!p.draft&&p.data?.revision===0)p.rules.buffer=false
     edit(p)
   }
   function chooseMode(p,live){
@@ -553,5 +603,5 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     }
     start(p)
   }
-  return {open,sync,clear,label}
+  return {open,sync,clear,label,refreshCheck}
 }
