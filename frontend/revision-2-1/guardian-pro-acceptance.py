@@ -34,6 +34,8 @@ def check(browser, width, founder):
     errors, reads, paper_requests, logins = [], [], [], []
 
     empty = False
+    community_member = False
+    receipts, member_reads = [], []
     settings = dict(breakeven=True, be_at=100, trail=True, trail_at=150, trail_gap=50,
                     buffer=True, buffer_usd=100, profit=False, profit_usd=300, giveback_usd=100)
     state = dict(mode="paper", revision=0, status="off", reason="Paper rules are off.", events=[],
@@ -57,7 +59,9 @@ def check(browser, width, founder):
                 }</script>""")
         exchange = origin == API and path == "/auth/telegram" and request.method == "POST"
         paper_write = origin == API and path == "/guardian-pro/7" and request.method == "PUT" and founder
-        if not exchange and not paper_write and request.method not in ("GET", "OPTIONS"):
+        receipt = (community_member and origin == API and path == "/guardian-pro/plan/welcome/seen"
+                   and request.method == "POST")
+        if not exchange and not paper_write and not receipt and request.method not in ("GET", "OPTIONS"):
             errors.append(f"Unexpected {request.method} {path}")
             return route.abort()
         if not request.is_navigation_request() and request.frame.parent_frame:
@@ -127,7 +131,15 @@ def check(browser, width, founder):
                     assert change["action"] == "pause"
                     state.update(status="paused", reason="You paused paper monitoring.", summary=None)
             return reply(state)
+        if receipt:
+            assert not request.post_data and not url.query
+            receipts.append(True)
+            return reply({"seen": True})
         if path == "/guardian-pro/plan/status":
+            if community_member:
+                member_reads.append(True)
+                return reply(dict(mode="community", action="none", source="community", entitled=True,
+                                  can_manage_founders=False, lifetime_welcome=not receipts))
             return reply(dict(mode="sandbox", action="none" if founder else "checkout", entitled=founder,
                               source="community" if founder else None,
                               quote=None if founder else dict(price_id="price_preview", amount=1200,
@@ -345,6 +357,34 @@ def check(browser, width, founder):
                 expect(page.locator("#connectAccountForm")).to_have_count(0)
             assert len(logins) == 3
             print("PASS welcome, automatic handoff, first account, skip, quiet reload")
+            # A pre-granted member has no broker connection and no billing session.
+            community_member = True
+            empty = True
+            if width == 390:
+                page.emulate_media(reduced_motion="reduce")
+            page.goto(SITE + "/session-transition")
+            page.evaluate("(key) => localStorage.removeItem(key)", TOKEN)
+            page.goto(SITE + "/app")
+            page.frame_locator("#telegramWidget iframe").get_by_text("Sign in fixture").click()
+            expect(page.locator("#entryWelcome.lifetime")).to_be_visible()
+            expect(welcome.locator("h2")).to_have_text("You’ve unlocked lifetime Pro.")
+            expect(welcome).to_contain_text("No payment required.")
+            expect(page.locator("#linkWelcome h2")).to_have_text("Choose your firm")
+            assert welcome.evaluate("d=>d.scrollWidth<=d.clientWidth+1")
+            assert not receipts
+            with page.expect_response(lambda r: r.url.endswith("/guardian-pro/plan/welcome/seen")
+                                      and r.request.method == "POST"):
+                welcome.get_by_role("button", name="Continue").click()
+            expect(welcome).to_have_count(0)
+            page.get_by_role("button", name="Set up later").click()
+            expect(page.locator("#main .welcome")).to_be_visible()
+            with page.expect_response(lambda r: r.url.endswith("/guardian-pro/plan/status")
+                                      and r.request.method == "GET"):
+                page.reload()
+            expect(page.locator("#main .welcome")).to_be_visible()
+            expect(welcome).to_have_count(0)
+            assert len(receipts) == 1 and len(member_reads) >= 2
+            print("PASS lifetime Pro before linking, one dismissal, no checkout or repeat on reload")
         assert not errors, errors
     finally:
         context.close()
