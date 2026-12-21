@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 OFFER = auth_rate_limit.Policy("pro_public_offer", limit=30, window_seconds=60)
 READ = auth_rate_limit.Policy("pro_plan_status", limit=30, window_seconds=60)
 WRITE = auth_rate_limit.Policy("pro_plan_hosted", limit=12, window_seconds=60)
+WELCOME = auth_rate_limit.Policy("pro_welcome_seen", limit=12, window_seconds=60)
 ROSTER = auth_rate_limit.Policy("pro_founder_roster", limit=30, window_seconds=60)
 
 
@@ -374,6 +375,8 @@ async def status(principal: Principal = Depends(require_session_principal)):
             result["billing_unavailable"] = True
     if community_until:
         result.update(entitled=True, source="community", expires_at=None)
+        if await community.welcome_pending(owner):
+            result["lifetime_welcome"] = True
         if result["action"] != "portal":
             result["action"] = "none"
     elif unavailable and result["action"] != "portal":
@@ -387,6 +390,19 @@ async def status(principal: Principal = Depends(require_session_principal)):
         result["telegram_id"] = owner
     result["can_manage_founders"] = community.can_manage_founders(owner)
     return result
+
+
+@router.post("/welcome/seen")
+async def welcome_seen(request: Request, principal: Principal = Depends(require_session_principal)):
+    # The signed session is the only source of identity. A receipt cannot grant access.
+    await auth_rate_limit.check_user(principal.user_id, WELCOME)
+    if request.query_params:
+        raise HTTPException(400, "No parameters expected.")
+    async for chunk in request.stream():
+        if chunk:
+            raise HTTPException(400, "No parameters expected.")
+    await community.acknowledge_welcome(principal.user_id)
+    return {"seen": True}
 
 
 async def _founder(principal: Principal = Depends(require_session_principal)):
