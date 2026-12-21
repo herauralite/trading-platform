@@ -14,7 +14,7 @@ ACCOUNT = dict(id=7, user_id=OWNER, platform_host="broker.invalid", broker_name=
                generation=2, account_type="DEMO")
 APPROVAL = ex.Permission(NOW + timedelta(hours=1), {"US30": (Decimal("1"), Decimal("1"))}, "fixture")
 PATH = "/guardian-pro/live/7"
-BODY = dict(action="arm", revision=0, token="sensitive-synthetic-test-value", rules=STOPS, consent=True, permissions=dict(stops=True, exits=False))
+BODY = dict(action="arm", scope="a"*64, revision=0, token="sensitive-synthetic-test-value", rules=STOPS, consent=True, permissions=dict(stops=True, exits=False))
 
 
 def test_execution_does_not_inherit_paper_or_stripe_access(enabled, monkeypatch):
@@ -61,7 +61,7 @@ async def test_authenticated_route_secret_never_echoed_or_accepted_from_invalid_
         monkeypatch.setenv(ex.PREFIX+"EXECUTION_ENABLED", "true")
         for headers in ({}, {"Authorization": "Bearer tti_not-a-session"}):
             assert (await http.put(PATH, json=BODY, headers=headers)).status_code == 401
-        for change in (dict(action="open"), dict(position="other"), dict(consent=False), dict(consent=1), dict(permissions={"stops":1,"exits":False}),
+        for change in (dict(scope=None), dict(scope=""), dict(scope="a"*65), dict(action="open"), dict(position="other"), dict(consent=False), dict(consent=1), dict(permissions={"stops":1,"exits":False}),
                        dict(permissions={"stops":True,"exits":True}),
                        dict(revision=True), dict(action="stop"), dict(rules={}), dict(token=[BODY["token"]])):
             res = await http.put(PATH, json={**BODY, **change}, headers=auth())

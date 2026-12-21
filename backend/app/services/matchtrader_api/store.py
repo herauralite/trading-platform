@@ -704,7 +704,8 @@ class SqlStore(FastOps):
                 await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "connection_changed"})
         return bool(result.rowcount)
 
-    async def rotate_credential(self, connection_id: int, *, encrypt: Callable[[int], str], key_version: Callable[[str], str], token_hint: str, capabilities: dict,
+    async def rotate_credential(self, connection_id: int, *, expected_owner: str, expected_generation: int,
+                                encrypt: Callable[[int], str], key_version: Callable[[str], str], token_hint: str, capabilities: dict,
                                 account_created_ms: int | None = None) -> dict:
         async with self.engine.begin() as conn:
             row = (await conn.execute(text("""
@@ -714,8 +715,10 @@ class SqlStore(FastOps):
                                                   account_created_at),
                     capabilities = CAST(:caps AS jsonb), lease_owner = NULL, lease_expires_at = NULL,
                     next_live_sync_at = NOW(), next_history_sync_at = NOW(), updated_at = NOW()
-                WHERE id = :id AND status <> 'disconnected' RETURNING *
-            """), {"id": connection_id, "hint": token_hint, "caps": json.dumps(capabilities), "created": plausible_creation_ms(account_created_ms)})).mappings().first()
+                WHERE id = :id AND user_id = :owner AND generation = :generation
+                    AND status <> 'disconnected' RETURNING *
+            """), {"id": connection_id, "owner": expected_owner, "generation": expected_generation,
+                   "hint": token_hint, "caps": json.dumps(capabilities), "created": plausible_creation_ms(account_created_ms)})).mappings().first()
             if not row:
                 raise StaleWriter()
             blob = encrypt(connection_id)

@@ -260,6 +260,23 @@ def test_broker_token_does_not_take_over_existing_talitrade_records(ctx):
 
 
 # ── rotation, generations, leases ────────────────────────────────────────────
+def test_active_replacement_preserves_valid_key_on_identity_or_permission_loss(ctx):
+    async def scenario():
+        cid = (await connect(ctx)).json()["connection"]["id"]
+        ctx.broker.add_account(TOKEN_B, login="700001", platform_url="https://mtr.broker-one.example",
+                               broker_name="Different Broker")
+        url = f"{P}/{cid}/rotate"
+        assert (await ctx.http.post(url, headers=auth(ALICE), json={"token": TOKEN_B})).status_code == 409
+        ctx.broker.accounts[TOKEN_B] = ctx.broker.accounts[TOKEN_A]
+        ctx.broker.fail["/v1/closed-positions"] = (403, {})
+        res = await ctx.http.post(url, headers=auth(ALICE), json={"token": TOKEN_B})
+        assert res.status_code == 422 and TOKEN_B not in res.text
+        assert (await q(ctx, "SELECT generation, token_hint FROM mtapi_connections"))[0] == (1, "...a1b2")
+        assert len(await q(ctx, "SELECT 1 FROM mtapi_credentials")) == 1
+
+    run_db(ctx, scenario)
+
+
 def test_rotation_requires_the_same_account_and_fences_old_workers(ctx):
     async def scenario():
         cid = (await connect(ctx)).json()["connection"]["id"]

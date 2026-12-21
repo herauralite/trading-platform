@@ -83,7 +83,8 @@ def _live_body(raw):
         raise ValueError
     if action in ("stop", "acknowledge") and set(data) == {"action", "revision"}:
         return data
-    if (action != "arm" or set(data) != {"action", "revision", "rules", "token", "consent", "permissions"}
+    if (action != "arm" or set(data) != {"action", "revision", "rules", "token", "consent", "permissions", "scope"}
+            or not isinstance(data["scope"], str) or not re.fullmatch(r"[0-9a-f]{64}", data["scope"])
             or data.pop("consent") is not True or not isinstance(data["token"], str)
             or not re.fullmatch(r"[A-Za-z0-9._~-]{20,4096}", data["token"])):
         raise ValueError

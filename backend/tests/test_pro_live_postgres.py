@@ -120,7 +120,9 @@ async def linked(monkeypatch):
 
 
 async def _arm(revision=0):
-    return await live.change(OWNER, 1, "arm", revision, rules=STOPS, token=TOKEN)
+    state = await live.read(OWNER, 1)
+    return await live.change(OWNER, 1, "arm", revision, rules=STOPS, token=TOKEN,
+                             scope=state.get("review", {}).get("scope"))
 
 
 async def _move(db, broker):
@@ -279,7 +281,8 @@ async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monk
 
     monkeypatch.setattr(broker, "reserve_batch", reserve)
 
-    armed = await live.change(OWNER, 1, "arm", 0, rules=policy.DEFAULTS, token=TOKEN)
+    scope = (await live.read(OWNER, 1))["review"]["scope"]
+    armed = await live.change(OWNER, 1, "arm", 0, rules=policy.DEFAULTS, token=TOKEN, scope=scope)
     assert armed["status"] == "active"
     tick[0] += timedelta(seconds=10)
     equity[0] = "47580"
@@ -291,3 +294,16 @@ async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monk
     assert await _secret(db) is None
     await live._check(OWNER, 1, armed["revision"], checked, "active")
     assert len(broker.writes) == 1
+
+
+async def test_changed_stop_invalidates_review_before_credential_use(linked, monkeypatch):
+    db, _, broker, _ = linked
+    preview = (await live.read(OWNER, 1))["review"]
+    assert len(preview["positions"]) == 1 and "id" not in preview["positions"][0]
+    assert "external_login" not in preview and TOKEN not in str(preview)
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_positions SET sl_price=91, fetched_at=now()"))
+    monkeypatch.setattr(live, "_broker", lambda *a: pytest.fail("Stale consent reached broker"))
+    with pytest.raises(Halt, match="positions or stops changed"):
+        await live.change(OWNER, 1, "arm", 0, rules=STOPS, token=TOKEN, scope=preview["scope"])
+    assert not broker.writes and await _secret(db) is None
