@@ -570,3 +570,33 @@ def test_e8_midnight_proxy_withholds_daily_only_during_uncertain_switches():
         f.summary_at = f.now = datetime(2027, month, day, tzinfo=UTC)
         r = pg.daily_loss_row(f, rules, Decimal("100000"))
         assert not r["measurable"] and r["status_label"] == "Check reset"
+
+
+def test_stale_cash_history_cannot_confirm_targets_or_drawdown():
+    for profile, metric in ((evaluation(), "phase_target"), (overall("static", "equity"), "overall_drawdown")):
+        f = facts(profile, ledgers=cov(stale=True))
+        report = pg.build(f, "UTC")
+        assert row(report, metric)["status"] == "unconfirmed"
+        assert report["reconciliation"]["status"] == "incomplete"
+        f.ledgers.stale = False
+        assert row(pg.build(f, "UTC"), metric)["status"] != "unconfirmed"
+
+
+def test_missing_reset_and_unconfirmed_drawdown_have_independent_reasons():
+    profile = evaluation()
+    profile["firmRules"] = {**overall("static", "lower", money(6, "percent"))["firmRules"],
+                            "dailyLoss": money(3, "percent", "sod_higher")}
+    f = facts(profile, balance=Decimal("98000"), equity=Decimal("97600"))
+    report = pg.build(f, "UTC")
+    daily = row(report, "daily_loss")
+    assert daily["measurement_issue"] == "reset_missing" and not daily["measurable"]
+    drawdown = row(report, "overall_drawdown")
+    assert drawdown["remaining"] == "3600.00" and "measurement_issue" not in drawdown
+    for ledgers, expected in [(cov(permitted=False), "not_permitted"), (cov(stale=True), "ledger_delayed"),
+                              (cov(earliest_ms=ms(CREATED) + 1000), "not_imported")]:
+        f.ledgers = ledgers
+        report = pg.build(f, "UTC")
+        drawdown = row(report, "overall_drawdown")
+        assert drawdown["measurement_issue"] == expected and drawdown["status"] == "unconfirmed"
+        assert not drawdown["alert_eligible"]
+        assert row(report, "daily_loss")["measurement_issue"] == "reset_missing"

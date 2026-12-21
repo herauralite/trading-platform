@@ -35,6 +35,8 @@ def account(*, balance, equity, closed_today="0", before=None, after=None, open_
     f = facts(prof or profile(), balance=D(balance), equity=D(equity), floating=D(equity) - D(balance), now=now, summary_at=now - timedelta(seconds=10),
               account_created_at=created, closed=cov(earliest_ms=int(created.timestamp() * 1000) - 1), ledgers=cov(earliest_ms=int(created.timestamp() * 1000) - 1),
               cash=cash if cash is not None else [{"id": "F", "type": "DEPOSIT", "amount": D("50000"), "at": created}], positions=list(positions))
+    # Set feed stamps against the scenario clock, including seasonal and boundary cases.
+    f.closed.synced_at = f.ledgers.synced_at = now - timedelta(seconds=12)
     f.broker_name = broker
     f.firm_reset_enabled = pilot                 # these tests are about the pilot account; see the pilot-off tests below
     f.firm_day = {"net": D(closed_today), "entries": 1 if closed_today != "0" else 0, "positions": 0, "unvalued": 0, "start": reset, "cut": f.summary_at}
@@ -357,3 +359,41 @@ def test_schedule_checks_follow_the_current_clock_not_a_previous_snapshot():
                     prof=profile(reset=("00:00", "Europe/Athens")))
         f.summary_at = instant - timedelta(seconds=30)
         assert check(f, f.profile["firmRules"]) == expected
+
+
+def test_fundingpips_aliases_cannot_bypass_reset_conflict():
+    for name in ("Funding-Pips Ltd", "FUNDING PIPS", "FundingPips"):
+        for base in ("sod_balance", "sod_higher", "sod_equity"):
+            prof = profile(reset=("00:00", "Europe/Athens"))
+            prof["firmRules"]["dailyLoss"]["base"] = base
+            f = account(balance="50000", equity="47800", broker=name, prof=prof, reset=RESET + timedelta(hours=2))
+            row = daily(f)
+            assert row["alert_eligible"] is False
+            if base == "sod_higher":
+                assert row["status"] == "estimated" and row["reference"]["reset_conflict"]
+            else:
+                assert not row["measurable"] and row["status_label"] == "Check reset"
+
+
+def test_history_must_cross_reset_and_stay_current_before_limit_is_verified():
+    for resource in ("closed", "ledgers"):
+        for base in ("sod_balance", "sod_higher", "sod_equity"):
+            f = account(balance="50000", equity="47800", now=RESET + timedelta(seconds=30))
+            f.profile["firmRules"]["dailyLoss"]["base"] = base
+            feed = getattr(f, resource)
+            for instant in (RESET - timedelta(microseconds=1), f.now + timedelta(seconds=1)):
+                feed.synced_at = instant
+                d = daily(f)
+                assert not d["alert_eligible"] and not d["measurable"] and "remaining" not in d
+            feed.synced_at = RESET
+            feed.stale = True
+            assert daily(f)["status"] == "pending"
+            feed.stale = False
+            assert daily(f)["measurable"]
+
+        f = account(balance="50000", equity="47800")
+        feed = getattr(f, resource)
+        feed.synced_at = f.summary_at - timedelta(seconds=f.history_interval + pg.HISTORY_LAG_GRACE)
+        assert daily(f)["alert_eligible"]
+        feed.synced_at -= timedelta(microseconds=1)
+        assert daily(f)["status"] == "pending" and not daily(f)["alert_eligible"]

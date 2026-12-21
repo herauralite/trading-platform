@@ -312,3 +312,97 @@ test('missing reset preserves fresh activity and independent overall measurement
  assert.match(ctx.walletLimit(a),/Overall drawdown remaining.*4000/)
  assert.equal(ctx.walletLimit({...a,freshness:'delayed'}),'')
 })
+
+test('ambiguous and estimated daily limits cannot turn into a confirmed risk meter',()=>{
+ const [daily,overall]=snap.guardian_progress.rows
+ for(const inputs of [[daily,daily],[{...daily,reference:{status:'estimated'}}],
+    [{...daily,reference:{status:'verified',reset_conflict:true}}],
+    [{...daily,reference:{reset_uncertain:true}}],[{...daily,counted_from:'sod_higher'}],
+    [{...daily,unconfirmed_reason:'Deposit history missing'}]]){
+   const a=D.fromApi(card,profile,{...snap,guardian_progress:{...snap.guardian_progress,rows:[...inputs,overall]}},closed,now)
+   assert.equal(a.rules[0].status,'unknown')
+   assert.equal(a.rules[0].remaining,null)
+   assert.equal(a.rules[1].status,'within')
+ }
+})
+test('missing or repeated tickets do not look like an empty or covered book',()=>{
+ const item={id:'a',side:'BUY',symbol:'EURUSD',sl_price:'1.12',current_price:'1.15'}
+ const read=positions=>D.fromApi(card,profile,{...snap,positions},closed,now).positions
+ assert.equal(read([item,{...item,id:'b'}]).length,2)
+ assert.equal(read([item,{...item,sl_price:null}]),null)
+ assert.equal(read([{...item,id:''}]),null)
+ assert.equal(read([]).length,0)
+})
+test('a repeated account or profile cannot double the portfolio during recovery',async()=>{
+ const saved={connection_id:7,profile},old=D.fromApi(card,profile,snap,closed,now)
+ for(const [cards,profiles] of [[[card,card],[saved]],[[card],[saved,saved]]]){
+   const request=async path=>{
+     if(path==='/auth/me')return {user:{id:'test'},accounts:[]}
+     if(path.endsWith('?view=cards'))return {connections:cards.map(card=>({card}))}
+     if(path==='/account-setup/profiles')return {profiles}
+     return null
+   }
+   await assert.rejects(D.readWorkspace(request,{now:()=>now}),/Ambiguous account list/)
+ }
+ const stale=D.staleAccount(old)
+ assert.equal(stale.balance,old.balance)
+ assert.equal(stale.positions,null)
+ assert.equal(stale.today,null)
+})
+
+test('risk cards explain independent failures without exporting broker text or estimates',()=>{
+ const ctx=vm.createContext({esc:String,pill:()=>'',money:String})
+ vm.runInContext(html.slice(html.indexOf('function rule(a,r)'),html.indexOf('function phaseProgress(')),ctx)
+ const [daily,overall]=snap.guardian_progress.rows
+ const read=(rows,meta={})=>D.fromApi(card,profile,{...snap,guardian_progress:{...snap.guardian_progress,rows,...meta}},closed,now)
+ const reset={...daily,measurable:false,status:'unavailable',measurement_issue:'reset_missing'}
+ const ledger={...overall,status:'unconfirmed',measurement_issue:'not_imported',unconfirmed_reason:'<private>'}
+ const a=read([reset,ledger])
+ assert.match(ctx.rule(a,a.rules[0]),/Confirm the daily reset/)
+ assert.match(ctx.rule(a,a.rules[1]),/full account period/)
+ assert.doesNotMatch(JSON.stringify(a.rules),/private|4000|2000/)
+ assert.ok(a.rules.every(r=>r.status==='unknown'&&r.remaining===null&&r.limit===null))
+ assert.equal(a.limitAlerts,false)
+ assert.equal(read([reset,overall]).rules[1].remaining,4000)
+ assert.equal(read([daily,ledger]).rules[0].remaining,100)
+ for(const [code,match] of [['not_permitted',/linked key/],['opening_unknown',/opening date/],
+   ['ledger_delayed',/catch up/],['opening_unidentified',/opening deposit/],['<private>',/history could not/]]){
+   const b=read([daily,{...ledger,measurement_issue:code}])
+   assert.match(ctx.rule(b,b.rules[1]),match)
+   assert.doesNotMatch(ctx.rule(b,b.rules[1]),/private|4000/)
+ }
+ assert.equal(read([daily,{...overall,measurement_issue:'unknown'}]).rules[1].remaining,null)
+ assert.match(read([{...daily,reference:{reset_conflict:true}},overall]).rules[0].note,/Check the reset/)
+ assert.match(read([{...reset,measurement_issue:'daily_disabled'},overall]).rules[0].note,/unavailable/)
+ for(const b of [read([reset,ledger],{connection_id:1}),read([reset,ledger],{server_time:'expired'}),
+   read([reset,reset,ledger,ledger]),D.staleAccount(a)]){
+   assert.ok(b.rules.every(r=>!r.note&&r.remaining===null))
+ }
+ assert.doesNotMatch(ctx.rule({...a,freshness:'delayed'},a.rules[1]),/full account period/)
+})
+
+test('earlier history is offered only for a current matched account with a bounded import',()=>{
+ const s=structuredClone(snap)
+ s.history.account_created_at='2026-11-01T00:00:00Z'
+ s.history.requested_from='2026-12-01T00:00:00Z'
+ s.guardian_progress.features={firm_reset:false}
+ s.guardian_progress.rows[0]={id:'daily_loss',measurement_issue:'reset_missing'}
+ const p={...profile,firmRules:{dailyLoss:{base:'sod_higher'}}}
+ const read=(x=s,pr=p)=>D.fromApi(card,pr,x,closed,now)
+ assert.equal(read().historyRecovery,'available')
+ assert.match(read().rules[0].note,/reset is unconfirmed.*tracking is off/)
+ assert.equal(read().rules[1].remaining,4000)
+ assert.equal(D.staleAccount(read()).historyRecovery,null)
+ assert.equal(read(s,{...p,type:'trial'}).historyRecovery,null)
+ for(const patch of [{connection:{...card,id:8}},{connection:{...card,capabilities:{ledgers:false}}},
+  {guardian_progress:{...s.guardian_progress,connection_id:8}},{history:{...s.history,account_created_at:null}},
+  {history:{...s.history,coverage_status:'partial_gaps'}},{summary:{...s.summary,fetched_at:'stale'}}]){
+   assert.equal(read({...s,...patch}).historyRecovery,null)
+ }
+ s.history.requested_from=s.history.account_created_at
+ assert.equal(read().historyRecovery,null)
+ s.guardian_progress.rows[1].measurement_issue='not_imported'
+ assert.equal(read().historyRecovery,'available')
+ s.guardian_progress.rows[1].measurement_issue='importing'
+ assert.equal(read().historyRecovery,'pending')
+})

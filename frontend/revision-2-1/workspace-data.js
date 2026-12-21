@@ -21,17 +21,57 @@
     const ttl=key==='closed_positions'?historyTTL(s):60000;
     return f?.status==='fresh'&&f.is_stale===false&&!f.last_error&&recent(f.last_success_at,now,ttl);
   };
+  // Only messages owned by this client may reach the risk card. Never copy broker
+  // text, server errors or amounts from an unconfirmed measurement.
+  const drawdownIssues=new Map([
+    ['not_permitted','The linked key cannot read deposit and withdrawal history.'],
+    ['not_imported','Deposit and withdrawal history does not cover the full account period.'],
+    ['importing','Deposit and withdrawal history is still importing.'],
+    ['pending','Waiting for the first deposit and withdrawal sync.'],
+    ['ledger_delayed','Waiting for deposit and withdrawal history to catch up with the balance.'],
+    ['gaps','Some deposit or withdrawal history is missing.'],
+    ['opening_unknown','The broker did not report the account opening date.'],
+    ['opening_unidentified','The opening deposit could not be identified.'],
+    ['unknown_type','An account balance entry could not be classified.'],
+    ['too_many','The complete deposit and withdrawal history could not be checked.']
+  ]);
+  function missingRule(name,r){
+    const result={name,status:'unknown',remaining:null,limit:null};
+    if(!r)return result;
+    const ref=r.reference;
+    if(r.stale===true)result.note='Waiting for a fresh measurement.';
+    else if(r.id==='daily_loss'){
+      if(r.measurement_issue==='reset_missing')result.note='Confirm the daily reset time and time zone in your account rules.';
+      else if(r.measurement_issue==='daily_disabled')result.note='Daily loss tracking is unavailable for this account.';
+      else if(ref?.reset_conflict||ref?.reset_uncertain||r.status_label==='Check reset')result.note='Check the reset time with your firm before relying on a daily limit.';
+      else if(['estimated','stale','missing'].includes(ref?.status))result.note='The opening balance or equity could not be verified at reset.';
+    }else if(r.status==='unconfirmed'||r.unconfirmed_reason){
+      result.note=drawdownIssues.get(r.measurement_issue)||'The account history could not be verified for this drawdown.';
+    }
+    if(!result.note&&r.status==='pending')result.note='Waiting for the next account update.';
+    return result;
+  }
   function rules(s,now){
     const p=s?.guardian_progress, ready=p&&p.connection_id===s.connection.id&&p.currency===s.connection.currency&&p.server_time===s.server_time&&recent(p.server_time,now)&&Date.parse(p.daily_pnl?.day_end)>now;
     return [['daily_loss','Daily loss'],['overall_drawdown','Overall drawdown']].map(([id,name])=>{
-      const r=ready&&Array.isArray(p.rows)?p.rows.find(x=>x.id===id):null;
+      const rows=ready&&Array.isArray(p.rows)?p.rows.filter(x=>x?.id===id):[];
+      const r=rows.length===1?rows[0]:null;
+      const ref=r?.reference;
+      if(r?.measurement_issue||r?.unconfirmed_reason||ref?.reset_uncertain||ref?.reset_conflict||
+         (ref?.status!=null&&ref.status!=='verified')||
+         (r?.counted_from==='sod_higher'&&ref?.status!=='verified'))
+        return missingRule(name,r);
       const status=({within:'within',near:'caution',breached:'breached',limit_reached:'reached'})[r?.status];
       const remaining=number(r?.remaining),limit=number(r?.limit);
-      return r?.measurable===true&&r.stale===false&&status&&remaining!==null&&limit>0?{name,status,remaining,limit}:{name,status:'unknown',remaining:null,limit:null};
+      return r?.measurable===true&&r.stale===false&&status&&remaining!==null&&limit>0?{name,status,remaining,limit}:missingRule(name,r);
     });
   }
   function trades(items,kind){
     if(!Array.isArray(items))return null;
+    if(kind==='open'){
+      const ids=items.map(t=>String(t?.id??'').trim());
+      if(ids.some(id=>!id)||new Set(ids).size!==ids.length)return null;
+    }
     // A gross profit is not interchangeable with net P&L, even for a single position.
     return items.map(t=>({symbol:text(t.symbol),side:text(kind==='pending'?t.type:t.side),lots:text(t.volume),netDecimal:kind==='closed'?String(t.net_profit):null,openTime:t.open_time,positionId:String((kind==='closed'?t.position_id:t.id)??'').trim(),...(kind==='open'?{stop:t.sl_price,mark:t.current_price}:{}),entry:text(kind==='pending'?t.activation_price:t.open_price),exit:kind==='closed'?text(t.close_price):null,
       pnl:kind==='pending'?null:number(t.net_profit),closeTime:kind==='closed'?t.close_time:null,day:kind==='closed'?text(t.close_time).slice(0,10):''}));
@@ -62,6 +102,21 @@
     const referenceOnly=['e8One4','e8One6'].includes(choice?.program);
     return {dailyConfigured:daily,setupDetail:(daily||noDaily)&&(overall||referenceOnly)?'complete':'unverified'};
   }
+  // Trade history and deposits can have different start dates.
+  function historyRecovery(s,p,now){
+    const h=s.history,cap=s.connection.capabilities;
+    const opened=Date.parse(h?.account_created_at),start=Date.parse(h?.requested_from);
+    if(!Number.isFinite(opened)||opened<Date.UTC(2000,0,1)||opened>=now||
+       cap?.ledgers===false||h.coverage_status==='not_permitted')return null;
+    if(h.coverage_status==='in_progress')return 'pending';
+    if(h.coverage_status!=='complete_for_requested_range')return null;
+    const rows=Array.isArray(p.rows)?p.rows.filter(r=>r?.id==='overall_drawdown'):[];
+    if(rows.length!==1)return null;
+    const issue=rows[0].measurement_issue;
+    if(issue==='importing')return 'pending';
+    if(issue==='not_permitted'||issue==='gaps')return null;
+    return issue==='not_imported'||(start>opened&&cap?.closed_positions!==false)?'available':null;
+  }
   function fromApi(card,profile,s,closed,now=Date.now()){
     if(!Number.isSafeInteger(card?.id)||card.id<=0||card.account_key!=='mtapi:'+card.id) return null;
     const matched=s?.connection?.id===card.id&&s.connection.account_key===card.account_key&&s.connection.currency===card.currency;
@@ -80,10 +135,17 @@
       number(target.target)>0&&number(target.current)!==null&&number(target.remaining)!==null&&number(target.remaining)>=0?
       {amount:number(target.target),current:number(target.current),remaining:number(target.remaining),reached:target.status==='reached'}:null;
     const available=fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&closed?.has_more===false&&Array.isArray(closed.trades)&&closed.trades.length===s.history.closed_entry_count&&closed.trades.every(t=>typeof t?.entry_key==='string'&&t.entry_key.startsWith(card.account_key+':')&&number(t.net_profit)!==null)&&new Set(closed.trades.map(t=>t.entry_key)).size===closed.trades.length&&matchesLedger(closed.trades,s.history.period_stats);
+    const measured=fresh&&stage!=='Free trial'?rules(s,now):rules(null,now);
+    const checked=dayEnd>now&&profile?.status==='saved'&&stage&&stage!=='Free trial';
+    if(checked&&p.features?.firm_reset===false&&profile.firmRules?.dailyLoss?.base==='sod_higher'&&measured[0].status==='unknown'){
+      measured[0].note=profile.firmRules.dailyReset&&profile.firmRules.dailyResetZone
+        ?'Opening balance and equity tracking is off for this account. Check the daily limit with your firm.'
+        :'The reset is unconfirmed and opening balance and equity tracking is off. Check the daily limit with your firm.';
+    }
     return {id:card.account_key,connectionStatus:card.status,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
       phaseTarget,starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
       ...(profile?.status==='saved'?measuredRules(profile.firmRules,profile):{setupDetail:null,dailyConfigured:false}),setupStatus:profile?.status==='saved'?'saved':profile?.status==='in_progress'?'in_progress':'none',limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
-      validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd):summaryUntil,rules:fresh&&stage!=='Free trial'?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd):summaryUntil,rules:measured,historyRecovery:checked?historyRecovery(s,p,now):null,positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
       pendingUntil:fresh&&resources(s,'pending_orders',now)?Date.parse(s.freshness.pending_orders.last_success_at)+60000:0,
       positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
@@ -103,7 +165,7 @@
   // Never retain live rule, position, pending-order or history claims on a failed read.
   function staleAccount(a){
     return {...a,freshness:a.freshness==='disconnected'?'disconnected':'delayed',age:a.lastSync||'time unknown',validUntil:0,
-      phaseTarget:null,today:null,net:null,positions:null,pending:null,closed:null,rules:rules(null,0)};
+      historyRecovery:null,phaseTarget:null,today:null,net:null,positions:null,pending:null,closed:null,rules:rules(null,0)};
   }
   function reconcileAccounts(previous,next,apiListingAvailable){
     const byId=new Map(previous.map(a=>[a.id,a]));
@@ -148,6 +210,10 @@
     const cards=(Array.isArray(listing?.connections)?listing.connections:[]).map(x=>x.card).filter(c=>Number.isSafeInteger(c?.id)&&c.id>0&&c.account_key==='mtapi:'+c.id);
     const profileMap=new Map((Array.isArray(profiles?.profiles)?profiles.profiles:[]).map(p=>[p.connection_id,p.profile]));
     const legacy=(Array.isArray(me.accounts)?me.accounts:[]).filter(a=>(a.connector_type??a.connectorType)==='fundingpips_extension');
+    // Never combine colliding balances or attach a different setup to a repeated key.
+    const keys=[...cards.map(c=>c.account_key),...legacy.map(a=>'legacy:'+String(a.account_id??a.accountId))];
+    if(new Set(keys).size!==keys.length||profileMap.size!==(Array.isArray(profiles?.profiles)?profiles.profiles.length:0))
+      throw Error('Ambiguous account list');
     const news=await optional('/extension/news');
     const status=legacy.length?await optional('/extension/status'):null;
     // Load the account on screen first, then the remembered one, then other visible accounts. Archived

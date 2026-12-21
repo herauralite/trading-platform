@@ -459,6 +459,14 @@ def cash_of(f: Facts, size: Decimal | None = None) -> Cash:
                 opened=funding["at"] if funding else created, ambiguous_opening=ambiguous)
 
 
+def _current_history(f: Facts, resource: Coverage, *, since: datetime | None = None) -> bool:
+    """Coverage describes imported ranges. Require recent successful reads separately."""
+    stamp = resource.synced_at
+    return bool(stamp and not resource.stale and stamp <= f.now
+                and (since is None or stamp >= since)
+                and ((f.summary_at or f.now) - stamp).total_seconds() <= f.history_interval + HISTORY_LAG_GRACE)
+
+
 def cash_confirmed(f: Facts, cash: Cash, since: datetime | None) -> tuple[bool, str | None]:
     """Whether every deposit/withdrawal after ``since`` is known: ledger history imported from
     ``since`` (or the account opening) to the balance time, nothing truncated, no unknown types."""
@@ -468,6 +476,8 @@ def cash_confirmed(f: Facts, cash: Cash, since: datetime | None) -> tuple[bool, 
     state = f.ledgers.covers(start, f.summary_at or f.now)
     if state != "verified":
         return False, state
+    if not _current_history(f, f.ledgers, since=start):
+        return False, "ledger_delayed"
     if cash.truncated:
         return False, "too_many"
     pending = cash.unknown_after(since)
@@ -538,6 +548,7 @@ def unavailable(row: dict, reason: str, act: dict | None = None, status: str = "
 
 
 UNCONFIRMED_WHY = {
+    "ledger_delayed": "Waiting for current deposit and withdrawal history.",
     "importing": "Deposit and withdrawal history is still importing.",
     "not_imported": "Deposit and withdrawal history isn't imported back to this baseline yet.",
     "gaps": "Part of the deposit and withdrawal history could not be checked.",
@@ -554,6 +565,8 @@ UNCONFIRMED_WHY = {
 def unconfirm(row: dict, why: str) -> dict:
     """Figures are shown, but no settled status: the cash history behind them isn't complete."""
     row.update({"status": "unconfirmed", "status_label": "Unconfirmed", "tone": "neutral", "unconfirmed_reason": UNCONFIRMED_WHY.get(why, why)})
+    if row.get("id") == "overall_drawdown" and why in UNCONFIRMED_WHY:
+        row["measurement_issue"] = why
     if why == "not_imported" and "action" not in row:
         row["action"] = ACT_IMPORT()
     return row
@@ -619,8 +632,7 @@ def reconcile(f: Facts, cash: Cash) -> dict:
             if state != "verified":
                 gaps.append(f"{name}_{state}")
         if f.summary_at and f.closed.synced_at and f.ledgers.synced_at:
-            lag = (f.summary_at - min(f.closed.synced_at, f.ledgers.synced_at)).total_seconds()
-            if lag > f.history_interval + HISTORY_LAG_GRACE:
+            if not all(_current_history(f, resource) for resource in (f.closed, f.ledgers)):
                 gaps.append("history_behind_balance")
     if cash.truncated:
         gaps.append("ledger_truncated")
@@ -869,6 +881,7 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     counted_from = base if base in ("sod_balance", "sod_equity") else fr.get("dailyFrom")
     row["counted_from"] = counted_from
     if not fr.get("dailyReset") or not zone(fr.get("dailyResetZone")):
+        row["measurement_issue"] = "reset_missing"
         return unavailable(row, "Needs the time your firm's trading day resets and its time zone.", ACT_DAILY("Add reset time"))
     # E8 publishes midnight UTC+2/+3 but not an exact transition calendar.
     # Athens is a seasonal proxy. Withhold only this row across uncertain switches.
@@ -881,11 +894,14 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
             if date.month == 3 or (date.month == 10 and date.day >= 24) or (date.month == 11 and date.day <= 10):
                 return unavailable(row, "Confirm the E8 server offset during the seasonal clock change.",
                                    ACT_DAILY("Check reset"), label="Check reset")
+    if base != "sod_higher" and (reset_uncertain(f, fr) or reset_conflict(f, fr)):
+        return unavailable(row, "The firm's daily reset could not be confirmed.", label="Check reset")
     if counted_from not in ("sod_balance", "sod_equity") and base != "sod_higher":
         return unavailable(row, "Needs what each day's loss is counted from: start-of-day balance or equity.", ACT_DAILY())
     if base == "sod_higher":
         row["counted_from"] = "sod_higher"
         if not f.firm_reset_enabled:
+            row["measurement_issue"] = "daily_disabled"
             return unavailable(row, "This daily limit is in a limited pilot and isn't turned on for this account.", None, label="Not available yet")
     fd = f.firm_day
     # Freshness alone cannot tell whether a balance belongs to the new trading day.
@@ -893,6 +909,15 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
         row.update(day_start=iso(fd["start"]), alert_eligible=False)
         return unavailable(row, "Waiting for the first balance update since today's reset.", None,
                            status="pending", label="Waiting for data")
+    if fd is not None:
+        # A recent success before the reset does not establish this day's opening.
+        resources = [f.closed]
+        if base == "sod_higher" or counted_from == "sod_equity" or (base == "sod_balance" and e["unit"] == "percent"):
+            resources.append(f.ledgers)
+        if any(cov.covers(fd["start"], fd["cut"]) == "verified" and not _current_history(f, cov, since=fd["start"])
+               for cov in resources):
+            return unavailable(row, "Waiting for current history since the daily reset.", None,
+                               status="pending", label="Updating")
     if base == "sod_higher":
         return daily_loss_higher(f, fr, size, row, cash)
     if f.balance is None or f.floating is None or fd is None:
@@ -904,9 +929,6 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
         return unavailable(row, COVER_WHY[closed], ACT_IMPORT() if closed == "not_imported" else None,
                            status="pending" if closed in ("importing", "pending") else "unavailable",
                            label="Updating" if closed in ("importing", "pending") else "Not measured")
-    lag = (f.summary_at - f.closed.synced_at).total_seconds() if f.summary_at and f.closed.synced_at else 0
-    if lag > f.history_interval + HISTORY_LAG_GRACE:
-        return unavailable(row, "Closed trades are syncing behind the balance; today's loss is shown once they catch up.", None, status="pending", label="Updating")
     if fd["unvalued"]:
         return unavailable(row, "A trade closed since the reset has no net result from the broker.")
     used = max(-(fd["net"] + f.floating), Decimal(0))
@@ -916,13 +938,15 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     cash_today = [c for c in known if fd["start"] <= c["at"] <= cut]
     unknown_today = [c for c in cash.unknown if fd["start"] <= c["at"] <= cut]
     ledg = f.ledgers.covers(fd["start"], cut)
+    if ledg == "verified" and not _current_history(f, f.ledgers, since=fd["start"]):
+        ledg = "pending"
     sod = None
     if ledg == "verified" and not f.cash_truncated and not unknown_today:
         sod = f.balance - fd["net"] - flow_sum(cash_today)
     opening = sod
     estimate = None
     if counted_from == "sod_equity":
-        if not f.reset or reset_uncertain(f, fr) or reset_conflict(f, fr):
+        if not f.reset:
             return unavailable(row, "The firm's daily reset could not be confirmed.", label="Check reset")
         rs = f.reset
         unknown = cash.unknown
@@ -1007,10 +1031,15 @@ REF_WHY = {
 }
 
 
+def _fundingpips(f: Facts) -> bool:
+    # Match the hyphenated spelling accepted by setup as well as existing broker labels.
+    return bool(re.search(r"funding[\s-]*pips", f.broker_name or "", re.I))
+
+
 def reset_uncertain(f: Facts, fr: dict) -> bool:
     """For a FundingPips account set to one of the two conventions that fit its documented platform
     time, whether the two put today's reset at different instants (a seasonal switch window)."""
-    if not re.search(r"funding\s*pips", f.broker_name or "", re.I):
+    if not _fundingpips(f):
         return False
     if (fr.get("dailyReset"), fr.get("dailyResetZone")) not in FUNDINGPIPS_RESET_CANDIDATES:
         return False
@@ -1029,7 +1058,7 @@ def reset_conflict(f: Facts, fr: dict) -> str | None:
     the EU or US clocks are on summer time (only winter was observed), "program_not_observed" in winter for
     anything but a 2-phase evaluation, "differs_from_dashboard" in winter when a 2-phase evaluation's saved
     reset is not the instant the firm's dashboard counts down to. None when it matches what was observed."""
-    if not re.search(r"funding\s*pips", f.broker_name or "", re.I) or not fr.get("dailyReset"):
+    if not _fundingpips(f) or not fr.get("dailyReset"):
         return None
     tz = zone(fr.get("dailyResetZone")) or timezone.utc
     cut = f.now
@@ -1079,8 +1108,8 @@ def compute_reference(f: Facts, fr: dict, opening_balance: Decimal, cash_list: l
            "positions_open_at_reset": None if (rs["open_unknown"] or f.positions is None) else rs["open_across"],
            "reset_uncertain": reset_uncertain(f, fr), "reset_conflict": bool(reset_conflict(f, fr)),
            "reset_conflict_reason": reset_conflict(f, fr),
-           "dashboard_reset_utc": FUNDINGPIPS_DASHBOARD_RESET_UTC if re.search(r"funding\s*pips", f.broker_name or "", re.I) else None,
-           "schedule_source": FUNDINGPIPS_SCHEDULE_SOURCE if re.search(r"funding\s*pips", f.broker_name or "", re.I) else None}
+           "dashboard_reset_utc": FUNDINGPIPS_DASHBOARD_RESET_UTC if _fundingpips(f) else None,
+           "schedule_source": FUNDINGPIPS_SCHEDULE_SOURCE if _fundingpips(f) else None}
     firm = rs.get("firm")
     if firm and (firm["balance"] is not None or firm["equity"] is not None):
         # The firm's own figures for the day, copied by the trader: the reference itself.

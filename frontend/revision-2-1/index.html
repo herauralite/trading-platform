@@ -2084,7 +2084,7 @@ document.addEventListener('click',e=>{
   (manageLink(a)?row('settings','Manage account',canRemove(a)?'Archive or disconnect this login':'Archive or restore this login',`data-manage="${key}"`):''));
 });
 function accountList(list){return list.length?`<div class="accountgrid">${list.map(accountCard).join('')}</div>`:'<div class="empty">No accounts match this filter.</div>'}
-function rule(a,r){const stale=a.freshness!=='fresh',available=a.freshness!=='disconnected'&&r.remaining!==null&&r.status!=='unknown';const tone=!available?'neutral':r.status==='breached'||r.status==='reached'?'red':stale?'amber':r.status==='caution'?'amber':'green';return `<div class="rule"><div class="row"><h3>${esc(r.name)} allowance</h3>${pill(!available?'Not measured':stale?'Last known':({within:'Within limit',caution:'Close to limit',breached:'Breached',reached:'Reached'}[r.status]||'Unknown'),tone)}</div><div class="value num ${tone}">${!available?'—':r.remaining<0?money(-r.remaining,a.currency)+' past limit':money(r.remaining,a.currency)+' left'}</div>${available?`<div class="bar ${tone}"><i style="width:${Math.max(0,Math.min(100,(1-r.remaining/r.limit)*100))}%"></i></div><p class="small muted">${money(r.limit-r.remaining,a.currency)} used of ${money(r.limit,a.currency)}${stale?' · Last known':''}</p>`:'<p class="small muted">No verified measurement available.</p>'}</div>`}
+function rule(a,r){const stale=a.freshness!=='fresh',available=a.freshness!=='disconnected'&&r.remaining!==null&&r.status!=='unknown';const tone=!available?'neutral':r.status==='breached'||r.status==='reached'?'red':stale?'amber':r.status==='caution'?'amber':'green';return `<div class="rule"><div class="row"><h3>${esc(r.name)} allowance</h3>${pill(!available?'Not measured':stale?'Last known':({within:'Within limit',caution:'Close to limit',breached:'Breached',reached:'Reached'}[r.status]||'Unknown'),tone)}</div><div class="value num ${tone}">${!available?'—':r.remaining<0?money(-r.remaining,a.currency)+' past limit':money(r.remaining,a.currency)+' left'}</div>${available?`<div class="bar ${tone}"><i style="width:${Math.max(0,Math.min(100,(1-r.remaining/r.limit)*100))}%"></i></div><p class="small muted">${money(r.limit-r.remaining,a.currency)} used of ${money(r.limit,a.currency)}${stale?' · Last known':''}</p>`:'<p class="small muted">'+esc(!stale&&r.note?r.note:'No verified measurement available.')+'</p>'}</div>`}
 function phaseProgress(a){
  const t=a?.phaseTarget;
  if(!founderPilot||!t||a.freshness!=='fresh'||!(a.validUntil>Date.now()))return '';
@@ -2093,9 +2093,57 @@ function phaseProgress(a){
  '<progress aria-label="Profit target progress" max="100" value="'+progress+'"></progress><p class="small muted">'+
  (t.reached?'Target reached. Your firm still needs to confirm the phase result.':money(t.remaining,a.currency)+' remaining · Closed results only')+'</p></div>';
 }
+function historyOffer(a){
+ if(!founderPilot||!workspaceAccepted||!a||a.id!==selected||!/^mtapi:[1-9]\d*$/.test(a.id)||
+    a.connectionStatus!=='active'||a.freshness!=='fresh'||!(a.validUntil>Date.now()))return '';
+ if(a.historyRecovery==='pending')return '<p role="status" class="note">Importing account history. Limits update after the records are checked.</p>';
+ if(a.historyRecovery!=='available')return '';
+ return '<div class="note"><b>Earlier history needed</b><p>Check closed trades, deposits and withdrawals back to account opening.</p>'+
+   btn('Import earlier history','data-history-offer="'+esc(a.id)+'"')+'</div>';
+}
+function reviewHistoryImport(id){
+ const a=current(),token=acceptedToken;
+ const matches=()=>page==='guardian'&&acceptedToken===token&&storedToken()===token&&
+   current()?.id===id&&current().number===a.number&&current().currency===a.currency&&
+   current().historyRecovery==='available'&&!!historyOffer(current());
+ if(!token||!a||!matches())return;
+ openDialog('Import earlier history?', '<h3>'+esc(a.firm)+' · #'+esc(a.number)+'</h3>'+
+  '<p>Read earlier closed trades, deposits and withdrawals from Match-Trader for this account. The import starts at the opening date reported by the broker.</p>'+
+  '<p class="small muted">Broker records may have gaps. This leaves positions, permissions and alerts unchanged.</p>'+
+  '<p id="historyResult" role="status"></p>'+btn('Import history','id="confirmHistory"','primary')+btn('Cancel','id="cancelHistory" data-close','link'));
+ const confirm=$('#confirmHistory'),status=$('#historyResult'),cancel=$('#cancelHistory');
+ confirm.addEventListener('click',async()=>{
+   if(confirm.disabled)return;
+   confirm.disabled=true;
+   const valid=()=>confirm.isConnected&&matches();
+   if(!valid()){status.textContent='The account changed. Close and review it again.';return}
+   status.textContent='Requesting earlier records…';
+   cancel.textContent='Close';
+   try{
+     const r=await entryRequest('/connectors/matchtrader-api/connections/'+id.slice(6)+'/backfill',
+       {token,method:'POST',body:{range:'all'},guard:valid});
+     if(!valid()){if(status.isConnected)status.textContent='Check the risk center for current import status.';return}
+     if(r?.ok!==true||r.lower_bound!=='account_created_at'||!Array.isArray(r.queued)||!Array.isArray(r.already_requested)||
+        ![...r.queued,...r.already_requested].includes('ledgers'))throw Error('Unconfirmed');
+     status.textContent=r.background_refresh_enabled!==true?'History requested. Background sync is off.':
+       r.queued.length?'History import queued. Check the risk center after sync.':'History was already requested. Check the risk center after sync.';
+     void refreshWorkspace();
+   }catch(err){
+     if(err.status===401&&token===storedToken()){rejectSession(token);return}
+     if(!confirm.isConnected)return;
+     status.textContent='Import unconfirmed. Check the connection and broker opening date before trying again.';
+   }finally{
+     if(confirm.isConnected)confirm.hidden=true;
+   }
+ });
+}
+document.addEventListener('click',e=>{
+ const button=e.target.closest('button[data-history-offer]');
+ if(button&&button.isConnected)reviewHistoryImport(button.dataset.historyOffer);
+});
 function guardianCard(a,full=false){
  if(a?.type==='Free trial')return '<section class="card riskPanel '+(full?'span8':'span5')+'">'+section('Risk & limits')+'<h3>E8 free trial</h3><p class="muted">Practice account · Check E8 for live limits. Trial alerts and payouts are off.</p>'+setupActions(a)+'</section>';
- if(!a)return `<section class="card"><div class="empty">Connect an account to view rule information.</div></section>`;const g=guardianState(a);return `<section class="card riskPanel ${full?'span8':'span5'}">${section('Risk & limits',pill(g.label,g.tone))}<p class="small muted">${esc(g.detail)}</p>${phaseProgress(a)}${a.rules.map(r=>rule(a,r)).join('')}${a.limitAlerts===false?'<div class="note"><b>Limit alerts: not available for this account.</b> Check daily loss and drawdown on the dashboard. TaliTrade does not send a warning as these limits approach.</div>':'<div class="note">Alert capability is not confirmed in this account.</div>'}${!full?btn('View risk details '+icon('arrow'),'data-page="guardian"','link'):''}</section>`}
+ if(!a)return `<section class="card"><div class="empty">Connect an account to view rule information.</div></section>`;const g=guardianState(a);return `<section class="card riskPanel ${full?'span8':'span5'}">${section('Risk & limits',pill(g.label,g.tone))}<p class="small muted">${esc(g.detail)}</p>${phaseProgress(a)}${a.rules.map(r=>rule(a,r)).join('')}${full?historyOffer(a):''}${a.limitAlerts===false?'<div class="note"><b>Limit alerts: not available for this account.</b> Check daily loss and drawdown on the dashboard. TaliTrade does not send a warning as these limits approach.</div>':'<div class="note">Alert capability is not confirmed in this account.</div>'}${!full?btn('View risk details '+icon('arrow'),'data-page="guardian"','link'):''}</section>`}
 // In-memory observations of the selected position set. Never infer pre-session prices.
 let openTrace=null;
 function observePositions(a,now=Date.now()){

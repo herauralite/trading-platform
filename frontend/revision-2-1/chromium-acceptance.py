@@ -105,6 +105,11 @@ def main():
         evaluate("window.__qaNavigationMarker=1")
         state["offline"]=True
         wait("current()?.freshness==='delayed'",timeout=25000)
+        for cid in (7, 8):
+            evaluate(f"select('mtapi:{cid}','accounts')")
+            assert evaluate(f"selected==='mtapi:{cid}' && current().balance==={cid*10000} && "
+                            "current().freshness==='delayed' && current().positions===null && "
+                            "current().rules.every(r=>r.status==='unknown')")
         start=time.monotonic()
         while time.monotonic()-start<30:
             assert evaluate("selected==='mtapi:8' && current().freshness!=='fresh' && current().balance===80000")

@@ -250,3 +250,35 @@ def test_successful_history_refreshes_cover_two_minutes_and_near_limit():
         assert result["status"] == ("triggered" if t == 120 else "watching"), result["reason"]
         assert result["summary"]["sources"]["history_age_seconds"] == t % 35
         state = result["state"]
+
+
+@pytest.mark.parametrize("side,stop,below,at,pretrail,trail,level", [
+    ("BUY", "90", "109.99", "110", "114.99", "115", "110"),
+    ("SELL", "110", "90.01", "90", "85.01", "85", "90"),
+])
+def test_exact_r_boundaries_and_outage_replay(side, stop, below, at, pretrail, trail, level):
+    def observe(mark, elapsed, prior=None):
+        return run(trade(mark, side=side, stop=stop), seconds=elapsed, prior=prior, rules=STOPS)
+
+    first = observe(below, 0)
+    assert not kinds(first)
+    moved = observe(at, 5, first)
+    assert kinds(moved) == ["breakeven"] and levels(moved) == ["100"]
+    nearly = observe(pretrail, 10, moved)
+    assert not kinds(nearly) and levels(nearly) == ["100"]
+    stepped = observe(trail, 15, nearly)
+    assert kinds(stepped) == ["trail"] and levels(stepped) == [level]
+    replay = observe(trail, 15, stepped)
+    assert not kinds(replay) and replay["state"] == stepped["state"]
+    assert observe(trail, 360, replay)["status"] == "paused"
+
+
+def test_account_thresholds_do_not_round_one_cent_of_room_away():
+    rules = dict(policy.DEFAULTS, profit=True)
+    high = run(trade(), equity="50300.00", rules=rules)
+    near = run(trade(), equity="50200.01", rules=rules, prior=high, seconds=5)
+    assert not kinds(near)
+    assert kinds(run(trade(), equity="50200", rules=rules, prior=near, seconds=10)) == ["profit"]
+    room = run(trade(), equity="47600.01")
+    assert not kinds(room) and room["summary"]["room_cents"] == 10001
+    assert kinds(run(trade(), equity="47600", prior=room, seconds=5)) == ["buffer"]

@@ -1460,3 +1460,45 @@ for(const reason of ['restored','connected','missing listing','provider closed',
   }finally{w.close()}
  })
 }
+
+test('risk center imports earlier records only after confirming the current login',async()=>{
+ const a=api(),base=a.fetch,requests=[]
+ a.connected=true
+ let replyMode='failed'
+ a.fetch=async(url,opts={})=>{
+  const path=new URL(url).pathname
+  if(!path.endsWith('/backfill'))return base(url,opts)
+  requests.push({path,method:opts.method,body:JSON.parse(opts.body),auth:opts.headers.Authorization})
+  return {ok:replyMode==='success',status:replyMode==='success'?200:409,json:async()=>({
+    ok:true,lower_bound:'account_created_at',queued:['closed_positions','ledgers'],already_requested:[],background_refresh_enabled:true})}
+ }
+ const w=await boot(a,{token:session})
+ try{
+  await until(()=>w.eval('workspaceAccepted&&accounts.length===1&&!workspaceBusy'))
+  const show=()=>w.eval("Object.assign(accounts[0],{historyRecovery:'available',freshness:'fresh',validUntil:Date.now()+60000});page='guardian';render()")
+  show()
+  click(w,'[data-history-offer]')
+  assert.equal(requests.length,0)
+  click(w,'#cancelHistory')
+  assert.equal(requests.length,0)
+  click(w,'[data-history-offer]')
+  w.eval('accounts[0].validUntil=0')
+  click(w,'#confirmHistory')
+  assert.equal(requests.length,0)
+  click(w,'#cancelHistory')
+  show()
+  click(w,'[data-history-offer]')
+  click(w,'#confirmHistory')
+  await until(()=>/unconfirmed/.test(q(w,'#historyResult')?.textContent))
+  assert.equal(requests.length,1)
+  click(w,'#cancelHistory')
+  replyMode='success'
+  show()
+  click(w,'[data-history-offer]')
+  click(w,'#confirmHistory')
+  click(w,'#confirmHistory')
+  await until(()=>/import queued/.test(q(w,'#historyResult')?.textContent))
+  assert.equal(requests.length,2)
+  assert.deepEqual(requests[1],{path:'/connectors/matchtrader-api/connections/7/backfill',method:'POST',body:{range:'all'},auth:'Bearer '+session})
+ }finally{w.close()}
+})

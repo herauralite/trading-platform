@@ -154,7 +154,19 @@ def check(browser, width, founder):
         if path == "/account-setup/connections/7":
             return reply({"connection_id": 7, "version": 0, "profile": None})
         if path.endswith("/snapshot"):
-            return reply(FIXTURE["snapshot"](int(path.split("/")[-2])))
+            cid = int(path.split("/")[-2])
+            data = FIXTURE["snapshot"](cid)
+            if founder and cid == 7:
+                data["positions"] = [
+                    dict(id=symbol, symbol=symbol, side=side, open_price="105", volume="1",
+                         current_price=mark, sl_price=stop, open_time=data["server_time"])
+                    for symbol, side, mark, stop in (
+                        ("TESTBUY", "BUY", "100", "100"),
+                        ("TESTSELL", "SELL", "111", "110"),
+                        ("NOLEVEL", "BUY", "101", None),
+                    )
+                ]
+            return reply(data)
         if path.endswith("/trades"):
             return reply({"trades": [], "has_more": False})
         if path == "/account-setup/profiles":
@@ -213,7 +225,7 @@ def check(browser, width, founder):
             page.locator(".navitem[data-page=home]:visible").first.click()
         shield = page.locator("#top [data-guardian-pro]")
         expect(shield).to_be_visible()
-        expect(shield).to_have_accessible_name("Guardian Pro")
+        expect(shield).to_have_accessible_name("Guardian Pro · Check stops" if founder else "Guardian Pro")
         expect(page.locator("#top [data-reset]")).to_have_count(0)
         bell = page.locator("#top .bell")
         expect(bell).to_be_visible()
@@ -229,6 +241,11 @@ def check(browser, width, founder):
         panel = page.locator("#gp")
         expect(panel).to_be_visible()
         expect(panel).to_contain_text("TEST-7")
+        if founder:
+            check_stops = panel.locator(".gpCheck")
+            for symbol in ("TESTBUY", "TESTSELL"):
+                expect(check_stops).to_contain_text(f"{symbol} · price at or past stop")
+            expect(check_stops).to_contain_text("NOLEVEL · no stop reported")
         assert panel.evaluate("p=>p.scrollWidth<=p.clientWidth+1")
         gap = panel.locator('[data-rule="trail_gap"]')
         gap.fill("1.9")
