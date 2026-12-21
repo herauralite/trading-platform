@@ -6,6 +6,7 @@ Ambiguous outcomes are terminal until the trader reconciles in Match-Trader.
 import asyncio
 from datetime import timedelta
 from decimal import Decimal
+import hmac
 import json
 import logging
 import os
@@ -25,6 +26,7 @@ from app.services.matchtrader_api import engine as mt, ratelimit, read_models, w
 log = logging.getLogger(__name__)
 # Separate from read-only keys. On process restart all old leases are stopped, never resumed.
 _vault = AESGCM(AESGCM.generate_key(bit_length=256))
+_review_key = os.urandom(32)
 _BUSY = ("active", "dispatching", "review")
 _UNKNOWN = "Action unconfirmed. Check positions and stops in Match-Trader before continuing."
 _IDLE = timedelta(seconds=45)
@@ -145,15 +147,50 @@ async def _public(conn, params, row, account, now):
             await _interrupt(conn, params, row, now, str(exc))
         eligible, reason = False, row["reason"] if row["status"] == "review" else str(exc)
     return dict(eligible=eligible, reason=reason, events=row["events"][:15],
+                pending_confirmation=row["status"] == "dispatching",
                 status="active" if row["status"] == "dispatching" else row["status"],
                 **{k: row[k] for k in ("revision", "checked_at", "expires_at", "rules")})
+
+
+def _review(account, approval, revision, snapshot, now):
+    """Bind consent to exact positions and stops, allowing ordinary quote changes."""
+    try:
+        require(snapshot["connection"]["id"] == account["id"])
+        policy._stamp(snapshot, "positions", now)
+        rows = snapshot["positions"]
+        require(isinstance(rows, list) and 0 < len(rows) <= 5,
+                "Sync one to five open positions to review live protection.")
+        legs = inventory(rows)
+        require(len(legs) == len(rows) and all(legs), "Check duplicate or missing positions.")
+        require(all(r["symbol"] in approval.limits for r in rows), "Verify limits for each instrument.")
+        stops = {r["id"]: r["sl_price"] for r in rows}
+        raw = json.dumps([account, approval.fingerprint, revision, legs, stops],
+                         sort_keys=True, allow_nan=False).encode()
+        return {"scope": hmac.digest(_review_key, raw, "sha256").hex(),
+                "positions": [{k: r[k] for k in ("symbol", "side", "volume", "open_price", "sl_price")}
+                              for r in rows]}
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError, policy._Pause):
+        raise Halt("Wait for a fresh position sync before reviewing live access.") from None
 
 
 async def read(user, cid):
     params = {"u": user, "id": cid}
     async with store.engine().begin() as conn:
         now = await _lock(conn, params)
-        return await _public(conn, params, await _load(conn, params), await _current(conn, params), now)
+        account = await _current(conn, params)
+        response = await _public(conn, params, await _load(conn, params), account, now)
+    if response["eligible"] and response["status"] in ("off", "stopped"):
+        # Keep the status and emergency-stop path independent of snapshot availability.
+        try:
+            approval = _approval(account, now)
+            snapshot = await _snapshot(params)
+            response["review"] = _review(account, approval, response["revision"], snapshot,
+                                         max(now, policy.tris._at(snapshot["server_time"])))
+        except Halt as exc:
+            response.update(eligible=False, reason=str(exc))
+        except (read_models.NotFound, ValueError, KeyError, TypeError, AttributeError):
+            response.update(eligible=False, reason="Refresh the account before live setup.")
+    return response
 
 
 def _aad(context, rules, expires):
@@ -179,7 +216,7 @@ async def _snapshot(params):
         params["id"], params["u"], guardian_tz="UTC", setup_enabled=True)
 
 
-async def change(user, cid, action, revision, *, rules=None, token=None):
+async def change(user, cid, action, revision, *, rules=None, token=None, scope=None):
     params = {"u": user, "id": cid}
     async with store.engine().begin() as conn:
         now = await _lock(conn, params)
@@ -207,6 +244,10 @@ async def change(user, cid, action, revision, *, rules=None, token=None):
     snapshot = await _snapshot(params)
     require(isinstance(snapshot.get("positions"), list) and 0 < len(snapshot["positions"]) <= 5,
             "Live protection requires one to five synced open positions.")
+    # Reject stale consent before using the submitted key for even a read.
+    review = _review(account, approval, revision, snapshot, max(now, policy.tris._at(snapshot["server_time"])))
+    require(isinstance(scope, str) and scope == review["scope"],
+            "The account, positions or stops changed. Review again before starting.")
     async with asyncio.timeout(8), _broker(token, account, approval) as client:
         await _verify(client, account, snapshot["positions"])
         if rules["profit"] or rules["buffer"]:

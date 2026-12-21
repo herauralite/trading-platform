@@ -285,8 +285,18 @@ async def rotate(connection_id: int, body: TokenBody, principal: Principal = Dep
     identity = probe["identity"]
     if (identity["platform_host"], identity["external_login"]) != (connection["platform_host"], connection["external_login"]):
         raise HTTPException(status_code=409, detail="That token belongs to a different trading account. Nothing was changed.")
+    # A matching login alone cannot prove this is the same provider account.
+    if (not probe["identity_verified"] or any(
+            identity[key] != connection[key] for key in ("broker_name", "account_currency", "account_type"))):
+        raise HTTPException(409, "Account identity changed. Nothing was replaced.")
+    required = set(REQUIRED_CAPABILITIES)
+    required.update(k for k in ("ledgers", "pending_orders") if connection["capabilities"].get(k))
+    if not all(probe["capabilities"].get(k) is True for k in required):
+        raise HTTPException(422, "The replacement key lacks required access. Your previous key is unchanged.")
     try:
-        updated = await store.rotate_credential(connection_id, encrypt=_encryptor(token, principal.user_id, identity),
+        updated = await store.rotate_credential(connection_id, expected_owner=principal.user_id,
+                                                expected_generation=connection["generation"],
+                                                encrypt=_encryptor(token, principal.user_id, identity),
                                                 key_version=crypto.key_version_of, token_hint=crypto.mask_token(token), capabilities=probe["capabilities"],
                                                 account_created_ms=identity.get("account_created_ms"))
     except StaleWriter:

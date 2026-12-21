@@ -1,5 +1,5 @@
 // The account gate, decisions and revision all come from the API. Broker credentials are submitted once from live review.
-globalThis.createProtection = function ({ context, request, show, replay, escape: e, membership }) {
+globalThis.createProtection = function ({ context, request, show, replay, escape: e, membership, replaceKey }) {
   const defaults = {breakeven:true,be_at:100,trail:true,trail_at:150,trail_gap:50,
     buffer:true,buffer_usd:100,profit:false,profit_usd:300,giveback_usd:100}
   const labels = {off:'Set up',watching:'Paper watch',paused:'Paused',triggered:'Review exit'}
@@ -17,7 +17,15 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
   const path = a => '/guardian-pro/'+a.id.slice(6)
   const q = s => document.querySelector(s)
   const monitoring = live => live?.status==='active'||live?.status==='review'
-  const canArm = d => d?.live?.eligible===true && !monitoring(d.live) && d.status!=='watching'
+  function reviewed(l){
+    const r=l?.review
+    return typeof r?.scope==='string'&&/^[0-9a-f]{64}$/.test(r.scope)&&
+      Array.isArray(r.positions)&&r.positions.length>0&&r.positions.length<=5&&
+      r.positions.every(x=>x&&['BUY','SELL'].includes(x.side)&&typeof x.symbol==='string'&&x.symbol&&
+        [x.volume,x.open_price].every(v=>typeof v==='string'&&/^\d+(\.\d+)?$/.test(v))&&
+        (x.sl_price===null||typeof x.sl_price==='string'&&/^\d+(\.\d+)?$/.test(x.sl_price)))
+  }
+  const canArm = d => d?.live?.eligible===true && reviewed(d.live) && !monitoring(d.live) && d.status!=='watching'
   // Mirror the live worker's stale cutoff and minimum settlement interval.
   const idleMs=45000
   const reviewAt=l=>Date.parse(l.checked_at)+idleMs
@@ -126,7 +134,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     if(value.live?.status==='active'){
       const checked=Date.parse(value.live.checked_at)
       return !cache.failed && Date.parse(value.live.expires_at)>Date.now() && checked>Date.now()-idleMs && checked<=Date.now()+5000?
-        liveLabels.active:'Check live status'
+        (value.live.pending_confirmation?'Confirming with broker':liveLabels.active):'Check live status'
     }
     if(value.status!=='watching' && value.live?.status==='stopped')return liveLabels.stopped
     if(canArm(value))return 'Set up'
@@ -144,7 +152,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     }
     refreshLabel()
     refreshCheck()
-    if(value?.live?.status==='active'&&label()===liveLabels.active){
+    if(value?.live?.status==='active'&&[liveLabels.active,'Confirming with broker'].includes(label())){
       const until=Math.min(Date.parse(value.live.checked_at)+idleMs,Date.parse(value.live.expires_at))
       staleTimer=setTimeout(refreshLabel,Math.max(0,until-Date.now()+1))
     }
@@ -164,7 +172,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       else status(p)
       notice(p,'')
     }else if(p.mode==='failed'||p.mode==='live'||before?.live?.revision!==d.live?.revision||
-        before?.live?.eligible!==d.live?.eligible||before?.revision!==d.revision||p.live&&before?.fresh_history!==d.fresh_history){
+        before?.live?.eligible!==d.live?.eligible||before?.live?.review?.scope!==d.live?.review?.scope||before?.revision!==d.revision||p.live&&before?.fresh_history!==d.fresh_history){
       start(p)
       notice(p,'Account status changed. Review the latest rules.')
     }
@@ -255,7 +263,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     p.live=false
     paint(p,'status','<div class="gpLead"><h3 data-title></h3><small>Simulation only. Your broker stops and positions are unchanged.</small></div>'+
       '<div class="gpActions">'+button('pause','Pause paper watch',true)+button('edit','Review rules',true)+button('reload','Refresh')+'</div>'+
-      '<div data-record></div><details><summary>Account rules</summary><div data-summary></div></details>'+planAction(p))
+      accessNote(p)+'<div data-record></div><details><summary>Account rules</summary><div data-summary></div></details>'+planAction(p))
     updateStatus(p)
   }
   function scenario(r,live=false){
@@ -315,6 +323,16 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     p.rules={...(live?p.drafts.live||p.data.live.rules||defaults:p.drafts.paper||p.data.rules)}
     edit(p)
   }
+  function accessNote(p){
+    if(!p.data)return ''
+    const live=p.data.live
+    const firm=String(context()?.account?.firm||p.name||'').toLowerCase().replace(/[^a-z]/g,'')
+    const message=live&&!live.eligible?live.reason:!live?
+      (firm.includes('fundingpips')?'TaliTrade has not enabled hosted execution for FundingPips.':'Broker execution is off for this account.')+
+      ' Replacing your sync key cannot enable it. Manage stops in Match-Trader.':
+      !reviewed(live)?'Refresh to review your current positions before setup.':''
+    return message?'<details class="gpGuide" data-access><summary>Live setup unavailable</summary><p>'+e(message)+'</p></details>':''
+  }
   function edit(p){
     const r=p.rules
     const stopsOnly=p.live&&p.data.fresh_history===false
@@ -331,11 +349,12 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     }).join('')
     const modes=canArm(p.data)?'<div class="gpActions" role="group" aria-label="Choose protection mode">'+
       button('live-mode','Live protection',p.live)+button('paper-mode','Paper mode',!p.live)+'</div>':''
-    const intro=p.live?'Use a separate Match-Trader key to manage up to five open positions. You’ll review real changes before starting.':
+    const intro=p.live?'Use this linked login with a trading key. Review the positions and permissions before you start.':
       p.data?.entitled?'Test these rules against synced positions. Your broker stays read-only.':
       'Free includes Guardian alerts and Intelligence. Pro previews how your rules would act.'
     paint(p,'edit','<div class="gpLead">'+modes+'<h3>Set your guardrails</h3><p>'+intro+'</p></div>'+
-      (p.data?.live&&!p.data.live.eligible?'<p class="protectionOff">Live setup unavailable. '+e(p.data.live.reason)+'</p>':'')+
+      accessNote(p)+
+      (replaceKey&&eligible(context())&&!monitoring(p.data?.live)&&p.data?.status==='off'?button('replace-key','Replace linked API key'):'')+
       (stopsOnly?'<p class="protectionOff">Account exits need faster history checks. You can still use stop rules.</p>':'')+
       '<div class="gpEditor"><div class="gpGuide"><div data-example>'+scenario(r,p.live)+'</div><small>1R is the distance from entry to the first protective stop Guardian observes. Entry excludes fees.</small></div>'+
       '<div class="gpRules">'+rows+'</div></div><div class="gpActions">'+button('review',p.live?'Review live rules':'Review rules',true)+
@@ -382,16 +401,20 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
   function reviewLive(p){
     if(!canArm(p.data)||!eligible(context()))return uncertain(p)
     const r=p.rules,stops=r.breakeven||r.trail,exits=r.buffer||r.profit
+    const review=p.data.live.review
+    p.scope=review.scope
+    const positions='<h3>Covered positions · '+review.positions.length+'</h3><ul class="gpSummary" data-covered>'+
+      review.positions.map(x=>'<li>'+e(x.symbol)+' · '+e(x.side)+' · '+e(x.volume)+' lots<br>Entry '+e(x.open_price)+' · Stop '+e(x.sl_price||'None')+'</li>').join('')+'</ul>'
     const rights=[stops?'update positions':null,exits?'close positions':null].filter(Boolean).join(' and ')
     paint(p,'live-review','<div class="gpLead"><h3>Review live protection</h3>'+
       '<p>These rules can affect real funds, even while you’re away. Only the positions open when you start are covered (up to five). Access ends within 24 hours.</p></div>'+
-      describe(r,true)+
+      positions+describe(r,true)+
       (stops?'<small>Each position needs an initial stop on the loss side of entry.</small>':'')+
       (exits?'<small>Account exits need verified USD limits, reset data and current trade history.</small>':'')+
       '<p class="protectionOff">Delays, price gaps and fees can cause losses or limit breaches. Adding or changing a position or losing sync can stop protection. Check your broker regularly.</p>'+
-      '<div class="gpOptions"><label>Separate Match-Trader API token'+
+      '<div class="gpOptions"><label>Trading API token for this login'+
       '<input type="password" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="none" maxlength="4096" data-broker-token></label></div>'+
-      '<small>In API Access, create a custom token for the same linked account. Allow reads for platform details, account, summary and positions'+
+      '<small>Guardian uses this key only for this watch. Your read-only sync connection stays separate. In API Access, create a custom token for this login. Allow reads for platform details, account, summary and positions'+
       (stops?', plus symbols and quotes':'')+'. Allow it to '+rights+'. Account access alone does not confirm token permissions. TaliTrade stores the token encrypted while active.</small>'+
       (stops?permission('I authorize Guardian to tighten existing stop losses on this account.'):'')+
       (exits?permission('I authorize Guardian to close covered positions at market, including at a loss.'):'')+
@@ -420,6 +443,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const history=l.events.slice(0,15).map(ev=>'<li><time>'+e(stamp(ev.at))+'</time>'+e(ev.message)+'</li>').join('')
     p.root.querySelector('[data-record]').innerHTML='<p>'+e(l.reason)+'</p>'+
       (l.checked_at?'<small>Last check · '+e(stamp(l.checked_at))+'</small>':'')+
+      (l.status==='active'&&l.pending_confirmation===true?'<p class="protectionOff">Waiting for broker confirmation. Check Match-Trader before making changes.</p>':'')+
       (l.status==='active'?'<small>Access ends · '+e(stamp(l.expires_at))+'</small>':'')+
       (l.rules?'<h3>Live rules</h3>'+describe(l.rules,true):'')+
       (history?'<h3>Broker activity</h3><ol class="gpLog">'+history+'</ol>':'')
@@ -431,7 +455,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const controls=active?button('stop','Stop live protection',true):
       review?button('acknowledge','Confirm broker review',true):
       ((canArm(p.data)?button('live-mode','Set up again',true):'')+button('paper-mode','Paper mode'))
-    paint(p,'live','<div class="gpLead"><h3 data-title></h3></div>'+
+    paint(p,'live','<div class="gpLead"><h3 data-title></h3></div>'+(l.status==='stopped'?accessNote(p):'')+
       (review?'<p class="protectionOff">Live actions are on hold. Check positions, fills and stops directly in Match-Trader before continuing.</p>'+
         (settling?'<small data-wait>Allow 45 seconds for pending requests to settle. Review after '+e(stamp(reviewAt(l)))+'.</small>':'')+
         permission('I reviewed this account in Match-Trader. Clear this warning and leave protection off.'):'')+
@@ -466,7 +490,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       if(!p.live||p.mode!=='live-review'||!canArm(p.data)||!eligible(context())||!confirmed(p)||problem(p.rules))return
       const input=p.root.querySelector('[data-broker-token]')
       if(!input||!/^\S{20,4096}$/.test(input.value.trim()))return
-      Object.assign(body,{rules:p.rules,consent:true,token:input.value.trim(),
+      if(!p.scope||p.scope!==l.review.scope){wipe(p);return open()}
+      Object.assign(body,{scope:p.scope,rules:p.rules,consent:true,token:input.value.trim(),
         permissions:{stops:p.rules.breakeven||p.rules.trail,exits:p.rules.buffer||p.rules.profit}})
       wipe(p)
     }
@@ -558,6 +583,10 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       const key=event.target.closest('button')?.dataset.pro
       if(!key||!valid(p)||p.busy)return
       event.stopPropagation()
+      if(key==='replace-key'&&replaceKey&&eligible(context())&&!monitoring(p.data?.live)&&p.data?.status==='off'){
+        wipe(p)
+        return replaceKey(p.id)
+      }
       if(key==='live-mode'||key==='paper-mode')return chooseMode(p,key==='live-mode')
       if(key==='live-arm'||key==='stop'||key==='acknowledge')return writeLive(p,key==='live-arm'?'arm':key)
       if(key==='live-refresh')return sync(true)
