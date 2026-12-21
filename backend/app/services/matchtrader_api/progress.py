@@ -66,7 +66,7 @@ DEFINITIONS = {
     "phase_target": "Balance minus the phase starting balance, minus deposits and plus withdrawals made after that start. Phase 1 (or a one-phase evaluation) starts at the starting size the trader entered; later phases need the starting balance the trader confirmed for that phase. Open trades are not counted. Confirmed only when deposits and withdrawals are imported back to the start.",
     "payout_target": "Gross profit: balance minus the starting size - or minus the cycle start the trader confirmed after the latest withdrawal - with deposits after that point taken out. It is profit before the firm's split; with a split entered, the trader's share is shown separately. Reaching it does not establish payout eligibility.",
     "daily_loss": "Today's trading loss = -(net results closed since the reset + open P&L now). It equals start-of-day balance minus current equity with deposits and withdrawals taken out, so cash never counts as a gain or a loss. The day starts at the trader's reset time in the reset time zone. At a flat reset, opening equity equals the opening balance reconstructed from history.",
-    "static_drawdown": "Starting size minus the current balance or equity (as the rule says) with deposits and withdrawals after funding taken out. Floor = starting size minus the limit.",
+    "static_drawdown": "Starting size minus the current balance or equity (as the rule says) with deposits and withdrawals after funding taken out. Floor = starting size minus the limit. For a first-phase FundingPips evaluation a single late deposit can support this floor only if it matches the starting size, predates trading and reconciles exactly with complete trade history. This check does not verify the daily limit or enable alerts.",
     "trailing_drawdown": "Highest balance minus current balance, both with deposits and withdrawals taken out. The highest balance is rebuilt from closed trades in time order, and only when trade and cash history are imported back to the account opening and add back exactly to the funding amount. Equity peaks cannot be rebuilt, so equity-trailing rules are not measured.",
     "risk_per_trade": "Loss if an open position hits its stop, before commission and swap. Value per price unit = the broker's current profit / (current price - open price). Exact when the instrument is priced in the account currency; otherwise an estimate at today's conversion rate. Not valued without a stop or within 0.02 % of entry.",
     "session_budget": "Not measured: TaliTrade does not know when a trading session starts and ends.",
@@ -196,6 +196,9 @@ class Facts:
     profile: dict | None = None
     setup_enabled: bool = False
     history_interval: int = 120
+    # Additional evidence for the static floor only. Missing evidence fails closed.
+    floor_inputs_fresh: bool = False
+    first_trade_open: datetime | None = None
 
 
 def _trade_agg(row) -> dict:
@@ -225,7 +228,7 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
             f.balance, f.equity, f.floating, f.summary_at = D(s["balance"]), D(s["equity"]), D(s["profit"]), s["fetched_at"]
             f.summary_stale = bool(fresh["summary"].get("is_stale"))
     if fresh["positions"]["last_success_at"]:
-        rows = (await conn.execute(text("""SELECT external_id, symbol, alias, side, volume, open_price, current_price, sl_price, profit
+        rows = (await conn.execute(text("""SELECT external_id, symbol, alias, side, volume, open_price, current_price, sl_price, profit, open_time, net_profit
                                             FROM mtapi_positions WHERE connection_id = :id ORDER BY open_time NULLS LAST, external_id"""), params)).mappings().all()
         f.positions = [dict(r) for r in rows]
         if f.positions and (await conn.execute(text("SELECT to_regclass('mtapi_market_symbols') IS NOT NULL"))).scalar():
@@ -246,6 +249,11 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
         SELECT resource, 'earliest', NULL, MIN(range_from), NULL FROM mtapi_history_intervals
         WHERE connection_id = :id AND resource IN ('closed_positions', 'ledgers') AND status <> 'cancelled' GROUP BY resource
         LIMIT 1000"""), params)).mappings().all()
+    f.floor_inputs_fresh = len(ivs) < 1000 and all(
+        fresh[name]["status"] == "fresh" and not fresh[name].get("last_error")
+        and (stamp := _parse_dt(fresh[name]["last_success_at"])) is not None and stamp <= now
+        for name in ("summary", "positions", "closed_positions", "ledgers")
+    )
     for r in ivs:
         cov = f.closed if r["resource"] == "closed_positions" else f.ledgers
         if r["status"] == "earliest":
@@ -281,13 +289,16 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
                COALESCE(SUM(net_profit) FILTER (WHERE close_time >= :f0 AND close_time <= :cut), 0) AS f_net,
                COUNT(*) FILTER (WHERE close_time >= :f0 AND close_time <= :cut AND net_profit IS NULL) AS f_unvalued,
                COUNT(*) AS a_entries, COUNT(DISTINCT position_id) AS a_positions, COALESCE(SUM(net_profit), 0) AS a_net,
-               COUNT(*) FILTER (WHERE net_profit IS NULL) AS a_unvalued, MAX(close_time) AS a_last
+               COUNT(*) FILTER (WHERE net_profit IS NULL) AS a_unvalued, MAX(close_time) AS a_last,
+               CASE WHEN COUNT(*) FILTER (WHERE open_time IS NULL OR open_time > close_time) = 0
+                    THEN MIN(open_time) END AS first_trade_open
         FROM mtapi_closed_positions WHERE connection_id = :id"""),
         {**params, "d0": d0, "d1": d1, "f0": f0 or datetime.max.replace(tzinfo=timezone.utc), "cut": cut})).mappings().first()
     pick = lambda p: _trade_agg({"net": agg[p + "_net"], "entries": agg[p + "_entries"], "positions": agg[p + "_positions"],
                                   "unvalued": agg[p + "_unvalued"], "last": agg.get(p + "_last")})
     f.day = {**pick("d"), "date": local_day(now, tz)[0], "start": d0, "end": d1}
     f.all_trades = pick("a")
+    f.first_trade_open = agg.get("first_trade_open")
     if f0:
         f.firm_day = {**pick("f"), "start": f0, "cut": cut}
 
@@ -1205,6 +1216,44 @@ def daily_loss_higher(f: Facts, fr: dict, size: Decimal | None, row: dict, cash:
     return row
 
 
+def _static_funding_match(f: Facts, cash: Cash, size: Decimal) -> bool:
+    """Corroborate a late deposit for the static lower-of floor only.
+
+    Broker account provisioning can precede funding. Never promote an amount
+    match alone, change the ledger classification, or grant execution eligibility.
+    """
+    p, t, deposit = f.profile or {}, f.all_trades, cash.ambiguous_opening
+    created, cut = f.account_created_at, f.summary_at
+    if (not f.floor_inputs_fresh or f.summary_stale or not f.setup_enabled
+            or not re.fullmatch(r"funding[ -]?pips", (f.broker_name or "").strip(), re.I)
+            or not _observed_program(f) or p.get("status") != "saved"
+            or p["evaluation"].get("currentPhase") != 1 or f.currency != "USD"
+            or (p.get("size") or {}).get("currency") != f.currency
+            or not created or not cut or cut > f.now or f.balance is None or f.equity is None
+            or not deposit or not deposit.get("id") or deposit["type"] != "DEPOSIT"
+            or size <= 0 or deposit["amount"] != size or len(f.cash) != 1
+            or cash.truncated or cash.duplicates or cash.flows or len(cash.unknown) != 1):
+        return False
+    at = deposit["at"]
+    if (not f.first_trade_open or not t.get("last") or not t.get("entries")
+            or not (created + FUNDING_WINDOW < at < f.first_trade_open <= t["last"] <= cut)
+            or t.get("unvalued") != 0 or t.get("net") is None or size + t["net"] != f.balance):
+        return False
+    for cov in (f.closed, f.ledgers):
+        if (cov.covers(created, cut) != "verified" or not _current_history(f, cov)
+                or cov.synced_at < t["last"] or cov.gaps or cov.queued):
+            return False
+    if f.positions is None:
+        return False
+    net = Decimal(0)
+    for pos in f.positions:
+        if not pos.get("open_time") or not at < pos["open_time"] <= cut or pos.get("net_profit") is None:
+            return False
+        net += pos["net_profit"]
+    # Summary equity and the live position feed must identify the same lower value.
+    return min(f.balance, f.equity) == min(f.balance, f.balance + net)
+
+
 def overall_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash, opened: datetime | None) -> dict:
     e = fr["overall"]
     mode, ref = fr.get("overallMode"), fr.get("overallRef")
@@ -1250,6 +1299,12 @@ def overall_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash, opened: da
         row["cash_excluded"] = money(flow_sum(flows))
     if peak_kind == "starting_size":
         opening_note(row, cash, "starting_size")
+    if (mode == "static" and ref == "lower" and not confirmed and why == "opening_unidentified"
+            and _static_funding_match(f, cash, size)):
+        row["opening"] = {"amount": money(size), "at": iso(cash.ambiguous_opening["at"]),
+                          "basis": "static_balance_reconciliation"}
+        row["alert_eligible"] = False
+        return row
     if not confirmed:
         unconfirm(row, why)
     unexplained(row, cash.unknown, f)

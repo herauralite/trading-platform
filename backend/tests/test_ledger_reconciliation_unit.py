@@ -226,3 +226,68 @@ def test_ledger_preview_cases_are_current():
 
     from tests.ledger_preview_cases import OUT, cases
     assert json.loads(OUT.read_text(encoding="utf-8")) == cases()
+
+
+def late_funded():
+    f = account([entry("L1", "DEPOSIT", "100000", CREATED + timedelta(days=6))],
+                balance="98900.25", trades_net="-1099.75")
+    f.broker_name = "FundingPips"
+    f.profile["firmRules"]["overallRef"] = "lower"
+    f.floor_inputs_fresh = True
+    f.first_trade_open = CREATED + timedelta(days=7)
+    f.all_trades["last"] = NOW - timedelta(hours=1)
+    return f
+
+
+def test_static_lower_floor_ties_out_without_reclassifying_cash_or_enabling_alerts():
+    f = late_funded()
+    f.positions = [{"open_time": NOW - timedelta(hours=2), "net_profit": D("90")}]
+    f.equity = f.balance + D("84")
+    out = pg.build(f, "UTC")
+    dd = row(out, "overall_drawdown")
+    assert dd["opening"]["basis"] == "static_balance_reconciliation"
+    assert dd["status"] == "within" and dd["remaining"] == "8900.25"
+    assert dd["used"] == "1099.75" and dd["alert_eligible"] is False
+    assert out["reconciliation"]["gaps"] == ["opening_credit_unverified"]
+    assert out["reconciliation"]["opening_credit"] is None
+    assert row(out, "phase_target")["status"] == "unconfirmed"
+    f.equity = D("89990")
+    f.positions[0]["net_profit"] = f.equity - f.balance
+    dd = row(pg.build(f, "UTC"), "overall_drawdown")
+    assert dd["status"] == "breached" and dd["remaining"] == "-10.00"
+    assert dd["alert_eligible"] is False
+
+
+@pytest.mark.parametrize("change", [
+    lambda f: setattr(f, "broker_name", "Not FundingPips"),
+    lambda f: f.profile["evaluation"].update(currentPhase=2),
+    lambda f: f.profile["size"].update(currency="EUR"),
+    lambda f: f.profile["firmRules"].update(overallRef="balance"),
+    lambda f: f.cash[0].update(type="DEPOSIT_ADJUSTMENT"),
+    lambda f: f.cash[0].update(amount=D("99999.99")),
+    lambda f: f.cash.append(entry("L2", "WITHDRAWAL", "-10", NOW - timedelta(days=1))),
+    lambda f: f.cash.append(f.cash[0].copy()),
+    lambda f: setattr(f, "cash_truncated", True),
+    lambda f: setattr(f, "floor_inputs_fresh", False),
+    lambda f: setattr(f, "first_trade_open", None),
+    lambda f: setattr(f, "first_trade_open", f.cash[0]["at"]),
+    lambda f: f.all_trades.update(last=NOW),
+    lambda f: f.all_trades.update(entries=0),
+    lambda f: f.all_trades.update(unvalued=1),
+    lambda f: f.all_trades.update(net=D("-1099.76")),
+    lambda f: setattr(f.closed, "stale", True),
+    lambda f: setattr(f.closed, "earliest_ms", ms(CREATED) + 1),
+    lambda f: f.closed.queued.append((ms(CREATED), ms(NOW))),
+    lambda f: f.closed.gaps.append((ms(CREATED), ms(NOW))),
+    lambda f: setattr(f, "positions", None),
+    lambda f: f.positions.append({"open_time": CREATED, "net_profit": D("1")}),
+    lambda f: f.positions.append({"open_time": NOW - timedelta(hours=1), "net_profit": None}),
+    lambda f: f.positions.append({"open_time": NOW - timedelta(hours=1), "net_profit": D("-1")}),
+    lambda f: setattr(f, "equity", f.balance - D("0.01")),
+])
+def test_late_deposit_without_independent_evidence_is_not_verified(change):
+    f = late_funded()
+    change(f)
+    dd = row(pg.build(f, "UTC"), "overall_drawdown")
+    assert dd["status"] == "unconfirmed" and "opening" not in dd
+    assert dd["fraction"] is None and dd["alert_eligible"] is False
