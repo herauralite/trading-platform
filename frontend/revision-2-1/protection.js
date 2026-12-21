@@ -1,5 +1,5 @@
 // The account gate, decisions and revision all come from the API. Broker credentials are submitted once from live review.
-globalThis.createProtection = function ({ context, request, show, replay, escape: e }) {
+globalThis.createProtection = function ({ context, request, show, replay, escape: e, membership }) {
   const defaults = {breakeven:true,be_at:100,trail:true,trail_at:150,trail_gap:50,
     buffer:true,buffer_usd:100,profit:false,profit_usd:300,giveback_usd:100}
   const labels = {off:'Set up',watching:'Paper watch',paused:'Paused',triggered:'Review exit'}
@@ -187,11 +187,14 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     p.root.querySelector('[data-pro="pause"]').hidden=!active
     p.root.querySelector('[data-pro="edit"]').hidden=active
   }
-  function planAction(p){
+  function planAction(p,reviewing=false){
     if(p.data?.live)return ''
     const action=p.plan?.action
-    return p.plan?.mode==='sandbox' && ['checkout','portal'].includes(action) ?
-      '<div class="gpPlan">'+button(action,action==='checkout'?'Try test checkout':'Manage test plan')+'<small>Stripe test mode · No real charges</small></div>':''
+    if(membership?.mini()||!['sandbox','live','community'].includes(p.plan?.mode))return ''
+    if(p.plan.source==='community')return '<div class="gpPlan"><small>Included with your community</small>'+button('portal','Membership')+'</div>'
+    if(action==='portal')return '<div class="gpPlan"><small>'+(p.plan.entitled?'Pro member':'Review billing')+'</small>'+button('portal','Membership')+'</div>'
+    if(action!=='checkout'||p.data?.entitled||!reviewing)return ''
+    return '<div class="gpPlan"><small>Run paper watches with Pro</small>'+button('checkout','Explore Pro')+'</div>'
   }
   function status(p){
     p.live=false
@@ -242,7 +245,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     if(monitoring(p.data?.live)||p.data?.live?.status==='stopped'&&p.data.status!=='watching')return liveStatus(p)
     if(p.data?.status==='watching'||p.data&&!p.data.live&&p.data.status!=='off')return status(p)
     p.live=canArm(p.data)
-    p.rules={...(p.live?p.data.live.rules||defaults:p.data?.rules||defaults)}
+    p.rules={...(p.live?p.data.live.rules||defaults:p.draft||p.data?.rules||defaults)}
     edit(p)
   }
   function chooseMode(p,live){
@@ -306,15 +309,15 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     if(p.live)return reviewLive(p)
     const allowed=p.data?.entitled&&Date.parse(p.data.expires_at)>Date.now()
     const foot=allowed?
-      '<p>Runs on server syncs until paused, stopped or access expires. A new session can require a fresh start. Test access ends '+e(new Date(p.data.expires_at).toLocaleDateString())+'.</p>'+
+      '<p>Runs on server syncs until paused, stopped or access expires. A new session can require a fresh start. Watch access is checked regularly.</p>'+
       (p.data.fresh_history&&(r.buffer||r.profit)?'<p>During this watch, TaliTrade may sync trade history more often.</p>':'')+
       '<label class="gpConsent"><input type="checkbox" data-consent><span>Simulate these rules on this account, including new positions, while I’m away. No orders will be sent.</span></label>':
-      '<p>'+e(p.problem||'This account has no active Pro test plan. You can still explore the original trade replay.')+'</p>'
+      '<p>'+e(p.problem||'Trade replay is free. A paper watch checks your rules between visits.')+'</p>'
     paint(p,'review','<div class="gpLead"><h3>Review paper watch</h3></div>'+scenario(r)+describe(r)+
       (r.trail||r.breakeven?'<p>Trades without a usable initial stop skip stop management.</p>':'')+
       (r.buffer||r.profit?'<p>Account exits require verified USD limits and reset data. Near a daily limit, TRIS pauses the watch if trade history is 60 seconds old.</p>':'')+
       '<small>Prices can gap between checks. A simulated stop is not a fill or a guarantee against losses.</small>'+foot+
-      '<div class="gpActions">'+(allowed?button('arm','Start paper watch',true):button('replay','Trade replay',true))+button('edit','Edit rules')+'</div>'+planAction(p))
+      '<div class="gpActions">'+(allowed?button('arm','Start paper watch',true):button('replay','Trade replay',true))+button('edit','Edit rules')+'</div>'+planAction(p,true))
     const start=p.root.querySelector('[data-pro="arm"]')
     if(start)start.disabled=true
   }
@@ -470,26 +473,19 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       paint(p,'failed','<p role="alert">'+(err.status===409?'These rules changed elsewhere.':err.status===403?'Test access expired.':err.status===422?'The server could not accept these rules.':'Could not confirm your change.')+' Check the latest status before trying again.</p>'+button('reload','Reload status',true))
     }finally{p.busy=false}
   }
-  async function checkout(p,action){
-    if(p.data?.live||p.plan?.mode!=='sandbox'||p.plan.action!==action||p.busy)return
-    p.busy=true
-    notice(p,'Opening test mode…')
-    try{
-      const d=await request('/guardian-pro/plan/'+action,{method:'POST',token:p.token,guard:()=>valid(p)})
-      const url=new URL(d.url)
-      if(d.mode!=='sandbox'||url.username||url.password||url.origin!==(action==='checkout'?'https://checkout.stripe.com':'https://billing.stripe.com'))throw Error()
-      if(valid(p))location.assign(url.href)
-    }catch{notice(p,'Test plan unavailable. Reopen Guardian Pro to refresh access.')}
-    finally{p.busy=false}
+  function membershipView(p){
+    if(!membership||p.busy||p.data?.live||membership.mini())return
+    const draft=p.mode==='edit'?readEditor(p):p.rules
+    membership.present('plan',()=>open(!problem(draft)?draft:null))
   }
-  async function open(){
+  async function open(draft=null){
     const a=context()
     if(!a)return
     ++readSeq
     lastRead=Date.now()
     wipe(panel)
     show('Guardian Pro','<div id="gp" tabindex="-1"><p role="status">Checking account access…</p></div>')
-    const p=panel={...a,root:q('#gp'),rules:{...defaults},drafts:{}}
+    const p=panel={...a,draft,root:q('#gp'),rules:{...defaults},drafts:{}}
     const guard=()=>valid(p)
     p.root.addEventListener('input',event=>{
       if(!valid(p))return
@@ -514,7 +510,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       if(key==='status')return status(p)
       if(key==='reload')return open()
       if(key==='arm'||key==='pause')return write(p,key)
-      if(key==='checkout'||key==='portal')return checkout(p,key)
+      if(key==='checkout'||key==='portal')return membershipView(p)
     })
 
     try{
@@ -527,8 +523,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
         publish(a,d)
         if(d.live)return start(p)
       }
-      // A sandbox checkout return is never a grant. Check again after a membership change.
-      try{p.plan=await request('/guardian-pro/plan/status',{token:a.token,guard,timeout:5000})}catch(err){
+      // A hosted checkout return is never a grant. Check again after a membership change.
+      try{p.plan=membership?await membership.status(a.token):await request('/guardian-pro/plan/status',{token:a.token,guard,timeout:5000})}catch(err){
         if(err.status!==404)p.problem='Plan refresh unavailable. Check status before relying on this simulation.'
       }
       if(!valid(p))return

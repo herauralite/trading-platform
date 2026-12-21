@@ -6,7 +6,7 @@ const { version } = JSON.parse(read('../dist/talitrade-app-version.json'))
 assert.match(version, /^[0-9a-f-]{36}$/)
 const source = read('index.html')
 let expected = source.replace('<head>', `<head><meta name="talitrade-app-version" content="${version}">`)
-for (const name of ['workspace-data.js','protection.js', 'visual-data.js', 'review-data.js', 'entry-data.js', 'guardian-pro.html']) {
+for (const name of ['workspace-data.js','protection.js','membership.js', 'visual-data.js', 'review-data.js', 'entry-data.js', 'guardian-pro.html']) {
   const absolute = '/revision-2-1/' + name.replace('guardian-pro.html', 'guardian-pro.txt')
   if (name.endsWith('.js')) expected = expected.replace('./' + name, absolute)
   assert.ok(expected.includes(absolute), name)

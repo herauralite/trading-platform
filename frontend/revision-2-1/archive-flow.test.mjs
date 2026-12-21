@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import jsdom from 'jsdom'
 const {JSDOM,requestInterceptor}=jsdom
 const html=fs.readFileSync(new URL('./index.html',import.meta.url),'utf8')
-const scripts=new Set(['visual-data.js','workspace-data.js','protection.js','review-data.js','entry-data.js'])
+const scripts=new Set(['visual-data.js','workspace-data.js','protection.js','membership.js','review-data.js','entry-data.js'])
 const resources=requestInterceptor(req=>{
  const u=new URL(req.url),name=u.pathname.split('/').pop()
  if(u.origin==='https://www.talitrade.com'&&scripts.has(name))return new Response(fs.readFileSync(new URL('./'+name,import.meta.url)),{headers:{'Content-Type':'application/javascript'}})
