@@ -122,3 +122,45 @@ test('free and community members only see their own signed ID during the pilot',
     assert.equal($('[data-plan=members],[data-plan=checkout]'),null)
   }
 })
+
+test('lifetime welcome is server-confirmed and acknowledged once without checkout or a linked account',async()=>{
+  for(const mini of [true,false]){
+    const {api,a}=fixture({...community,lifetime_welcome:true},'',mini)
+    a.linked=false
+    let dismiss
+    api.login(false,ack=>{dismiss=ack})
+    await turn()
+    assert.equal(typeof dismiss,'function')
+    assert.equal(a.calls.length,1)
+    assert.match(api.label(),/Guardian Pro/)
+    dismiss();dismiss();await turn()
+    assert.equal(a.calls.length,2)
+    const {path,opts}=a.calls[1]
+    assert.equal(path,'/guardian-pro/plan/welcome/seen')
+    assert.equal(opts.method,'POST')
+    assert.equal(opts.body,undefined)
+    assert.equal(opts.token,'session')
+  }
+})
+test('no unexpected welcome on ordinary plans, owner accounts or session changes',async()=>{
+  const grant={...community,lifetime_welcome:true}
+  for(const plan of [community,{...grant,can_manage_founders:true},{...free,lifetime_welcome:true},
+    {...grant,source:'stripe',mode:'live',action:'portal'},{...grant,lifetime_welcome:'true'}]){
+    const {api,a}=fixture(plan)
+    let shown=false
+    api.login(true,()=>{shown=true});await turn()
+    assert.equal(shown,false)
+    assert.equal(a.calls.length,1)
+  }
+  for(const delayed of [false,true]){
+    const {api,a}=fixture(grant)
+    let dismiss
+    api.login(true,ack=>{dismiss=ack})
+    if(delayed)await turn()
+    a.token='changed'
+    await turn()
+    assert.equal(!!dismiss,delayed)
+    dismiss?.();await turn()
+    assert.equal(a.calls.length,1)
+  }
+})
