@@ -203,6 +203,16 @@ def check(browser, width, founder):
         expect(shield).to_be_visible()
         expect(shield).to_have_accessible_name("Guardian Pro")
         expect(page.locator("#top [data-reset]")).to_have_count(0)
+        bell = page.locator("#top .bell")
+        expect(bell).to_be_visible()
+        # Compare the actual theme and responsive layout, including the glyphs.
+        def header_style(button):
+            return button.evaluate("""button => {
+                const box = getComputedStyle(button), glyph = getComputedStyle(button.querySelector('svg'));
+                return [box.width, box.height, box.border, box.borderRadius, box.background,
+                        box.color, glyph.width, glyph.height, glyph.stroke, glyph.strokeWidth];
+            }""")
+        assert header_style(shield) == header_style(bell)
         shield.click()
         panel = page.locator("#gp")
         expect(panel).to_be_visible()
