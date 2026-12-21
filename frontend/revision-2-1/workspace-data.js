@@ -102,6 +102,21 @@
     const referenceOnly=['e8One4','e8One6'].includes(choice?.program);
     return {dailyConfigured:daily,setupDetail:(daily||noDaily)&&(overall||referenceOnly)?'complete':'unverified'};
   }
+  // Trade history and deposits can have different start dates.
+  function historyRecovery(s,p,now){
+    const h=s.history,cap=s.connection.capabilities;
+    const opened=Date.parse(h?.account_created_at),start=Date.parse(h?.requested_from);
+    if(!Number.isFinite(opened)||opened<Date.UTC(2000,0,1)||opened>=now||
+       cap?.ledgers===false||h.coverage_status==='not_permitted')return null;
+    if(h.coverage_status==='in_progress')return 'pending';
+    if(h.coverage_status!=='complete_for_requested_range')return null;
+    const rows=Array.isArray(p.rows)?p.rows.filter(r=>r?.id==='overall_drawdown'):[];
+    if(rows.length!==1)return null;
+    const issue=rows[0].measurement_issue;
+    if(issue==='importing')return 'pending';
+    if(issue==='not_permitted'||issue==='gaps')return null;
+    return issue==='not_imported'||(start>opened&&cap?.closed_positions!==false)?'available':null;
+  }
   function fromApi(card,profile,s,closed,now=Date.now()){
     if(!Number.isSafeInteger(card?.id)||card.id<=0||card.account_key!=='mtapi:'+card.id) return null;
     const matched=s?.connection?.id===card.id&&s.connection.account_key===card.account_key&&s.connection.currency===card.currency;
@@ -120,10 +135,17 @@
       number(target.target)>0&&number(target.current)!==null&&number(target.remaining)!==null&&number(target.remaining)>=0?
       {amount:number(target.target),current:number(target.current),remaining:number(target.remaining),reached:target.status==='reached'}:null;
     const available=fresh&&resources(s,'closed_positions',now)&&s.history?.coverage_status==='complete_for_requested_range'&&closed?.has_more===false&&Array.isArray(closed.trades)&&closed.trades.length===s.history.closed_entry_count&&closed.trades.every(t=>typeof t?.entry_key==='string'&&t.entry_key.startsWith(card.account_key+':')&&number(t.net_profit)!==null)&&new Set(closed.trades.map(t=>t.entry_key)).size===closed.trades.length&&matchesLedger(closed.trades,s.history.period_stats);
+    const measured=fresh&&stage!=='Free trial'?rules(s,now):rules(null,now);
+    const checked=dayEnd>now&&profile?.status==='saved'&&stage&&stage!=='Free trial';
+    if(checked&&p.features?.firm_reset===false&&profile.firmRules?.dailyLoss?.base==='sod_higher'&&measured[0].status==='unknown'){
+      measured[0].note=profile.firmRules.dailyReset&&profile.firmRules.dailyResetZone
+        ?'Opening balance and equity tracking is off for this account. Check the daily limit with your firm.'
+        :'The reset is unconfirmed and opening balance and equity tracking is off. Check the daily limit with your firm.';
+    }
     return {id:card.account_key,connectionStatus:card.status,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
       phaseTarget,starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
       ...(profile?.status==='saved'?measuredRules(profile.firmRules,profile):{setupDetail:null,dailyConfigured:false}),setupStatus:profile?.status==='saved'?'saved':profile?.status==='in_progress'?'in_progress':'none',limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
-      validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd):summaryUntil,rules:fresh&&stage!=='Free trial'?rules(s,now):rules(null,now),positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd):summaryUntil,rules:measured,historyRecovery:checked?historyRecovery(s,p,now):null,positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
       pendingUntil:fresh&&resources(s,'pending_orders',now)?Date.parse(s.freshness.pending_orders.last_success_at)+60000:0,
       positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
@@ -143,7 +165,7 @@
   // Never retain live rule, position, pending-order or history claims on a failed read.
   function staleAccount(a){
     return {...a,freshness:a.freshness==='disconnected'?'disconnected':'delayed',age:a.lastSync||'time unknown',validUntil:0,
-      phaseTarget:null,today:null,net:null,positions:null,pending:null,closed:null,rules:rules(null,0)};
+      historyRecovery:null,phaseTarget:null,today:null,net:null,positions:null,pending:null,closed:null,rules:rules(null,0)};
   }
   function reconcileAccounts(previous,next,apiListingAvailable){
     const byId=new Map(previous.map(a=>[a.id,a]));

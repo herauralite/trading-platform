@@ -380,3 +380,29 @@ test('risk cards explain independent failures without exporting broker text or e
  }
  assert.doesNotMatch(ctx.rule({...a,freshness:'delayed'},a.rules[1]),/full account period/)
 })
+
+test('earlier history is offered only for a current matched account with a bounded import',()=>{
+ const s=structuredClone(snap)
+ s.history.account_created_at='2026-11-01T00:00:00Z'
+ s.history.requested_from='2026-12-01T00:00:00Z'
+ s.guardian_progress.features={firm_reset:false}
+ s.guardian_progress.rows[0]={id:'daily_loss',measurement_issue:'reset_missing'}
+ const p={...profile,firmRules:{dailyLoss:{base:'sod_higher'}}}
+ const read=(x=s,pr=p)=>D.fromApi(card,pr,x,closed,now)
+ assert.equal(read().historyRecovery,'available')
+ assert.match(read().rules[0].note,/reset is unconfirmed.*tracking is off/)
+ assert.equal(read().rules[1].remaining,4000)
+ assert.equal(D.staleAccount(read()).historyRecovery,null)
+ assert.equal(read(s,{...p,type:'trial'}).historyRecovery,null)
+ for(const patch of [{connection:{...card,id:8}},{connection:{...card,capabilities:{ledgers:false}}},
+  {guardian_progress:{...s.guardian_progress,connection_id:8}},{history:{...s.history,account_created_at:null}},
+  {history:{...s.history,coverage_status:'partial_gaps'}},{summary:{...s.summary,fetched_at:'stale'}}]){
+   assert.equal(read({...s,...patch}).historyRecovery,null)
+ }
+ s.history.requested_from=s.history.account_created_at
+ assert.equal(read().historyRecovery,null)
+ s.guardian_progress.rows[1].measurement_issue='not_imported'
+ assert.equal(read().historyRecovery,'available')
+ s.guardian_progress.rows[1].measurement_issue='importing'
+ assert.equal(read().historyRecovery,'pending')
+})
