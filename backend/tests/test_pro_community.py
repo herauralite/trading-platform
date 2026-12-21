@@ -1,4 +1,5 @@
 """Synthetic membership checks. Never use Telegram or customer identities."""
+import asyncio
 from datetime import datetime, timedelta, timezone
 import os
 from unittest.mock import AsyncMock
@@ -176,6 +177,32 @@ async def test_roster_validation_and_fail_closed_checkout(pilot, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_welcome_requires_the_signed_roster_member_and_never_takes_an_id(pilot, monkeypatch):
+    record = AsyncMock()
+    monkeypatch.setattr(c, "acknowledge_welcome", record)
+    async with pilot as client:
+        for headers in ({}, {"Authorization": "Bearer tti_fixture"}):
+            assert (await client.post("/plan/welcome/seen", headers=headers)).status_code == 401
+        for payload in ({"params": {"id": OTHER}}, {"json": {"member": OTHER}}):
+            assert (await client.post("/plan/welcome/seen", headers=auth(OWNER), **payload)).status_code == 400
+        record.assert_not_awaited()
+        response = await client.post("/plan/welcome/seen", headers=auth(OTHER))
+        assert response.json() == {"seen": True}
+        assert response.headers["cache-control"] == "no-store"
+        record.assert_awaited_once_with(OTHER)
+
+
+@pytest.mark.asyncio
+async def test_receipt_store_failure_does_not_remove_membership(pilot, monkeypatch):
+    monkeypatch.setattr(c, "check", AsyncMock(return_value=c.PERMANENT))
+    monkeypatch.setattr(c, "_engine", lambda: None)
+    async with pilot as client:
+        status = (await client.get("/plan/status", headers=auth(OTHER))).json()
+        assert status["entitled"] and "lifetime_welcome" not in status
+        assert (await client.post("/plan/welcome/seen", headers=auth(OTHER))).status_code == 503
+
+
+@pytest.mark.asyncio
 async def test_worker_reuses_connection_and_rechecks_each_tick(pilot):
     conn = AsyncMock()
     conn.scalar.side_effect = [1, None]
@@ -212,7 +239,9 @@ async def test_roster_persistence_revocation_and_owner_isolation(pilot, monkeypa
         await c.ensure_schema()
         await c.ensure_schema()
         async with pilot as client:
-            for action in ("add", "add", "remove", "remove", "add"):
+            assert (await client.post("/plan/welcome/seen", headers=auth(OWNER))).status_code == 404
+            assert (await client.post("/plan/welcome/seen", headers=auth(OTHER))).status_code == 404
+            for step, action in enumerate(("add", "add", "remove", "remove", "add")):
                 expected = {"members": [{"id": OTHER}] if action == "add" else []}
                 res = await client.post("/plan/founders", headers=auth(OWNER), json={"action": action, "id": OTHER})
                 assert res.status_code == 200 and res.json() == expected
@@ -221,6 +250,23 @@ async def test_roster_persistence_revocation_and_owner_isolation(pilot, monkeypa
                 assert res.headers["cache-control"] == "no-store" and res.json() == expected
                 status = (await client.get("/plan/status", headers=auth(OTHER))).json()
                 assert status["entitled"] == (action == "add") and not status["can_manage_founders"]
+                assert bool(status.get("lifetime_welcome")) == (step == 0)
+                if step == 0:
+                    # Status reads, including from another device, never consume the greeting.
+                    again = (await client.get("/plan/status", headers=auth(OTHER))).json()
+                    assert again["lifetime_welcome"] and again["action"] == "none"
+                    assert again["source"] == "community" and again["expires_at"] is None
+                    other = (await client.get("/plan/status", headers=auth("700103"))).json()
+                    assert "lifetime_welcome" not in other and not other["entitled"]
+                    results = await asyncio.gather(*(
+                        client.post("/plan/welcome/seen", headers=auth(OTHER)) for _ in range(2)
+                    ))
+                    assert all(r.status_code == 200 for r in results)
+                    async with engine.connect() as conn:
+                        assert await conn.scalar(text("SELECT COUNT(*) FROM guardian_pro_welcomes")) == 1
+                    assert not await c.welcome_pending(OTHER)
+                if action == "remove":
+                    assert (await client.post("/plan/welcome/seen", headers=auth(OTHER))).status_code == 404
                 async with engine.connect() as conn:
                     expiry = await c.grant_expiry(conn, OTHER, datetime.now(timezone.utc))
                     assert expiry == (c.PERMANENT if action == "add" else None)
