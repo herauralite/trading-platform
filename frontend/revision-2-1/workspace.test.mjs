@@ -417,3 +417,20 @@ test('earlier history is offered only for a current matched account with a bound
  s.guardian_progress.rows[1].measurement_issue='importing'
  assert.equal(read().historyRecovery,'pending')
 })
+
+
+test('entered daily threshold expires independently and never passes for automated evidence',()=>{
+ const rec={...snap.guardian_progress.rows[0],dashboard_day:'2026-12-14',expires_at:'2026-12-14T20:00:00Z',
+  counted_from:'sod_higher',equity_at:stamp,reference:{kind:'dashboard',source:'entered_threshold',status:'confirmed_manual'},
+  alert_eligible:false,remaining:'1400',used:'100',floor:'48500',limit:'1500'}
+ const read=(over={},meta={})=>D.fromApi(card,{...profile,type:'evaluation'},{...snap,guardian_progress:{
+  ...snap.guardian_progress,features:{firm_reset:false},rows:[{...rec,...over},snap.guardian_progress.rows[1]],...meta}},closed,now)
+ const a=read()
+ assert.equal(a.rules[0].manual,true)
+ assert.equal(a.rules[0].remaining,1400)
+ assert.equal(D.staleAccount(a).rules[0].remaining,null)
+ for(const b of [read({expires_at:stamp}),read({equity_at:'old'}),read({stale:true}),read({alert_eligible:true}),
+   read({reference:{status:'verified'}}),read({},{connection_id:19}),read({},{features:{firm_reset:true}})]){
+   assert.equal(b.rules[0].remaining,null)
+ }
+})

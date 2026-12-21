@@ -314,3 +314,93 @@ def test_funding_diagnostic_never_authorizes_a_limit(change, code):
     dd = row(pg.build(f, "UTC"), "overall_drawdown")
     assert dd["funding_issue"] == code and dd["measurement_issue"] == "opening_unidentified"
     assert dd["status"] == "unconfirmed" and dd["alert_eligible"] is False and dd["fraction"] is None
+
+
+def charged():
+    f = late_funded()
+    f.cash.extend([entry("C1", "COMMISSION", "-2", NOW - timedelta(hours=2)),
+                   entry("C2", "COMMISSION", "-2", NOW - timedelta(hours=1)),
+                   entry("S1", "SWAP", "1", NOW - timedelta(hours=1))])
+    f.charge_totals = {("COMMISSION", D("-2")): 2, ("SWAP", D("1")): 1}
+    return f
+
+
+def test_exact_charges_do_not_reduce_static_floor_twice():
+    f = charged()
+    report = pg.build(f, "UTC")
+    dd = row(report, "overall_drawdown")
+    assert dd["status"] == "within" and dd["remaining"] == "8900.25"
+    assert not dd["alert_eligible"] and report["reconciliation"]["status"] != "reconciled"
+    f.cash.append(entry("Z", "SWAP", "0", NOW - timedelta(hours=1)))
+    assert row(pg.build(f, "UTC"), "overall_drawdown")["remaining"] == "8900.25"
+
+
+@pytest.mark.parametrize("change", [
+    lambda f: setattr(f, "charge_totals", None),
+    lambda f: f.cash.pop(1),
+    lambda f: f.cash[1].update(id="C2"),
+    lambda f: f.cash[1].update(at=NOW),
+    lambda f: f.cash[1].update(amount=D("-2.01")),
+    lambda f: f.cash[1].update(type="AGENT_COMMISSION"),
+    lambda f: f.cash[1].update(type="CREDIT_IN"),
+    lambda f: f.cash[1].update(type="private string"),
+    lambda f: f.cash.append(entry("C3", "COMMISSION", "-2", NOW - timedelta(hours=1))),
+    lambda f: f.all_trades.update(net=D("-1102.75")),
+])
+def test_unmatched_charges_do_not_unlock_drawdown(change):
+    f = charged()
+    change(f)
+    dd = row(pg.build(f, "UTC"), "overall_drawdown")
+    assert dd["status"] == "unconfirmed" and not dd["alert_eligible"]
+    assert "private string" not in dd.get("extra_entries", [])
+
+
+def dashboard_account():
+    f = late_funded()
+    f.now = NOW.replace(hour=23)
+    f.summary_at = f.now - timedelta(seconds=10)
+    f.ledgers.synced_at = f.closed.synced_at = f.summary_at
+    f.profile["firmRules"].update(dailyLoss={"base": "sod_higher", "unit": "percent", "value": "3"},
+                                  overall={"base": "starting", "unit": "percent", "value": "6"})
+    f.dashboard_owner = True
+    f.dashboard_entry = {"firm_opening_equity": D("99000.33"), "firm_entered_at": f.now - timedelta(minutes=5)}
+    return f
+
+
+def test_dashboard_comparison_is_manual_and_expires_at_earliest_reset():
+    f = dashboard_account()
+    f.equity = D("99500")
+    out = pg.build(f, "UTC")
+    r = row(out, "daily_loss")
+    assert not out["features"]["firm_reset"] and not r["alert_eligible"]
+    assert r["reference"]["status"] == "confirmed_manual"
+    assert r["floor"] == "96030.32" and r["remaining"] == "3469.68" and r["used"] == "0.00"
+    assert r["dashboard_day"] == "2026-11-18" and r["expires_at"] == "2026-11-18T20:00:00Z"
+    f.equity = D("96030.31")
+    assert row(pg.build(f, "UTC"), "daily_loss")["status"] == "breached"
+    f.now = f.now.replace(hour=20)
+    assert pg.dashboard_window(f) is None
+    f.now = f.now.replace(hour=22)
+    assert pg.dashboard_window(f) is not None
+
+
+@pytest.mark.parametrize("change", [
+    lambda f: setattr(f, "dashboard_owner", False),
+    lambda f: setattr(f, "firm_reset_enabled", True),
+    lambda f: setattr(f, "broker_name", "Other"),
+    lambda f: f.profile["firmRules"]["dailyLoss"].update(value="5"),
+    lambda f: f.profile["firmRules"].update(dailyReset="20:00"),
+    lambda f: setattr(f, "now", f.now.replace(month=7)),
+    lambda f: setattr(f, "dashboard_entry", None),
+    lambda f: f.dashboard_entry.update(firm_entered_at=f.now - timedelta(days=1)),
+    lambda f: f.dashboard_entry.update(firm_entered_at=f.now + timedelta(seconds=1)),
+    lambda f: setattr(f, "summary_stale", True),
+    lambda f: setattr(f, "floor_inputs_fresh", False),
+    lambda f: f.cash.append(entry("D", "DEPOSIT", "1", f.summary_at)),
+    lambda f: setattr(f.ledgers, "stale", True),
+])
+def test_manual_daily_never_carries_over_or_enables_other_accounts(change):
+    f = dashboard_account()
+    change(f)
+    r = row(pg.build(f, "UTC"), "daily_loss")
+    assert not r["measurable"] and not r["alert_eligible"] and "remaining" not in r

@@ -199,6 +199,9 @@ class Facts:
     # Additional evidence for the static floor only. Missing evidence fails closed.
     floor_inputs_fresh: bool = False
     first_trade_open: datetime | None = None
+    charge_totals: dict | None = None
+    dashboard_owner: bool = False
+    dashboard_entry: dict | None = None
 
 
 def _trade_agg(row) -> dict:
@@ -270,6 +273,18 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
                                   {**params, "h": c["platform_host"], "l": c["external_login"]})).mappings().first()
         profile = dict(row["data"]) if row and row["data"] else None
     f.profile = profile
+    if profile and not f.firm_reset_enabled and (profile.get("firmRules") or {}).get("overallRef") == "lower":
+        from app.routers.discipline import is_single_founder
+        f.dashboard_owner = is_single_founder(user_id)
+        window = dashboard_window(f)
+        if window:
+            saved = (await conn.execute(text("""
+                SELECT firm_opening_equity, firm_entered_at FROM mtapi_firm_day_references
+                WHERE connection_id=:id AND firm_day=:day AND firm_shown_at=:source
+                AND firm_opening_balance IS NULL"""),
+                {**params, "day": window[1].date(), "source": DASHBOARD_SOURCE})).mappings().first()
+            if saved:
+                f.dashboard_entry = dict(saved)
 
     _, d0, d1 = local_day(now, tz)
     fr = (profile or {}).get("firmRules") or {}
@@ -307,6 +322,19 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
                                          ORDER BY entry_time, external_id LIMIT {MAX_CASH_ROWS + 1}"""), params)).mappings().all()
     f.cash = [{"id": r["external_id"], "type": (r["entry_type"] or "").upper(), "amount": D(r["amount"]), "at": r["entry_time"]} for r in rows[:MAX_CASH_ROWS]]
     f.cash_truncated = len(rows) > MAX_CASH_ROWS
+    if (fr.get("overallRef") == "lower" and not f.cash_truncated
+            and any(c["type"] in CHARGES and c["amount"] for c in f.cash)):
+        # Group by exact signed value and kind. A missing or inconsistent fill
+        # component cannot corroborate a separately booked fee.
+        totals = (await conn.execute(text("""
+            SELECT kind, fee, COUNT(*) AS n,
+                   BOOL_AND(COALESCE(net_profit = profit + commission + swap, FALSE)) AS valid
+            FROM mtapi_closed_positions
+            CROSS JOIN LATERAL (VALUES ('COMMISSION', commission), ('SWAP', swap)) fees(kind, fee)
+            WHERE connection_id=:id GROUP BY kind, fee LIMIT :cap"""),
+            {**params, "cap": MAX_CASH_ROWS + 3})).mappings().all()
+        if len(totals) <= MAX_CASH_ROWS + 2 and all(r["valid"] for r in totals):
+            f.charge_totals = {(r["kind"], r["fee"]): r["n"] for r in totals if r["fee"]}
 
     daily_base = (fr.get("dailyLoss") or {}).get("base")
     uses_opening_equity = daily_base == "sod_equity" or (daily_base == "starting" and fr.get("dailyFrom") == "sod_equity")
@@ -368,7 +396,8 @@ async def reset_facts(conn, params: dict, reset_at: datetime, cut: datetime, day
             return None
         return {"at": _parse_dt(js["observed_at"]), "balance": D(js["balance"]), "equity": D(js["equity"]), "open_positions": js.get("open_positions")}
     st = r["stored"] or {}
-    firm = st if st.get("firm_entered_at") else None
+    # A manually checked dashboard floor never becomes an automatic reset record.
+    firm = st if st.get("firm_entered_at") and st.get("firm_shown_at") != DASHBOARD_SOURCE else None
     return {"reset_at": reset_at, "firm_day": day, "before": sample(r["before"]), "after": sample(r["after"]),
             "open_across": int(r["open_now"] or 0) + int(r["closed_across"] or 0),
             "open_unknown": int(r["open_now_unknown"] or 0) + int(r["closed_unknown"] or 0),
@@ -697,6 +726,9 @@ def build(f: Facts, tz_name: str) -> dict:
             key = "daily_loss_higher"
         # Explicit on every row: only a verified, fresh daily reference can ever feed an alert.
         r.setdefault("alert_eligible", False)
+        if r.get("dashboard_day"):
+            out["definitions"] = {**DEFINITIONS, "dashboard_daily": "Current broker equity minus the daily threshold entered from FundingPips. Monitoring only. Expires at the earlier winter cutoff."}
+            key = "dashboard_daily"
         if key:
             r["definition"] = key
     out["rows"], out["labels"] = rows, labels
@@ -884,6 +916,71 @@ COVER_WHY = {"importing": "Trade history since the reset is still importing.", "
              "not_permitted": "This token can't read closed trades."}
 
 
+DASHBOARD_SOURCE = "fundingpips-dashboard-v1"
+
+
+def dashboard_window(f: Facts) -> tuple[datetime, datetime] | None:
+    """Founder-only manual comparison during the common part of both winter days.
+    No reset time is assigned to the account. Never extend this through a clock change.
+    """
+    p = f.profile or {}
+    fr = p.get("firmRules") or {}
+    d, o = fr.get("dailyLoss") or {}, fr.get("overall") or {}
+    preset = p.get("preset") or {}
+    if (not f.dashboard_owner or f.firm_reset_enabled or not f.setup_enabled or p.get("status") != "saved"
+            or not re.fullmatch(r"funding[ -]?pips", (f.broker_name or "").strip(), re.I)
+            or not _observed_program(f) or p["evaluation"].get("currentPhase") != 1
+            or f.currency != "USD" or (p.get("size") or {}).get("currency") != "USD"
+            or (preset and (preset.get("firm"), preset.get("program")) != ("fundingpips", "2step_pro"))
+            or fr.get("dailyReset") or fr.get("dailyResetZone")
+            or (d.get("unit"), d.get("base"), D(d.get("value"))) != ("percent", "sod_higher", Decimal(3))
+            or (o.get("unit"), o.get("base"), D(o.get("value"))) != ("percent", "starting", Decimal(6))
+            or fr.get("overallMode") != "static" or fr.get("overallRef") != "lower"):
+        return None
+    start, _ = last_reset(f.now, timezone.utc, "22:00")
+    end = start + timedelta(hours=22)
+    if f.now >= end or any(t.astimezone(ZoneInfo(z)).dst() for t in (start, end)
+                            for z in ("Europe/Athens", "America/New_York")):
+        return None
+    return start, end
+
+
+def dashboard_floor(equity: Decimal) -> Decimal:
+    return equity - (equity * Decimal("0.03")).quantize(CENT, rounding=ROUND_HALF_EVEN)
+
+
+def dashboard_daily(f: Facts, row: dict, window: tuple[datetime, datetime]) -> dict:
+    """Compare live equity to a trader-confirmed daily threshold. No automated eligibility."""
+    start, end = window
+    row.update(counted_from="sod_higher", alert_eligible=False, dashboard_day=end.date().isoformat(),
+               expires_at=iso(end), measured_on="equity")
+    if (not f.floor_inputs_fresh or f.summary_stale or f.equity is None or f.balance is None
+            or not f.summary_at or not start <= f.summary_at <= f.now):
+        return unavailable(row, "Waiting for current broker data.", status="pending")
+    saved = f.dashboard_entry or {}
+    opening = D(saved.get("firm_opening_equity"))
+    stamp = saved.get("firm_entered_at")
+    # The dashboard amount is authoritative only for this window. Reject
+    # unclassified capital changes rather than assuming a fixed threshold.
+    if (f.cash_truncated or f.ledgers.covers(start, f.summary_at) != "verified"
+            or not _current_history(f, f.ledgers, since=start)
+            or any(c["at"] >= start and c["type"] not in CHARGES for c in f.cash)):
+        row["measurement_issue"] = "dashboard_cash"
+        return unavailable(row, "Check ledger movements since the dashboard reset.")
+    if not opening or opening <= 0 or not stamp or not start <= stamp <= f.now:
+        return unavailable(row, "Confirm the daily threshold from Trading Objectives.")
+    floor = dashboard_floor(opening)
+    limit, used = opening - floor, max(opening - f.equity, Decimal(0))
+    status, label, tone = _status_limit(used, limit)
+    frac, ratio = _fraction(used, limit)
+    row.update(measurable=True, status=status, status_label=label, tone=tone, stale=False,
+               reference={"kind": "dashboard", "amount": money(opening), "source": "entered_threshold",
+                          "status": "confirmed_manual", "at": iso(stamp)},
+               floor=money(floor), limit=money(limit), used=money(used), remaining=money(f.equity - floor),
+               fraction=frac, ratio_percent=ratio, equity_at=iso(f.summary_at))
+    return row
+
+
 def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None = None) -> dict:
     e = fr["dailyLoss"]
     row = {"id": "daily_loss", "group": "firm", "kind": "limit", "title": "Daily loss limit", "source": "Firm rule", "entered": entered(e),
@@ -891,6 +988,9 @@ def daily_loss_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash | None =
     base = e.get("base")
     counted_from = base if base in ("sod_balance", "sod_equity") else fr.get("dailyFrom")
     row["counted_from"] = counted_from
+    window = dashboard_window(f)
+    if window:
+        return dashboard_daily(f, row, window)
     if not fr.get("dailyReset") or not zone(fr.get("dailyResetZone")):
         row["measurement_issue"] = "reset_missing"
         return unavailable(row, "Needs the time your firm's trading day resets and its time zone.", ACT_DAILY("Add reset time"))
@@ -1216,6 +1316,34 @@ def daily_loss_higher(f: Facts, fr: dict, size: Decimal | None, row: dict, cash:
     return row
 
 
+CHARGES = ("COMMISSION", "SWAP")
+
+
+def _check_charges(f: Facts, cash: Cash, deposit: dict) -> str | None:
+    """A trade cost already in net results is not a second movement of capital."""
+    from collections import Counter
+    if cash.truncated or cash.duplicates or cash.flows or len(f.cash) != len(cash.unknown):
+        return "cash_entries"
+    extras = [c for c in cash.unknown if c is not deposit]
+    if not extras:
+        return None if len(f.cash) == 1 else "cash_entries"
+    if any(c["type"] not in CHARGES for c in extras):
+        return "cash_entries"
+    if any(not c.get("id") or c["amount"] is None or not c.get("at")
+           or not deposit["at"] < c["at"] <= f.summary_at for c in extras):
+        return "charge_record"
+    # Zero-value postings have no effect on capital. Nonzero entries must
+    # reproduce the complete multiset for each ledger-reported fee type.
+    booked = Counter((c["type"], c["amount"]) for c in extras if c["amount"])
+    if booked:
+        if f.charge_totals is None:
+            return "charge_record"
+        kinds = {k for k, _ in booked}
+        if booked != {key: n for key, n in f.charge_totals.items() if key[0] in kinds}:
+            return "charge_mismatch"
+    return None
+
+
 def _static_funding_check(f: Facts, cash: Cash, size: Decimal) -> str:
     """Corroborate a late deposit for the static lower-of floor only.
 
@@ -1237,8 +1365,9 @@ def _static_funding_check(f: Facts, cash: Cash, size: Decimal) -> str:
         return "deposit_type"
     if size <= 0 or deposit["amount"] != size:
         return "deposit_size"
-    if len(f.cash) != 1 or cash.truncated or cash.duplicates or cash.flows or len(cash.unknown) != 1:
-        return "cash_entries"
+    issue = _check_charges(f, cash, deposit)
+    if issue:
+        return issue
     at = deposit["at"]
     if not f.first_trade_open or not t.get("last") or not t.get("entries"):
         return "trade_times"
@@ -1320,6 +1449,10 @@ def overall_row(f: Facts, fr: dict, size: Decimal | None, cash: Cash, opened: da
             row["alert_eligible"] = False
             return row
         row["funding_issue"] = check
+        if check == "cash_entries":
+            row["extra_entries"] = sorted({c["type"] if c["type"] in
+                (*CHARGES, "DEPOSIT", "WITHDRAWAL", "CREDIT_IN", "CREDIT_OUT", "AGENT_COMMISSION")
+                else "OTHER" for c in f.cash[1:]})
     if not confirmed:
         unconfirm(row, why)
     unexplained(row, cash.unknown, f)

@@ -1502,3 +1502,35 @@ test('risk center imports earlier records only after confirming the current logi
   assert.deepEqual(requests[1],{path:'/connectors/matchtrader-api/connections/7/backfill',method:'POST',body:{range:'all'},auth:'Bearer '+session})
  }finally{w.close()}
 })
+
+
+test('dashboard opening needs a fresh selected account and an explicit single save',async()=>{
+ const a=api(),base=a.fetch,requests=[]
+ a.connected=true
+ a.fetch=async(url,opts={})=>{
+  const path=new URL(url).pathname
+  if(!path.endsWith('/dashboard-opening'))return base(url,opts)
+  requests.push({path,method:opts.method,body:JSON.parse(opts.body)})
+  return {ok:true,status:200,json:async()=>({saved:true,connection_id:7,firm_day:'2026-11-20'})}
+ }
+ const w=await boot(a,{token:session})
+ try{
+  await until(()=>w.eval('workspaceAccepted&&accounts.length===1&&!workspaceBusy'))
+  const show=()=>w.eval("Object.assign(accounts[0],{type:'Evaluation',freshness:'fresh',validUntil:Date.now()+60000});Object.assign(accounts[0].rules[0],{dashboardDay:'2026-11-20',expiry:Date.now()+60000});page='guardian';render()")
+  show()
+  click(w,'[data-dashboard-day]')
+  click(w,'#saveFirmDay')
+  assert.equal(requests.length,0)
+  q(w,'#firmOpen').value='50,000.00';q(w,'#firmFloor').value='48500'
+  w.eval('accounts[0].validUntil=0')
+  click(w,'#saveFirmDay')
+  assert.equal(requests.length,0)
+  w.eval('closeDialog()');show()
+  click(w,'[data-dashboard-day]')
+  q(w,'#firmOpen').value='50,000.00';q(w,'#firmFloor').value='48500'
+  click(w,'#saveFirmDay');click(w,'#saveFirmDay')
+  await until(()=>requests.length===1&&q(w,'#overlay').hidden)
+  assert.deepEqual(requests,[{path:'/connectors/matchtrader-api/connections/7/dashboard-opening',method:'PUT',
+   body:{firm_day:'2026-11-20',opening_equity:'50000.00',threshold:'48500'}}])
+ }finally{w.close()}
+})
