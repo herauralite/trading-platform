@@ -307,3 +307,57 @@ async def test_changed_stop_invalidates_review_before_credential_use(linked, mon
     with pytest.raises(Halt, match="positions or stops changed"):
         await live.change(OWNER, 1, "arm", 0, rules=STOPS, token=TOKEN, scope=preview["scope"])
     assert not broker.writes and await _secret(db) is None
+
+
+@pytest.mark.parametrize("applied", [True, False])
+async def test_stop_update_requires_matching_broker_readback(linked, monkeypatch, applied):
+    """Run the complete worker and HTTP adapter against a synthetic broker, including a silent no-op."""
+    import httpx
+    from app.services.guardian_pro.broker import Broker
+    from tests.mt_fakes import position
+
+    db, _, broker, _ = linked
+    async with db.connect() as conn:
+        opened = await conn.scalar(text("SELECT open_time FROM mtapi_positions WHERE external_id='A'"))
+    trade = position("A", symbol="INDEX", openPrice=100, currentPrice=100, volume=1,
+                     openTime=schemas.datetime_to_ms(opened), slPrice=90)
+    writes = []
+    paths = []
+
+    def handle(request):
+        assert request.url.host == "trader-api.match-trader.com"
+        assert request.headers["Authorization"] == "Bearer " + TOKEN
+        path = request.url.path
+        paths.append((request.method, path))
+        if request.method == "GET":
+            return httpx.Response(200, json={
+                "/v1/platform-details": dict(platformUrl="https://example.invalid", brokerName="Synthetic"),
+                "/v1/account": dict(login="12345", accessRight="FULL", accountType="DEMO", currency="USD"),
+                "/v1/positions": dict(positions=[trade]),
+                "/v1/symbols": dict(symbols=[dict(symbol="INDEX", pricePrecision=2, sessionOpen=True)]),
+                "/v1/quotes": dict(quotes=[dict(symbol="INDEX", timestamp=schemas.datetime_to_ms(
+                    datetime.now(timezone.utc)), bid=120, ask=121)]),
+            }[path])
+        assert request.method == "PATCH" and path == "/v1/positions/A"
+        writes.append(json.loads(request.content))
+        if applied:
+            trade.update(writes[-1])
+        return httpx.Response(204)
+
+    monkeypatch.setattr(live.ratelimit, "_budgets", {})
+    monkeypatch.setattr(live, "Broker", lambda *a, **kw: Broker(
+        *a, **kw, transport=httpx.MockTransport(handle)))
+    assert (await _arm())["status"] == "active" and not writes
+    await _move(db, broker)
+    trade["currentPrice"] = 120
+    await live.sweep()
+    state = await live.read(OWNER, 1)
+    assert writes == [{"slPrice": 115}]
+    assert paths[-2:] == [("PATCH", "/v1/positions/A"), ("GET", "/v1/positions")]
+    if applied:
+        assert state["status"] == "active" and "Broker confirmed" in state["reason"]
+    else:
+        assert state["status"] == "review" and not await _secret(db)
+        assert "Broker confirmed" not in state["reason"]
+    await live.sweep()
+    assert len(writes) == 1
