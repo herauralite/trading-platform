@@ -169,7 +169,9 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
             await expect(page.get_by_text("QA · Synthetic data only.", exact=False)).to_be_visible()
             widget = page.frame_locator("#telegramWidget iframe").get_by_text("Sign in fixture")
             if extension:
-                await widget.press("Enter")
+                # The parent removes the fixture iframe immediately on auth_user.
+                # Fire its handler without an outstanding keyup in the detached frame.
+                await widget.dispatch_event("click")
             else:
                 await widget.click()
         if extension:

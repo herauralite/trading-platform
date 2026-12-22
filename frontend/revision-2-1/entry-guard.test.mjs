@@ -91,6 +91,7 @@ test('observed Market Watch controls pause with nested prices and protective con
   const {w,send}=await mount(t,{state:'daily_cap'})
   const panel=w.document.createElement('trade-market-watch-item')
   panel.innerHTML='<trade-order-panel data-testid="mw-order-panel"><button data-testid="order-panel-buy-button"><span>Buy</span> 5.00</button><button data-testid="order-panel-sell-button"><span>Sell</span> 4.95</button></trade-order-panel><div data-testid="mw-action-buttons"><button data-testid="advanced-order-button">Options</button></div><div role="dialog"><h2>Close position</h2><button data-testid="order-panel-sell-button">Sell</button></div>'
+  panel.setAttribute('aria-label','Edit workspace')
   w.document.body.appendChild(panel)
   for(const ev of ['click','pointerdown','keydown','touchstart']){
     for(const el of panel.querySelectorAll('span, [data-testid=advanced-order-button]'))assert.equal(send(el,ev),false)

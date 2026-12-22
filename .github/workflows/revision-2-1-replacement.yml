@@ -40,17 +40,18 @@ jobs:
         timeout-minutes: 7
         run: |
           # Keep the existing version and both browser engines. Avoid unbounded
-          # apt and CDN installs on the runner. Tests have no external network.
+          # apt and CDN installs on the runner. All test requests are intercepted.
           docker pull mcr.microsoft.com/playwright/python:v1.51.0-noble
           mkdir -p "$RUNNER_TEMP/guard-wheels"
           python -m pip download --only-binary=:all: --dest "$RUNNER_TEMP/guard-wheels" playwright==1.51.0
           cat > "$RUNNER_TEMP/browser-check" <<'CHECK'
           set -eu
-          # navigator.onLine needs a non-loopback interface. An internal bridge
-          # supplies one without enabling egress to any external service.
-          bridge=$(docker network create --internal "guardian-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$RANDOM")
-          trap 'docker network rm "$bridge" >/dev/null' EXIT
-          docker run --rm --network "$bridge" --dns 127.0.0.1 --shm-size 1g \
+          # Chromium and WebKit require a normal interface and default route to
+          # exercise the online state. Intercept all browser requests in fixtures,
+          # disable external DNS and resolve first-party names to loopback only.
+          docker run --rm --network bridge --dns 127.0.0.1 --shm-size 1g \
+            --add-host www.talitrade.com:127.0.0.1 --add-host api.talitrade.com:127.0.0.1 \
+            --add-host talitrade.com:127.0.0.1 --add-host oauth.telegram.org:127.0.0.1 \
             --mount "type=bind,source=$GITHUB_WORKSPACE/frontend,target=/work/frontend,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/guard-wheels,target=/wheels,readonly" \
             --workdir /work mcr.microsoft.com/playwright/python:v1.51.0-noble \

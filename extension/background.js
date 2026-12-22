@@ -247,7 +247,13 @@ async function guardRead(login) {
     return {state:'clear',ttl:result.ttl}
   }
   // Share only the raw lookup. Each tab must independently match the full login.
-  if (guardInFlight?.key===key) return restrict(await guardInFlight.promise)
+  if (guardInFlight?.key===key){
+    const active=guardInFlight
+    const age=Math.ceil(Math.max(0,Date.now()-active.started)/1000)
+    const result=await restrict(await active.promise)
+    if(result.state!=='clear')return result
+    return result.ttl>age?{state:'clear',ttl:result.ttl-age}:{state:'unverified'}
+  }
   const check=async()=>{
     const controller=new AbortController()
     const timer=setTimeout(()=>controller.abort(),4000)
@@ -269,6 +275,6 @@ async function guardRead(login) {
       return {state:['daily_cap','cooldown','two_losses'].includes(state)?state:'unverified'}
     } finally {clearTimeout(timer)}
   }
-  const task=guardInFlight={key,promise:check()}
+  const task=guardInFlight={key,started:Date.now(),promise:check()}
   try{return await restrict(await task.promise)}finally{if(guardInFlight===task)guardInFlight=null}
 }

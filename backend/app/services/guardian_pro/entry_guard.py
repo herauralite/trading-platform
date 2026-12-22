@@ -177,6 +177,8 @@ async def _measure(conn, params, row):
             await conn.execute(text("""UPDATE guardian_entry_rules SET inactive=TRUE, revision=revision+1
                 WHERE user_id=:u AND connection_id=:id"""), params)
             return dict(state="off", revision=row["revision"]+1)
+        if row.get("inactive"):
+            require(0 < row["cap_cents"] < facts[2] * 100)
         row.update(cap_cents=rollover_cap(row["cap_cents"], row["next_cap"], facts[2]),
                    next_cap=None, revision=row["revision"]+1)
     rows = (await conn.execute(text("""SELECT position_id,symbol,open_time,close_time,net_profit

@@ -5,12 +5,12 @@
     daily_cap:'Daily loss cap reached. Paused until the verified reset.',
     two_losses:'Two consecutive losses. Paused until the verified reset.',
     cooldown:'Cooling down after a loss. Wait 30 minutes from the close.',
-    unverified:'Waiting for verified data. Check Guardian and renew pairing if needed.',
+    unverified:'Waiting for verified data. Check Guardian, renew pairing or remove it in the extension popup.',
     account:'Cannot verify this demo. Switch to the paired login. Entries paused.',
     clear:'No entry pause reported. Broker limits still apply.'
   }
   let label='', state='unpaired', expires=0, seq=0, banner, enabled=false
-  let matched=null, ready=false
+  let matched=null, ready=false, wallExpiry=0
   // Only the selected account in the header. A position, history row or secondary
   // menu item may contain another valid account number.
   function activeDemo(){
@@ -31,7 +31,7 @@
   function current(){
     if(state!=='clear')return state
     if(!matched||activeDemo()!==matched){matched=null;state='account';return state}
-    return performance.now()>=expires?'unverified':state
+    return performance.now()>=expires||Date.now()>=wallExpiry?'unverified':state
   }
   function show(blocked=false){
     if(!document.body)return
@@ -58,7 +58,9 @@
     const action=ev.submitter||control
     const caption=action&&action!==form?(action.getAttribute('aria-label')||action.value||action.textContent||'').trim():''
     const heading=surface?.querySelector('h1,h2,h3,[role="heading"]')?.textContent||''
-    const names=scope.map(describe).join(' ')
+    const ticket=path.find(el=>el.matches('trade-order-panel[data-testid="mw-order-panel"],[data-testid="mw-action-buttons"]'))
+    const localScope=!surface&&ticket?path.slice(0,path.indexOf(ticket)+1):scope
+    const names=localScope.map(describe).join(' ')
     if(/close|reduce|cancel|modify|edit|stop.loss|take.profit|liquidate|flatten|exit|manage.position|open.positions/i.test(names+' '+heading+' '+caption))return false
     // Observed FundingPips Market Watch controls have a price next to the side.
     // Keep this exception scoped to an entry panel and away from exit dialogs.
@@ -86,7 +88,7 @@
   }
   async function read(){
     if(!enabled)return
-    const n=++seq, started=performance.now()
+    const n=++seq, started=performance.now(), wallStart=Date.now()
     let d, login
     try{
       login=activeDemo()
@@ -97,6 +99,7 @@
     state=['off','daily_cap','two_losses','cooldown','account'].includes(d?.state)?d.state:'unverified'
     if(d?.state==='clear'&&Number.isInteger(d.ttl)&&d.ttl>0&&d.ttl<=8){
       expires=started+d.ttl*1000
+      wallExpiry=wallStart+d.ttl*1000
       matched=login
       state=login&&activeDemo()===login?'clear':'account'
     }
@@ -116,7 +119,17 @@
   for(const event of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','click','dblclick','keydown','keyup','submit'])
     window.addEventListener(event,intercept,{capture:true,passive:false})
   chrome.storage.onChanged.addListener((changes,area)=>{
-    if(area==='local'&&changes.tali_guard_lease)bind(changes.tali_guard_lease.newValue,changes.tali_guard_label?.newValue)
+    if(area!=='local'||!changes.tali_guard_lease)return
+    const value=changes.tali_guard_lease.newValue
+    bind(value,changes.tali_guard_label?.newValue)
+    if(value&&!changes.tali_guard_label){
+      chrome.storage.local.get(['tali_guard_lease','tali_guard_label']).then(r=>{
+        if(enabled&&r.tali_guard_lease===value&&/^\d{1,4}$/.test(r.tali_guard_label)){
+          label='…'+r.tali_guard_label+' · '
+          show()
+        }
+      }).catch(()=>{})
+    }
   })
   const initial=seq
   chrome.storage.local.get(['tali_guard_lease','tali_guard_label']).then(r=>{
