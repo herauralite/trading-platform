@@ -455,6 +455,18 @@ async def test_stop_update_requires_matching_broker_readback(linked, monkeypatch
     monkeypatch.setattr(live.ratelimit, "_budgets", {})
     monkeypatch.setattr(live, "Broker", lambda *a, **kw: Broker(
         *a, **kw, transport=httpx.MockTransport(handle)))
+    # Match the first linked demo. Even available history cannot expand this grant.
+    config_key = live.PREFIX + "EXECUTION_ACCOUNTS"
+    config = json.loads(os.environ[config_key])
+    config["1"]["firm_clearance"]["actions"] = "tighten_stops"
+    monkeypatch.setenv(config_key, json.dumps(config))
+    monkeypatch.setenv(live.PREFIX + "FRESH_HISTORY_ENABLED", "true")
+    review = (await live.read(OWNER, 1))["review"]
+    assert review["allow_exits"] is False
+    for denied in (dict(STOPS, buffer=True), dict(STOPS, profit=True)):
+        with pytest.raises(Halt, match="tightening stops only"):
+            await live.change(OWNER, 1, "arm", 0, rules=denied, token=TOKEN, scope=review["scope"])
+    assert not paths and not await _secret(db)
     assert (await _arm())["status"] == "active" and not writes
     await _move(db, broker)
     trade["currentPrice"] = 120

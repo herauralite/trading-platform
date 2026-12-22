@@ -25,6 +25,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
         [x.volume,x.open_price].every(v=>typeof v==='string'&&/^\d+(\.\d+)?$/.test(v))&&
         (x.sl_price===null||typeof x.sl_price==='string'&&/^\d+(\.\d+)?$/.test(x.sl_price)))
   }
+  // Only an explicit grant and confirmed faster history checks permit account exits.
+  const mayExit = d => d?.live?.review?.allow_exits===true && d.fresh_history===true
   const canArm = d => d?.live?.eligible===true && reviewed(d.live) && !monitoring(d.live) && d.status!=='watching'
   // Mirror the live worker's stale cutoff and minimum settlement interval.
   const idleMs=45000
@@ -172,7 +174,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       else status(p)
       notice(p,'')
     }else if(p.mode==='failed'||p.mode==='live'||before?.live?.revision!==d.live?.revision||
-        before?.live?.eligible!==d.live?.eligible||before?.live?.review?.scope!==d.live?.review?.scope||before?.revision!==d.revision||p.live&&before?.fresh_history!==d.fresh_history){
+        before?.live?.eligible!==d.live?.eligible||before?.live?.review?.scope!==d.live?.review?.scope||
+        before?.live?.review?.allow_exits!==d.live?.review?.allow_exits||before?.revision!==d.revision||p.live&&before?.fresh_history!==d.fresh_history){
       start(p)
       notice(p,'Account status changed. Review the latest rules.')
     }
@@ -335,8 +338,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
   }
   function edit(p){
     const r=p.rules
-    const restricted=p.live&&p.data.live?.review?.allow_exits===false
-    const stopsOnly=restricted||p.live&&p.data.fresh_history===false
+    const restricted=p.live&&p.data.live?.review?.allow_exits!==true
+    const stopsOnly=p.live&&!mayExit(p.data)
     if(stopsOnly)r.buffer=r.profit=false
     const rows=fields.map(([key,title,help,spec])=>{
       if(p.live){
@@ -405,7 +408,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const r=p.rules,stops=r.breakeven||r.trail,exits=r.buffer||r.profit
     const review=p.data.live.review
     p.scope=review.scope
-    if(exits&&review.allow_exits===false)return edit(p)
+    if(exits&&!mayExit(p.data))return edit(p)
     const positions=(review.approval_until?'<small>Approval ends '+e(stamp(review.approval_until))+'</small>':'')+'<h3>Covered positions · '+review.positions.length+'</h3><ul class="gpSummary" data-covered>'+
       review.positions.map(x=>'<li>'+e(x.symbol)+' · '+e(x.side)+' · '+e(x.volume)+' lots<br>Entry '+e(x.open_price)+' · Stop '+e(x.sl_price||'None')+'</li>').join('')+'</ul>'
     const rights=[stops?'update positions':null,exits?'close positions':null].filter(Boolean).join(' and ')
@@ -493,7 +496,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       if(!p.live||p.mode!=='live-review'||!canArm(p.data)||!eligible(context())||!confirmed(p)||problem(p.rules))return
       const input=p.root.querySelector('[data-broker-token]')
       if(!input||!/^\S{20,4096}$/.test(input.value.trim()))return
-      if((l.review.allow_exits===false&&(p.rules.buffer||p.rules.profit))||!p.scope||p.scope!==l.review.scope){wipe(p);return open()}
+      if((!mayExit(p.data)&&(p.rules.buffer||p.rules.profit))||!p.scope||p.scope!==l.review.scope){wipe(p);return open()}
       Object.assign(body,{scope:p.scope,rules:p.rules,consent:true,token:input.value.trim(),
         permissions:{stops:p.rules.breakeven||p.rules.trail,exits:p.rules.buffer||p.rules.profit}})
       wipe(p)
