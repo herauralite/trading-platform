@@ -48,6 +48,40 @@ def reader(token, budget=None):
     return client.MatchTraderApiClient(token, budget=budget, transport=ReadOnly(trust_env=False))
 
 
+# Never use request URLs, response data, provider problem types or exception
+# messages as diagnostics. Only these local names reach logs or the owner.
+IDENTITY_STEPS = frozenset({
+    "window", "client", "platform", "platform_url", "broker", "account",
+    "login", "account_type", "currency", "creation_missing", "creation_before_day",
+    "creation_after_observation", "cap",
+})
+
+
+def identity_failure(step, error):
+    if step not in IDENTITY_STEPS:
+        return "unknown"
+    # The shared client suppresses the HTTP exception chain and supplies a
+    # local exception class name only on transport failures without a status.
+    if isinstance(error, TimeoutError) or (
+        isinstance(error, client.TransientError) and error.status is None and
+        error.problem_type in {"TimeoutException", "ConnectTimeout", "ReadTimeout", "WriteTimeout", "PoolTimeout"}
+    ):
+        return step + "_timeout"
+    if step in ("platform", "account"):
+        for kind, label in (
+            (client.Unauthorized, "unauthorized"),
+            (client.Forbidden, "forbidden"),
+            (client.RateLimited, "rate_limited"),
+            (client.ContractError, "invalid_response"),
+            (client.RequestRejected, "request_rejected"),
+            (client.TransientError, "provider_error" if getattr(error, "status", None) else "transport"),
+        ):
+            if isinstance(error, kind):
+                return step + "_" + label
+        return step + "_unavailable"
+    return step
+
+
 def clock():
     reset = datetime.fromisoformat(os.environ["QA_RESET"])
     observed = datetime.fromisoformat(os.environ["QA_OBSERVED"])
@@ -76,6 +110,8 @@ async def start():
 class Observation:
     def __init__(self):
         self.stage = "ready"
+        self.identity_step = "window"
+        self.reason = None
         self.samples = self.lookups = 0
         self.until = 0
         self.task = None
@@ -94,7 +130,7 @@ class Observation:
             await conn.execute(text("DELETE FROM mtapi_credentials"))
             if await conn.scalar(text("SELECT to_regclass('guardian_e8_trial_rules') IS NOT NULL")):
                 await conn.execute(text("DELETE FROM guardian_e8_trial_rules"))
-        print("GUARDIAN_QA ended", reason, self.samples, self.lookups, flush=True)
+        print("GUARDIAN_QA ended", reason, self.samples, self.lookups, self.reason or "-", flush=True)
 
     async def close(self):
         if self.task:
@@ -108,21 +144,41 @@ class Observation:
         self.until = time.monotonic() + 120
         self.task = asyncio.create_task(self.run(token, cap))
 
-    async def link(self, token, cap):
+    async def verify_identity(self, token, cap):
         start, observed, reset = clock()
+        self.identity_step = "client"
         async with reader(token) as api:
+            self.identity_step = "platform"
             platform = await api.platform_details()
+            self.identity_step = "platform_url"
             url = urlsplit(platform.platformUrl or "")
-            check(url.scheme == "https" and url.netloc == HOST and
-                  re.fullmatch("e8[ -]?markets", (platform.brokerName or "").strip(), re.I))
+            check(url.scheme == "https" and url.netloc == HOST)
+            self.identity_step = "broker"
+            check(re.fullmatch("e8[ -]?markets", (platform.brokerName or "").strip(), re.I))
+            self.identity_step = "account"
             profile = await api.account()
+        self.identity_step = "login"
         login = profile.login
         digest = hashlib.sha256((os.environ["QA_SALT"] + ":e8:" + login).encode()).hexdigest()
-        check(hmac.compare_digest(digest, os.environ["QA_ACCOUNT"]) and profile.accountType == "DEMO"
-              and profile.currency == "USD" and profile.createTime
-              and start.timestamp()*1000 <= profile.createTime <= observed.timestamp()*1000)
+        check(hmac.compare_digest(digest, os.environ["QA_ACCOUNT"]))
+        self.identity_step = "account_type"
+        check(profile.accountType == "DEMO")
+        self.identity_step = "currency"
+        check(profile.currency == "USD")
+        self.identity_step = "creation_missing"
+        check(profile.createTime)
+        self.identity_step = "creation_before_day"
+        check(start.timestamp()*1000 <= profile.createTime)
+        self.identity_step = "creation_after_observation"
+        check(profile.createTime <= observed.timestamp()*1000)
+        self.identity_step = "cap"
         size = int(os.environ["QA_SIZE"])
         check(0 < cap < size and size % 100 == 0)
+        return start, observed, reset, platform, profile, size
+
+    async def link(self, token, cap):
+        start, observed, reset, platform, profile, size = await self.verify_identity(token, cap)
+        login = profile.login
         self.stage = "setup"
         os.environ[gate.FLAG] = json.dumps(dict(connection=1, login=login, start=start.isoformat(),
             observed=observed.isoformat(), reset=reset.isoformat(), initial=size, entry=size, peak=size,
@@ -181,5 +237,7 @@ class Observation:
                     print("GUARDIAN_QA flat observations", self.samples, flush=True)
                 await asyncio.sleep(max(0, 8.5 - (time.monotonic() - stamp)))
             await self.retire("ended")
-        except Exception:
+        except Exception as error:
+            if self.stage == "identity":
+                self.reason = identity_failure(self.identity_step, error)
             await self.retire("stopped_" + self.stage)

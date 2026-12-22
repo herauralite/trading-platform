@@ -159,7 +159,8 @@ def build(host, client, salt, owner):
     @app.get("/status")
     async def status(req: Request):
         await session(req)
-        return dict(stage=observation.stage, samples=observation.samples, lookups=observation.lookups)
+        return dict(stage=observation.stage, samples=observation.samples,
+                    lookups=observation.lookups, reason=observation.reason)
 
     @app.post("/pair")
     async def pair(req: Request):

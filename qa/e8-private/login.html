@@ -7,6 +7,8 @@ button:hover,button[aria-pressed=true]{background:#81ebce;color:#0a2725}section{
 output{display:block;border-radius:18px;margin-top:20px;padding:20px;background:#193748;white-space:pre-line;font-size:18px;font-weight:650}
 output[data-lock=yes]{background:#6e2335;color:#fff}a{color:#91f2d9}#login{background:#81ebce;color:#0a2725}footer{margin-top:20px;color:#94acb9;font-size:14px}</style>
 <main><small>TALITRADE &nbsp; / &nbsp; PRIVATE QA</small><h1>Check Guardian</h1><p>Sign in with the Telegram account approved for this private test. Only the QA bot is used.</p>
-<button id="login" data-client="CLIENT_ID" data-nonce="NONCE_VALUE">Sign in with Telegram</button><p id="status" role="status"></p>
+<button id="login" data-client="CLIENT_ID" data-nonce="NONCE_VALUE" disabled>Sign in with Telegram</button>
+<p id="status" role="status">Loading Telegram…</p>
+<a id="retry" href="/">Restart sign-in</a>
 <footer>E8 trial · Observation only. Use a separate read-only API key only after sign-in. No trades or blocking.</footer></main>
 <script src="https://oauth.telegram.org/js/telegram-login.js"></script><script src="/check.js"></script></html>

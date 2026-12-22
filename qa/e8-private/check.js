@@ -6,18 +6,86 @@ async function post(url,data){
   if(!response.ok) throw new Error()
   return response.json()
 }
-if(login)login.onclick=()=>{
-  login.disabled=true
-  statusBox.textContent='Waiting for Telegram…'
-  const failed=()=>{statusBox.textContent='Unable to confirm your account. Reload this page and try again.'}
-  try{
-    Telegram.Login.auth({client_id:Number(login.dataset.client),nonce:login.dataset.nonce,scope:['profile']},async result=>{
+if(login){
+  // A failed /verify consumes the challenge. Only a fresh GET / can retry.
+  const retry=document.querySelector('#retry')
+  const failed=text=>{
+    login.disabled=true
+    statusBox.textContent=text+' Choose Restart sign-in for a fresh attempt.'
+    retry.hidden=false
+  }
+  if(typeof window.Telegram?.Login?.auth!=='function'){
+    failed('Telegram could not load.')
+  }else{
+    login.disabled=false
+    retry.hidden=true
+    statusBox.textContent=''
+    login.onclick=()=>{
+      if(login.disabled)return
+      login.disabled=true
+      retry.hidden=false
+      statusBox.textContent='Waiting for Telegram… If no window opens, check pop-up permissions.'
+      let finished=false
+      const timer=setTimeout(()=>{
+        finished=true
+        failed('Sign-in timed out.')
+      },120000)
       try{
-        if(!result?.id_token||!(await post('/verify',{id_token:result.id_token})).ok)throw new Error()
-        location.replace('/app')
-      }catch{failed()}
-    })
-  }catch{failed()}
+        Telegram.Login.auth({client_id:Number(login.dataset.client),nonce:login.dataset.nonce,scope:['profile']},async result=>{
+          if(finished)return
+          finished=true
+          clearTimeout(timer)
+          if(!result?.id_token){
+            failed('Telegram did not complete sign-in. If it reports a redirect error, verify the exact QA address including the final slash.')
+            return
+          }
+          statusBox.textContent='Verifying your Telegram account…'
+          try{
+            if((await post('/verify',{id_token:result.id_token})).ok!==true)throw new Error()
+            location.replace('/app')
+          }catch{failed('Guardian could not verify this session.')}
+        })
+      }catch{
+        finished=true
+        clearTimeout(timer)
+        failed('The Telegram window could not open.')
+      }
+    }
+  }
+}
+
+function stopMessage(stage,reason){
+  if(stage==='ended')return 'Check ended.'
+  const fallback='Stopped. Data could not be verified.'
+  if(stage!=='stopped_identity'||typeof reason!=='string')return fallback
+  const labels={
+    window:'The verified time window is unavailable.',
+    client:'The read-only client could not start.',
+    platform_url:'The platform address was missing or did not match.',
+    broker:'The broker name was missing or did not match.',
+    login:'The trial login could not be verified.',
+    account_type:'The broker did not confirm a demo account.',
+    currency:'The broker did not confirm USD.',
+    creation_missing:'The account creation time was missing.',
+    creation_before_day:'The account creation time precedes the verified day.',
+    creation_after_observation:'The account creation time follows the dashboard check.',
+    cap:'The trial size or daily cap could not be verified.'
+  }
+  if(Object.hasOwn(labels,reason))return 'Stopped. '+labels[reason]
+  const parts=/^(platform|account)_(.+)$/.exec(reason)
+  const issues={
+    unauthorized:'the broker rejected authentication',
+    forbidden:'the broker denied access',
+    rate_limited:'the broker rate limit was reached',
+    invalid_response:'the broker response could not be validated',
+    request_rejected:'the broker rejected the request',
+    provider_error:'the broker service returned an error',
+    transport:'the connection failed',
+    timeout:'the check timed out',
+    unavailable:'the check could not finish'
+  }
+  if(!parts||!Object.hasOwn(issues,parts[2]))return fallback
+  return 'Stopped at the '+parts[1]+' check because '+issues[parts[2]]+'.'
 }
 if(!login){
   const el=id=>document.getElementById(id)
@@ -31,7 +99,7 @@ if(!login){
     try{
       const response=await fetch('/status',{cache:'no-store',redirect:'error'})
       if(!response.ok)throw new Error()
-      const {stage,samples,lookups}=await response.json()
+      const {stage,samples,lookups,reason}=await response.json()
       if(stage==='ready'){
         if(!(await message('TALI_GUARD_PRESENT'))?.supported)throw new Error()
         report('QA extension detected. Ready for one check.')
@@ -45,7 +113,7 @@ if(!login){
         if(!paired)throw new Error()
       }
       if(stage==='ended'||stage.startsWith('stopped')){
-        report((stage==='ended'?'Check ended.':'Stopped. Data could not be verified.')+
+        report(stopMessage(stage,reason)+
           ' Flat checks · '+samples+'   Browser reads · '+lookups+'. Revoke the new test key.')
         return
       }
