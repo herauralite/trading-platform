@@ -5035,7 +5035,7 @@ async function openConnectionForm(existing=null,first=false){
       '<form class="pillarform" id="connectAccountForm"><div class="tokenHead"><label for="linkToken">'+(replace?'Replacement API token':'Read-only API token')+'</label>'+
       '</div>'+
       '<input id="linkToken" type="password" name="token" autocapitalize="off" spellcheck="false" placeholder="Paste your Match-Trader key" autocomplete="off" required maxlength="4096">'+
-      (replace?'<p class="tokenHelp">This replaces the encrypted key for this login. Sync only reads data. Use the minimum permissions required. Existing watches may stop. Live protection requires a separate review.</p>'+
+      (replace?'<p class="tokenHelp">This replaces the encrypted key for this login. Sync only reads data. Select Account and Portfolio only. Keep Trading off. Existing watches may stop. Live protection requires a separate review.</p>'+
         '<label class="gpConsent"><input type="checkbox" name="confirmReplacement" required autocomplete="off"><span>Replace the saved key for this login</span></label>':
       '<p class="tokenHelp">Select Account and Portfolio only. Keep Trading off. We cannot check key permissions. TaliTrade stores the key encrypted on the server and continues reading account data after you close this tab.</p>')+
       '<button class="btn primary" type="submit">'+(existing?'Replace token':'Connect account')+'</button><p id="connectNotice" class="small muted" role="status"></p>'+

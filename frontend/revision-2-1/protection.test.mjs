@@ -467,6 +467,7 @@ test('firm authorization can allow stops while refusing account exits even with 
   btn('review').click()
   assert.equal(consents().length,1)
   assert.match(q('#dialog').textContent,/Approval ends/)
+  assert.match(q('#dialog').textContent,/before editing stops manually/)
   assert.doesNotMatch(q('#dialog').textContent,/close covered positions/)
 })
 
