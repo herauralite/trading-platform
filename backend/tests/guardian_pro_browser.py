@@ -1,0 +1,228 @@
+"""Explicit disposable integration run, never deployed. No HTTP listeners or external requests."""
+import json
+import os
+from pathlib import Path
+import runpy
+import secrets
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+from playwright.async_api import async_playwright, expect
+
+import pytest
+from app.core.auth_session import create_session_token
+from app.services.guardian_pro import live, routes
+from fastapi import FastAPI
+from tests.test_pro_live_postgres import (
+    pytestmark as db_marks,
+    OWNER, OTHER, TOKEN, _history, _move, _secret, linked,
+)
+
+
+pytestmark = db_marks
+
+APP = Path(__file__).resolve().parents[2] / "frontend" / "revision-2-1"
+FIXTURE = runpy.run_path(str(APP / "chromium-acceptance.py"))
+QA = runpy.run_path(str(APP.parent / "qa" / "guardian_workspace.py"))
+ASSETS = set(QA["ASSETS"])
+READ, CHANGE = "/guardian-pro/1", "/guardian-pro/live/1"
+
+
+async def exercise(browser, width, session, token, handle, advance, isolated):
+    """Intercept every origin. Only the two Guardian routes enter the in-process API."""
+    site, api = (QA["SITE"], QA["API"]) if isolated else (FIXTURE["SITE"], FIXTURE["API"])
+    assets = QA["assemble"]() if isolated else {}
+    sign_ins = []
+    context = await browser.new_context(
+        viewport={"width": width, "height": 850}, reduced_motion="reduce", service_workers="block",
+        storage_state=None if isolated else {"cookies": [], "origins": [{"origin": site, "localStorage": [
+            {"name": "tali_session_token_v1", "value": session}]}]})
+    failures, actions = [], []
+    card = dict(FIXTURE["card"](1), broker_name="Funding-Pips")
+
+    async def route(r):
+        req = r.request
+        url = urlsplit(req.url)
+        origin, path = f"{url.scheme}://{url.netloc}", url.path
+        if origin == site and req.method == "GET":
+            name = "index.html" if path == "/app" else path.lstrip("/")
+            if name not in ASSETS | {"index.html"}:
+                return await r.fulfill(status=404, body="")
+            content = assets[name] if isolated else (APP / name).read_text(encoding="utf8")
+            return await r.fulfill(body=content, content_type=(
+                "text/html; charset=utf-8" if name == "index.html" else "application/javascript; charset=utf-8"))
+        if (isolated and req.method == "GET" and origin == "https://oauth.telegram.org"
+                and path == "/embed/" + QA["BOT"]):
+            params = parse_qs(url.query)
+            assert params["origin"] == [site] and params["return_to"] == [site + "/app"]
+            return await r.fulfill(content_type="text/html", body="""
+                <button>Sign in fixture</button><script>
+                document.querySelector("button").onclick = () => {
+                  parent.postMessage({event:"auth_user",auth_data:{
+                    id:1001,first_name:"Fixture",auth_date:1730000000,hash:"b".repeat(64)}}, "QA_ORIGIN");
+                };
+                </script>""".replace("QA_ORIGIN", site))
+        if origin != api or url.username or url.password or token in req.url:
+            failures.append("Unexpected origin or credential in URL")
+            return await r.abort()
+
+        async def reply(data, status=200):
+            return await r.fulfill(status=status, json=data, headers={
+                "access-control-allow-origin": site, "access-control-allow-methods": "GET,POST,PUT,OPTIONS",
+                "access-control-allow-headers": "content-type,authorization", "cache-control": "no-store"})
+
+        if req.method == "OPTIONS":
+            return await reply({})
+        if isolated and path == "/auth/telegram/config" and req.method == "GET":
+            host = urlsplit(site).hostname
+            return await reply(dict(authMode="legacy_widget", hasBotToken=True, loginDomain=host,
+                                    canonicalLoginDomain=host, botUsername=QA["BOT"], canonicalBotUsername=QA["BOT"]))
+        if isolated and path == "/auth/telegram" and req.method == "POST":
+            assert req.post_data_json["id"] == 1001 and not sign_ins
+            sign_ins.append(True)
+            return await reply({"ok": True, "access_token": session})
+        if req.headers.get("authorization") != "Bearer " + session:
+            failures.append("Unexpected session")
+            return await reply({}, 401)
+        if (req.method, path) in {("GET", READ), ("PUT", CHANGE)}:
+            if req.method == "PUT":
+                data = req.post_data_json
+                actions.append(data["action"])
+                if data["action"] == "arm":
+                    assert data["token"] == token and data["consent"] is True
+                    assert data["permissions"] == {"stops": True, "exits": False}
+                    assert data["rules"]["trail"] and not (data["rules"]["profit"] or data["rules"]["buffer"])
+                else:
+                    assert data["action"] == "stop" and set(data) == {"action", "revision"}
+            status, payload = await handle(req.method, path, req.headers, req.post_data_buffer)
+            assert token not in json.dumps(payload)
+            return await reply(payload, status)
+        if req.method != "GET":
+            failures.append("Unexpected write outside Guardian")
+            return await r.abort()
+        if path == "/auth/me":
+            return await reply({"user": {"telegram_user_id": "1001", "first_name": "Fixture"}, "accounts": []})
+        if path == "/connectors/matchtrader-api/connections":
+            return await reply({"connections": [{"card": card}], "service": {"accepting_connections": True}})
+        if path == "/account-setup/profiles":
+            return await reply({"profiles": []})
+        if path == "/account-setup/connections/1":
+            return await reply({"connection_id": 1, "version": 0, "profile": None})
+        if path.endswith("/snapshot"):
+            snap = FIXTURE["snapshot"](1)
+            snap.update(connection=card, positions=[dict(id="A", symbol="INDEX", side="BUY", volume="1",
+                        open_price="100", current_price="100", sl_price="90", open_time=snap["server_time"])])
+            return await reply(snap)
+        if path.endswith("/trades"):
+            return await reply({"trades": [], "has_more": False})
+        return await reply({}, 404)
+
+    await context.route("**/*", route)
+    page = await context.new_page()
+    page.set_default_timeout(8500)
+    page.on("pageerror", lambda _: failures.append("Browser error"))
+    try:
+        await page.goto(site + "/app")
+        if isolated:
+            await expect(page.get_by_text("QA · Synthetic data only.", exact=False)).to_be_visible()
+            await page.frame_locator("#telegramWidget iframe").get_by_text("Sign in fixture").click()
+        await expect(page.locator("#main .sessionHome")).to_be_visible()
+        assert len(sign_ins) == int(isolated)
+        if isolated:
+            assert await page.evaluate("""() => {
+              const e = TaliRevisionEntry;
+              const host = location.hostname;
+              const cfg = {canonicalLoginDomain:host,loginDomain:host,botUsername:'TaliTradeBot',
+                           canonicalBotUsername:'TaliTradeBot',authMode:'legacy_widget',hasBotToken:true};
+              if (localStorage.getItem('tali_session_token_v1') || !localStorage.getItem('guardian_qa_session_v1'))
+                return false;
+              if (['https://www.talitrade.com','https://preview.invalid','http://' + host]
+                  .some(origin => e.canonical({origin,pathname:'/app'}))) return false;
+              try { e.authConfig(cfg,location); return false } catch { return true }
+            }""")
+        await page.locator("#top [data-guardian-pro]").click()
+        panel = page.locator("#gp")
+        for name in ("profit", "buffer"):
+            control = panel.locator(f'[data-rule="{name}"]')
+            await expect(control).to_be_disabled()
+            await expect(control).not_to_be_checked()
+        await panel.locator('[data-pro="review"]').click()
+        await expect(panel.locator("[data-covered]")).to_contain_text("INDEX")
+        await expect(panel.locator("[data-covered]")).to_contain_text("Stop 90")
+        key = panel.locator("[data-broker-token]")
+        consent = panel.locator("[data-live-consent]")
+        arm = panel.locator('[data-pro="live-arm"]')
+        await expect(key).to_have_attribute("type", "password")
+        await expect(consent).to_have_count(1)
+        await key.fill(token)
+        await expect(arm).to_be_disabled()
+        assert not actions
+        await consent.check()
+        await expect(arm).to_be_enabled()
+        assert not actions
+        await arm.click()
+        stop = panel.locator('[data-pro="stop"]')
+        await expect(stop).to_be_visible()
+        await expect(key).to_have_count(0)
+        assert actions == ["arm"]
+        assert token not in await page.evaluate("JSON.stringify([localStorage,sessionStorage,location.href])")
+        await advance()
+        await panel.locator('[data-pro="live-refresh"]').click()
+        await expect(panel.locator("[data-record]")).to_contain_text("INDEX stop 115")
+        await stop.click()
+        await expect(panel.locator("[data-title]")).to_have_text("Live stopped")
+        assert actions == ["arm", "stop"] and not failures, failures
+    finally:
+        await context.close()
+
+
+@pytest.mark.parametrize("isolated", [False, True], ids=["original", "test-hosts"])
+@pytest.mark.parametrize("width", [390, 1280])
+async def test_stop_only_workspace(linked, monkeypatch, width, isolated):
+    db, _, broker, _ = linked
+    monkeypatch.setenv("SECRET_KEY", secrets.token_urlsafe(48))
+    key = live.PREFIX + "EXECUTION_ACCOUNTS"
+    config = json.loads(os.environ[key])
+    config["1"]["firm_clearance"]["actions"] = "tighten_stops"
+    monkeypatch.setenv(key, json.dumps(config))
+    monkeypatch.setenv(live.PREFIX + "FRESH_HISTORY_ENABLED", "true")
+    session = create_session_token(OWNER)
+    app = FastAPI()
+    app.include_router(routes.router)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://qa.invalid",
+                                 trust_env=False) as client:
+        assert (await client.get(READ)).status_code == 401
+        foreign = {"authorization": "Bearer " + create_session_token(OTHER)}
+        assert (await client.get(READ, headers=foreign)).status_code == 404
+
+        async def handle(method, path, headers, body):
+            reply = await client.request(method, path, content=body, headers={
+                k: headers[k] for k in ("authorization", "content-type") if k in headers})
+            assert reply.status_code == 200
+            assert "no-store" in reply.headers["cache-control"]
+            return reply.status_code, reply.json()
+
+        async def advance():
+            assert not broker.writes and await _secret(db)
+            assert (await client.put(CHANGE, headers=foreign,
+                    json={"action": "stop", "revision": 0})).status_code == 404
+            assert await _secret(db)
+            await _move(db, broker)
+            await live.sweep()
+            assert broker.writes == [("A", 115)]
+
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(args=[
+                "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"])
+            try:
+                await exercise(browser, width, session, TOKEN, handle, advance, isolated)
+            finally:
+                await browser.close()
+
+    assert await _secret(db) is None
+    await live.sweep()
+    assert broker.writes == [("A", 115)]
+    rows = await _history(db)
+    assert [r.event_kind for r in rows] == [
+        "owner_consent", "reserved", "broker_readback", "batch_confirmed", "owner_stop"]
+    assert TOKEN not in str(rows) and session not in str(rows)
