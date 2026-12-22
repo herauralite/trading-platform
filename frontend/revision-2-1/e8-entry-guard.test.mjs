@@ -213,9 +213,10 @@ test('explicit new-entry confirmations pause, ambiguous sides and protective edi
   const panel=w.document.createElement('section')
   w.document.body.appendChild(panel)
   for(const [allowed,headings] of [
-    [false,['Confirm new order','Confirm a new pending order','Confirm new market order','Confirm opening a new position']],
+    [false,['Confirm new order','Confirm a new pending order','Confirm new market order','Confirm opening a new position','Confirm new order?']],
     [true,['Confirm buy','Order confirmation','Confirm new stop loss','Confirm close position',
-      'Confirm new order cancellation','Modify pending order','Confirm partial close','Cancel pending order']]
+      'Confirm new order cancellation','Confirm new position size','Confirm new limit order price',
+      'Confirm new position volume','Confirm new order changes','Modify pending order','Confirm partial close','Cancel pending order']]
   ]){
     for(const title of headings){
       panel.innerHTML='<div role="dialog"><h2>'+title+'</h2><form><button type="button"><span>Confirm</span></button><button type="button">Cancel</button></form></div>'
