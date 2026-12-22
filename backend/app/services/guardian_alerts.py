@@ -310,7 +310,7 @@ async def notify(uid, scope, symbol, end):
         except Exception as exc:
             log.warning("Guardian buttons unavailable (%s)", type(exc).__name__)
     message = cards.Notice("stop", "3 losses in 10 min", f"{label} · …{suffix}",
-                           f"Step away. Both re-entries took 90s or less.\n{end:%H:%M:%S UTC} · No orders blocked.")
+                           f"Step away. Both re-entries took 90s or less.\n{end:%H:%M:%S UTC} · No orders blocked. /guardian_off to mute.")
     ms = await _deliver(uid, message, **({"markup": markup} if markup else {}))
     if ms is None:
         return
@@ -429,7 +429,7 @@ async def _profit(uid, row):
         detail = ("Trailing stop reported" if trail and trail.is_finite() and trail > 0 else
                   "Stop price reported" if stop and stop.is_finite() and stop > 0 else "Stop unconfirmed")
         ms = await _deliver(uid, cards.Notice("profit", detail, f"{label} · …{suffix}",
-                        f"Open profit at {claimed['snapshot_at']:%H:%M UTC}. No orders changed."))
+                        f"Open profit at {claimed['snapshot_at']:%H:%M UTC}. /guardian_slow to mute."))
         if ms is None:
             continue
         async with bot.engine.begin() as conn:

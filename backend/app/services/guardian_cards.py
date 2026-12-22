@@ -3,6 +3,7 @@ import asyncio
 import html
 import logging
 import math
+import re
 from functools import lru_cache
 from io import BytesIO
 
@@ -27,12 +28,18 @@ STYLES = {
 
 class Notice(str):
     """A short plain-text notification remains usable when images are disabled."""
-    def __new__(cls, kind, reason, context, note="Alert only. No orders changed."):
+    def __new__(cls, kind, reason, context, note="Alert only. No orders changed.", *, recent_loss=False):
+        # The extension queue has no reliable close timestamp. Only a caller with
+        # a current, independently timestamped close can request a pause.
+        if kind=="loss" and recent_loss is not True:
+            kind="closed"
         _, _, title, action, emoji = STYLES[kind]
         heading = f"{emoji} {title}"
         detail = f"{reason}\n{context}\n{note}"
         item = super().__new__(cls, f"{heading}\n{detail}")
         item.kind, item.reason, item.context = kind, reason, context
+        stamp=re.search(r"(?:[A-Z][a-z]{2} [0-9]{2} )?[0-9]{2}:[0-9]{2}(?::[0-9]{2})? UTC",note)
+        item.stamp=stamp[0] if stamp else ""
         item.caption = f"<b>{html.escape(heading)}</b>\n{html.escape(detail)}"
         return item
 
@@ -50,7 +57,8 @@ def _face(size, bold):
 
 def render(notice):
     accent, label, title, action, _ = STYLES[notice.kind]
-    img = Image.new("RGB", (1080, 442), "#101721")
+    footer=notice.kind not in ("test","linked")
+    img = Image.new("RGB", (1080, 504 if footer else 442), "#101721")
     d = ImageDraw.Draw(img)
     rgb = bytes.fromhex(accent[1:])
     def tint(a):
@@ -103,6 +111,9 @@ def render(notice):
     d.rectangle((13,350,1080,442),fill=tint(.10))
     put(56,379,notice.reason,36,accent,width=620)
     put(715,382,notice.context,30,"#eef3fb",width=326)
+    if footer:
+        put(56,460,notice.stamp or "Time unavailable",26,"#b1bfd0",False,490)
+        put(715,460,"No orders blocked",26,"#b1bfd0",False,326)
     out=BytesIO()
     img.save(out,format="PNG")
     return out.getvalue()
