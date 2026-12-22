@@ -160,6 +160,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-22 Pacific · Signed E8 observation prepared
+
+- [Draft #325](https://github.com/herauralite/trading-platform/pull/325) is a disposable QA service stacked on #324. The [offline Docker check](https://github.com/herauralite/trading-platform/actions/runs/51165713361) passed at `235fdc74d07cbbf1b6761557d7df63b3ab95bb71` with no external networking. Both normal expiry and simulated exposure cleared the test credential, encryption key and browser grant. The transport tests reject writes and unlisted destinations. Fake broker responses exercise the worker and decision service. No real broker request is proven by CI.
+- Claude conditionally cleared one owner-only two-minute observation while flat. The final two changed files strengthen only the tests and workflow. All nine files matched the review workspace. A temporary non-intercepting Chrome build uses session storage and compares the entire selected login locally. Offline tests checked the host and extension identity, consent, key-field clearing, cap conversion, pairing, expiry and a mismatch with identical final digits. A server read count alone is insufficient. Require repeated visible matches on the E8 page across multiple full synchronizations.
+- The owner approved one isolated hosted run within an hour and a $1 stop budget. A separate empty service is reserved with one replica, 1 vCPU, 1 GB memory and no automatic restart. No paid deployment at this checkpoint. Require a dedicated profile, temporary QA origin, verified fresh flat trial and separately issued read-only key before observation. The service cannot prove token scope. Revoke only the test key, remove the extension and trusted origin, then remove the service. All active blocking, production changes, orders and payments remain on hold.
+
 ### 2026-12-22 Pacific · E8 trial browser entry checks
 
 - [Draft #324](https://github.com/herauralite/trading-platform/pull/324) starts at main `af1cadd72e82cbcffb552a26f17ad232b424120d` and leaves the execution stack out. Restrict the candidate to one founder, one separately verified USD Match-Trader Classic free trial and one explicitly verified E8X day. Browser-only permission for this trial is owner-reported. Keep the flag absent, execution disabled and production unchanged. This supersedes the inactive evaluation as the candidate for no-order QA only.
