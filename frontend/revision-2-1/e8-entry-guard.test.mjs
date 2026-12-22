@@ -195,3 +195,15 @@ test('expanded E8 ticket uses inline Market and Pending tabs with price buttons'
   w.document.body.appendChild(row)
   assert.equal(send(row),true)
 })
+
+test('E8 Pending ticket stays paused as quote movement changes Limit to Stop',async t=>{
+  const {w,send}=await mount(t,{state:'daily_cap'})
+  const panel=w.document.createElement('section')
+  w.document.body.appendChild(panel)
+  for(const left of ['LIMIT','STOP'])for(const right of ['LIMIT','STOP']){
+    panel.innerHTML='<div>Market Pending</div><div>Volume Risk Mode Price</div><div>Stop Loss Take Profit</div><div>Required margin</div><footer><button>SELL '+left+'<span>22.05</span></button><button>BUY '+right+'<span>22.05</span></button></footer>'
+    for(const el of panel.querySelectorAll('span,button'))assert.equal(send(el),false)
+  }
+  panel.innerHTML='<div role="dialog"><h2>Pending order</h2><button>Confirm</button><button>Cancel order</button></div>'
+  for(const el of panel.querySelectorAll('button'))assert.equal(send(el),true)
+})
