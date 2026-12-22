@@ -29,6 +29,7 @@ _vault = AESGCM(AESGCM.generate_key(bit_length=256))
 _review_key = os.urandom(32)
 _BUSY = ("active", "dispatching", "review")
 _UNKNOWN = "Action unconfirmed. Check positions and stops in Match-Trader before continuing."
+_AUDIT_GAP = "Watch halted. Audit incomplete. Check broker actions before acknowledging."
 _IDLE = timedelta(seconds=45)
 
 
@@ -118,7 +119,19 @@ async def _save(conn, params, row, now, status, reason, *, event=None, evidence=
         row["revision"] += 1
         if not event:
             raise ValueError("An execution transition needs an audit event.")
-        await _audit(conn, params, row["revision"], event, status=status, **(evidence or {}))
+        if status in ("stopped", "review") and event != "owner_review":
+            # A failed journal INSERT must never roll back revocation. Keep the
+            # outer lock and quarantine the watch until an audited review.
+            try:
+                async with conn.begin_nested():
+                    await _audit(conn, params, row["revision"], event, status=status, **(evidence or {}))
+            except Exception:
+                log.error("Guardian stop audit unavailable. Manual reconciliation required.")
+                status = "review"
+                reason = _AUDIT_GAP
+                row.update(status=status, reason=reason)
+        else:
+            await _audit(conn, params, row["revision"], event, status=status, **(evidence or {}))
         row["events"] = ([{"at": now.isoformat(), "message": reason}] + row["events"])[:40]
     if status not in ("active", "dispatching"):
         row.update(secret=None, memory=None, expires_at=None)
@@ -265,7 +278,8 @@ async def change(user, cid, action, revision, *, rules=None, token=None, scope=N
         if action == "acknowledge" and row["status"] == "review":
             require(now-row["checked_at"] >= _IDLE, "Allow any in-flight request to settle, then check the broker.")
             await _save(conn, params, row, now, "stopped", "You confirmed reviewing the account in Match-Trader.",
-                        event="owner_review")
+                        event="owner_review", evidence={"reviewed_revision": revision,
+                            "audit_incomplete": row["reason"] == _AUDIT_GAP})
             return await _public(conn, params, row, account, now)
         if action != "arm" or row["status"] in _BUSY:
             raise store.Conflict()

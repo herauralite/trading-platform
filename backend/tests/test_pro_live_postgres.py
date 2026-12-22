@@ -162,6 +162,33 @@ async def test_failed_audit_prevents_broker_request(linked, monkeypatch):
     assert [r.event_kind for r in await _history(db)] == ["owner_consent", "interrupted"]
 
 
+async def test_owner_stop_survives_database_audit_failure(linked, monkeypatch):
+    db, _, broker, _ = linked
+    await _arm()
+    audit = live._audit
+
+    async def broken(conn, *args, **kwargs):
+        await conn.execute(text("SELECT 1/0"))
+
+    monkeypatch.setattr(live, "_audit", broken)
+    halted = await live.change(OWNER, 1, "stop", 0)
+    assert halted["status"] == "review" and await _secret(db) is None
+    assert "Audit incomplete" in halted["reason"]
+    monkeypatch.setattr(live, "_audit", audit)
+    await _move(db, broker)
+    await live.sweep()
+    assert not broker.writes
+    assert (await live.read(OWNER, 1))["status"] == "review"
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE guardian_pro_live SET checked_at=now()-interval '60 seconds'"))
+    ack = await live.change(OWNER, 1, "acknowledge", halted["revision"])
+    assert ack["status"] == "stopped"
+    history = await _history(db)
+    assert [r.event_kind for r in history] == ["owner_consent", "owner_review"]
+    assert history[-1].details["audit_incomplete"] is True
+    assert history[-1].details["reviewed_revision"] == halted["revision"]
+
+
 async def test_restart_stops_once_and_history_outlives_ui_window(linked):
     db, _, broker, _ = linked
     await _arm()
@@ -285,7 +312,8 @@ async def test_stop_between_reservation_and_provider_call_fences_mutation(linked
     assert await _secret(db) is None and not broker.writes
 
 
-async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monkeypatch):
+@pytest.mark.parametrize("scenario", ["success", "changed_stop", "partial"])
+async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monkeypatch, scenario):
     """Fixed firm-day clock, isolated DB, no external I/O. Exercise the close path end-to-end."""
     from tests.test_pro_policy import NOW, snapshot, trade
     from uuid import UUID
@@ -295,22 +323,22 @@ async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monk
     original_lock = live._lock
     tick = [NOW]
     equity = ["50000"]
-    ticket = dict(trade(ticket="A"), symbol="INDEX")
+    tickets = [dict(trade(ticket=key), symbol="INDEX") for key in ("AB" if scenario == "partial" else "A")]
 
     async def clock(conn, params):
         await original_lock(conn, params)
         return tick[0]
 
     async def feed(params):
-        data = snapshot(ticket, equity=equity[0], now=tick[0])
+        data = snapshot(*tickets, equity=equity[0], now=tick[0])
         data["connection"].update(id=1, account_key="mtapi:1")
         data["guardian_progress"]["connection_id"] = 1
         return data
 
     async def positions(self):
-        return [schemas.OpenPosition(id="A", symbol="INDEX", side="BUY", volume=1, openPrice=100,
-                                     currentPrice=100, slPrice=90,
-                                     openTime=schemas.datetime_to_ms(NOW-timedelta(minutes=25)))]
+        return [schemas.OpenPosition(id=t["id"], symbol="INDEX", side="BUY", volume=1, openPrice=100,
+                                     currentPrice=100, slPrice=t["sl_price"],
+                                     openTime=schemas.datetime_to_ms(NOW-timedelta(minutes=25))) for t in tickets]
 
     async def summary(self):
         return schemas.AccountSummary(balance=50000, equity=equity[0])
@@ -320,8 +348,11 @@ async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monk
         assert isinstance(key, UUID)
         async with db.connect() as conn:
             pending = await conn.scalar(text("SELECT pending FROM guardian_pro_live WHERE status='dispatching'"))
-            assert pending[0]["key"] == str(key) and pending[0]["kind"] == "buffer"
+            action = pending[len(self.writes)]
+            assert action["key"] == str(key) and action["kind"] == "buffer"
         self.writes.append((position.id, key))
+        if position.id == "B":
+            raise BrokerError("Unconfirmed second close.")
 
     monkeypatch.setattr(live, "_lock", clock)
     monkeypatch.setattr(live, "_snapshot", feed)
@@ -330,18 +361,34 @@ async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monk
     monkeypatch.setattr(broker, "close", close)
 
     def reserve(self, count, *, closing):
-        assert count == 1 and closing
+        assert count == len(tickets) and closing
 
     monkeypatch.setattr(broker, "reserve_batch", reserve)
 
     scope = (await live.read(OWNER, 1))["review"]["scope"]
-    armed = await live.change(OWNER, 1, "arm", 0, rules=policy.DEFAULTS, token=TOKEN, scope=scope)
+    rules = dict(policy.DEFAULTS, trail=False, breakeven=False) if scenario == "changed_stop" else policy.DEFAULTS
+    armed = await live.change(OWNER, 1, "arm", 0, rules=rules, token=TOKEN, scope=scope)
     assert armed["status"] == "active"
+    if scenario == "changed_stop":
+        tickets[0]["sl_price"] = "95"
     tick[0] += timedelta(seconds=10)
     equity[0] = "47580"
     async with db.connect() as conn:
         checked = await conn.scalar(text("SELECT checked_at FROM guardian_pro_live"))
     await live._check(OWNER, 1, armed["revision"], checked, "active")
+    if scenario == "changed_stop":
+        assert not broker.writes and await _secret(db) is None
+        assert [r.event_kind for r in await _history(db)] == ["owner_consent", "interrupted"]
+        return
+    if scenario == "partial":
+        assert (await live.read(OWNER, 1))["status"] == "review"
+        assert await _secret(db) is None
+        rows = await _history(db)
+        assert [r.event_kind for r in rows] == ["owner_consent", "reserved", "broker_readback", "interrupted"]
+        assert rows[2].details["action_id"] == str(broker.writes[0][1])
+        await live._check(OWNER, 1, armed["revision"], checked, "active")
+        assert [ticket for ticket, _ in broker.writes] == ["A", "B"]
+        return
     assert len(broker.writes) == 1
     assert (await live.read(OWNER, 1))["status"] == "stopped"
     assert await _secret(db) is None

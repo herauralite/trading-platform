@@ -118,6 +118,24 @@ def test_confirm_account_exit_against_direct_equity(profit, first, second, kind)
             ex.verify_exit(data, result, rules, AccountSummary(balance=balance, equity=equity), kind)
 
 
+@pytest.mark.parametrize("initial,current", [("90", "95"), ("90", None), (None, "90")])
+@pytest.mark.parametrize("profit,first,last", [(False, "50000", "47580"), (True, "50520", "50360")])
+def test_exit_only_watches_remember_stops_across_ticks(initial, current, profit, first, last):
+    rules = dict(policy.DEFAULTS, breakeven=False, trail=False, profit=profit, buffer=not profit)
+    memory = _arm(trade(stop=initial), rules=rules, equity=first)
+    now = NOW + timedelta(seconds=5)
+    sample = snapshot(trade(stop=initial), equity=first, now=now)
+    result, actions = ex.evaluate(sample, 7, now, rules, APPROVAL, memory)
+    assert not actions
+    memory["state"] = result["state"]
+    now += timedelta(seconds=5)
+    with pytest.raises(ex.Halt, match="broker stop changed"):
+        ex.evaluate(snapshot(trade(stop=current), equity=last, now=now), 7, now, rules, APPROVAL, memory)
+    same = snapshot(trade(stop="90.00" if initial else None), equity=last, now=now)
+    _, actions = ex.evaluate(same, 7, now, rules, APPROVAL, memory)
+    assert actions == [("profit" if profit else "buffer", trade()["id"], None)]
+
+
 def test_manual_stop_change_blocks_account_exit():
     memory = _arm(trade(), rules=policy.DEFAULTS)
     now = NOW + timedelta(seconds=10)

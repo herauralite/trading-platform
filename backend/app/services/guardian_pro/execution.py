@@ -114,11 +114,20 @@ def evaluate(snapshot, cid, now, rules, approval, memory=None):
     if memory:
         require(memory["inventory"] == inventory(rows),
                 "The open positions changed. Review the remaining trades before restarting.")
-    if prior and (rules["breakeven"] or rules["trail"]):
-        for row in rows:
-            key = policy._digest(row["id"])
-            require(row["sl_price"] and Decimal(row["sl_price"]) == Decimal(prior["book"][key]["stop"]),
+    # Exit-only policy does not track paper stops. Preserve the reviewed broker
+    # stop separately, including an explicit absence, across ordinary ticks.
+    manages_stops = rules["breakeven"] or rules["trail"]
+    for row in rows:
+        key = policy._digest(row["id"])
+        stop = row["sl_price"]
+        if prior:
+            previous = prior["book"][key]
+            field = "stop" if manages_stops else "reviewed_stop"
+            require(field in previous and (not manages_stops or bool(stop))
+                    and Decimal(stop or "0") == Decimal(previous[field] or "0"),
                     "A broker stop changed. Confirm it before restarting.")
+        if not manages_stops and result["state"] is not None:
+            result["state"]["book"][key]["reviewed_stop"] = stop
     sources = result["summary"]["sources"]
     if rules["profit"] or rules["buffer"]:
         require(sources["history_age_seconds"] < 60, "Trade history is delayed. Check your account.")
