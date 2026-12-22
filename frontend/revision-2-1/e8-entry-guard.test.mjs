@@ -69,7 +69,7 @@ test('expired or unavailable pairing can be removed without contacting any servi
 
 for(const change of ['same suffix','badge','duplicate','hidden','expanded','missing','ambiguous']){
   test('no prior clearance survives a changed header · '+change,async t=>{
-    const {w,buttons,send}=await mount(t,{state:'clear',ttl:8})
+    const {w,buttons,send}=await mount(t,{state:'clear',ttl:5})
     const root=w.document.querySelector('[data-testid=active-account-button]')
     const name=root.querySelector('[data-testid=trading-account-name]')
     assert.equal(send(buttons[0]),true)
@@ -100,7 +100,7 @@ test('observed Market Watch controls pause with nested prices and protective con
 })
 
 test('E8 numeric header without a demo badge still needs a verified full login',async t=>{
-  const {w,send,buttons}=await mount(t,{state:'clear',ttl:8})
+  const {w,send,buttons}=await mount(t,{state:'clear',ttl:5})
   const badge=w.document.querySelector('[data-testid=trading-account-demo-badge]')
   badge.remove()
   assert.equal(send(buttons[0]),true)
@@ -115,4 +115,66 @@ test('E8 quote controls pause, including nested captions',async t=>{
   w.document.body.appendChild(panel)
   for(const el of panel.querySelectorAll('button:nth-child(-n+3), span'))assert.equal(send(el),false)
   assert.equal(send(panel.lastChild),true)
+})
+
+import vm from 'node:vm'
+import {createHash,createHmac,webcrypto} from 'node:crypto'
+const asset=name=>readFileSync(new URL('../../qa/e8-extension/'+name,import.meta.url),'utf8')
+test('isolated manifest, pinned app ID, exact trial and no legacy broker permissions',()=>{
+  const m=JSON.parse(asset('manifest.json'))
+  const id=createHash('sha256').update(Buffer.from(m.key,'base64')).digest('hex').slice(0,32)
+    .replace(/./g,c=>String.fromCharCode(97+parseInt(c,16)))
+  assert.ok(readFileSync(new URL('./protection.js',import.meta.url),'utf8').includes("const extensionId='"+id+"'"))
+  assert.deepEqual(m.permissions,['storage'])
+  assert.deepEqual(m.host_permissions,['https://api.talitrade.com/*'])
+  assert.deepEqual(m.content_scripts,[{matches:['https://mtr.e8markets.com/*'],js:['entry-guard.js'],run_at:'document_start',all_frames:true}])
+  assert.deepEqual(m.externally_connectable.matches,['https://www.talitrade.com/app'])
+})
+test('worker checks the full login locally, isolates senders and rejects failed decisions',async()=>{
+  const id='test',key='t'.repeat(43),data={},calls=[]
+  const app={url:'https://www.talitrade.com/app',origin:'https://www.talitrade.com',frameId:0}
+  const page={id,url:'https://mtr.e8markets.com/app/trade',frameId:0,tab:{}}
+  const pairing={type:'TALI_GUARD_PAIR',key,label:'2345'}
+  let external,internal
+  const chrome={runtime:{id,onMessageExternal:{addListener:fn=>external=fn},onMessage:{addListener:fn=>internal=fn}},
+    storage:{local:{get:async()=>({...data}),set:async x=>Object.assign(data,x)}}}
+  const binding=createHmac('sha256',key).update('guardian-e8-trial-v1/1002345').digest('hex')
+  let response={state:'clear',ttl:5,binding}
+  const fetch=async(url,opts)=>{
+    calls.push({url,opts})
+    if(response===null)throw Error()
+    return {ok:true,json:async()=>response}
+  }
+  vm.runInNewContext(asset('background.js'),{chrome,fetch,crypto:webcrypto,URL,TextEncoder,AbortController,setTimeout,clearTimeout})
+  for(const bad of [{...app,frameId:1},{...app,url:app.url+'-other'},{...app,origin:'null'}])
+    assert.equal(external(pairing,bad,()=>assert.fail()),false)
+  assert.equal(internal({type:'TALI_GUARD_READ'},{...page,url:'https://example.invalid'},()=>assert.fail()),false)
+  assert.equal(internal({type:'TALI_API'},page,()=>assert.fail()),false)
+  assert.equal((await new Promise(resolve=>external(pairing,app,resolve))).paired,true)
+  const read=login=>new Promise(resolve=>internal({type:'TALI_GUARD_READ',login},page,resolve))
+  const [good,bad]=await Promise.all([read('1002345'),read('2002345')])
+  assert.equal(good.state,'clear')
+  assert.equal(bad.state,'account')
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].url,'https://api.talitrade.com/guardian-pro/entry/browser/state')
+  assert.equal(calls[0].opts.method,'GET')
+  assert.equal(calls[0].opts.credentials,'omit')
+  assert.equal(calls[0].opts.redirect,'error')
+  assert.equal(JSON.stringify([data,calls]).includes('1002345'),false)
+  for(response of [null,{state:'clear',ttl:6,binding},{state:'off'}, {},{state:'clear',ttl:2}])
+    assert.notEqual((await read('1002345')).state,'clear')
+})
+
+test('already-open new-order dialogs pause, singular existing position rows and their forms stay available',async t=>{
+  const {w,send}=await mount(t,{state:'two_losses'})
+  const box=w.document.createElement('div')
+  w.document.body.appendChild(box)
+  for(const title of ['New Order','Advanced Order','Open Position','Close position','Partial close','Modify stop loss']){
+    box.innerHTML='<div role="dialog"><h2>'+title+'</h2><form><button type="button">Buy</button><button type="button">Sell 21.90</button><button type="button">Confirm</button><button type="button">Cancel</button></form></div>'
+    const exit=/close|modify/i.test(title)
+    for(const b of box.querySelectorAll('button'))assert.equal(send(b),exit||b.textContent==='Cancel',title)
+    assert.equal(send(box.querySelector('form'),'submit'),exit,title)
+  }
+  box.innerHTML='<div role="button" data-testid="open-position-row">Buy 32.30</div><form data-testid="open-position-form"><button type="button">Confirm</button></form>'
+  for(const el of box.querySelectorAll('button,div,form'))assert.equal(send(el,el.matches('form')?'submit':'click'),true)
 })

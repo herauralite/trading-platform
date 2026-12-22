@@ -331,6 +331,13 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                     for name, _ in wanted:
                         into[name] = "fenced"
                     raise _Stop() from None
+                if "positions" in values and _trial_sample(opened, connection_id):
+                    from app.services.guardian_pro.entry_guard import observe
+                    try:
+                        await observe(opened, fetched_at["positions"], values["positions"])
+                    except Exception:
+                        # This optional guard cannot interrupt the ordinary read-only sync.
+                        logger.warning("Trial observation unavailable")
                 request = None            # reported together with the data it describes
                 released = released or final
 

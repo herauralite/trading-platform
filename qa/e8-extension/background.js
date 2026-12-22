@@ -87,7 +87,7 @@ async function guardRead(login) {
       if(!res.ok) return {state:'unverified'}
       const {state,ttl,binding}=await res.json()
       if((await chrome.storage.local.get('tali_guard_lease')).tali_guard_lease!==key)return {state:'unverified'}
-      if(state==='clear' && Number.isInteger(ttl) && ttl>0 && ttl<=8)return {state,ttl,binding}
+      if(state==='clear' && Number.isInteger(ttl) && ttl>0 && ttl<=5)return {state,ttl,binding}
       return {state:['daily_cap','cooldown','two_losses'].includes(state)?state:'unverified'}
     } finally {clearTimeout(timer)}
   }

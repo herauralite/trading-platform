@@ -92,6 +92,7 @@ async def seed(db, monkeypatch):
         await conn.execute(text("""INSERT INTO account_setup_profiles(user_id,provider,platform_host,external_login,version,data)
             VALUES ('1001','matchtrader_api','mtr.e8markets.com','12345',1,CAST(:data AS jsonb))"""), {"data": json.dumps(profile)})
         await conn.execute(text("DELETE FROM mtapi_positions"))
+        stamp = await conn.scalar(text("SELECT now()"))
         await conn.execute(text("UPDATE mtapi_sync_state SET last_success_at=now(),snapshot_at=now()"))
         await conn.execute(text("UPDATE mtapi_account_summary SET fetched_at=now()"))
         await conn.execute(text("INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity) VALUES(1,now(),50000,50000)"))
@@ -101,6 +102,7 @@ async def seed(db, monkeypatch):
             await conn.execute(text("INSERT INTO mtapi_sync_state(connection_id,resource,last_success_at) VALUES (1,:res,now())"), {"res": res})
             await conn.execute(text("""INSERT INTO mtapi_history_intervals(connection_id,resource,range_from,range_to,status)
                 VALUES (1,:res,0,CAST(EXTRACT(EPOCH FROM now())*1000 AS bigint),'done')"""), {"res": res})
+    await gate.observe(dict(id=1, user_id="1001", external_login="12345", generation=1), stamp, [])
 
 
 async def close(db, pid, delta, minutes):
@@ -111,6 +113,12 @@ async def close(db, pid, delta, minutes):
         await conn.execute(text("UPDATE mtapi_account_summary SET balance=balance+:delta,equity=equity+:delta,fetched_at=now()"),
                            {"delta": delta})
         await conn.execute(text("DELETE FROM mtapi_balance_samples"))
+        await conn.execute(text("""WITH fills AS (
+            SELECT close_time,net_profit,50000+SUM(net_profit) OVER(ORDER BY close_time) AS total
+            FROM mtapi_closed_positions)
+            INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
+            SELECT 1,close_time-interval '15 seconds',total-net_profit,total-net_profit FROM fills UNION ALL
+            SELECT 1,close_time+interval '1 second',total,total FROM fills"""))
         await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
             SELECT 1,fetched_at,balance,equity FROM mtapi_account_summary"""))
 
@@ -131,7 +139,7 @@ async def test_real_storage_pair_rotate_stale_latch_and_isolation(linked, monkey
     with pytest.raises(read_models.NotFound):
         await gate.browser(old)
     d = await gate.browser(key)
-    assert set(d) == {"binding", "ttl", "state"} and 0 < d["ttl"] <= 8
+    assert set(d) == {"binding", "ttl", "state"} and 0 < d["ttl"] <= 5
     assert (await access(change=SimpleNamespace(cap_cents=20000, revision=1)))["cap_cents"] == 10000
     with pytest.raises(store.Conflict):
         await access(change=SimpleNamespace(cap_cents=20000, revision=1))
@@ -140,11 +148,11 @@ async def test_real_storage_pair_rotate_stale_latch_and_isolation(linked, monkey
     await close(db, "2", -25, 1)
     assert (await gate.browser(key))["state"] == "two_losses"
     async with db.begin() as conn:
-        await conn.execute(text("UPDATE mtapi_balance_samples SET equity=49900"))
+        await conn.execute(text("UPDATE mtapi_balance_samples SET equity=49900 WHERE observed_at=(SELECT max(observed_at) FROM mtapi_balance_samples)"))
         await conn.execute(text("UPDATE mtapi_account_summary SET equity=49900"))
     assert (await gate.browser(key))["state"] == "daily_cap"
     async with db.begin() as conn:
-        await conn.execute(text("UPDATE mtapi_balance_samples SET equity=49950"))
+        await conn.execute(text("UPDATE mtapi_balance_samples SET equity=49950 WHERE observed_at=(SELECT max(observed_at) FROM mtapi_balance_samples)"))
         await conn.execute(text("UPDATE mtapi_account_summary SET equity=49950"))
     assert (await gate.browser(key))["state"] == "daily_cap"
     async with db.begin() as conn:
@@ -171,4 +179,40 @@ async def test_dynamic_peak_caps_at_initial_and_disagreement_blocks(linked, monk
     async with db.begin() as conn:
         await conn.execute(text("UPDATE mtapi_ledgers SET amount=49999"))
     assert (await gate.access("1001", 1))["state"] == "unverified"
+    assert not broker.writes
+
+
+def test_gaps_while_exposed_and_position_reductions():
+    start = NOW-timedelta(hours=1)
+    at = lambda n: NOW+timedelta(seconds=n)
+    samples = [(start,), (at(-90),), (at(-60),), (NOW,)]
+    gate.check_coverage(start, samples, [(at(-80), at(-65))])
+    with pytest.raises(ValueError):
+        gate.check_coverage(start, samples, [(at(-80), at(-5))])
+    with pytest.raises(ValueError):
+        gate.check_coverage(start, samples[1:], [(at(-91), at(-88))])
+    sizes = {"a": ["1.0", at(-90).isoformat()]}
+    partial = [dict(external_id="a", volume=Decimal(".25"))]
+    for positions in ([], partial):
+        with pytest.raises(ValueError):
+            gate.reconcile_positions(sizes, positions, [])
+    gate.reconcile_positions(sizes, partial, [dict(position_id="a", close_time=at(-20), volume=Decimal(".75"))])
+    with pytest.raises(ValueError):
+        gate.reconcile_positions(sizes, [], [dict(position_id="a", close_time=at(-100), volume=Decimal("1"))])
+
+
+@pytest.mark.asyncio
+@db_marks[1]
+async def test_position_disappears_between_summary_polls(linked, monkeypatch):
+    db, _, broker, _ = linked
+    await seed(db, monkeypatch)
+    await gate.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
+    key = (await gate.access("1001", 1, pairing=True))["pairing_key"]
+    opened = dict(id=1, user_id="1001", external_login="12345", generation=1)
+    for positions in ([SimpleNamespace(id="A", volume=1)], []):
+        async with db.begin() as conn:
+            stamp = await conn.scalar(text("UPDATE mtapi_sync_state SET snapshot_at=now() WHERE resource='positions' RETURNING snapshot_at"))
+        assert (await gate.browser(key))["state"] == "unverified"
+        await gate.observe(opened, stamp, positions)
+        assert (await gate.browser(key))["state"] == "unverified"
     assert not broker.writes

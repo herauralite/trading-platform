@@ -22,7 +22,10 @@ FLAG = "TALITRADE_E8_TRIAL_GUARD"
 PAUSE = timedelta(minutes=30)
 GROUP = timedelta(seconds=5)
 MAX_ROWS = 1000
-LEASE = 8
+LEASE = 5
+MAX_GAP = timedelta(seconds=45)
+MAX_POSITION_AGE = timedelta(seconds=12)
+MAX_HISTORY_AGE = timedelta(seconds=40)
 
 
 def enabled():
@@ -99,6 +102,21 @@ def offered(user, cid):
     return admission(user, cid, datetime.now(timezone.utc)) is not None
 
 
+def check_coverage(start, samples, spans):
+    """Require the first sample before exposure and bound gaps while exposed."""
+    if not spans:
+        return
+    spans.sort()
+    require(start <= samples[0][0] <= spans[0][0])
+    i = 0
+    for left, right in zip(samples, samples[1:]):
+        if right[0] - left[0] <= MAX_GAP:
+            continue
+        while i < len(spans) and spans[i][1] <= left[0]:
+            i += 1
+        require(i == len(spans) or spans[i][0] >= right[0])
+
+
 def evidence(f, window, rows, samples):
     _, start, observed, end, size, base, daily, dashboard_peak = window
     p = f.profile
@@ -107,10 +125,13 @@ def evidence(f, window, rows, samples):
     require([Decimal(str(p["trial"][k])) for k in ("daily", "overall", "target")] == [4, 6, 6])
     require(f.currency == "USD" and f.floor_inputs_fresh and not f.summary_stale)
     require(f.account_created_at and f.positions is not None and observed <= f.summary_at <= f.now < end)
+    require(all(r["volume"] and r["volume"] > 0 for r in f.positions))
     for cov in (f.closed, f.ledgers):
         require(not cov.stale and cov.covers(f.account_created_at, f.summary_at) == "verified")
-    for stamp in (f.closed.synced_at, f.ledgers.synced_at, f.summary_at):
-        require(timedelta(0) <= f.now - stamp < timedelta(seconds=60))
+    for stamp, limit in ((f.closed.synced_at, MAX_HISTORY_AGE), (f.ledgers.synced_at, timedelta(seconds=150)),
+                         (f.summary_at, MAX_HISTORY_AGE)):
+        require(timedelta(0) <= f.now - stamp < limit)
+    require(f.ledgers.synced_at >= observed)
     require(len(f.cash) == 1 and not f.cash_truncated and f.cash[0]["type"] == "DEPOSIT"
             and f.cash[0]["amount"] == size and f.account_created_at <= f.cash[0]["at"] <= f.summary_at)
     rec = progress.build(f, "UTC")["reconciliation"]
@@ -121,6 +142,11 @@ def evidence(f, window, rows, samples):
     # Rebuild the highest closed balance, checking the floor in effect at each
     # observation. Never apply a later peak retroactively to an earlier low.
     require(samples and len(samples) <= 50000 and samples[-1][0] == f.summary_at)
+    # An uneventful flat interval can be reconstructed from complete history.
+    # Every interval with possible exposure needs actual observations.
+    spans = [(r["open_time"], r["close_time"]) for r in rows if r["close_time"] >= start]
+    spans.extend((r["open_time"], f.now) for r in f.positions)
+    check_coverage(start, samples, spans)
     balance = peak = opening = seen_peak = size
     drawdown = size * Decimal(".06")
     hit = False
@@ -160,8 +186,7 @@ def decide(f, facts, rule, rows):
     cap = Decimal(rule["cap_cents"]) / 100
     require(0 < cap < base and low_equity is not None)
     floor = max(base - cap, daily_floor, overall_floor)
-    room = f.equity - floor
-    room = min(room, f.balance - overall_floor)
+    room = min(f.equity, f.balance) - floor
     same_day = rule.get("day_start") == start
     require(not rule.get("day_start") or same_day or start >= rule["day_end"])
     if same_day:
@@ -189,6 +214,10 @@ def decide(f, facts, rule, rows):
 
 
 async def ensure_schema(conn):
+    await conn.execute(text("""CREATE TABLE IF NOT EXISTS guardian_e8_observations (
+        connection_id INTEGER PRIMARY KEY REFERENCES mtapi_connections(id) ON DELETE CASCADE,
+        day_start TIMESTAMPTZ NOT NULL, generation INTEGER NOT NULL, stamp TIMESTAMPTZ NOT NULL,
+        sizes JSONB NOT NULL)"""))
     await conn.execute(text("""CREATE TABLE IF NOT EXISTS guardian_e8_trial_rules (
         user_id TEXT NOT NULL, connection_id INTEGER NOT NULL REFERENCES mtapi_connections(id) ON DELETE CASCADE,
         revision BIGINT NOT NULL, cap_cents BIGINT NOT NULL CHECK (cap_cents>0), next_cap BIGINT,
@@ -197,6 +226,46 @@ async def ensure_schema(conn):
         PRIMARY KEY(user_id,connection_id))"""))
     await conn.execute(text("ALTER TABLE guardian_e8_trial_rules ADD COLUMN IF NOT EXISTS browser_context TEXT"))
     await conn.execute(text("ALTER TABLE guardian_e8_trial_rules ADD COLUMN IF NOT EXISTS inactive BOOLEAN NOT NULL DEFAULT FALSE"))
+
+
+async def observe(opened, stamp, positions):
+    """Remember position high-water volumes across fast polls, including positions-only reads.
+
+    A missed write cannot clear entries. The latest stored position snapshot
+    must match this marker and every reduction must be accounted for.
+    """
+    cid = opened["id"]
+    day = admission(opened["user_id"], cid, stamp)
+    require(day and day[0] == opened["external_login"])
+    params = {"id": cid, "start": day[1], "g": opened["generation"], "at": stamp}
+    async with store.engine().begin() as conn:
+        row = (await conn.execute(text("""SELECT day_start,generation,stamp,sizes FROM guardian_e8_observations
+            WHERE connection_id=:id FOR UPDATE"""), params)).mappings().first()
+        if row and row["stamp"] >= stamp:
+            return
+        sizes = dict(row["sizes"]) if row and row["day_start"] == day[1] and row["generation"] == params["g"] else {}
+        for pos in positions:
+            pid, volume = str(pos.id), Decimal(str(pos.volume))
+            require(pid and volume.is_finite() and volume > 0)
+            if pid not in sizes or volume > Decimal(sizes[pid][0]):
+                sizes[pid] = [str(volume), stamp.isoformat()]
+        require(len(sizes) <= MAX_ROWS)
+        await conn.execute(text("""INSERT INTO guardian_e8_observations(connection_id,day_start,generation,stamp,sizes)
+            VALUES (:id,:start,:g,:at,CAST(:sizes AS jsonb)) ON CONFLICT(connection_id) DO UPDATE SET
+            day_start=excluded.day_start,generation=excluded.generation,stamp=excluded.stamp,sizes=excluded.sizes
+            WHERE guardian_e8_observations.stamp<excluded.stamp"""), {**params, "sizes": json.dumps(sizes)})
+
+
+def reconcile_positions(sizes, positions, rows):
+    remaining = {r["external_id"]: r["volume"] for r in positions}
+    require(remaining.keys() <= sizes.keys())
+    for r in rows:
+        pid = r["position_id"]
+        if pid in sizes and r["close_time"] >= datetime.fromisoformat(sizes[pid][1]):
+            require(r["volume"] and r["volume"] > 0)
+            remaining[pid] = remaining.get(pid, 0) + r["volume"]
+    for pid, (expected, _) in sizes.items():
+        require(Decimal(expected) == remaining.get(pid, 0))
 
 
 def rollover_cap(current, proposed, base):
@@ -215,14 +284,18 @@ async def _measure(conn, params, row, window):
         raise read_models.NotFound()
     start, end = window[1], window[3]
     params = {**params, "start": start, "cut": f.summary_at}
-    stamp = await conn.scalar(text("""SELECT LEAST(last_success_at, snapshot_at) FROM mtapi_sync_state
-        WHERE connection_id=:id AND resource='positions' AND snapshot_at IS NOT NULL"""), params)
-    require(stamp and start <= stamp and timedelta(0) <= f.now - stamp < timedelta(seconds=60))
-    rows = (await conn.execute(text("""SELECT position_id,symbol,open_time,close_time,net_profit
+    observed = (await conn.execute(text("""SELECT o.stamp,o.sizes FROM guardian_e8_observations o
+        JOIN mtapi_connections c ON c.id=o.connection_id AND c.generation=o.generation
+        JOIN mtapi_sync_state s ON s.connection_id=c.id AND s.resource='positions' AND s.snapshot_at=o.stamp
+        WHERE c.id=:id AND o.day_start=:start"""), params)).mappings().first()
+    require(observed and timedelta(0) <= f.now - observed["stamp"] < MAX_POSITION_AGE)
+    stamp = observed["stamp"]
+    rows = (await conn.execute(text("""SELECT position_id,symbol,volume,open_time,close_time,net_profit
         FROM mtapi_closed_positions WHERE connection_id=:id ORDER BY close_time LIMIT 1001"""), params)).mappings().all()
     samples = list((await conn.execute(text("""SELECT observed_at,equity,balance FROM mtapi_balance_samples
         WHERE connection_id=:id AND observed_at>=:start AND observed_at<=:cut
         ORDER BY observed_at LIMIT 50001"""), params)).all())
+    reconcile_positions(observed["sizes"], f.positions, rows)
     facts = evidence(f, window, rows, samples)
     if row.get("day_start") and row["day_start"] != start:
         require(start >= row["day_end"])
@@ -240,7 +313,8 @@ async def _measure(conn, params, row, window):
         next_cap=:next_cap,revision=:revision WHERE user_id=:u AND connection_id=:id AND
         (day_start,day_end,baseline,floor,pause_until,latched,cap_cents,next_cap,revision) IS DISTINCT FROM
         (:day_start,:day_end,:baseline,:floor,:pause_until,:latched,:cap_cents,:next_cap,:revision)"""), {**params, **row, **d})
-    expires = min(end, min(stamp, f.closed.synced_at, f.ledgers.synced_at, f.summary_at)+timedelta(seconds=60))
+    expires = min(end, stamp + MAX_POSITION_AGE, f.summary_at + MAX_HISTORY_AGE,
+                  f.closed.synced_at + MAX_HISTORY_AGE, f.ledgers.synced_at + timedelta(seconds=150))
     return dict(state=d["state"], until=d["until"], reset=end, remaining_cents=0 if d["latched"] else d["remaining_cents"],
                 revision=row["revision"], cap_cents=row["cap_cents"], next_cap=row["next_cap"], expires=expires)
 
