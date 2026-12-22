@@ -210,7 +210,7 @@ async function taliRelay(message) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'TALI_GUARD_READ') {
     if (!taliSenderAllowed(sender)) return false
-    guardRead().then(sendResponse, () => sendResponse({state:'unverified'}))
+    guardRead(message.login).then(sendResponse, () => sendResponse({state:'unverified'}))
     return true
   }
   if (!message || message.type !== 'TALI_API') return false;
@@ -228,10 +228,32 @@ function mutatePairing(fn){
   pairingQueue=pairingQueue.then(fn,fn)
   return pairingQueue
 }
-async function guardRead() {
+// Compare the visible demo locally. Never send the tab's account number to the network.
+async function guardMatches(key,login,binding){
+  if(typeof login!=='string'||!/^[0-9]{5,16}$/.test(login)||
+     typeof binding!=='string'||!/^[0-9a-f]{64}$/.test(binding))return false
+  const utf8=new TextEncoder()
+  const secret=await crypto.subtle.importKey('raw',utf8.encode(key),{name:'HMAC',hash:'SHA-256'},false,['verify'])
+  const bytes=Uint8Array.from(binding.match(/../g),pair=>parseInt(pair,16))
+  return crypto.subtle.verify('HMAC',secret,bytes,utf8.encode('guardian-demo-v1/'+login))
+}
+async function guardRead(login) {
   const {tali_guard_lease:key}=await chrome.storage.local.get('tali_guard_lease')
   if (!key) return {state:'unpaired'}
-  if (guardInFlight?.key===key) return guardInFlight.promise
+  const restrict=async result=>{
+    if(result.state!=='clear')return result
+    if(!await guardMatches(key,login,result.binding))return {state:'account'}
+    if((await chrome.storage.local.get('tali_guard_lease')).tali_guard_lease!==key)return {state:'unverified'}
+    return {state:'clear',ttl:result.ttl}
+  }
+  // Share only the raw lookup. Each tab must independently match the full login.
+  if (guardInFlight?.key===key){
+    const active=guardInFlight
+    const age=Math.ceil(Math.max(0,Date.now()-active.started)/1000)
+    const result=await restrict(await active.promise)
+    if(result.state!=='clear')return result
+    return result.ttl>age?{state:'clear',ttl:result.ttl-age}:{state:'unverified'}
+  }
   const check=async()=>{
     const controller=new AbortController()
     const timer=setTimeout(()=>controller.abort(),4000)
@@ -240,7 +262,7 @@ async function guardRead() {
         method:'GET',headers:{Authorization:'Guardian '+key},signal:controller.signal,
         redirect:'error',cache:'no-store',credentials:'omit'})
       if(!res.ok) return {state:'unverified'}
-      const {state,ttl}=await res.json()
+      const {state,ttl,binding}=await res.json()
       if((await chrome.storage.local.get('tali_guard_lease')).tali_guard_lease!==key)return {state:'unverified'}
       if(state==='off'){
         return mutatePairing(async()=>{
@@ -249,10 +271,10 @@ async function guardRead() {
           return {state:'off'}
         })
       }
-      if(state==='clear' && Number.isInteger(ttl) && ttl>0 && ttl<=8)return {state,ttl}
+      if(state==='clear' && Number.isInteger(ttl) && ttl>0 && ttl<=8)return {state,ttl,binding}
       return {state:['daily_cap','cooldown','two_losses'].includes(state)?state:'unverified'}
     } finally {clearTimeout(timer)}
   }
-  const task=guardInFlight={key,promise:check()}
-  try{return await task.promise}finally{if(guardInFlight===task)guardInFlight=null}
+  const task=guardInFlight={key,started:Date.now(),promise:check()}
+  try{return await restrict(await task.promise)}finally{if(guardInFlight===task)guardInFlight=null}
 }

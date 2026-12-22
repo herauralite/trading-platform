@@ -15,8 +15,8 @@ RULE = {"cap_cents": 10000}
 URL = "/guardian-pro/entry/1"
 
 
-def feed(equity="50000"):
-    f = account(balance="50000", equity=equity)
+def feed(equity="50000", **clock):
+    f = account(balance="50000", equity=equity, **clock)
     f.floor_inputs_fresh = True
     f.all_trades.update(net=D(0), entries=0, positions=0)
     return f
@@ -135,6 +135,9 @@ async def test_persistent_entry_latch_and_pairing(linked, monkeypatch):
         assert (await http.get(URL, headers=auth())).json()["state"] == "daily_cap"
         f.floor_inputs_fresh = False
         assert (await http.get(path, headers=headers)).json()["state"] == "unverified"
+        async with db.begin() as conn:
+            await conn.execute(text("UPDATE mtapi_connections SET generation=generation+1 WHERE id=1"))
+        assert (await http.get(path, headers=headers)).status_code == 404
         assert not broker.writes
 
 
@@ -153,7 +156,13 @@ async def test_web_reads_first_after_turnoff_and_oversized_increase_refused(link
     db, _, _, _ = linked
     monkeypatch.setenv(gate.FLAG, "true")
     monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", "1:1001")
-    f = feed()
+    # Keep the saved firm day consistent with the database clock. A mismatched
+    # day_end would make even the valid control request fail with 409.
+    async with db.connect() as conn:
+        stamp = await conn.scalar(text("SELECT clock_timestamp()"))
+    start, end = gate.progress.last_reset(stamp, gate.progress.zone("UTC"), "20:00")
+    f = feed(now=stamp, reset=start)
+    f.closed.synced_at = f.ledgers.synced_at = f.summary_at = f.firm_day["cut"] = stamp
 
     async def gather(*args, **kwargs):
         return f
@@ -167,15 +176,26 @@ async def test_web_reads_first_after_turnoff_and_oversized_increase_refused(link
         body = dict(**RULE, revision=0, consent=True)
         assert (await http.put(URL, json=body, headers=auth())).status_code == 200
         key = (await http.post(URL+"/pair", json={"consent":True}, headers=auth())).json()["pairing_key"]
+        proposal = {**body, "revision": 1}
+        for bad in (5000000, 5000001):
+            assert (await http.put(URL, json={**proposal, "cap_cents": bad}, headers=auth())).status_code == 409
+        change = await http.put(URL, json={**proposal, "cap_cents": 4999999}, headers=auth())
+        assert change.status_code == 200 and change.json()["next_cap"] == 4999999
         async with db.begin() as conn:
-            # Exercise a live setting request on the server clock with synthetic firm facts.
-            await conn.execute(text("UPDATE guardian_entry_rules SET day_end=now()+interval '1 day'"))
-        bad = {**body, "revision":1, "cap_cents":5000000}
-        assert (await http.put(URL, json=bad, headers=auth())).status_code == 409
+            # Synthetic fall in opening value makes the scheduled cap invalid at reset.
+            await conn.execute(text("""UPDATE guardian_entry_rules SET next_cap=5000000,
+                day_start=:previous,day_end=:current"""), {"previous": start-timedelta(days=1), "current": start})
+        reset = (await http.get(URL, headers=auth())).json()
+        assert reset["cap_cents"] == RULE["cap_cents"] and reset["next_cap"] is None
+        off = {**body, "revision": reset["revision"], "cap_cents": 0}
+        assert (await http.put(URL, json=off, headers=auth())).json()["next_cap"] == 0
         async with db.begin() as conn:
-            await conn.execute(text("""UPDATE guardian_entry_rules SET next_cap=0,
-                day_start=:previous,day_end=:current"""), {"previous":RESET-timedelta(days=1),"current":RESET})
+            await conn.execute(text("""UPDATE guardian_entry_rules SET day_start=:previous,day_end=:current"""),
+                               {"previous": start-timedelta(days=1), "current": start})
         assert (await http.get(URL, headers=auth())).json()["state"] == "off"
+        stopped = (await http.get(URL, headers=auth())).json()
+        assert (await http.put(URL, json={**body, "revision": stopped["revision"], "cap_cents": 5000000},
+                               headers=auth())).status_code == 409
         headers = {"Authorization": "Guardian "+key}
         path = "/guardian-pro/entry/browser/state"
         assert (await http.get(path, headers=headers)).json() == {"state":"off","ttl":0}

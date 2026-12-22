@@ -4,6 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
+import {createHmac,webcrypto} from 'node:crypto'
 
 const SOURCE = fs.readFileSync(new URL('./background.js', import.meta.url), 'utf8')
 const PAGE = { id: 'self-extension-id', tab: { id: 7 }, url: 'https://mtr-platform.fundingpips.com/dashboard/123' }
@@ -15,7 +16,7 @@ function loadWorker({ storage = { tali_ingest_token: SECRET_INGEST, tali_session
   let onMessage = null
   const sandbox = {
     console: { log() {}, warn() {}, error() {} },
-    URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
+    crypto:webcrypto, TextEncoder, URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
     chrome: {
       runtime: {
         id: 'self-extension-id',
@@ -124,9 +125,17 @@ test('expired sign-in, network failure and timeout are reported, not swallowed',
 
 test('entry guard grant cannot authorize arbitrary URLs or leak through a content response',async()=>{
   const lease='j'.repeat(43)
-  const w=loadWorker({storage:{tali_guard_lease:lease},reply:async()=>({ok:true,json:async()=>({state:'clear',ttl:6,secret:lease})})})
+  const login='1002345'
+  const binding=createHmac('sha256',lease).update('guardian-demo-v1/'+login).digest('hex')
+  const w=loadWorker({storage:{tali_guard_lease:lease},reply:async()=>({ok:true,json:async()=>({state:'clear',ttl:6,binding,secret:lease})})})
   assert.equal(await w.send({type:'TALI_GUARD_READ'},{...PAGE,url:'https://example.invalid'}),undefined)
-  const r=await w.send({type:'TALI_GUARD_READ',url:'https://example.invalid'})
+  const [r,other,missing]=await Promise.all([
+    w.send({type:'TALI_GUARD_READ',login,url:'https://example.invalid'}),
+    w.send({type:'TALI_GUARD_READ',login:'2002345'}),
+    w.send({type:'TALI_GUARD_READ'})])
+  assert.equal(other.state,'account')
+  assert.equal(missing.state,'account')
+  assert.ok(!JSON.stringify(w.requests).includes(login))
   assert.deepEqual(plain(r),{state:'clear',ttl:6})
   assert.equal(w.requests.length,1)
   assert.equal(w.requests[0].url,'https://api.talitrade.com/guardian-pro/entry/browser/state')
