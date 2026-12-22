@@ -1,0 +1,30 @@
+name: guardian-private-check
+on:
+  pull_request:
+    paths:
+      - 'qa/guardian-private/**'
+      - '.github/workflows/guardian-private-check.yml'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build only the private acceptance image
+        run: docker build -t guardian-private -f qa/guardian-private/Dockerfile .
+      - name: Refuse a production environment
+        run: |
+          if docker run --rm --network none -e RAILWAY_ENVIRONMENT_NAME=production guardian-private; then
+            exit 1
+          else
+            test "$?" = 2
+          fi
+      - name: Verify disposable PostgreSQL, identity, caps and browser behavior
+        run: |
+          docker run --rm --cpus=1 --memory=2g --dns 127.0.0.1 --shm-size=256m \
+            --add-host www.talitrade.com:127.0.0.1 --add-host api.talitrade.com:127.0.0.1 \
+            --add-host oauth.telegram.org:127.0.0.1 -e RAILWAY_ENVIRONMENT_NAME=guardian-qa guardian-private
