@@ -224,6 +224,14 @@ def _review(account, approval, revision, snapshot, now):
         raise Halt("Wait for a fresh position sync before reviewing live access.") from None
 
 
+def _key_scope(account, approval, revision):
+    # Separate domain from arm consent. No position is needed for an identity check.
+    if account["account_type"] != "DEMO" or approval.allow_exits:
+        return None
+    raw = json.dumps(["demo-read", account, approval.fingerprint, revision], sort_keys=True).encode()
+    return hmac.digest(_review_key, raw, "sha256").hex()
+
+
 async def read(user, cid):
     params = {"u": user, "id": cid}
     async with store.engine().begin() as conn:
@@ -234,6 +242,9 @@ async def read(user, cid):
         # Keep the status and emergency-stop path independent of snapshot availability.
         try:
             approval = _approval(account, now)
+            scope = _key_scope(account, approval, response["revision"])
+            if scope:
+                response["key_check_scope"] = scope
             snapshot = await _snapshot(params)
             response["review"] = _review(account, approval, response["revision"], snapshot,
                                          max(now, policy.tris._at(snapshot["server_time"])))
@@ -252,14 +263,43 @@ def _broker(token, account, approval, guard=None):
     return Broker(token, limits=approval.limits, budget=ratelimit.budget_for(mt.account_key(account)), guard=guard)
 
 
-async def _verify(client, account, rows):
+async def _verify_identity(client, account):
     require(await client.identity() == (account["platform_host"], account["external_login"],
                                         account["account_type"], "FULL"),
             "Use a trading key for this exact linked account.")
     require(client.broker_name == account["broker_name"] and client.currency == account["account_currency"]
             and (account["created_ms"] is None or account["created_ms"] == client.created_ms),
             "The broker account details changed. Recheck the linked account.")
+
+
+async def _verify(client, account, rows):
+    await _verify_identity(client, account)
     return verify_positions(rows, await client.positions())
+
+
+async def check_key(user, cid, revision, *, token, scope):
+    """Read-only demo check. Never enters the watch, encryption or dispatch paths."""
+    params = {"u": user, "id": cid}
+
+    async def context():
+        async with store.engine().begin() as conn:
+            now = await _lock(conn, params)
+            account = await _current(conn, params)
+            row = await _load(conn, params)
+            approval = _approval(account, now)
+            expected = _key_scope(account, approval, revision)
+            if (not expected or scope != expected or row["revision"] != revision
+                    or row["status"] not in ("off", "stopped") or await _paper_active(conn, params)):
+                raise store.Conflict()
+            return account, approval
+
+    account, approval = await context()
+    async with asyncio.timeout(8), _broker(token, account, approval) as client:
+        await _verify_identity(client, account)
+        await client.positions()
+    # Reject approval changes, concurrent arm/stop or relink while reads were in flight.
+    await context()
+    return {"matched": True, "write_verified": False, "revision": revision}
 
 
 async def _snapshot(params):

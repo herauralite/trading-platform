@@ -258,3 +258,33 @@ def test_alias_cannot_inherit_generic_exit_rights(monkeypatch, firm, broker):
     monkeypatch.setenv(ex.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"7": cfg}))
     with pytest.raises(ex.Halt):
         ex.permission(account, NOW)
+
+
+@pytest.mark.asyncio
+async def test_check_key_strict_body_separate_from_consent_to_arm(enabled, monkeypatch):
+    monkeypatch.setenv(ex.PREFIX+"EXECUTION_ENABLED", "true")
+    seen = []
+
+    async def check(*args):
+        seen.append("rate")
+
+    async def verify(user, cid, revision, *, token, scope):
+        assert (user, cid, revision, token, scope) == (OWNER, 7, 0, BODY["token"], BODY["scope"])
+        seen.append("read")
+        return dict(matched=True, write_verified=False, revision=0)
+
+    monkeypatch.setattr(routes.auth_rate_limit, "check_user", check)
+    monkeypatch.setattr(live, "check_key", verify)
+    body = {k: v for k, v in BODY.items() if k not in ("rules", "permissions")}
+    body["action"] = "check_key"
+    async with client() as http:
+        assert (await http.put(PATH, json=body)).status_code == 401
+        for extra in (dict(action="arm"), dict(consent=1), dict(consent=False), dict(token=""), dict(scope=None),
+                      dict(rules=STOPS), dict(permissions=BODY["permissions"]), dict(revision=False)):
+            res = await http.put(PATH, json={**body, **extra}, headers=auth())
+            assert res.status_code == 422 and BODY["token"] not in res.text
+        assert not seen
+        res = await http.put(PATH, json=body, headers=auth())
+        assert res.status_code == 200 and "no-store" in res.headers["cache-control"]
+        assert BODY["token"] not in res.text and res.json()["write_verified"] is False
+        assert seen == ["rate", "read"]
