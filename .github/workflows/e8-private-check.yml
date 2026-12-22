@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'qa/e8-private/**'
+      - 'backend/app/services/guardian_pro/entry_guard.py'
+      - 'qa/e8-extension/**'
       - 'qa/e8-private-test.py'
       - '.github/workflows/e8-private-check.yml'
 permissions:
@@ -17,12 +19,16 @@ jobs:
           persist-credentials: false
       - name: Test the actual container without external networking
         run: |
-          set -eu
+          set -euo pipefail
           node --check qa/e8-private/check.js
           docker build -f qa/e8-private/Dockerfile -t private-check .
           docker run --rm --network none --entrypoint /bin/bash private-check -c 'if bash signed/run.sh; then exit 1; fi'
           sed 's|python -m uvicorn signed.server:create .*|PYTHONPATH=/check/backend:/check/backend/signed python /tmp/check.py|; /--workers 1/d' qa/e8-private/run.sh > "$RUNNER_TEMP/check.sh"
-          docker run --rm --network none --cpus 1 --memory 1g --entrypoint /bin/bash \
+          for mode in exposure expiry; do
+            if [ "$mode" = expiry ]; then
+              sed -i 's|PYTHONPATH=/check/backend:/check/backend/signed python|CHECK_EXPIRY=1 PYTHONPATH=/check/backend:/check/backend/signed python|' "$RUNNER_TEMP/check.sh"
+            fi
+            docker run --rm --network none --cpus 1 --memory 1g --entrypoint /bin/bash \
             -v "$RUNNER_TEMP/check.sh:/tmp/check.sh:ro" -v "$PWD/qa/e8-private-test.py:/tmp/check.py:ro" \
             -e PYTHONPATH=/check/backend -e RAILWAY_PUBLIC_DOMAIN=qa-guardian.up.railway.app \
             -e RAILWAY_ENVIRONMENT_NAME=guardian-qa -e RAILWAY_SERVICE_NAME=guardian-e8-check \
@@ -31,3 +37,4 @@ jobs:
             -e QA_RESET=test -e QA_OBSERVED=test -e QA_ACCOUNT=test -e QA_SIZE=5000000 \
             -e QA_OWNER="$(openssl rand -hex 32)" -e QA_SALT="$(openssl rand -hex 32)" \
             private-check /tmp/check.sh | grep PRIVATE_GUARDIAN_SIGNIN_OK
+          done

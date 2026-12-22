@@ -1,4 +1,6 @@
 """Offline signed-login test. The key and identities exist only in this process."""
+import asyncio
+import httpx
 import os
 import re
 import time
@@ -67,7 +69,33 @@ def signed(nonce, **changes):
     return jwt.encode({**claims, **changes}, private, algorithm="RS256", headers={"kid":"fake"})
 
 
+async def transport_check():
+    origin = "https://trader-api.match-trader.com"
+    async with feed.ReadOnly(trust_env=False) as transport:
+        with patch.object(httpx.AsyncHTTPTransport, "handle_async_request", return_value=None) as send:
+            for method, url in [("POST", origin+"/v1/positions"), ("DELETE", origin+"/v1/positions"),
+                                ("GET", "https://example.invalid/v1/positions"), ("GET", origin+"/v1/orders"),
+                                ("GET", origin+":8443/v1/account"), ("GET", "http://trader-api.match-trader.com/v1/account")]:
+                try:
+                    await transport.handle_async_request(httpx.Request(method, url))
+                except ValueError:
+                    continue
+                raise AssertionError("Unexpected transport permission")
+            send.assert_not_called()
+            for path in feed.PATHS:
+                await transport.handle_async_request(httpx.Request("GET", origin+path))
+            assert send.await_count == 7
+
+
+async def cleanup_check(app):
+    await asyncio.wait_for(asyncio.shield(app.state.observation.task), timeout=5)
+    assert feed.crypto.KEYS_ENV not in os.environ and feed.gate.FLAG not in os.environ
+    for table in ("mtapi_credentials", "guardian_e8_trial_rules"):
+        assert await app.state.pool.fetchval("SELECT count(*) FROM " + table) == 0
+
+
 def run():
+    asyncio.run(transport_check())
     assert os.environ["QA_DB"].startswith("postgresql://guardianqa:")
     os.environ.update(QA_SALT=SALT, QA_ACCOUNT=server.digest(SALT+":e8:12345"))
     fake = Fake()
@@ -118,12 +146,17 @@ def run():
         assert c.get(path,headers={"Authorization":"Guardian "+"a"*43}).status_code != 200
         result = c.get(path,headers=auth).json()
         assert result["state"] == "clear" and 0 < result["ttl"] <= 5 and len(result["binding"]) == 64
-        fake.exposed = True
-        wait(lambda s:s["stage"] == "stopped_flat")
+        if os.environ.get("CHECK_EXPIRY"):
+            app.state.observation.until = time.monotonic()
+            wait(lambda s:s["stage"] == "ended")
+        else:
+            fake.exposed = True
+            wait(lambda s:s["stage"] == "stopped_flat")
+        c.portal.call(cleanup_check, app)
         assert c.get(path,headers=auth).status_code != 200
         c.cookies.clear()
         assert c.get("/app").status_code == 403
-        print("PRIVATE_GUARDIAN_SIGNIN_OK")
+    print("PRIVATE_GUARDIAN_SIGNIN_OK")
 
 
 if __name__ == "__main__":
