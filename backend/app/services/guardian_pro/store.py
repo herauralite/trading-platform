@@ -104,6 +104,10 @@ async def ensure_schema():
         await conn.execute(text("""CREATE INDEX IF NOT EXISTS guardian_pro_due
             ON guardian_pro_paper(checked_at) WHERE status = 'watching'"""))
 
+        from app.services.guardian_pro import entry_guard
+        if entry_guard.enabled():
+            await entry_guard.ensure_schema(conn)
+
 
 def engine():
     from app.core.database import engine as db
