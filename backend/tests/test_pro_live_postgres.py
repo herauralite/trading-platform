@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
 import os
+import time
 from uuid import uuid4
 
 import pytest
@@ -484,8 +485,10 @@ async def test_stop_update_requires_matching_broker_readback(linked, monkeypatch
                 "/v1/account": dict(login="12345", accessRight="FULL", accountType="DEMO", currency="USD"),
                 "/v1/positions": dict(positions=[trade]),
                 "/v1/symbols": dict(symbols=[dict(symbol="INDEX", pricePrecision=2, sessionOpen=True)]),
-                "/v1/quotes": dict(quotes=[dict(symbol="INDEX", timestamp=schemas.datetime_to_ms(
-                    datetime.now(timezone.utc)), bid=120, ask=121)]),
+                # The broker checks whole elapsed milliseconds. Rounding up a
+                # fresh mock quote can make it look 1 ms ahead of that clock.
+                "/v1/quotes": dict(quotes=[dict(symbol="INDEX", timestamp=time.time_ns() // 1_000_000,
+                                                bid=120, ask=121)]),
             }[path])
         assert request.method == "PATCH" and path == "/v1/positions/A"
         writes.append(json.loads(request.content))
