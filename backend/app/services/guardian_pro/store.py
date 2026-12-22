@@ -93,7 +93,10 @@ class NoGrant(Exception):
 
 
 async def ensure_schema():
+    from app.services.guardian_pro import entry_guard
     async with engine().begin() as conn:
+        if entry_guard.enabled():
+            await entry_guard.ensure_schema(conn)
         await conn.execute(text("""CREATE TABLE IF NOT EXISTS guardian_pro_paper (
             user_id TEXT NOT NULL, connection_id INTEGER NOT NULL REFERENCES mtapi_connections(id) ON DELETE CASCADE,
             revision BIGINT NOT NULL, generation INTEGER NOT NULL, setup_version INTEGER NOT NULL,

@@ -121,3 +121,17 @@ test('expired sign-in, network failure and timeout are reported, not swallowed',
   const garbled = loadWorker({ reply: () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('bad json') } }) })
   assert.deepEqual(plain(await garbled.send({ type: 'TALI_API', op: 'data', payload: { a: 1 } })), { ok: true, status: 200, body: null })
 })
+
+test('entry guard grant cannot authorize arbitrary URLs or leak through a content response',async()=>{
+  const lease='j'.repeat(43)
+  const w=loadWorker({storage:{tali_guard_lease:lease},reply:async()=>({ok:true,json:async()=>({state:'clear',ttl:6,secret:lease})})})
+  assert.equal(await w.send({type:'TALI_GUARD_READ'},{...PAGE,url:'https://example.invalid'}),undefined)
+  const r=await w.send({type:'TALI_GUARD_READ',url:'https://example.invalid'})
+  assert.deepEqual(plain(r),{state:'clear',ttl:6})
+  assert.equal(w.requests.length,1)
+  assert.equal(w.requests[0].url,'https://api.talitrade.com/guardian-pro/entry/browser/state')
+  assert.equal(w.requests[0].init.headers.Authorization,'Guardian '+lease)
+  assert.equal(w.requests[0].init.redirect,'error')
+  const unknown=loadWorker({storage:{tali_guard_lease:lease},reply:async()=>({ok:true,json:async()=>({state:'clear',ttl:55})})})
+  assert.equal((await unknown.send({type:'TALI_GUARD_READ'})).state,'unverified')
+})
