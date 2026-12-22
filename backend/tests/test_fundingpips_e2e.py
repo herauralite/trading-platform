@@ -249,7 +249,7 @@ def test_missing_balance_and_equity_stay_null_and_are_kept_separate(ctx):
         tok = await ctx.pair(ALICE)
         await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(balance=100250.0, equity=100180.0))
         await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(
-            balance=None, equity=None, timestamp=(datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()))
+            balance=None, equity=None, timestamp=datetime.now(timezone.utc).isoformat()))
         rows = await ctx.q("SELECT balance, equity FROM account_snapshots ORDER BY snapshot_time")
         assert [(r["balance"], r["equity"]) for r in rows] == [(100250.0, 100180.0), (None, None)]
     run(ctx, scenario)
@@ -274,12 +274,44 @@ def test_two_same_symbol_positions_survive_and_partial_close_keeps_the_other(ctx
     run(ctx, scenario)
 
 
+def test_guarded_partial_and_duplicate_position_rows_preserve_unseen_positions(ctx):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        first = {"symbol": "EURUSD", "direction": "Buy", "openedAt": "2026-01-01T12:00:00Z"}
+        second = {**first, "symbol": "GBPUSD"}
+
+        async def send(rows, count, flag):
+            response = await ctx.http.post("/extension/data", headers=bearer(token), json=heartbeat(
+                accountSizeSource="reported", positions=rows, openPositionCount=count, hasPositions=flag))
+            assert response.status_code == 200
+            return {r["symbol"] for r in await ctx.q("SELECT symbol FROM positions WHERE is_active")}
+
+        both = {"EURUSD", "GBPUSD"}
+        assert await send([first, second], 2, True) == both
+        assert await send([], None, None) == both
+        assert await send([first], 2, None) == both
+        assert await send([first, first], 2, True) == both
+        assert await send([first], 1, True) == {"EURUSD"}
+        assert await send([], 0, False) == set()
+    run(ctx, scenario)
+
+
 def test_flat_account_closes_all_positions_but_a_missing_list_does_not(ctx):
     async def scenario():
         tok = await ctx.pair(ALICE)
         await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat())
         # A scrape that found no position rows but says positions exist must not close anything.
         await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(positions=[], hasPositions=True))
+        assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
+        # A balance-only scrape with no position fields cannot close the previous position either.
+        unknown = heartbeat(positions=[])
+        del unknown["hasPositions"], unknown["openPositionCount"]
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=unknown)).status_code == 200
+        assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
+        legacy = heartbeat(positions=[], hasPositions=False, openPositionCount=0,
+                           accountSize=10000, accountType="2step_master",
+                           riskPerTradeIdea={"applicable": False})
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=legacy)).status_code == 200
         assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
         # The page says the account is flat: everything is closed.
         await ctx.http.post("/extension/data", headers=bearer(tok), json=heartbeat(positions=[], hasPositions=False, openPositionCount=0))
@@ -752,4 +784,199 @@ def test_payout_says_when_it_has_no_live_inputs_instead_of_assuming_a_flat_accou
         await _age_heartbeat(ctx, ACCT_A, main.ACCOUNT_DATA_TTL_SECONDS + 600)
         stale = (await ctx.http.get("/extension/payout", params={"account_id": ACCT_A}, headers=session(ALICE))).json()
         assert stale["inputs_available"] is False
+    run(ctx, scenario)
+
+
+def test_unknown_size_trade_ingest_does_not_assume_a_10000_limit(ctx):
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        pending = trade(pnl=24000.0, accountSize=None, accountSizeSource="unknown")
+        first = await ctx.http.post("/extension/trade", headers=bearer(tok), json=pending)
+        assert first.json()["persisted"] is True
+        await ctx.http.post("/extension/trade", headers=bearer(tok), json=pending)
+        bounded = trade(pnl=25000.0, accountSize=10000, accountSizeSource="reported")
+        assert (await ctx.http.post("/extension/trade", headers=bearer(tok), json=bounded)).json()["persisted"] is False
+        assert [float(row["pnl"]) for row in await ctx.q("SELECT pnl FROM trades")] == [24000.0]
+    run(ctx, scenario)
+
+@pytest.mark.parametrize("guarded", [False, True], ids=["v12", "guarded203"])
+def test_unkeyed_scraped_legs_do_not_invent_completeness(ctx, guarded):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        first = {"symbol": "US30", "direction": "Buy", "volume": 1, "openPrice": 42000, "profit": 5}
+        other = {**first, "symbol": "EURUSD", "openPrice": 1.11}
+        second = {**first, "openPrice": 42100}
+        async def send(rows):
+            payload = heartbeat(accountType="2step_eval", positions=rows, hasPositions=True,
+                                openPositionCount=len(rows), riskPerTradeIdea={"applicable": False})
+            if guarded:
+                payload.update(accountSizeSource="reported", accountTypeSource="reported")
+            response = await ctx.http.post("/extension/data", headers=bearer(token), json=payload)
+            assert response.status_code == 200, response.text
+            return {r["average_entry"]: r["position_key"] for r in await ctx.q(
+                "SELECT position_key, average_entry FROM positions WHERE is_active")}
+        original = await send([first, other])
+        assert set(original) == {42000, 1.11}
+        assert await send([first, {**first, "profit": 6}]) == original
+        distinct = await send([first, second, other])
+        assert len(distinct) == 3
+        # Distinct display legs alone do not prove that an unrelated position is gone.
+        assert await send([first, second]) == distinct
+        assert await send([second, first, other]) == distinct
+        assert await send([second]) == ({42100: distinct[42100]} if guarded else distinct)
+    run(ctx, scenario)
+
+
+@pytest.mark.parametrize("concurrent", [False, True], ids=["sequential", "concurrent"])
+def test_stale_observation_cannot_close_reopen_or_replace_new_state(ctx, concurrent):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        base = datetime.now(timezone.utc) - timedelta(seconds=10)
+        pos = {"symbol": "US30", "direction": "Buy", "volume": 1, "openPrice": 42000, "profit": 2}
+        def sample(offset, rows, balance):
+            return heartbeat(positions=rows, openPositionCount=len(rows), hasPositions=bool(rows),
+                             accountSizeSource="reported", balance=balance,
+                             timestamp=(base + timedelta(seconds=offset)).isoformat())
+        async def post(body):
+            r = await ctx.http.post("/extension/data", headers=bearer(token), json=body)
+            assert r.status_code == 200, r.text
+        async def deliver(newer, older):
+            if concurrent:
+                await asyncio.gather(post(newer), post(older))
+            else:
+                await post(newer)
+                await post(older)
+        await post(sample(0, [pos], 10000))
+        await deliver(sample(3, [pos], 11000), sample(1, [], 9000))
+        assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
+        await deliver(sample(6, [], 12000), sample(4, [pos], 8000))
+        await post({**sample(7, [pos], 7000), "timestamp": None})
+        await post(sample(600, [pos], 5000))
+        await post(sample(6, [pos], 6000))
+        assert await ctx.q("SELECT 1 FROM positions WHERE is_active") == []
+        row = (await ctx.q("SELECT metadata->'last_heartbeat'->>'balance' AS balance FROM trading_accounts"))[0]
+        assert float(row["balance"]) == 12000
+        assert main.account_data_store[ACCT_A]["balance"] == 12000
+    run(ctx, scenario)
+
+def test_failed_heartbeat_transaction_keeps_previous_view_and_can_retry(ctx, monkeypatch):
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        async def post(payload):
+            return await ctx.http.post("/extension/data", headers=bearer(tok), json=payload)
+        assert (await post(heartbeat())).status_code == 200
+        cached = dict(main.account_data_store[ACCT_A])
+        flat = heartbeat(positions=[], hasPositions=False, openPositionCount=0, balance=90000)
+        async def fail_after_heartbeat(*args, **kwargs):
+            raise RuntimeError("synthetic failure after persisted heartbeat")
+        with monkeypatch.context() as patch:
+            patch.setattr(main, "db_link_account", fail_after_heartbeat)
+            with pytest.raises(RuntimeError, match="synthetic failure"):
+                await post(flat)
+        assert main.account_data_store[ACCT_A] == cached
+        assert len(await ctx.q("SELECT 1 FROM positions WHERE is_active")) == 1
+        assert not await ctx.q("SELECT 1 FROM account_snapshots WHERE balance=90000")
+        assert (await ctx.q("SELECT metadata->'last_heartbeat'->>'timestamp' AS ts FROM trading_accounts"))[0]["ts"] == cached["timestamp"]
+        assert (await post(flat)).status_code == 200
+        assert not await ctx.q("SELECT 1 FROM positions WHERE is_active")
+        assert main.account_data_store[ACCT_A]["balance"] == 90000
+    run(ctx, scenario)
+
+
+def test_freshness_and_unreconciled_count_survive_rehydration(ctx):
+    async def scenario():
+        tok = await ctx.pair(ALICE)
+        first = {"symbol":"EURUSD", "direction":"Buy", "volume":1, "openPrice":1.1}
+        prior = datetime.now(timezone.utc) - timedelta(seconds=90)
+        sample = heartbeat(timestamp=prior.isoformat(), positions=[first, {**first, "openPrice":1.2}], openPositionCount=2)
+        assert (await ctx.http.post("/extension/data", headers=bearer(tok), json=sample)).status_code == 200
+        main.account_data_store.clear()
+        entry = (await ctx.http.get("/extension/status", headers=bearer(tok))).json()["accounts"][ACCT_A]
+        assert entry["openPositionCount"] == 2 and entry["positionsReconciled"] is False
+        fresh = entry["freshness"]
+        assert fresh["received_age_seconds"] < 15
+        assert fresh["client_timestamp_age_seconds"] >= 90
+        assert fresh["age_seconds"] >= 90
+        # A recent receipt cannot extend liveness beyond the client's timestamp window.
+        main.account_data_store[ACCT_A]["timestamp"] = (prior - timedelta(seconds=60)).isoformat()
+        assert not main.get_live_account(ACCT_A)
+    run(ctx, scenario)
+
+
+def test_clock_rejection_warning_restart_and_notification_retry(ctx):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        bad = heartbeat(closedTrades=[CLOSE], timestamp=(datetime.now(timezone.utc) + timedelta(hours=3)).isoformat())
+        ctx.telegram_failures = 1
+        async def send(packet):
+            return await ctx.http.post("/extension/data", headers=bearer(token), json=packet)
+        first = await send(bad)
+        assert first.status_code == 503 and first.json()["stateAccepted"] is False
+        second = (await send(bad)).json()
+        assert second["stateDisposition"] == "clock_window" and "balance" not in second
+        assert second["closedTradesSettled"] == 1
+        assert (await send(bad)).json()["closedTradesSettled"] == 1
+        assert len(await _receipts(ctx)) == 1
+        main.account_data_store.clear()
+        status = (await ctx.http.get("/extension/status", headers=session(ALICE))).json()
+        assert ACCT_A not in status["accounts"] and status["stale_accounts"][ACCT_A]["clockWarning"]
+        assert (await send(heartbeat())).json()["stateAccepted"]
+        status = (await ctx.http.get("/extension/status", headers=session(ALICE))).json()
+        assert ACCT_A in status["accounts"] and ACCT_A not in status["stale_accounts"]
+    run(ctx, scenario)
+
+
+def test_persisted_future_clock_correction_cannot_reopen_from_replay(ctx):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        async def send(packet):
+            return (await ctx.http.post("/extension/data", headers=bearer(token), json=packet)).json()
+        now = datetime.now(timezone.utc)
+        future = now + timedelta(hours=3)
+        poisoned = heartbeat(timestamp=future.isoformat())
+        assert (await send(heartbeat()))["stateAccepted"]
+        async with ctx.db.begin() as conn:
+            await conn.execute(text("""UPDATE trading_accounts SET metadata = jsonb_set(
+                jsonb_set(metadata, '{last_heartbeat,timestamp}', to_jsonb(CAST(:stamp AS text))),
+                '{last_heartbeat,received_at}', to_jsonb(CAST(:receipt AS text)))"""),
+                {"stamp": future.isoformat(), "receipt": (now - timedelta(minutes=1)).isoformat()})
+        main.account_data_store.clear()
+        status = (await ctx.http.get("/extension/status", headers=session(ALICE))).json()
+        assert status["stale_accounts"][ACCT_A]["clockWarning"]
+        delayed = heartbeat(timestamp=(now - timedelta(seconds=45)).isoformat())
+        assert (await send(delayed))["stateDisposition"] == "recovery_wait"
+        flat = heartbeat(timestamp=now.isoformat(), positions=[], hasPositions=False, openPositionCount=0)
+        assert (await send(flat))["stateAccepted"]
+        assert (await send(flat))["stateDisposition"] == "out_of_order"
+        assert (await send(poisoned))["stateAccepted"] is False
+        assert await ctx.q("SELECT 1 FROM positions WHERE is_active") == []
+    run(ctx, scenario)
+
+
+@pytest.mark.parametrize("offset,paused", [(-600, False), (600, True)])
+def test_clock_attempt_keeps_accepted_history_and_freshness(ctx, offset, paused):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        now = datetime.now(timezone.utc)
+        async def send(stamp, balance, **fields):
+            packet = heartbeat(timestamp=stamp.isoformat(), balance=balance, **fields)
+            return (await ctx.http.post("/extension/data", headers=bearer(token), json=packet)).json()
+        async def status():
+            return (await ctx.http.get("/extension/status", headers=session(ALICE))).json()
+        assert (await send(now, 100250, accountSizeSource="reported"))["stateAccepted"]
+        original = (await status())["accounts"][ACCT_A]
+        ack = await send(now + timedelta(seconds=offset), 900000, **({"accountSizeSource": "reported"} if paused else {"riskPerTradeIdea": {}}))
+        for cold in (False, True):
+            if cold:
+                main.account_data_store.clear()
+            body = await status()
+            account = body["stale_accounts" if paused else "accounts"][ACCT_A]
+            assert account["balance"] == original["balance"]
+            assert account["last_updated"] == original["last_updated"]
+            fresh = account["freshness"]
+            assert fresh["accepted_observation_at"] == original["timestamp"]
+            assert fresh["accepted_received_at"] == original["last_updated"]
+            assert bool(fresh["clock_warning_at"]) == paused
+            assert fresh["last_attempt_at"] > fresh["accepted_received_at"]
+        assert ack["stateAccepted"] is False and ack["telegramLinked"] is True
     run(ctx, scenario)

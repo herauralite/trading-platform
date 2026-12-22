@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import contextvars
+import math
 from datetime import datetime, timezone, timedelta
 from typing import Any
 import hashlib
@@ -1738,13 +1739,13 @@ async def _perform_fundingpips_external_probe(run: dict[str, Any], config_row: d
     }
 
 
-async def ingest_account_snapshot(payload: dict[str, Any]) -> bool:
-    account = await upsert_trading_account(payload)
+async def ingest_account_snapshot(payload: dict[str, Any], *, conn=None) -> bool:
+    account = await upsert_trading_account(payload, conn=conn) if conn is not None else await upsert_trading_account(payload)
     snapshot_time = _parse_dt(payload.get("timestamp")) or datetime.now(timezone.utc)
     account_user_id = _normalize_user_id(account.get("user_id") or payload.get("user_id"))
     connector_type = _normalize_connector(payload.get("connector_type") or account.get("connector_type"))
-    async with engine.begin() as conn:
-        latest = (await conn.execute(text("""
+    async with (engine.begin() if conn is None else contextlib.nullcontext(conn)) as db:
+        latest = (await db.execute(text("""
             SELECT snapshot_time, balance, equity, drawdown, risk_used
             FROM account_snapshots
             WHERE trading_account_id = :aid
@@ -1763,7 +1764,7 @@ async def ingest_account_snapshot(payload: dict[str, Any]) -> bool:
             if within_window and unchanged:
                 return False
 
-        await conn.execute(text("""
+        await db.execute(text("""
             INSERT INTO account_snapshots (
                 trading_account_id, snapshot_time, balance, equity, drawdown, risk_used, source_metadata
             ) VALUES (
@@ -1786,13 +1787,13 @@ async def ingest_account_snapshot(payload: dict[str, Any]) -> bool:
             is_connected=True,
             last_sync_at=snapshot_time,
             last_activity_at=snapshot_time,
-            metadata={"source": "ingest_account_snapshot"},
+            metadata={"source": "ingest_account_snapshot"}, conn=conn,
         )
     return True
 
 
-async def ingest_position(payload: dict[str, Any]) -> str:
-    account = await upsert_trading_account(payload)
+async def ingest_position(payload: dict[str, Any], *, conn=None) -> str:
+    account = await upsert_trading_account(payload, conn=conn) if conn is not None else await upsert_trading_account(payload)
     now = datetime.now(timezone.utc)
     position_key = payload.get("position_key") or compute_position_key(payload.get("symbol"), payload.get("side"), payload.get("opened_at"))
     params = {
@@ -1809,8 +1810,8 @@ async def ingest_position(payload: dict[str, Any]) -> str:
         "last_seen_at": now,
         "source_metadata": json.dumps(payload.get("source_metadata") or {}),
     }
-    async with engine.begin() as conn:
-        await conn.execute(text("""
+    async with (engine.begin() if conn is None else contextlib.nullcontext(conn)) as db:
+        await db.execute(text("""
             INSERT INTO positions (
                 trading_account_id, symbol, side, size, average_entry, unrealized_pnl,
                 stop_loss, take_profit, opened_at, position_key,
@@ -1839,14 +1840,14 @@ async def ingest_position(payload: dict[str, Any]) -> str:
     return position_key
 
 
-async def deactivate_missing_positions(trading_account_id: int, seen_position_keys: list[str], allow_empty_snapshot: bool = False) -> int:
+async def deactivate_missing_positions(trading_account_id: int, seen_position_keys: list[str], allow_empty_snapshot: bool = False, *, conn=None) -> int:
     seen_position_keys = [k for k in seen_position_keys if k]
     if not seen_position_keys and not allow_empty_snapshot:
         return 0
 
-    async with engine.begin() as conn:
+    async with (engine.begin() if conn is None else contextlib.nullcontext(conn)) as db:
         if seen_position_keys:
-            result = await conn.execute(text("""
+            result = await db.execute(text("""
                 UPDATE positions
                 SET is_active = FALSE,
                     closed_at = COALESCE(closed_at, NOW()),
@@ -1856,7 +1857,7 @@ async def deactivate_missing_positions(trading_account_id: int, seen_position_ke
                   AND (position_key IS NULL OR NOT (position_key = ANY(:keys)))
             """), {"aid": trading_account_id, "keys": seen_position_keys})
         else:
-            result = await conn.execute(text("""
+            result = await db.execute(text("""
                 UPDATE positions
                 SET is_active = FALSE,
                     closed_at = COALESCE(closed_at, NOW()),
@@ -1867,19 +1868,32 @@ async def deactivate_missing_positions(trading_account_id: int, seen_position_ke
     return result.rowcount or 0
 
 
+def validate_trade_pnl(raw, account_size=None) -> tuple[float | None, str | None]:
+    if isinstance(raw, bool):
+        return None, "Trade rejected: pnl is invalid"
+    try:
+        pnl = float(raw) if raw not in (None, "") else None
+    except (TypeError, ValueError, OverflowError):
+        pnl = None
+    if pnl is None or not math.isfinite(pnl):
+        return None, "Trade rejected: pnl is missing or invalid"
+    try:
+        size = float(account_size) if account_size is not None else None
+    except (TypeError, ValueError, OverflowError):
+        size = None
+    if size is not None and math.isfinite(size) and size > 0 and abs(pnl) > size:
+        return None, "Trade rejected: pnl exceeds account_size"
+    return pnl, None
+
+
 async def ingest_trade(payload: dict[str, Any]) -> bool:
     account = await upsert_trading_account(payload)
     account_user_id = _normalize_user_id(account.get("user_id") or payload.get("user_id"))
     connector_type = _normalize_connector(payload.get("connector_type") or account.get("connector_type"))
-    account_size = payload.get("account_size") or account.get("account_size") or 10000
-    pnl = payload.get("pnl")
-    try:
-        pnl = float(pnl) if pnl is not None and pnl != "" else None
-    except (TypeError, ValueError):
-        pnl = None
-    # A closed trade without a P&L is unknown, not zero: storing 0 would corrupt win rate and totals.
-    rejection = "Trade rejected: pnl is missing" if pnl is None else (
-        "Trade rejected: pnl exceeds account_size" if abs(pnl) > account_size else None)
+    account_size = payload.get("account_size") or account.get("account_size")
+    if payload.get("account_size_source") in {"estimated", "unknown", "stale"}:
+        account_size = None
+    pnl, rejection = validate_trade_pnl(payload.get("pnl"), account_size)
     if rejection:
         if account_user_id:
             await upsert_connector_lifecycle(
