@@ -88,7 +88,10 @@ async def exercise(browser, width, session, token, handle, advance, isolated):
             if req.method == "PUT":
                 data = req.post_data_json
                 actions.append(data["action"])
-                if data["action"] == "arm":
+                if data["action"] == "check_key":
+                    assert data["token"] == token and data["consent"] is True
+                    assert set(data) == {"token", "scope", "consent", "revision", "action"}
+                elif data["action"] == "arm":
                     assert data["token"] == token and data["consent"] is True
                     assert data["permissions"] == {"stops": True, "exits": False}
                     assert data["rules"]["trail"] and not (data["rules"]["profit"] or data["rules"]["buffer"])
@@ -142,6 +145,19 @@ async def exercise(browser, width, session, token, handle, advance, isolated):
             }""")
         await page.locator("#top [data-guardian-pro]").click()
         panel = page.locator("#gp")
+        await panel.locator('[data-pro="demo-key"]').click()
+        check = panel.locator('[data-pro="check-key"]')
+        key = panel.locator("[data-broker-token]")
+        await expect(check).to_be_disabled()
+        await expect(panel.locator('[data-pro="live-arm"]')).to_have_count(0)
+        await key.fill(token)
+        assert not actions
+        await check.click()
+        await expect(panel).to_contain_text("Demo login matched")
+        await expect(key).to_have_count(0)
+        assert actions == ["check_key"]
+        assert token not in await page.evaluate("JSON.stringify([localStorage,sessionStorage,location.href])")
+        await panel.locator('[data-pro="back-key"]').click()
         for name in ("profit", "buffer"):
             control = panel.locator(f'[data-rule="{name}"]')
             await expect(control).to_be_disabled()
@@ -156,22 +172,22 @@ async def exercise(browser, width, session, token, handle, advance, isolated):
         await expect(consent).to_have_count(1)
         await key.fill(token)
         await expect(arm).to_be_disabled()
-        assert not actions
+        assert actions == ["check_key"]
         await consent.check()
         await expect(arm).to_be_enabled()
-        assert not actions
+        assert actions == ["check_key"]
         await arm.click()
         stop = panel.locator('[data-pro="stop"]')
         await expect(stop).to_be_visible()
         await expect(key).to_have_count(0)
-        assert actions == ["arm"]
+        assert actions == ["check_key", "arm"]
         assert token not in await page.evaluate("JSON.stringify([localStorage,sessionStorage,location.href])")
         await advance()
         await panel.locator('[data-pro="live-refresh"]').click()
         await expect(panel.locator("[data-record]")).to_contain_text("INDEX stop 115")
         await stop.click()
         await expect(panel.locator("[data-title]")).to_have_text("Live stopped")
-        assert actions == ["arm", "stop"] and not failures, failures
+        assert actions == ["check_key", "arm", "stop"] and not failures, failures
     finally:
         await context.close()
 
@@ -200,6 +216,8 @@ async def test_stop_only_workspace(linked, monkeypatch, width, isolated):
                 k: headers[k] for k in ("authorization", "content-type") if k in headers})
             assert reply.status_code == 200
             assert "no-store" in reply.headers["cache-control"]
+            if method == "PUT" and json.loads(body)["action"] == "check_key":
+                assert not broker.writes and not await _secret(db) and not await _history(db)
             return reply.status_code, reply.json()
 
         async def advance():

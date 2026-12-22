@@ -83,11 +83,16 @@ def _live_body(raw):
         raise ValueError
     if action in ("stop", "acknowledge") and set(data) == {"action", "revision"}:
         return data
-    if (action != "arm" or set(data) != {"action", "revision", "rules", "token", "consent", "permissions", "scope"}
+    fields = {"action", "revision", "token", "consent", "scope"}
+    if action == "arm":
+        fields.update(("rules", "permissions"))
+    if (action not in ("arm", "check_key") or set(data) != fields
             or not isinstance(data["scope"], str) or not re.fullmatch(r"[0-9a-f]{64}", data["scope"])
             or data.pop("consent") is not True or not isinstance(data["token"], str)
             or not re.fullmatch(r"[A-Za-z0-9._~-]{20,4096}", data["token"])):
         raise ValueError
+    if action == "check_key":
+        return data
     rules = data["rules"] = policy.validate_rules(data["rules"])
     permissions = data.pop("permissions")
     if (not isinstance(permissions, dict) or set(permissions) != {"stops", "exits"}
@@ -112,8 +117,11 @@ async def change_live(connection_id: int, request: Request, response: Response,
             if len(raw) > 8192:
                 raise ValueError
         data = _live_body(raw)
-        if data["action"] == "arm":
+        if data["action"] in ("arm", "check_key"):
             await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.Policy("pro_live_arm", 5, 600))
+        if data["action"] == "check_key":
+            return await live.check_key(principal.user_id, connection_id, data["revision"],
+                                        token=data["token"], scope=data["scope"])
         return await live.change(principal.user_id, connection_id, **data)
     except NotFound:
         raise HTTPException(404, "Account unavailable.") from None

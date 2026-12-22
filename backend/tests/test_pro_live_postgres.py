@@ -641,3 +641,60 @@ async def test_http_exit_batch_readback_and_emergency_halt(linked, monkeypatch, 
     assert writes == [(k, a["action_id"]) for k, a in zip("AB" if complete else "A", actions)]
     assert [e.details["action_id"] for e in events[2:-1]] == [key for _, key in writes[:confirmed]]
     assert TOKEN not in str(events) and TOKEN not in str(state)
+
+
+async def test_demo_key_read_only_even_flat(linked, monkeypatch):
+    db, _, broker, _ = linked
+    assert "key_check_scope" not in await live.read(OWNER, 1)
+    config = json.loads(os.environ[live.PREFIX+"EXECUTION_ACCOUNTS"])
+    config["1"]["firm_clearance"]["actions"] = "tighten_stops"
+    monkeypatch.setenv(live.PREFIX+"EXECUTION_ACCOUNTS", json.dumps(config))
+    async with db.begin() as conn:
+        await conn.execute(text("DELETE FROM mtapi_positions"))
+    state = await live.read(OWNER, 1)
+    assert not state["eligible"] and "review" not in state
+    scope = state["key_check_scope"]
+    reads = []
+
+    async def flat(self):
+        reads.append("positions")
+        return []
+
+    monkeypatch.setattr(broker, "positions", flat)
+    with pytest.raises(read_models.NotFound):
+        await live.check_key(OTHER, 1, 0, token=TOKEN, scope=scope)
+    with pytest.raises(store.Conflict):
+        await live.check_key(OWNER, 1, 0, token=TOKEN, scope="0"*64)
+    with pytest.raises(Halt):
+        monkeypatch.setattr(broker, "login", "56789")
+        await live.check_key(OWNER, 1, 0, token=TOKEN, scope=scope)
+    assert not reads
+    monkeypatch.setattr(broker, "login", "12345")
+    result = await live.check_key(OWNER, 1, 0, token=TOKEN, scope=scope)
+    assert result == {"matched": True, "write_verified": False, "revision": 0}
+    assert reads == ["positions"]
+    assert not broker.writes and not await _secret(db) and not await _history(db)
+    assert (await live.read(OWNER, 1))["revision"] == 0
+
+
+async def test_demo_check_fences_relink_and_cannot_arm(linked, monkeypatch):
+    db, _, broker, _ = linked
+    config = json.loads(os.environ[live.PREFIX+"EXECUTION_ACCOUNTS"])
+    config["1"]["firm_clearance"]["actions"] = "tighten_stops"
+    monkeypatch.setenv(live.PREFIX+"EXECUTION_ACCOUNTS", json.dumps(config))
+    state = await live.read(OWNER, 1)
+    scope = state["key_check_scope"]
+    with pytest.raises(Halt):
+        await live.change(OWNER, 1, "arm", 0, token=TOKEN, scope=scope, rules=STOPS)
+    with pytest.raises(store.Conflict):
+        await live.check_key(OWNER, 1, 0, token=TOKEN, scope=state["review"]["scope"])
+
+    async def relink(self):
+        async with db.begin() as conn:
+            await conn.execute(text("UPDATE mtapi_connections SET generation=generation+1"))
+        return []
+
+    monkeypatch.setattr(broker, "positions", relink)
+    with pytest.raises((Halt, store.Conflict, read_models.NotFound)):
+        await live.check_key(OWNER, 1, 0, token=TOKEN, scope=scope)
+    assert not broker.writes and not await _secret(db) and not await _history(db)

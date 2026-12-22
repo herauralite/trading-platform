@@ -1,4 +1,4 @@
-// The account gate, decisions and revision all come from the API. Broker credentials are submitted once from live review.
+// The account gate, decisions and revision all come from the API. Demo identity checks and live consent use separate, single-use forms.
 globalThis.createProtection = function ({ context, request, show, replay, escape: e, membership, replaceKey }) {
   const defaults = {breakeven:true,be_at:100,trail:true,trail_at:150,trail_gap:50,
     buffer:true,buffer_usd:100,profit:false,profit_usd:300,giveback_usd:100}
@@ -174,7 +174,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       else status(p)
       notice(p,'')
     }else if(p.mode==='failed'||p.mode==='live'||before?.live?.revision!==d.live?.revision||
-        before?.live?.eligible!==d.live?.eligible||before?.live?.review?.scope!==d.live?.review?.scope||
+        before?.live?.key_check_scope!==d.live?.key_check_scope||before?.live?.eligible!==d.live?.eligible||before?.live?.review?.scope!==d.live?.review?.scope||
         before?.live?.review?.allow_exits!==d.live?.review?.allow_exits||before?.revision!==d.revision||p.live&&before?.fresh_history!==d.fresh_history){
       start(p)
       notice(p,'Account status changed. Review the latest rules.')
@@ -205,7 +205,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
         }else if(panel.mode==='status'){
           panel.root.querySelector('[data-title]').textContent='Check status'
           notice(panel,'Status unavailable. Refresh to check your paper watch.')
-        }else if(panel.live)uncertain(panel)
+        }else if(panel.mode==='key-check')return open()
+        else if(panel.live)uncertain(panel)
       }
     }
   }
@@ -217,7 +218,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     wipe(p)
     p.mode=mode
     p.root.dataset.step=mode
-    p.root.innerHTML='<div class="gpIdentity"><span>'+e(p.name)+'</span><b>'+(p.live?(mode==='live'?'Broker account':'Live setup'):'Paper only')+'</b></div><div role="status" data-stop-check></div>'+body+'<div class="gpError" data-notice role="alert"></div>'
+    p.root.innerHTML='<div class="gpIdentity"><span>'+e(p.name)+'</span><b>'+(mode==='key-check'?'Demo · Read only':p.live?(mode==='live'?'Broker account':'Live setup'):'Paper only')+'</b></div><div role="status" data-stop-check></div>'+body+'<div class="gpError" data-notice role="alert"></div>'
     refreshCheck()
     const dialog=q('#dialog')
     dialog.scrollTop=0
@@ -357,7 +358,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       p.data?.entitled?'Test these rules against synced positions. Your broker stays read-only.':
       'Free includes Guardian alerts and Intelligence. Pro previews how your rules would act.'
     paint(p,'edit','<div class="gpLead">'+modes+'<h3>Set your guardrails</h3><p>'+intro+'</p></div>'+
-      accessNote(p)+
+      accessNote(p)+demoButton(p)+
       (replaceKey&&eligible(context())&&!monitoring(p.data?.live)&&p.data?.status==='off'?button('replace-key','Replace linked API key'):'')+
       (restricted?'<p class="protectionOff">This login allows stop adjustments only. Guardian cannot close positions.</p>':
        stopsOnly?'<p class="protectionOff">Account exits need faster history checks. You can still use stop rules.</p>':'')+
@@ -403,6 +404,55 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     if(start)start.disabled=true
   }
   const permission=(message)=>'<label class="gpConsent"><input type="checkbox" data-live-consent autocomplete="off"><span>'+message+'</span></label>'
+  function canCheckKey(p){
+    const l=p.data?.live
+    return eligible(context())&&['off','stopped'].includes(l?.status)&&p.data.status!=='watching'&&
+      typeof l.key_check_scope==='string'&&/^[a-f0-9]{64}$/.test(l.key_check_scope)
+  }
+  const demoButton=p=>canCheckKey(p)?button('demo-key','Check demo key'):''
+  function demoKey(p){
+    if(!canCheckKey(p)||!['edit','live'].includes(p.mode))return
+    if(p.mode==='edit')p.rules=readEditor(p)
+    p.scope=p.data.live.key_check_scope
+    paint(p,'key-check','<div class="gpLead"><h3>Check demo key</h3>'+
+      '<p>Check the linked Match-Trader login and read open positions. No open trade is required.</p></div>'+
+      '<p>Your sync key stays unchanged. This check cannot start a watch, move stops or confirm trading permissions. Guardian does not save this key.</p>'+
+      '<div class="gpOptions"><label>Demo API token<input type="password" data-broker-token autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="4096"></label></div>'+
+      '<div class="gpActions">'+button('check-key','Check login only',true)+button('back-key','Back')+'</div>')
+    observeKey(p)
+  }
+  function observeKey(p){
+    unlockLive(p)
+    p.observer=new MutationObserver(()=>{if(!valid(p))wipe(p)})
+    p.observer.observe(q('#dialog'),{childList:true})
+  }
+  async function checkKey(p){
+    if(p.mode!=='key-check'||!canCheckKey(p)||p.scope!==p.data.live.key_check_scope)return
+    const input=p.root.querySelector('[data-broker-token]')
+    if(!input||!validKey(input))return
+    const body={action:'check_key',consent:true,revision:p.data.live.revision,scope:p.scope,token:input.value.trim()}
+    wipe(p)
+    p.busy=true
+    const seq=++readSeq
+    p.root.querySelectorAll('button,input').forEach(el=>el.disabled=true)
+    notice(p,'Checking the demo login…')
+    const guard=()=>valid(p)&&eligible(context())&&seq===readSeq
+    let matched=false
+    try{
+      const r=await request('/guardian-pro/live/'+p.id.slice(6),{token:p.token,method:'PUT',body,timeout:15000,guard})
+      matched=r?.matched===true&&r.write_verified===false&&r.revision===body.revision
+    }catch{/* Suppress all provider responses, including echoed input. */}
+    finally{delete body.token;p.busy=false}
+    if(!valid(p))return
+    if(!guard())return open()
+    paint(p,'key-check','<div class="gpLead"><h3 role="status">'+
+      (matched?'Demo login matched':'Could not verify demo login')+'</h3><p>'+
+      (matched?'Account and position reads passed. Stop update permissions remain unverified.':
+        'Check the selected account, key permissions and sync status, then refresh.')+'</p></div>'+
+      '<p>This check started no watch and saved no key. Your sync connection is unchanged.</p>'+
+      button('back-key','Back to Guardian',true))
+  }
+  const validKey=input=>/^[A-Za-z0-9._~-]{20,4096}$/.test(input.value.trim())
   function reviewLive(p){
     if(!canArm(p.data)||!eligible(context()))return uncertain(p)
     const r=p.rules,stops=r.breakeven||r.trail,exits=r.buffer||r.profit
@@ -425,10 +475,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       (stops?permission('I authorize Guardian to tighten existing stop losses on this account.'):'')+
       (exits?permission('I authorize Guardian to close covered positions at market, including at a loss.'):'')+
       '<div class="gpActions">'+button('live-arm','Start live protection',true)+button('edit','Edit rules')+'</div>')
-    unlockLive(p)
-    // A close via X, Escape or another dialog removes the root without calling clear().
-    p.observer=new MutationObserver(()=>{if(!valid(p))wipe(p)})
-    p.observer.observe(q('#dialog'),{childList:true})
+    observeKey(p)
   }
   function confirmed(p){
     const boxes=[...p.root.querySelectorAll('[data-live-consent]')]
@@ -437,6 +484,11 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     return boxes.length===required&&boxes.every(b=>b.checked)
   }
   function unlockLive(p){
+    if(p.mode==='key-check'){
+      const submit=p.root.querySelector('[data-pro="check-key"]')
+      if(submit)submit.disabled=p.busy||!validKey(p.root.querySelector('[data-broker-token]'))
+      return
+    }
     const btn=p.root.querySelector('[data-pro="live-arm"],[data-pro="acknowledge"]')
     if(!btn)return
     const input=p.root.querySelector('[data-broker-token]')
@@ -461,7 +513,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const controls=active?button('stop','Stop live protection',true):
       review?button('acknowledge','Confirm broker review',true):
       ((canArm(p.data)?button('live-mode','Set up again',true):'')+button('paper-mode','Paper mode'))
-    paint(p,'live','<div class="gpLead"><h3 data-title></h3></div>'+(l.status==='stopped'?accessNote(p):'')+
+    paint(p,'live','<div class="gpLead"><h3 data-title></h3></div>'+(l.status==='stopped'?accessNote(p)+demoButton(p):'')+
       (review?'<p class="protectionOff">Live actions are on hold. Check positions, fills and stops directly in Match-Trader before continuing.</p>'+
         (settling?'<small data-wait>Allow 45 seconds for pending requests to settle. Review after '+e(stamp(reviewAt(l)))+'.</small>':'')+
         permission('I reviewed this account in Match-Trader. Clear this warning and leave protection off.'):'')+
@@ -589,6 +641,9 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       const key=event.target.closest('button')?.dataset.pro
       if(!key||!valid(p)||p.busy)return
       event.stopPropagation()
+      if(key==='demo-key')return demoKey(p)
+      if(key==='check-key')return checkKey(p)
+      if(key==='back-key'&&p.mode==='key-check')return p.data.live.status==='stopped'?liveStatus(p):edit(p)
       if(key==='replace-key'&&replaceKey&&eligible(context())&&!monitoring(p.data?.live)&&p.data?.status==='off'){
         wipe(p)
         return replaceKey(p.id)

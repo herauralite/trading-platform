@@ -514,3 +514,67 @@ test('withdrawn exit rights erase pending consent even if the same scope is retu
   assert.ok(q('[data-rule=buffer]').disabled)
   assert.ok(requests.every(([,opts])=>!opts.method||opts.method==='GET'))
 })
+
+test('demo identity check works without a position and never arms or retains the key', async t=>{
+  const f=liveFixture(),{dom,data,q,pro,btn,requests,intercept}=f
+  t.after(()=>dom.window.close())
+  delete data.live.review
+  Object.assign(data.live,{eligible:false,key_check_scope:'d'.repeat(64)})
+  await pro.open()
+  btn('demo-key').click()
+  assert.equal(btn('live-arm'),null)
+  assert.ok(btn('check-key').disabled)
+  const key=fillSecret(f)
+  assert.equal(key.type,'password')
+  assert.equal(requests.length,1)
+  let submission
+  intercept((path,{method,body})=>{
+    submission=[path,method,body.action,body.scope,body.consent,Object.keys(body).sort()]
+    return {matched:true,write_verified:false,revision:4}
+  })
+  const check=btn('check-key')
+  check.click()
+  check.click()
+  await turn()
+  assert.deepEqual(submission,['/guardian-pro/live/7','PUT','check_key','d'.repeat(64),true,['action','consent','revision','scope','token']])
+  assert.equal(requests.length,2)
+  assert.equal(key.value,'')
+  assert.equal(requests.at(-1)[1].body.token,undefined)
+  assert.match(q('#dialog').textContent,/Demo login matched.*permissions remain unverified/)
+  assert.doesNotMatch(q('#dialog').innerHTML,/synthetic-fixture-credential/)
+  btn('back-key').click()
+  assert.equal(btn('live-mode'),null)
+  assert.equal(q('[data-broker-token]'),null)
+})
+test('demo check fails closed on approval loss, server error and changed account',async t=>{
+  const f=liveFixture(),{dom,data,q,pro,btn,requests,intercept,account}=f
+  t.after(()=>dom.window.close())
+  await pro.open()
+  assert.equal(btn('demo-key'),null)
+  data.live.key_check_scope='a'.repeat(64)
+  await pro.open()
+  btn('demo-key').click()
+  const field=fillSecret(f)
+  intercept(()=>({...data,live:{...data.live,key_check_scope:null}}))
+  await pro.sync(true)
+  assert.equal(field.value,'')
+  assert.equal(btn('check-key'),null)
+  intercept(()=>data)
+  await pro.open()
+  btn('demo-key').click()
+  fillSecret(f)
+  intercept(()=>{throw Error('synthetic-fixture-credential')})
+  btn('check-key').click()
+  await turn()
+  assert.match(q('#dialog').textContent,/Could not verify/)
+  assert.doesNotMatch(q('#dialog').innerHTML,/synthetic-fixture-credential/)
+  btn('back-key').click()
+  btn('demo-key').click()
+  const last=fillSecret(f)
+  const count=requests.length
+  account.id='mtapi:8'
+  btn('check-key').click()
+  pro.clear()
+  assert.equal(last.value,'')
+  assert.equal(requests.length,count)
+})
