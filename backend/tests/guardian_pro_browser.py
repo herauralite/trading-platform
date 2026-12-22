@@ -2,6 +2,9 @@
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from sqlalchemy import text
 import runpy
 import secrets
 from urllib.parse import parse_qs, urlsplit
@@ -28,12 +31,16 @@ ASSETS = set(QA["ASSETS"])
 READ, CHANGE = "/guardian-pro/1", "/guardian-pro/live/1"
 
 
-async def exercise(browser, width, session, token, handle, advance, isolated):
+async def exercise(browser, width, session, token, handle, advance, isolated, extension=None):
     """Intercept every origin. Only the two Guardian routes enter the in-process API."""
     site, api = (QA["SITE"], QA["API"]) if isolated else (FIXTURE["SITE"], FIXTURE["API"])
     assets = QA["assemble"]() if isolated else {}
     sign_ins = []
-    context = await browser.new_context(
+    if extension:
+        worker, client = extension
+        assets["protection.js"] = QA["once"](assets["protection.js"], "aigdpcmfcnnjkbdikpnblooomhjlkcao",
+                                               urlsplit(worker.url).hostname)
+    context = browser if extension else await browser.new_context(
         viewport={"width": width, "height": 850}, reduced_motion="reduce", service_workers="block",
         storage_state=None if isolated else {"cookies": [], "origins": [{"origin": site, "localStorage": [
             {"name": "tali_session_token_v1", "value": session}]}]})
@@ -44,6 +51,11 @@ async def exercise(browser, width, session, token, handle, advance, isolated):
         req = r.request
         url = urlsplit(req.url)
         origin, path = f"{url.scheme}://{url.netloc}", url.path
+        if extension and req.url == "https://ticket.test/orders" and req.method == "GET":
+            return await r.fulfill(content_type="text/html", body="""
+                <form data-testid="new-order-ticket"><button type="button" id="buy">Buy</button></form>
+                <button id="exit">Close position</button>
+                <script>window.seen=[];document.onclick=e=>seen.push(e.target.id)</script>""")
         if origin == site and req.method == "GET":
             name = "index.html" if path == "/app" else path.lstrip("/")
             if name not in ASSETS | {"index.html"}:
@@ -84,6 +96,29 @@ async def exercise(browser, width, session, token, handle, advance, isolated):
         if req.headers.get("authorization") != "Bearer " + session:
             failures.append("Unexpected session")
             return await reply({}, 401)
+        if extension and (req.method, path) in {
+                ("GET", "/guardian-pro/entry/1"), ("PUT", "/guardian-pro/entry/1"),
+                ("POST", "/guardian-pro/entry/1/pair")}:
+            status, payload = await handle(req.method, path, req.headers, req.post_data_buffer)
+            if req.method == "PUT":
+                assert req.post_data_json == {"cap_cents": 10000, "consent": True, "revision": 0}
+                assert payload["state"] == "daily_cap"
+            if req.method == "POST":
+                assert req.post_data_json == {"consent": True}
+                # Stub just the worker transport with a real response from the in-process API.
+                key = payload["pairing_key"]
+                reply_state = await client.get("/guardian-pro/entry/browser/state",
+                                               headers={"authorization": "Guardian " + key})
+                assert reply_state.json() == {"state": "daily_cap", "ttl": 0}
+                await worker.evaluate("""([key, data]) => {
+                    self.fetch = async (url, init) => {
+                        if (url !== 'https://guardian-api.talitrade.test/guardian-pro/entry/browser/state'
+                            || init.method !== 'GET' || init.credentials !== 'omit'
+                            || init.headers.Authorization !== 'Guardian '+key) throw Error('wrong request')
+                        return Response.json(data)
+                    }
+                }""", [key, reply_state.json()])
+            return await reply(payload, status)
         if (req.method, path) in {("GET", READ), ("PUT", CHANGE)}:
             if req.method == "PUT":
                 data = req.post_data_json
@@ -125,11 +160,20 @@ async def exercise(browser, width, session, token, handle, advance, isolated):
     page.set_default_timeout(8500)
     page.on("pageerror", lambda _: failures.append("Browser error"))
     try:
+        if extension:
+            await page.bring_to_front()
         await page.goto(site + "/app")
         if isolated:
             await expect(page.get_by_text("QA · Synthetic data only.", exact=False)).to_be_visible()
-            await page.frame_locator("#telegramWidget iframe").get_by_text("Sign in fixture").click()
-        await expect(page.locator("#main .sessionHome")).to_be_visible()
+            widget = page.frame_locator("#telegramWidget iframe").get_by_text("Sign in fixture")
+            if extension:
+                await widget.press("Enter")
+            else:
+                await widget.click()
+        if extension:
+            assert len(sign_ins) <= 1
+            await expect(page.locator("#telegramWidget iframe")).to_have_count(0, timeout=10000)
+        await expect(page.locator("#main .sessionHome")).to_be_visible(timeout=15000 if extension else 5000)
         assert len(sign_ins) == int(isolated)
         if isolated:
             assert await page.evaluate("""() => {
@@ -145,6 +189,25 @@ async def exercise(browser, width, session, token, handle, advance, isolated):
             }""")
         await page.locator("#top [data-guardian-pro]").click()
         panel = page.locator("#gp")
+        if extension:
+            await panel.locator('[data-pro="entry"]').click()
+            await panel.locator("[data-entry-cap]").fill("100")
+            await panel.locator("[data-entry-consent]").check()
+            await panel.locator('[data-pro="entry-save"]').click()
+            await expect(panel).to_contain_text("Daily cap reached")
+            await panel.locator("[data-entry-consent]").check()
+            await panel.locator('[data-pro="entry-pair"]').click()
+            await expect(panel).to_contain_text("Pairing sent")
+            ticket = await context.new_page()
+            await ticket.goto("https://ticket.test/orders")
+            banner = ticket.get_by_role("status")
+            await expect(banner).to_contain_text("2345")
+            await expect(banner).to_contain_text("Daily loss cap reached")
+            await ticket.click("#buy")
+            await ticket.click("#exit")
+            assert await ticket.evaluate("window.seen") == ["exit"]
+            assert not failures and not actions
+            return
         await panel.locator('[data-pro="demo-key"]').click()
         check = panel.locator('[data-pro="check-key"]')
         key = panel.locator("[data-broker-token]")
@@ -216,7 +279,7 @@ async def test_stop_only_workspace(linked, monkeypatch, width, isolated):
                 k: headers[k] for k in ("authorization", "content-type") if k in headers})
             assert reply.status_code == 200
             assert "no-store" in reply.headers["cache-control"]
-            if method == "PUT" and json.loads(body)["action"] == "check_key":
+            if path == CHANGE and method == "PUT" and json.loads(body)["action"] == "check_key":
                 assert not broker.writes and not await _secret(db) and not await _history(db)
             return reply.status_code, reply.json()
 
@@ -230,6 +293,10 @@ async def test_stop_only_workspace(linked, monkeypatch, width, isolated):
             assert broker.writes == [("A", 115)]
 
         async with async_playwright() as pw:
+            if isolated and width == 1280:
+                with monkeypatch.context() as scoped:
+                    await exercise_pairing(pw, scoped, client, db, session, handle)
+                assert not broker.writes and not await _secret(db) and not await _history(db)
             browser = await pw.chromium.launch(args=[
                 "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"])
             try:
@@ -281,3 +348,44 @@ async def exercise_entry_controls(browser, width):
         assert await page.evaluate("window.events") == ["exit", "submit", "protect"]
     finally:
         await page.close()
+
+
+async def exercise_pairing(pw, scoped, client, db, session, handle):
+    """Load MV3 only into a disposable test profile, with reserved hosts and DNS disabled."""
+    from tests.test_pro_entry_guard import feed, gate
+    scoped.setenv(gate.FLAG, "true")
+    scoped.setenv("TALITRADE_FIRM_RESET_PILOT", "1:1001")
+    facts = feed()
+
+    async def observations(*args, **kwargs):
+        return facts
+
+    scoped.setattr(gate.progress, "gather", observations)
+    async with db.begin() as conn:
+        await gate.ensure_schema(conn)
+        await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
+            VALUES (1,:stamp,50000,49900)"""), {"stamp": facts.summary_at})
+    source = APP.parents[1] / "extension"
+    with TemporaryDirectory() as tmp:
+        dest = Path(tmp) / "extension"
+        dest.mkdir()
+        for filename in ("manifest.json", "background.js", "entry-guard.js", "content.js", "popup.html", "popup.js"):
+            data = (source / filename).read_text(encoding="utf8")
+            for original, replacement in [("www.talitrade.com", "guardian.talitrade.test"),
+                                          ("api.talitrade.com", "guardian-api.talitrade.test"),
+                                          ("mtr-platform.fundingpips.com", "ticket.test"),
+                                          ("talitrade.com", "unused.test")]:
+                data = data.replace(original, replacement)
+            assert "fundingpips.com" not in data and "talitrade.com" not in data
+            (dest / filename).write_text(data, encoding="utf8")
+        context = await pw.chromium.launch_persistent_context(
+            str(Path(tmp) / "profile"), channel="chromium", headless=True, reduced_motion="reduce",
+            viewport={"width": 1280, "height": 850}, args=[
+                "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND",
+                f"--disable-extensions-except={dest}", f"--load-extension={dest}"])
+        try:
+            worker = (context.service_workers or [await context.wait_for_event("serviceworker", timeout=10000)])[0]
+            assert worker.url.startswith("chrome-extension://") and worker.url.endswith("/background.js")
+            await exercise(context, 1280, session, TOKEN, handle, None, True, (worker, client))
+        finally:
+            await context.close()
