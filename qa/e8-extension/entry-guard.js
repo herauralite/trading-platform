@@ -91,7 +91,11 @@
     }
     const order=/new.order|order.entry|place.order|quick.trade|one.click|market.order/i
     if(surface&&/^(?:open position|pending order)\b/i.test(heading.trim())&&!order.test(names))return false
-    const entryDialog=!!surface&&/^(?:(?:new|advanced|place|market) order|open new position)\b/i.test(heading.trim())
+    // A confirmation can already be open when the lease expires. Require
+    // explicit new-entry wording. A side or "order confirmation" alone can
+    // also describe a reduction or an edit to an existing order.
+    const entryDialog=!!surface&&(/^(?:(?:new|advanced|place|market) order|open new position)\b/i.test(heading.trim())||
+      /^confirm\s+(?:(?:a\s+)?new\s+(?:(?:market|pending|limit|stop)\s+)?order|(?:opening\s+)?(?:a\s+)?new\s+position)\b/i.test(heading.trim()))
     if(entryDialog&&(ev.type==='submit'||/^(?:buy|sell|place|submit|confirm|open)\b/i.test(caption)))return true
     const ownForm=form&&scope.includes(form)&&order.test(describe(form))
     // Generic submits and confirmations in broad trading panels can be exits.
