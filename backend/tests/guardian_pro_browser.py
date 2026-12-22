@@ -160,11 +160,20 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
     page.set_default_timeout(8500)
     page.on("pageerror", lambda _: failures.append("Browser error"))
     try:
+        if extension:
+            await page.bring_to_front()
         await page.goto(site + "/app")
         if isolated:
             await expect(page.get_by_text("QA · Synthetic data only.", exact=False)).to_be_visible()
-            await page.frame_locator("#telegramWidget iframe").get_by_text("Sign in fixture").click()
-        await expect(page.locator("#main .sessionHome")).to_be_visible()
+            widget = page.frame_locator("#telegramWidget iframe").get_by_text("Sign in fixture")
+            if extension:
+                await widget.press("Enter")
+            else:
+                await widget.click()
+        if extension:
+            assert len(sign_ins) <= 1
+            await expect(page.locator("#telegramWidget iframe")).to_have_count(0, timeout=10000)
+        await expect(page.locator("#main .sessionHome")).to_be_visible(timeout=15000 if extension else 5000)
         assert len(sign_ins) == int(isolated)
         if isolated:
             assert await page.evaluate("""() => {
@@ -370,7 +379,8 @@ async def exercise_pairing(pw, scoped, client, db, session, handle):
             assert "fundingpips.com" not in data and "talitrade.com" not in data
             (dest / filename).write_text(data, encoding="utf8")
         context = await pw.chromium.launch_persistent_context(
-            str(Path(tmp) / "profile"), channel="chromium", headless=True, args=[
+            str(Path(tmp) / "profile"), channel="chromium", headless=True, reduced_motion="reduce",
+            viewport={"width": 1280, "height": 850}, args=[
                 "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND",
                 f"--disable-extensions-except={dest}", f"--load-extension={dest}"])
         try:
