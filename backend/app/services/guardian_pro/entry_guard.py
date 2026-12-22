@@ -6,6 +6,8 @@ permission changes. A clear result is a short lease, never an order approval.
 from datetime import timedelta
 from decimal import Decimal, localcontext
 import hashlib
+import hmac
+import json
 import os
 import re
 import secrets
@@ -147,6 +149,7 @@ async def ensure_schema(conn):
         day_start TIMESTAMPTZ, day_end TIMESTAMPTZ, baseline NUMERIC, floor NUMERIC,
         pause_until TIMESTAMPTZ, latched TEXT, browser_hash TEXT UNIQUE, browser_until TIMESTAMPTZ,
         PRIMARY KEY(user_id,connection_id))"""))
+    await conn.execute(text("ALTER TABLE guardian_entry_rules ADD COLUMN IF NOT EXISTS browser_context TEXT"))
     await conn.execute(text("ALTER TABLE guardian_entry_rules ADD COLUMN IF NOT EXISTS inactive BOOLEAN NOT NULL DEFAULT FALSE"))
 
 
@@ -201,17 +204,20 @@ async def access(user, cid, *, change=None, pairing=False, digest=None):
     async with store.engine().connect() as conn:
         await conn.execution_options(isolation_level="REPEATABLE READ")
         async with conn.begin():
-            account = (await conn.execute(text("""SELECT account_type,broker_name,external_login FROM mtapi_connections
+            account = (await conn.execute(text("""SELECT account_type,broker_name,external_login,platform_host FROM mtapi_connections
                 WHERE id=:id AND user_id=:u AND status='active'"""), params)).mappings().first()
+            context = await store._context(conn, params) if account else None
             if not (account and account["account_type"] == "DEMO" and config.firm_reset_enabled(cid, user)
                     and re.sub(r"[ ._-]", "", (account["broker_name"] or "").casefold()) == "fundingpips"
-                    and await store._context(conn, params)):
+                    and context and re.fullmatch(r"[0-9]{5,16}", str(account["external_login"]))):
                 raise read_models.NotFound()
+            identity = fingerprint(json.dumps([*context, account["platform_host"], account["external_login"]]))
             row = (await conn.execute(text("""SELECT * FROM guardian_entry_rules
                 WHERE user_id=:u AND connection_id=:id FOR UPDATE"""), params)).mappings().first()
             row = dict(row) if row else None
             now = await conn.scalar(text("SELECT clock_timestamp()"))
-            if digest and (not row or row["browser_hash"] != digest or row["browser_until"] <= now):
+            if digest and (not row or row["browser_hash"] != digest or row["browser_context"] != identity
+                           or not row["browser_until"] or row["browser_until"] <= now):
                 raise read_models.NotFound()
             if row and row["inactive"]:
                 if not change:
@@ -220,7 +226,7 @@ async def access(user, cid, *, change=None, pairing=False, digest=None):
                     return dict(state="off", revision=row["revision"])
                 if change.revision != row["revision"] or not change.cap_cents:
                     raise store.Conflict()
-                await conn.execute(text("""UPDATE guardian_entry_rules SET inactive=FALSE, browser_hash=NULL,
+                await conn.execute(text("""UPDATE guardian_entry_rules SET inactive=FALSE, browser_hash=NULL, browser_context=NULL,
                     browser_until=NULL WHERE user_id=:u AND connection_id=:id"""), params)
                 row.update(cap_cents=change.cap_cents, next_cap=None, revision=row["revision"]+1)
             elif change:
@@ -255,11 +261,12 @@ async def access(user, cid, *, change=None, pairing=False, digest=None):
                 if result["state"] == "off":
                     raise store.Conflict()
                 key = secrets.token_urlsafe(32)
-                await conn.execute(text("""UPDATE guardian_entry_rules SET browser_hash=:hash,browser_until=:until
-                    WHERE user_id=:u AND connection_id=:id"""), {**params, "hash": fingerprint(key), "until": now+timedelta(hours=24)})
+                await conn.execute(text("""UPDATE guardian_entry_rules SET browser_hash=:hash,browser_context=:identity,browser_until=:until
+                    WHERE user_id=:u AND connection_id=:id"""), {**params, "identity": identity, "hash": fingerprint(key), "until": now+timedelta(hours=24)})
                 result["pairing_key"] = key
                 result["pairing_label"] = str(account["external_login"])[-4:]
             if digest and result["state"] == "clear":
+                result["login"] = str(account["external_login"])
                 stamp = await conn.scalar(text("SELECT clock_timestamp()"))
                 result["ttl"] = max(0, min(LEASE, int((min(result["expires"], row["browser_until"])-stamp).total_seconds())))
             return result
@@ -279,4 +286,9 @@ async def browser(key):
     if not owner:
         raise read_models.NotFound()
     result = await access(*owner, digest=digest)
-    return {"state": result["state"], "ttl": result.get("ttl", 0)}
+    decision = {"state": result["state"], "ttl": result.get("ttl", 0)}
+    if result["state"] == "clear" and decision["ttl"] > 0:
+        # No raw broker login in the status response, URL or extension storage.
+        msg = ("guardian-demo-v1/" + result["login"]).encode("ascii")
+        decision["binding"] = hmac.digest(key.encode("ascii"), msg, "sha256").hex()
+    return decision

@@ -6,11 +6,32 @@
     two_losses:'Two consecutive losses. Paused until the verified reset.',
     cooldown:'Cooling down after a loss. Wait 30 minutes from the close.',
     unverified:'Waiting for verified data. Check Guardian and renew pairing if needed.',
+    account:'Cannot verify this demo. Switch to the paired login. Entries paused.',
     clear:'No entry pause reported. Broker limits still apply.'
   }
   let label='', state='unpaired', expires=0, seq=0, banner, enabled=false
+  let matched=null, ready=false
+  // Only the selected account in the header. A position, history row or secondary
+  // menu item may contain another valid account number.
+  function activeDemo(){
+    const roots=document.querySelectorAll('button[data-testid="active-account-button"]')
+    if(roots.length!==1)return null
+    const visible=el=>el&&!el.closest('[hidden],[aria-hidden="true"],[inert]')&&
+      el.getClientRects().length>0&&getComputedStyle(el).visibility==='visible'&&
+      (!el.checkVisibility||el.checkVisibility({opacityProperty:true,visibilityProperty:true}))
+    const root=roots[0]
+    if(!visible(root)||root.disabled||root.getAttribute('aria-expanded')==='true')return null
+    const names=root.querySelectorAll('[data-testid="trading-account-name"]')
+    const badges=root.querySelectorAll('[data-testid="trading-account-demo-badge"]')
+    if(names.length!==1||badges.length!==1||!visible(names[0])||!visible(badges[0])||
+       badges[0].innerText.trim().toLowerCase()!=='demo')return null
+    const value=names[0].innerText.trim()
+    return /^[0-9]{5,16}$/.test(value)?value:null
+  }
   function current(){
-    return state==='clear' && performance.now()>=expires?'unverified':state
+    if(state!=='clear')return state
+    if(!matched||activeDemo()!==matched){matched=null;state='account';return state}
+    return performance.now()>=expires?'unverified':state
   }
   function show(blocked=false){
     if(!document.body)return
@@ -39,6 +60,12 @@
     const heading=surface?.querySelector('h1,h2,h3,[role="heading"]')?.textContent||''
     const names=scope.map(describe).join(' ')
     if(/close|reduce|cancel|modify|edit|stop.loss|take.profit|liquidate|flatten|exit|manage.position|open.positions/i.test(names+' '+heading+' '+caption))return false
+    // Observed FundingPips Market Watch controls have a price next to the side.
+    // Keep this exception scoped to an entry panel and away from exit dialogs.
+    if(!surface&&action?.matches('button[data-testid="order-panel-buy-button"],button[data-testid="order-panel-sell-button"]')&&
+       action.closest('trade-order-panel[data-testid="mw-order-panel"]'))return true
+    if(!surface&&action?.matches('button[data-testid="advanced-order-button"]')&&
+       action.closest('[data-testid="mw-action-buttons"]'))return true
     const order=/new.order|open.position|order.entry|place.order|quick.trade|one.click|market.order|pending.order/i
     const ownForm=form&&scope.includes(form)&&order.test(describe(form))
     // Generic submits and confirmations in broad trading panels can be exits.
@@ -50,7 +77,7 @@
     return !!ownForm && /^(confirm|submit|place|open)\b/i.test(caption)
   }
   function intercept(ev){
-    if(!enabled||['off','unpaired','clear'].includes(current()))return
+    if(ready&&(!enabled||['off','unpaired','clear'].includes(current())))return
     if(ev.type.startsWith('key')&&!['Enter',' '].includes(ev.key))return
     if(!isEntry(ev))return
     ev.preventDefault()
@@ -60,19 +87,26 @@
   async function read(){
     if(!enabled)return
     const n=++seq, started=performance.now()
-    let d
-    try{d=await chrome.runtime.sendMessage({type:'TALI_GUARD_READ'})}catch{}
+    let d, login
+    try{
+      login=activeDemo()
+      d=await chrome.runtime.sendMessage({type:'TALI_GUARD_READ',login})
+    }catch{}
     if(n!==seq)return
-    state=['off','daily_cap','two_losses','cooldown'].includes(d?.state)?d.state:'unverified'
+    matched=null
+    state=['off','daily_cap','two_losses','cooldown','account'].includes(d?.state)?d.state:'unverified'
     if(d?.state==='clear'&&Number.isInteger(d.ttl)&&d.ttl>0&&d.ttl<=8){
       expires=started+d.ttl*1000
-      state='clear'
+      matched=login
+      state=login&&activeDemo()===login?'clear':'account'
     }
     show()
   }
   function bind(value,suffix){
     label=typeof suffix==='string'&&/^\d{1,4}$/.test(suffix)?'…'+suffix+' · ':' '
     ++seq
+    ready=true
+    matched=null
     enabled=!!value
     state=enabled?'unverified':'unpaired'
     expires=0
@@ -85,9 +119,11 @@
     if(area==='local'&&changes.tali_guard_lease)bind(changes.tali_guard_lease.newValue,changes.tali_guard_label?.newValue)
   })
   const initial=seq
-  chrome.storage.local.get(['tali_guard_lease','tali_guard_label']).then(r=>{if(seq===initial)bind(r.tali_guard_lease,r.tali_guard_label)})
+  chrome.storage.local.get(['tali_guard_lease','tali_guard_label']).then(r=>{
+    if(seq===initial)bind(r.tali_guard_lease,r.tali_guard_label)
+  }).catch(()=>{if(seq===initial)bind(true)})
   document.addEventListener('visibilitychange',()=>{if(enabled){state='unverified';++seq;show();if(!document.hidden)void read()}})
   window.addEventListener('pageshow',()=>{if(enabled){state='unverified';void read()}})
   setInterval(()=>{if(enabled&&!document.hidden)void read()},4500)
-  setInterval(()=>{if(enabled&&state==='clear'&&current()!=='clear'){state='unverified';show()}},500)
+  setInterval(()=>{if(enabled&&state==='clear'&&current()!=='clear'){if(state==='clear')state='unverified';show()}},500)
 })()

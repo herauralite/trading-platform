@@ -15,8 +15,8 @@ RULE = {"cap_cents": 10000}
 URL = "/guardian-pro/entry/1"
 
 
-def feed(equity="50000"):
-    f = account(balance="50000", equity=equity)
+def feed(equity="50000", **clock):
+    f = account(balance="50000", equity=equity, **clock)
     f.floor_inputs_fresh = True
     f.all_trades.update(net=D(0), entries=0, positions=0)
     return f
@@ -135,6 +135,9 @@ async def test_persistent_entry_latch_and_pairing(linked, monkeypatch):
         assert (await http.get(URL, headers=auth())).json()["state"] == "daily_cap"
         f.floor_inputs_fresh = False
         assert (await http.get(path, headers=headers)).json()["state"] == "unverified"
+        async with db.begin() as conn:
+            await conn.execute(text("UPDATE mtapi_connections SET generation=generation+1 WHERE id=1"))
+        assert (await http.get(path, headers=headers)).status_code == 404
         assert not broker.writes
 
 

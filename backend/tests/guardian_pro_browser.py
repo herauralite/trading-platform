@@ -1,5 +1,9 @@
-"""Explicit disposable integration run, never deployed. No HTTP listeners or external requests."""
+"""Explicit disposable integration run, never deployed. Only a temporary loopback status listener. No external requests."""
+import asyncio
+from contextlib import asynccontextmanager
 import json
+import socket
+import uvicorn
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,7 +19,7 @@ from playwright.async_api import async_playwright, expect
 import pytest
 from app.core.auth_session import create_session_token
 from app.services.guardian_pro import live, routes
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from tests.test_pro_live_postgres import (
     pytestmark as db_marks,
     OWNER, OTHER, TOKEN, _history, _move, _secret, linked,
@@ -37,7 +41,7 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
     assets = QA["assemble"]() if isolated else {}
     sign_ins = []
     if extension:
-        worker, client = extension
+        worker, endpoint, transport, cross_cap = extension
         assets["protection.js"] = QA["once"](assets["protection.js"], "aigdpcmfcnnjkbdikpnblooomhjlkcao",
                                                urlsplit(worker.url).hostname)
     context = browser if extension else await browser.new_context(
@@ -51,9 +55,19 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
         req = r.request
         url = urlsplit(req.url)
         origin, path = f"{url.scheme}://{url.netloc}", url.path
+        if extension and req.url == endpoint + STATE and req.method == "GET":
+            return await r.continue_()
         if extension and req.url == "https://ticket.test/orders" and req.method == "GET":
             return await r.fulfill(content_type="text/html", body="""
-                <form data-testid="new-order-ticket"><button type="button" id="buy">Buy</button></form>
+                <button data-testid="active-account-button">
+                  <span data-testid="trading-account-name">12345</span>
+                  <span data-testid="trading-account-demo-badge">Demo</span>
+                </button>
+                <trade-order-panel data-testid="mw-order-panel">
+                  <button data-testid="order-panel-buy-button" id="buy"><span>Buy</span> 1.00</button>
+                  <button data-testid="order-panel-sell-button" id="sell"><span>Sell</span> 0.99</button>
+                </trade-order-panel>
+                <div data-testid="mw-action-buttons"><button data-testid="advanced-order-button" id="advanced">Options</button></div>
                 <button id="exit">Close position</button>
                 <script>window.seen=[];document.onclick=e=>seen.push(e.target.id)</script>""")
         if origin == site and req.method == "GET":
@@ -102,22 +116,10 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
             status, payload = await handle(req.method, path, req.headers, req.post_data_buffer)
             if req.method == "PUT":
                 assert req.post_data_json == {"cap_cents": 10000, "consent": True, "revision": 0}
-                assert payload["state"] == "daily_cap"
+                assert payload["state"] == "clear"
             if req.method == "POST":
                 assert req.post_data_json == {"consent": True}
-                # Stub just the worker transport with a real response from the in-process API.
-                key = payload["pairing_key"]
-                reply_state = await client.get("/guardian-pro/entry/browser/state",
-                                               headers={"authorization": "Guardian " + key})
-                assert reply_state.json() == {"state": "daily_cap", "ttl": 0}
-                await worker.evaluate("""([key, data]) => {
-                    self.fetch = async (url, init) => {
-                        if (url !== 'https://guardian-api.talitrade.test/guardian-pro/entry/browser/state'
-                            || init.method !== 'GET' || init.credentials !== 'omit'
-                            || init.headers.Authorization !== 'Guardian '+key) throw Error('wrong request')
-                        return Response.json(data)
-                    }
-                }""", [key, reply_state.json()])
+                assert payload["pairing_label"] == "2345"
             return await reply(payload, status)
         if (req.method, path) in {("GET", READ), ("PUT", CHANGE)}:
             if req.method == "PUT":
@@ -194,7 +196,7 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
             await panel.locator("[data-entry-cap]").fill("100")
             await panel.locator("[data-entry-consent]").check()
             await panel.locator('[data-pro="entry-save"]').click()
-            await expect(panel).to_contain_text("Daily cap reached")
+            await expect(panel).to_contain_text("No pause reported")
             await panel.locator("[data-entry-consent]").check()
             await panel.locator('[data-pro="entry-pair"]').click()
             await expect(panel).to_contain_text("Pairing sent")
@@ -202,10 +204,30 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
             await ticket.goto("https://ticket.test/orders")
             banner = ticket.get_by_role("status")
             await expect(banner).to_contain_text("2345")
-            await expect(banner).to_contain_text("Daily loss cap reached")
+            await expect(banner).to_contain_text("No entry pause", timeout=13000)
             await ticket.click("#buy")
+            assert await ticket.evaluate("window.seen") == ["buy"]
+            # Identical four-digit suffix. A switch must invalidate the old decision synchronously.
+            header = ticket.get_by_test_id("trading-account-name")
+            await header.evaluate("el=>el.textContent='92345'")
+            await ticket.click("#sell")
+            await expect(banner).to_contain_text("Cannot verify")
             await ticket.click("#exit")
-            assert await ticket.evaluate("window.seen") == ["exit"]
+            assert await ticket.evaluate("window.seen") == ["buy", "exit"]
+            await header.evaluate("el=>el.textContent='12345'")
+            await expect(banner).to_contain_text("No entry pause", timeout=13000)
+            transport["offline"] = True
+            await expect(banner).to_contain_text("Waiting for verified data", timeout=13000)
+            await ticket.click("#buy")
+            assert transport["outages"] > 0
+            transport["offline"] = False
+            await expect(banner).to_contain_text("No entry pause", timeout=13000)
+            await cross_cap()
+            await expect(banner).to_contain_text("Daily loss cap reached", timeout=13000)
+            for selector in ("#buy span", "#sell span", "#advanced", "#exit"):
+                await ticket.click(selector)
+            assert await ticket.evaluate("window.seen") == ["buy", "exit", "exit"]
+            assert "clear" in transport["states"] and "daily_cap" in transport["states"]
             assert not failures and not actions
             return
         await panel.locator('[data-pro="demo-key"]').click()
@@ -355,27 +377,42 @@ async def exercise_pairing(pw, scoped, client, db, session, handle):
     from tests.test_pro_entry_guard import feed, gate
     scoped.setenv(gate.FLAG, "true")
     scoped.setenv("TALITRADE_FIRM_RESET_PILOT", "1:1001")
-    facts = feed()
-
-    async def observations(*args, **kwargs):
+    async def observations(conn, *args, **kwargs):
+        stamp = await conn.scalar(text("SELECT clock_timestamp()"))
+        start, _ = gate.progress.last_reset(stamp, gate.progress.zone("UTC"), "20:00")
+        facts = feed(now=stamp, reset=start)
+        facts.closed.synced_at = facts.ledgers.synced_at = facts.summary_at = stamp
+        facts.firm_day["cut"] = stamp
         return facts
+
+    async def cross_cap():
+        async with db.begin() as conn:
+            await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
+                VALUES (1,clock_timestamp(),50000,49900)"""))
 
     scoped.setattr(gate.progress, "gather", observations)
     async with db.begin() as conn:
         await gate.ensure_schema(conn)
         await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
-            VALUES (1,:stamp,50000,49900)"""), {"stamp": facts.summary_at})
+            VALUES (1,clock_timestamp(),50000,50000)"""))
     source = APP.parents[1] / "extension"
+    async with status_listener(client) as (endpoint, transport):
+        await run_extension(pw, source, session, handle, endpoint, transport, cross_cap)
+
+
+async def run_extension(pw, source, session, handle, endpoint, transport, cross_cap):
     with TemporaryDirectory() as tmp:
         dest = Path(tmp) / "extension"
         dest.mkdir()
         for filename in ("manifest.json", "background.js", "entry-guard.js", "content.js", "popup.html", "popup.js"):
             data = (source / filename).read_text(encoding="utf8")
             for original, replacement in [("www.talitrade.com", "guardian.talitrade.test"),
-                                          ("api.talitrade.com", "guardian-api.talitrade.test"),
+                                          ("https://api.talitrade.com", endpoint),
                                           ("mtr-platform.fundingpips.com", "ticket.test"),
                                           ("talitrade.com", "unused.test")]:
                 data = data.replace(original, replacement)
+            if filename == "manifest.json":
+                data = data.replace(endpoint+"/*", "http://127.0.0.1/*")
             assert "fundingpips.com" not in data and "talitrade.com" not in data
             (dest / filename).write_text(data, encoding="utf8")
         context = await pw.chromium.launch_persistent_context(
@@ -386,6 +423,46 @@ async def exercise_pairing(pw, scoped, client, db, session, handle):
         try:
             worker = (context.service_workers or [await context.wait_for_event("serviceworker", timeout=10000)])[0]
             assert worker.url.startswith("chrome-extension://") and worker.url.endswith("/background.js")
-            await exercise(context, 1280, session, TOKEN, handle, None, True, (worker, client))
+            await exercise(context, 1280, session, TOKEN, handle, None, True, (worker, endpoint, transport, cross_cap))
         finally:
             await context.close()
+
+
+STATE = "/guardian-pro/entry/browser/state"
+
+
+@asynccontextmanager
+async def status_listener(client):
+    """A disposable HTTP boundary with a single status GET and no access logs or broker path."""
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    transport = {"offline": False, "outages": 0, "states": []}
+
+    @app.get(STATE)
+    async def state(request: Request):
+        if transport["offline"]:
+            transport["outages"] += 1
+            return Response(status_code=503)
+        if request.url.query or request.headers.get("cookie"):
+            return Response(status_code=400)
+        result = await client.get(STATE, headers={"authorization": request.headers.get("authorization", "")})
+        if result.status_code == 200:
+            transport["states"].append(result.json()["state"])
+        return Response(content=result.content, status_code=result.status_code, media_type="application/json",
+                        headers={"cache-control": "no-store"})
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        server = uvicorn.Server(uvicorn.Config(app, access_log=False, log_config=None, lifespan="off",
+                                              proxy_headers=False, ws="none"))
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            async with asyncio.timeout(6):
+                while not server.started:
+                    if task.done():
+                        await task
+                        raise RuntimeError("Loopback listener unavailable")
+                    await asyncio.sleep(0.02)
+            yield f"http://127.0.0.1:{sock.getsockname()[1]}", transport
+        finally:
+            server.should_exit = True
+            await asyncio.wait_for(task, timeout=8)

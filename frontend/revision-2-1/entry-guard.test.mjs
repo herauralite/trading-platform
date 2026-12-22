@@ -7,12 +7,17 @@ async function mount(t,decision,paired=true){
   const dom=new JSDOM('<body><form data-testid="new-order-ticket"><button type="button"><span>Buy</span></button><button type="button">Sell</button></form><button>Close position</button><button>Cancel order</button><button>Edit stop loss</button><button>Reduce position</button></body>',{runScripts:'outside-only'})
   t.after(()=>dom.window.close())
   const w=dom.window
+  w.document.body.insertAdjacentHTML('afterbegin','<button data-testid="active-account-button"><span data-testid="trading-account-name">1002345</span><span data-testid="trading-account-demo-badge">Demo</span></button>')
+  for(const el of w.document.querySelectorAll('[data-testid]')){
+    el.getClientRects=()=>[{}]
+    Object.defineProperty(el,'innerText',{get(){return this.textContent}})
+  }
   w.chrome={storage:{local:{get:async()=>paired?{tali_guard_lease:'stub'}:{}},onChanged:{addListener(){}}},
     runtime:{sendMessage:async()=>decision}}
   w.eval(script)
   await new Promise(r=>setTimeout(r,0))
   const send=(target,type='click')=>target.dispatchEvent(new w.KeyboardEvent(type,{bubbles:true,cancelable:true,key:'Enter'}))
-  return {w,buttons:[...w.document.querySelectorAll('button')],send}
+  return {w,buttons:[...w.document.querySelectorAll('button:not([data-testid=active-account-button])')],send}
 }
 for(const state of ['daily_cap','two_losses','cooldown','unverified','unexpected']){
   test('web entry controls refuse '+state+' without blocking risk reductions',async t=>{
@@ -60,4 +65,35 @@ test('expired or unavailable pairing can be removed without contacting any servi
   await new Promise(r=>setTimeout(r,0))
   assert.deepEqual(state,{other:'preserve'})
   assert.match(w.document.querySelector('#status').textContent,/blocking is off/)
+})
+
+for(const change of ['same suffix','badge','duplicate','hidden','expanded','missing','ambiguous']){
+  test('no prior clearance survives a changed header · '+change,async t=>{
+    const {w,buttons,send}=await mount(t,{state:'clear',ttl:8})
+    const root=w.document.querySelector('[data-testid=active-account-button]')
+    const name=root.querySelector('[data-testid=trading-account-name]')
+    assert.equal(send(buttons[0]),true)
+    if(change==='same suffix')name.textContent='2002345'
+    if(change==='badge')root.querySelector('[data-testid=trading-account-demo-badge]').textContent='Real'
+    if(change==='duplicate')root.after(root.cloneNode(true))
+    if(change==='hidden')root.hidden=true
+    if(change==='expanded')root.setAttribute('aria-expanded','true')
+    if(change==='missing')root.remove()
+    if(change==='ambiguous')name.textContent='1002345 2002345'
+    assert.equal(send(buttons[0]),false)
+    assert.equal(send(buttons[2]),true)
+    assert.match(w.document.querySelector('[role=status]').textContent,/Cannot verify this demo/)
+    name.textContent='1002345'
+    assert.equal(send(buttons[1]),false)
+  })
+}
+test('observed Market Watch controls pause with nested prices and protective controls remain available',async t=>{
+  const {w,send}=await mount(t,{state:'daily_cap'})
+  const panel=w.document.createElement('trade-market-watch-item')
+  panel.innerHTML='<trade-order-panel data-testid="mw-order-panel"><button data-testid="order-panel-buy-button"><span>Buy</span> 5.00</button><button data-testid="order-panel-sell-button"><span>Sell</span> 4.95</button></trade-order-panel><div data-testid="mw-action-buttons"><button data-testid="advanced-order-button">Options</button></div><div role="dialog"><h2>Close position</h2><button data-testid="order-panel-sell-button">Sell</button></div>'
+  w.document.body.appendChild(panel)
+  for(const ev of ['click','pointerdown','keydown','touchstart']){
+    for(const el of panel.querySelectorAll('span, [data-testid=advanced-order-button]'))assert.equal(send(el,ev),false)
+    assert.equal(send(panel.querySelector('[role=dialog] button'),ev),true)
+  }
 })
