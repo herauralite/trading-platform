@@ -1,5 +1,6 @@
 # Input for test_physical_recovery.py only. All clusters use private Unix sockets.
 set -euo pipefail
+trap 'echo "Recovery drill failed on line $LINENO" >&2' ERR
 umask 077
 export PGUSER=postgres PGDATABASE=postgres
 root=$(mktemp -d /tmp/qa.XXXXXXXX)
@@ -56,7 +57,16 @@ hot_standby = off
 EOF
 touch restored/recovery.signal
 start_cluster restored
-test "$(query 'SELECT pg_is_in_recovery()')" = f
+# pg_ctl can return while WAL replay still refuses connections. Require a
+# writable primary on the restored socket, with a bounded readiness deadline.
+for attempt in {1..90}; do
+    if test "$(query 'SELECT pg_is_in_recovery()' 2>/dev/null)" = f; then break; fi
+    sleep 0.5
+done
+if ! test "$(query 'SELECT pg_is_in_recovery()')" = f; then
+    cat restored.log
+    exit 1
+fi
 test "$(query 'SELECT event_id, cents FROM ledger ORDER BY event_id')" = $'1|10000\n2|-35'
 test "$(query "SELECT has_table_privilege('observer','ledger','SELECT'),
                       has_table_privilege('observer','ledger','INSERT')")" = 't|f'

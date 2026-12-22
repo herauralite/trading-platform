@@ -345,7 +345,7 @@ async def test_signed_founder_and_website_sessions_across_grant_and_revocation(r
     async def status(client, headers):
         result = await client.get(plan + "/status", headers=headers)
         assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
-        assert result.json()["action"] == "none" and "quote" not in result.json()
+        assert result.json()["action"] == "none" and result.json()["quote"] is None
         return result.json()
 
     try:
