@@ -1,0 +1,138 @@
+"""Personal trading pauses, with synthetic observations only."""
+from datetime import timedelta
+from decimal import Decimal as D
+import os
+
+import pytest
+from sqlalchemy import text
+
+from app.services.guardian_pro import entry_guard as gate, store
+from tests.test_firm_reset_reference_unit import account, NOW, RESET
+from tests.test_pro_service import auth, client, enabled, OWNER, OTHER
+from tests.test_pro_live_postgres import linked, pytestmark as db_marks
+
+RULE = {"cap_cents": 10000}
+URL = "/guardian-pro/entry/1"
+
+
+def feed(equity="50000"):
+    f = account(balance="50000", equity=equity)
+    f.floor_inputs_fresh = True
+    f.all_trades.update(net=D(0), entries=0, positions=0)
+    return f
+
+
+def fill(pid, age, net="-20", duration=60):
+    return dict(position_id=pid, symbol="DJI30", open_time=NOW-timedelta(seconds=age+duration),
+                close_time=NOW-timedelta(seconds=age), net_profit=D(net))
+
+
+def decision(*rows, rule=RULE, equity="50000", low="50000"):
+    f = feed(equity)
+    return gate.decide(f, gate.evidence(f), rule, rows, D(low), f.balance)
+
+
+def test_personal_boundary_includes_open_loss_and_recovery_cannot_undo_it():
+    assert decision(equity="49900.01")["remaining_cents"] == 1
+    assert decision(equity="49900")["state"] == "daily_cap"
+    d = decision(low="49890")
+    assert d["state"] == "daily_cap"
+    assert decision(rule={**RULE, **d})["state"] == "daily_cap"
+    assert decision(rule={"cap_cents": 400000}, equity="47500")["state"] == "daily_cap"
+
+
+def test_grouped_entries_partial_fills_and_reentries():
+    rows = [fill("x", 90), fill("y", 80, duration=69), fill("z", 70, duration=77)]
+    assert decision(*rows)["state"] == "cooldown"
+    assert decision(*rows, fill("next", 10))["state"] == "two_losses"
+    assert decision(fill("a", 6, duration=1), fill("b", 3, duration=1))["state"] == "two_losses"
+    partial = [fill("a", 120), fill("a", 10, "21", 170)]
+    assert decision(*partial)["state"] == "clear"
+    assert gate.attempts(partial, {"a"}, NOW) == []
+    assert decision(fill("a", 1800))["state"] == "clear"
+    assert decision(fill("a", 1799))["state"] == "cooldown"
+    assert decision(fill("a", 600), fill("b", 400, "1"), fill("c", 60))["state"] == "cooldown"
+    assert decision(fill("a", 600), fill("b", 400), fill("c", 60, "400"))["state"] == "two_losses"
+
+
+def test_verified_reset_releases_yesterday_only():
+    y = {**RULE, "day_start": RESET-timedelta(days=1), "day_end": RESET, "latched": "daily_cap"}
+    assert decision(rule=y)["state"] == "clear"
+    assert decision(rule={**y, "pause_until": NOW+timedelta(minutes=3)})["state"] == "cooldown"
+    with pytest.raises(ValueError):
+        decision(rule={**y, "day_end": RESET+timedelta(minutes=5)})
+    with pytest.raises(ValueError):
+        decision(fill("a", 2, "NaN"))
+    with pytest.raises(ValueError):
+        decision(fill("a", 10), fill("a", 8))
+
+
+@pytest.mark.parametrize("issue", ["age", "estimated", "missing", "gaps", "currency", "pilot"])
+def test_unverified_data_cannot_clear_a_pause(issue):
+    f = feed()
+    if issue == "age":
+        f.closed.synced_at = NOW-timedelta(seconds=60)
+    elif issue == "estimated":
+        f.reset["open_across"] = 1
+    elif issue == "missing":
+        f.positions = None
+    elif issue == "gaps":
+        f.closed.gaps = [(0, int(NOW.timestamp()*1000))]
+    elif issue == "currency":
+        f.currency = "GBP"
+    else:
+        f.firm_reset_enabled = False
+    with pytest.raises((KeyError, ValueError)):
+        gate.evidence(f)
+
+
+@pytest.mark.asyncio
+async def test_guard_routes_are_session_only_strict_and_default_off(enabled):
+    async with client() as http:
+        assert (await http.get(URL, headers=auth())).status_code == 404
+        for headers in ({}, {"Authorization": "Bearer tti_testonly"}):
+            assert (await http.get(URL, headers=headers)).status_code == 401
+        for patch in ({"revision": True}, {"cap_cents": -1}, {"cap_cents": 0.1}, {"consent": False},
+                      {"balance": 1}, {"reset": "later"}, {"cap_cents": True}):
+            body = {**RULE, "revision": 0, "consent": True, **patch}
+            assert (await http.put(URL, headers=auth(), json=body)).status_code == 422
+        assert (await http.get("/guardian-pro/entry/browser/state", headers=auth())).status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not os.getenv("TALITRADE_TEST_DATABASE_URL") or db_marks[1].args[0], reason="loopback test DB only")
+async def test_persistent_entry_latch_and_pairing(linked, monkeypatch):
+    db, _, broker, _ = linked
+    monkeypatch.setenv(gate.FLAG, "true")
+    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", "1:1001")
+    f = feed()
+
+    async def gather(*args, **kwargs):
+        return f
+
+    monkeypatch.setattr(gate.progress, "gather", gather)
+    async with db.begin() as conn:
+        await gate.ensure_schema(conn)
+        await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
+            VALUES (1,:stamp,50000,49900)"""), {"stamp": f.summary_at})
+    async with client() as http:
+        assert (await http.get(URL, headers=auth(OTHER))).status_code == 404
+        assert (await http.get(URL, headers=auth())).json()["state"] == "off"
+        body = dict(**RULE, revision=0, consent=True)
+        result = await http.put(URL, json=body, headers=auth())
+        assert result.status_code == 200 and result.json()["state"] == "daily_cap"
+        assert (await http.put(URL, json=body, headers=auth())).status_code == 409
+        paired = await http.post(URL+"/pair", json={"consent": True}, headers=auth())
+        assert "no-store" in paired.headers["cache-control"]
+        key = paired.json()["pairing_key"]
+        headers = {"Authorization": "Guardian "+key}
+        assert (await http.get(URL, headers=headers)).status_code == 401
+        path = "/guardian-pro/entry/browser/state"
+        assert (await http.get(path, headers=headers)).json() == {"state":"daily_cap", "ttl":0}
+        async with db.begin() as conn:
+            await conn.execute(text("UPDATE mtapi_balance_samples SET equity=50000"))
+            assert key != await conn.scalar(text("SELECT browser_hash FROM guardian_entry_rules"))
+        assert (await http.get(URL, headers=auth())).json()["state"] == "daily_cap"
+        f.floor_inputs_fresh = False
+        assert (await http.get(path, headers=headers)).json()["state"] == "unverified"
+        assert not broker.writes

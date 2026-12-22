@@ -598,3 +598,45 @@ test('demo key errors use fixed copy and Back restores a valid draft',async t=>{
     assert.equal(q('[data-rule="be_at"]').value,'1')
   }
 })
+
+test('per-account daily cap, browser pairing consent and no trading credential',async t=>{
+  const f=liveFixture(),{dom,data,pro,btn,q,intercept}=f
+  t.after(()=>dom.window.close())
+  data.entry_guard=true
+  const writes=[],messages=[]
+  const credential='k'.repeat(43)
+  dom.window.chrome={runtime:{sendMessage:(id,m,reply)=>{
+    messages.push(m.type)
+    reply(m.type==='TALI_GUARD_PRESENT'?{supported:true}:{paired:m.key===credential})
+  }}}
+  let saved={state:'off',revision:0}
+  intercept((url,opts)=>{
+    if(url==='/guardian-pro/7')return data
+    assert.ok(url.startsWith('/guardian-pro/entry/7'))
+    if(opts.method)writes.push([url,opts.method,JSON.stringify(opts.body)])
+    if(opts.method==='PUT')saved={state:'cooldown',revision:1,cap_cents:opts.body.cap_cents,remaining_cents:5800}
+    return opts.method==='POST'?{...saved,pairing_key:credential}:saved
+  })
+  await pro.open()
+  btn('entry').click()
+  await turn()
+  const input=q('[data-entry-cap]')
+  input.value='123.45'
+  btn('entry-save').click()
+  assert.equal(writes.length,0)
+  q('[data-entry-consent]').click()
+  btn('entry-save').click()
+  await turn()
+  assert.equal(JSON.parse(writes[0][2]).cap_cents,12345)
+  assert.match(q('#gp').textContent,/30-minute cooldown/)
+  assert.equal(q('[data-broker-token]'),null)
+  btn('entry-pair').click()
+  assert.equal(messages.length,0)
+  q('[data-entry-consent]').click()
+  btn('entry-pair').click()
+  await turn()
+  assert.deepEqual(messages,['TALI_GUARD_PRESENT','TALI_GUARD_PAIR'])
+  assert.equal(writes[1][0],'/guardian-pro/entry/7/pair')
+  assert.equal(q('#gp').innerHTML.includes(credential),false)
+  assert.equal(q('[data-entry-consent]').checked,false)
+})

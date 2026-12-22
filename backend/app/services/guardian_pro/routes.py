@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from app.core import auth_rate_limit, ingest_auth
-from app.services.guardian_pro import live, membership, policy, store
+from app.services.guardian_pro import entry_guard, live, membership, policy, store
 from app.services.matchtrader_api.read_models import NotFound
 
 
@@ -34,6 +34,8 @@ async def _account(response, principal, connection_id, **operation):
         if not 0 < connection_id <= 2**31-1:
             raise NotFound()
         data = await store.account(principal.user_id, connection_id, **operation)
+        if entry_guard.enabled() and entry_guard.config.firm_reset_enabled(connection_id, principal.user_id):
+            data["entry_guard"] = True
         if live.enabled():
             data["live"] = await live.read(principal.user_id, connection_id)
         return data
@@ -135,3 +137,57 @@ async def change_live(connection_id: int, request: Request, response: Response,
         raise HTTPException(422, "Check your token, consent, rules and account data.") from None
     except TimeoutError:
         raise HTTPException(503, "Broker unavailable. Check your positions directly.") from None
+
+
+class GuardUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: StrictInt = Field(ge=0, lt=2**53)
+    cap_cents: StrictInt = Field(ge=0, le=100_000_000)
+    consent: StrictBool
+
+
+async def _entry(response, operation):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await operation
+    except NotFound:
+        raise HTTPException(404, "Entry guard unavailable.") from None
+    except (store.Conflict, ValueError):
+        raise HTTPException(409, "Refresh and verify the firm day, account data and cap.") from None
+
+
+@router.get("/entry/{connection_id}")
+async def entry_state(connection_id: int, response: Response,
+                      principal: ingest_auth.Principal = Depends(ingest_auth.require_session_principal)):
+    return await _entry(response, entry_guard.access(principal.user_id, connection_id))
+
+
+@router.put("/entry/{connection_id}")
+async def entry_update(connection_id: int, body: GuardUpdate, response: Response,
+                       principal: ingest_auth.Principal = Depends(ingest_auth.require_session_principal)):
+    if not body.consent:
+        raise HTTPException(422, "Consent required.")
+    return await _entry(response, entry_guard.access(principal.user_id, connection_id, change=body))
+
+
+class PairConsent(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    consent: StrictBool
+
+
+@router.post("/entry/{connection_id}/pair")
+async def entry_pair(connection_id: int, body: PairConsent, response: Response,
+                     principal: ingest_auth.Principal = Depends(ingest_auth.require_session_principal)):
+    if not body.consent:
+        raise HTTPException(422, "Browser pairing requires consent.")
+    await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.Policy("entry_pair", 5, 600))
+    return await _entry(response, entry_guard.access(principal.user_id, connection_id, pairing=True))
+
+
+@router.get("/entry/browser/state")
+async def entry_browser(request: Request, response: Response):
+    # No session privileges. A random, expiring grant can only read the entry decision.
+    scheme, _, key = request.headers.get("authorization", "").partition(" ")
+    if scheme != "Guardian":
+        raise HTTPException(401, "Browser pairing required.")
+    return await _entry(response, entry_guard.browser(key))
