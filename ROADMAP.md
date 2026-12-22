@@ -160,6 +160,15 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-22 Pacific · Guardian demo tab verification and isolated QA
+
+This checkpoint supersedes earlier browser and pairing status below. Codex verified the visible demo account selector and Market Watch entry controls read-only. No trading control was exercised at the provider.
+
+- [#318](https://github.com/herauralite/trading-platform/pull/318) covers the unpacked extension. [#319](https://github.com/herauralite/trading-platform/pull/319) at `efe0dd06df3c7ba4d1d9f9f1cdf7f608136c7dfc` binds a short clear decision to the full selected demo identity and current setup. Existing grants require re-pairing. All six workflows passed, including [four Chromium cases](https://github.com/herauralite/trading-platform/actions/runs/51109631120) and [Chromium and WebKit workspace checks](https://github.com/herauralite/trading-platform/actions/runs/51109631047). Claude passed this revision for isolated QA only.
+- The extension exercised loopback HTTP, a simulated feed and disposable PostgreSQL. Tests cover a switch to a different login with matching final digits, an outage, recovery and a loss lock while exits remain available. These results cover fixture controls only. Other clients, pending orders, unrecognized controls and existing exposure remain outside this protection.
+- [#320](https://github.com/herauralite/trading-platform/pull/320) prepares one owner-authorized private Railway rehearsal after checks, with a bounded window, disposable database and synthetic identities. No public ingress, operator account data or broker traffic. Remove test resources afterward. Record the outcome separately from real Telegram sign-in, provider clearance and attended demo acceptance.
+- Keep all drafts unmerged, pairing off by default and execution, public rollout, real payments and production Discipline on hold. No account-wide cap or broker lock has been established.
+
 ### 2026-12-22 Pacific · Guardian entry pauses and per-account caps
 
 The founder requested prevention of rapid re-entry and a configurable daily loss cap for each account. [Draft #317](https://github.com/herauralite/trading-platform/pull/317) at `e27d5fd22c44840e1bd093623179a4f80043920c` builds on #316 for isolated FundingPips DEMO verification only. Default off. This objective is separate from the stop-only pilot and grants no broker write permission.
