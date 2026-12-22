@@ -211,8 +211,58 @@ async def test_position_disappears_between_summary_polls(linked, monkeypatch):
     opened = dict(id=1, user_id="1001", external_login="12345", generation=1)
     for positions in ([SimpleNamespace(id="A", volume=1)], []):
         async with db.begin() as conn:
-            stamp = await conn.scalar(text("UPDATE mtapi_sync_state SET snapshot_at=now() WHERE resource='positions' RETURNING snapshot_at"))
-        assert (await gate.browser(key))["state"] == "unverified"
+            stamp = await conn.scalar(text("SELECT now()"))
         await gate.observe(opened, stamp, positions)
         assert (await gate.browser(key))["state"] == "unverified"
+        async with db.begin() as conn:
+            await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=:at WHERE resource='positions'"), {"at": stamp})
+        assert (await gate.browser(key))["state"] == "unverified"
+    assert not broker.writes
+
+
+@pytest.mark.asyncio
+@db_marks[1]
+async def test_missed_fast_observation_requires_reconciliation(linked, monkeypatch):
+    db, _, _, _ = linked
+    await seed(db, monkeypatch)
+    await gate.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=now() WHERE resource='positions'"))
+    opened = dict(id=1, user_id="1001", external_login="12345", generation=1)
+    async with db.begin() as conn:
+        stamp = await conn.scalar(text("SELECT now()"))
+    await gate.observe(opened, stamp, [])
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=:at WHERE resource='positions'"), {"at": stamp})
+    assert (await gate.access("1001", 1))["state"] == "unverified"
+
+
+@pytest.mark.asyncio
+@db_marks[1]
+async def test_fast_poll_to_history_to_cooldown(linked, monkeypatch):
+    db, _, broker, _ = linked
+    await seed(db, monkeypatch)
+    await gate.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
+    key = (await gate.access("1001", 1, pairing=True))["pairing_key"]
+    opened = dict(id=1, user_id="1001", external_login="12345", generation=1)
+    async with db.begin() as conn:
+        start = await conn.scalar(text("SELECT now()"))
+    await gate.observe(opened, start, [SimpleNamespace(id="A", volume=1)])
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=:at WHERE resource='positions'"), {"at": start})
+        await conn.execute(text("""INSERT INTO mtapi_positions(connection_id,external_id,symbol,side,volume,
+            open_price,current_price,open_time,fetched_at) VALUES (1,'A','TEST','BUY',1,100,100,:at,:at)"""), {"at": start})
+        end = await conn.scalar(text("SELECT clock_timestamp()"))
+    await gate.observe(opened, end, [])
+    async with db.begin() as conn:
+        await conn.execute(text("DELETE FROM mtapi_positions"))
+        await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=:at WHERE resource='positions'"), {"at": end})
+    assert (await gate.browser(key))["state"] == "unverified"
+    async with db.begin() as conn:
+        await conn.execute(text("""INSERT INTO mtapi_closed_positions(connection_id,uid,position_id,symbol,open_time,close_time,volume,net_profit,raw)
+            VALUES (1,'abc','A','TEST',:start,:end,1,-25,'{}')"""), {"start": start, "end": end})
+        await conn.execute(text("UPDATE mtapi_sync_state SET last_success_at=now()"))
+        await conn.execute(text("UPDATE mtapi_account_summary SET balance=49975,equity=49975,fetched_at=now()"))
+        await conn.execute(text("INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity) VALUES(1,now(),49975,49975)"))
+    assert (await gate.browser(key))["state"] == "cooldown"
     assert not broker.writes

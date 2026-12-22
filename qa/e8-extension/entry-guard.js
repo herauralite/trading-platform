@@ -75,8 +75,21 @@
        action.closest('[data-testid="mw-action-buttons"]'))return true
     if(!surface&&ticket&&action?.matches('button')&&
        /^(?:advanced order|(?:buy|sell)\s*[0-9]+(?:[.,][0-9]+)*)$/i.test(caption))return true
-    const order=/new.order|order.entry|place.order|quick.trade|one.click|market.order|pending.order/i
-    const entryDialog=!!surface&&/^(?:(?:new|advanced|place|market|pending) order|open (?:new )?position)\b/i.test(heading.trim())
+    // E8 also expands the ticket inline. Match the paired quote controls and
+    // local order fields together, never a generic Buy or Sell elsewhere.
+    if(!surface&&action?.matches('button')&&/^(buy|sell)\s*[\d.,]+$/i.test(caption)){
+      for(const box of path.slice(1,12)){
+        if(box.matches('body,html,main,[role=main]'))break
+        const words=box.innerText||box.textContent||''
+        if(words.length>1100)break
+        if(/market\s*pending/i.test(words)&&/risk\s*mode/i.test(words)&&/volume/i.test(words)&&
+           /required\s*margin/i.test(words)&&/buy\s*[\d.,]+/i.test(words)&&/sell\s*[\d.,]+/i.test(words)&&
+           !/open positions|close position|reduce position|modify order/i.test(words))return true
+      }
+    }
+    const order=/new.order|order.entry|place.order|quick.trade|one.click|market.order/i
+    if(surface&&/^(?:open position|pending order)\b/i.test(heading.trim())&&!order.test(names))return false
+    const entryDialog=!!surface&&/^(?:(?:new|advanced|place|market) order|open new position)\b/i.test(heading.trim())
     if(entryDialog&&(ev.type==='submit'||/^(?:buy|sell|place|submit|confirm|open)\b/i.test(caption)))return true
     const ownForm=form&&scope.includes(form)&&order.test(describe(form))
     // Generic submits and confirmations in broad trading panels can be exits.

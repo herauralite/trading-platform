@@ -26,6 +26,7 @@ LEASE = 5
 MAX_GAP = timedelta(seconds=45)
 MAX_POSITION_AGE = timedelta(seconds=12)
 MAX_HISTORY_AGE = timedelta(seconds=40)
+OPEN_EQUITY_AGE = timedelta(seconds=8)
 
 
 def enabled():
@@ -132,6 +133,8 @@ def evidence(f, window, rows, samples):
                          (f.summary_at, MAX_HISTORY_AGE)):
         require(timedelta(0) <= f.now - stamp < limit)
     require(f.ledgers.synced_at >= observed)
+    if f.positions:
+        require(f.now - f.summary_at < OPEN_EQUITY_AGE)
     require(len(f.cash) == 1 and not f.cash_truncated and f.cash[0]["type"] == "DEPOSIT"
             and f.cash[0]["amount"] == size and f.account_created_at <= f.cash[0]["at"] <= f.summary_at)
     rec = progress.build(f, "UTC")["reconciliation"]
@@ -217,7 +220,7 @@ async def ensure_schema(conn):
     await conn.execute(text("""CREATE TABLE IF NOT EXISTS guardian_e8_observations (
         connection_id INTEGER PRIMARY KEY REFERENCES mtapi_connections(id) ON DELETE CASCADE,
         day_start TIMESTAMPTZ NOT NULL, generation INTEGER NOT NULL, stamp TIMESTAMPTZ NOT NULL,
-        sizes JSONB NOT NULL)"""))
+        sizes JSONB NOT NULL, recheck_after TIMESTAMPTZ)"""))
     await conn.execute(text("""CREATE TABLE IF NOT EXISTS guardian_e8_trial_rules (
         user_id TEXT NOT NULL, connection_id INTEGER NOT NULL REFERENCES mtapi_connections(id) ON DELETE CASCADE,
         revision BIGINT NOT NULL, cap_cents BIGINT NOT NULL CHECK (cap_cents>0), next_cap BIGINT,
@@ -231,28 +234,37 @@ async def ensure_schema(conn):
 async def observe(opened, stamp, positions):
     """Remember position high-water volumes across fast polls, including positions-only reads.
 
-    A missed write cannot clear entries. The latest stored position snapshot
-    must match this marker and every reduction must be accounted for.
+    Publish the marker before the normal snapshot. A torn pass mismatches
+    the persisted stamp. A broken chain needs a fresh summary and history.
     """
     cid = opened["id"]
     day = admission(opened["user_id"], cid, stamp)
     require(day and day[0] == opened["external_login"])
     params = {"id": cid, "start": day[1], "g": opened["generation"], "at": stamp}
     async with store.engine().begin() as conn:
-        row = (await conn.execute(text("""SELECT day_start,generation,stamp,sizes FROM guardian_e8_observations
+        row = (await conn.execute(text("""SELECT day_start,generation,stamp,sizes,recheck_after FROM guardian_e8_observations
             WHERE connection_id=:id FOR UPDATE"""), params)).mappings().first()
         if row and row["stamp"] >= stamp:
             return
-        sizes = dict(row["sizes"]) if row and row["day_start"] == day[1] and row["generation"] == params["g"] else {}
+        previous = await conn.scalar(text("""SELECT snapshot_at FROM mtapi_sync_state
+            WHERE connection_id=:id AND resource='positions'"""), params)
+        same = row and row["day_start"] == day[1] and row["generation"] == params["g"]
+        sizes = dict(row["sizes"]) if same else {}
+        params["after"] = row["recheck_after"] if same else None
+        if same and previous != row["stamp"]:
+            params["after"] = stamp
+        elif not same and previous and day[2] < previous < stamp:
+            params["after"] = stamp
         for pos in positions:
             pid, volume = str(pos.id), Decimal(str(pos.volume))
             require(pid and volume.is_finite() and volume > 0)
             if pid not in sizes or volume > Decimal(sizes[pid][0]):
                 sizes[pid] = [str(volume), stamp.isoformat()]
         require(len(sizes) <= MAX_ROWS)
-        await conn.execute(text("""INSERT INTO guardian_e8_observations(connection_id,day_start,generation,stamp,sizes)
-            VALUES (:id,:start,:g,:at,CAST(:sizes AS jsonb)) ON CONFLICT(connection_id) DO UPDATE SET
-            day_start=excluded.day_start,generation=excluded.generation,stamp=excluded.stamp,sizes=excluded.sizes
+        await conn.execute(text("""INSERT INTO guardian_e8_observations(connection_id,day_start,generation,stamp,sizes,recheck_after)
+            VALUES (:id,:start,:g,:at,CAST(:sizes AS jsonb),:after) ON CONFLICT(connection_id) DO UPDATE SET
+            day_start=excluded.day_start,generation=excluded.generation,stamp=excluded.stamp,sizes=excluded.sizes,
+            recheck_after=excluded.recheck_after
             WHERE guardian_e8_observations.stamp<excluded.stamp"""), {**params, "sizes": json.dumps(sizes)})
 
 
@@ -284,12 +296,14 @@ async def _measure(conn, params, row, window):
         raise read_models.NotFound()
     start, end = window[1], window[3]
     params = {**params, "start": start, "cut": f.summary_at}
-    observed = (await conn.execute(text("""SELECT o.stamp,o.sizes FROM guardian_e8_observations o
+    observed = (await conn.execute(text("""SELECT o.stamp,o.sizes,o.recheck_after FROM guardian_e8_observations o
         JOIN mtapi_connections c ON c.id=o.connection_id AND c.generation=o.generation
         JOIN mtapi_sync_state s ON s.connection_id=c.id AND s.resource='positions' AND s.snapshot_at=o.stamp
         WHERE c.id=:id AND o.day_start=:start"""), params)).mappings().first()
     require(observed and timedelta(0) <= f.now - observed["stamp"] < MAX_POSITION_AGE)
     stamp = observed["stamp"]
+    if observed["recheck_after"]:
+        require(min(f.closed.synced_at, f.ledgers.synced_at, f.summary_at) >= observed["recheck_after"])
     rows = (await conn.execute(text("""SELECT position_id,symbol,volume,open_time,close_time,net_profit
         FROM mtapi_closed_positions WHERE connection_id=:id ORDER BY close_time LIMIT 1001"""), params)).mappings().all()
     samples = list((await conn.execute(text("""SELECT observed_at,equity,balance FROM mtapi_balance_samples
@@ -313,7 +327,8 @@ async def _measure(conn, params, row, window):
         next_cap=:next_cap,revision=:revision WHERE user_id=:u AND connection_id=:id AND
         (day_start,day_end,baseline,floor,pause_until,latched,cap_cents,next_cap,revision) IS DISTINCT FROM
         (:day_start,:day_end,:baseline,:floor,:pause_until,:latched,:cap_cents,:next_cap,:revision)"""), {**params, **row, **d})
-    expires = min(end, stamp + MAX_POSITION_AGE, f.summary_at + MAX_HISTORY_AGE,
+    expires = min(end, stamp + MAX_POSITION_AGE,
+                  f.summary_at + (OPEN_EQUITY_AGE if f.positions else MAX_HISTORY_AGE),
                   f.closed.synced_at + MAX_HISTORY_AGE, f.ledgers.synced_at + timedelta(seconds=150))
     return dict(state=d["state"], until=d["until"], reset=end, remaining_cents=0 if d["latched"] else d["remaining_cents"],
                 revision=row["revision"], cap_cents=row["cap_cents"], next_cap=row["next_cap"], expires=expires)

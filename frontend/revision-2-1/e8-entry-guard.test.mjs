@@ -127,7 +127,7 @@ test('isolated manifest, pinned app ID, exact trial and no legacy broker permiss
   assert.ok(readFileSync(new URL('./protection.js',import.meta.url),'utf8').includes("const extensionId='"+id+"'"))
   assert.deepEqual(m.permissions,['storage'])
   assert.deepEqual(m.host_permissions,['https://api.talitrade.com/*'])
-  assert.deepEqual(m.content_scripts,[{matches:['https://mtr.e8markets.com/*'],js:['entry-guard.js'],run_at:'document_start',all_frames:true}])
+  assert.deepEqual(m.content_scripts,[{matches:['https://mtr.e8markets.com/*'],js:['entry-guard.js'],run_at:'document_start',all_frames:true,match_origin_as_fallback:true}])
   assert.deepEqual(m.externally_connectable.matches,['https://www.talitrade.com/app'])
 })
 test('worker checks the full login locally, isolates senders and rejects failed decisions',async()=>{
@@ -169,12 +169,24 @@ test('already-open new-order dialogs pause, singular existing position rows and 
   const {w,send}=await mount(t,{state:'two_losses'})
   const box=w.document.createElement('div')
   w.document.body.appendChild(box)
-  for(const title of ['New Order','Advanced Order','Open Position','Close position','Partial close','Modify stop loss']){
+  for(const title of ['New Order','Advanced Order','Open new position','Open Position','Pending Order','Close position','Partial close','Modify stop loss']){
     box.innerHTML='<div role="dialog"><h2>'+title+'</h2><form><button type="button">Buy</button><button type="button">Sell 21.90</button><button type="button">Confirm</button><button type="button">Cancel</button></form></div>'
-    const exit=/close|modify/i.test(title)
+    const exit=/close|modify|^open position$|^pending order$/i.test(title)
     for(const b of box.querySelectorAll('button'))assert.equal(send(b),exit||b.textContent==='Cancel',title)
     assert.equal(send(box.querySelector('form'),'submit'),exit,title)
   }
   box.innerHTML='<div role="button" data-testid="open-position-row">Buy 32.30</div><form data-testid="open-position-form"><button type="button">Confirm</button></form>'
   for(const el of box.querySelectorAll('button,div,form'))assert.equal(send(el,el.matches('form')?'submit':'click'),true)
+})
+
+test('expanded E8 ticket uses inline Market and Pending tabs with price buttons',async t=>{
+  const {w,send}=await mount(t,{state:'cooldown'})
+  const panel=w.document.createElement('section')
+  panel.innerHTML='<div>Market Pending</div><div>Volume Risk Mode</div><div>Stop Loss Take Profit</div><div>Required margin</div><footer><button>SELL<span>20.01</span></button><button>BUY<span>20.03</span></button></footer>'
+  w.document.body.appendChild(panel)
+  for(const el of panel.querySelectorAll('span,button'))assert.equal(send(el),false)
+  const row=w.document.createElement('button')
+  row.textContent='BUY 20.03'
+  w.document.body.appendChild(row)
+  assert.equal(send(row),true)
 })
