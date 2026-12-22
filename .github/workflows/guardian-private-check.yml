@@ -16,15 +16,21 @@ jobs:
           persist-credentials: false
       - name: Build only the private acceptance image
         run: docker build -t guardian-private -f qa/guardian-private/Dockerfile .
-      - name: Refuse a production environment
+      - name: Refuse environments with a production name, domain, volume or credentials
         run: |
-          if docker run --rm --network none -e RAILWAY_ENVIRONMENT_NAME=production guardian-private; then
-            exit 1
-          else
-            test "$?" = 2
-          fi
+          refuse() {
+            if docker run --rm --network none "$@" guardian-private; then
+              exit 1
+            else
+              test "$?" = 2
+            fi
+          }
+          refuse -e RAILWAY_ENVIRONMENT_NAME=production
+          for name in RAILWAY_PUBLIC_DOMAIN RAILWAY_VOLUME_MOUNT_PATH DATABASE_URL TELEGRAM_BOT_TOKEN SECRET_KEY TALITRADE_TEST_DATABASE_URL; do
+            refuse -e RAILWAY_ENVIRONMENT_NAME=guardian-qa -e "$name=fixture"
+          done
       - name: Verify disposable PostgreSQL, identity, caps and browser behavior
         run: |
-          docker run --rm --cpus=1 --memory=2g --dns 127.0.0.1 --shm-size=256m \
+          docker run --rm --cpus=1 --memory=2000000000 --network none --shm-size=64m \
             --add-host www.talitrade.com:127.0.0.1 --add-host api.talitrade.com:127.0.0.1 \
             --add-host oauth.telegram.org:127.0.0.1 -e RAILWAY_ENVIRONMENT_NAME=guardian-qa guardian-private

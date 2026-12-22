@@ -45,13 +45,42 @@ isolated() {
         PGSSLMODE=verify-full PGSSLROOTCERT="$tmp/ca.crt" TALITRADE_DB_SSL_ROOT_CERT="$tmp/ca.crt" \
         SECRET_KEY="$(openssl rand -hex 40)" "$@"
 }
+# Emit only fixed labels and source line numbers. Never print exception values,
+# assertion text, captured output, request details, or raw parameter IDs.
+diagnose() {
+    python - "$tmp/result.xml" <<'PY'
+import re
+import sys
+from xml.etree import ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1])
+except (OSError, ET.ParseError):
+    print("GUARDIAN_QA no complete report")
+    raise SystemExit(0)
+for case in root.findall(".//testcase"):
+    for issue in case.findall("failure") + case.findall("error"):
+        label = "other"
+        for host in ("original", "test-hosts"):
+            for width in (390, 1280):
+                if case.get("name") == f"test_stop_only_workspace[{width}-{host}]":
+                    label = f"{width}-{host}"
+        trace = issue.text or ""
+        lines = re.findall(r"(?m)^(?:.*/)?tests/guardian_pro_browser\.py:(\d{1,5}):", trace)
+        kind = next((s for s in ("TimeoutError", "AssertionError", "TargetClosedError",
+                                 "ConnectionError", "RuntimeError", "PermissionError")
+                     if s in trace), "other")
+        print("GUARDIAN_QA case", label, "failure", kind, "browser_lines", ",".join(lines[-6:]) or "unknown")
+PY
+}
 run_suite() {
     local label=$1
     shift
-    if ! isolated python -m pytest -p no:cacheprovider --tb=no -q --disable-warnings \
+    rm -f "$tmp/result.xml"
+    if ! isolated python -m pytest -p no:cacheprovider --tb=short -q --disable-warnings \
          --junitxml="$tmp/result.xml" "$@" > "$tmp/result.log" 2>&1; then
         echo "GUARDIAN_QA $label failed"
-        grep -E '^(FAILED|ERROR) ' "$tmp/result.log" | cut -d' ' -f2 | cut -d'[' -f1 | head -8 || true
+        diagnose
         exit 1
     fi
     python - "$label" "$tmp/result.xml" <<'PY'
@@ -61,8 +90,8 @@ root = ET.parse(sys.argv[2])
 cases = root.findall(".//testcase")
 if not cases or any(root.findall(".//"+kind) for kind in ("skipped", "error", "failure")):
     raise SystemExit("Incomplete suite")
-if sys.argv[1] == "browser" and len(cases) != 4:
-    raise SystemExit("Incomplete viewport coverage")
+if len(cases) != {"identity": 34, "caps": 13, "browser": 4}[sys.argv[1]]:
+    raise SystemExit("Unexpected test count")
 print("GUARDIAN_QA", sys.argv[1], "passed", len(cases))
 PY
 }
