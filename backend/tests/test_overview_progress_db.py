@@ -890,3 +890,22 @@ def test_sub_cent_fees_whose_signs_round_alike_but_whose_net_differs_leave_the_s
             fa = d["fee_attribution"]
             assert (fa["rows_amount_since_reset"], fa["in_trade_results_since_reset"], fa["difference"], fa["unrounded_difference"]) ==                    ("-1.00", "-0.98", "-0.02", "-0.016"), fa
     run_db(ctx, scenario)
+
+
+@pytest.mark.parametrize("commission,swap,kind", [(None, -2, "SWAP"), (-2, None, "COMMISSION")])
+def test_missing_fee_component_is_not_a_verified_zero(ctx, monkeypatch, commission, swap, kind):
+    """A matching net alone cannot confirm an incomplete fee breakdown."""
+    async def scenario():
+        body, _ = await fee_progress(
+            ctx, monkeypatch, balance=100098,
+            trades=lambda now: [closed("m1", "P1", now - DAY_MS, net="98", profit=100,
+                                       commission=commission, swap=swap)],
+            ledgers=lambda now: [{"id": "F1", "comment": "", "amount": -2,
+                                  "timestamp": now - DAY_MS, "type": kind}])
+        rec = body["reconciliation"]
+        assert rec["fee_entries"]["status"] == "insufficient_evidence"
+        assert rec["fee_entries"]["trades_without_fee_breakdown"] == 1
+        assert "fee_entries_unresolved" in rec["gaps"]
+        assert rec["status"] != "reconciled"
+
+    run_db(ctx, scenario)

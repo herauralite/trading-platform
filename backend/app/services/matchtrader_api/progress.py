@@ -323,7 +323,7 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
                COALESCE(SUM(COALESCE(commission, 0) + COALESCE(swap, 0)), 0) AS a_fees,
                COALESCE(SUM(LEAST(COALESCE(commission, 0), 0) + LEAST(COALESCE(swap, 0), 0)), 0) AS a_fee_debits,
                COALESCE(SUM(GREATEST(COALESCE(commission, 0), 0) + GREATEST(COALESCE(swap, 0), 0)), 0) AS a_fee_credits,
-               COUNT(*) FILTER (WHERE net_profit IS NOT NULL AND (profit IS NULL OR
+               COUNT(*) FILTER (WHERE net_profit IS NOT NULL AND (profit IS NULL OR commission IS NULL OR swap IS NULL OR
                    ROUND(net_profit - profit - COALESCE(commission, 0) - COALESCE(swap, 0), 2) <> 0)) AS a_fees_unproven,
                CASE WHEN COUNT(*) FILTER (WHERE open_time IS NULL OR open_time > close_time) = 0
                     THEN MIN(open_time) END AS first_trade_open
