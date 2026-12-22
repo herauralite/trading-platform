@@ -160,6 +160,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-22 Pacific · Private Telegram sign-in and Guardian scenarios
+
+- [#322](https://github.com/herauralite/trading-platform/pull/322) passed all five workflows at `473cef16f5125f9fa9bae870af4a9110def5231e` after carrying over #317's mock quote timestamp correction following one integration failure. [Four browser cases](https://github.com/herauralite/trading-platform/actions/runs/51146390240) passed, including each entry pause and preserved exits on a synthetic ticket.
+- [#323](https://github.com/herauralite/trading-platform/pull/323) passed all five workflows at `f95b97c972a6cc05aa5e4f415c8b43ed2aaa3685`. The [offline container](https://github.com/herauralite/trading-platform/actions/runs/51147778919) accepted a signed test owner and rejected a different identity and replay. [PostgreSQL integration](https://github.com/herauralite/trading-platform/actions/runs/51147778725) passed 1,348 tests with two skips. Claude reviewed this build for one isolated run. The public login page has a shared challenge limit and requires a working popup.
+- The operator verified the pinned private service, one replica, no restarts, no production configuration, disposable PostgreSQL and signed-out denial. The in-app popup stalled. A real owner sign-in through the dedicated QA bot succeeded in desktop Chrome using OAuth. All five sample decisions matched, including a tighter firm limit overriding a larger personal cap. These are synthetic account scenarios. The QA bot uses OAuth going forward.
+- The owner confirmed removal of the temporary trusted origin. The operator removed the only test service and verified zero services, volumes, buckets or pending changes at 19:34 UTC. The single approved window began at 19:27 UTC and is closed. No reusable private site or grant remains.
+- **Entry pauses remain off on real tabs.** Browser-only program permission is owner-reported. Verify the exact scope privately. An authenticated real control user, a verified firm reset and current account evidence, per-account cap selection, dedicated browser pairing and coverage of supported controls including exits are still outstanding. Existing exposure, other clients, pending fills and unknown controls remain outside browser coverage. No production changes, new orders, position changes or payment activation. Keep the drafts unmerged and existing release holds in force.
+
 ### 2026-12-22 Pacific · Browser pauses and private alert delivery
 
 - The production bot delivered a STOP TRADING image matching the entered-floor alert in the private pilot. The app briefly showed coverage paused before fresh data restored the entered-floor status. Treat delayed or missing data as unverified. No new settings or broader release.
