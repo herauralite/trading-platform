@@ -160,6 +160,15 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-22 Pacific · Guardian entry pauses and per-account caps
+
+The founder requested prevention of rapid re-entry and a configurable daily loss cap for each account. [Draft #317](https://github.com/herauralite/trading-platform/pull/317) at `e27d5fd22c44840e1bd093623179a4f80043920c` builds on #316 for isolated FundingPips DEMO verification only. Default off. This objective is separate from the stop-only pilot and grants no broker write permission.
+
+- Guardian accepts a USD cap per eligible connection. A verified firm opening reference, equity including open P&L, observed lows and tighter firm floors determine a daily lock. Tightening applies immediately. Increases and disabling wait for a verified daily reset.
+- Test defaults group partial closes by ticket and entries opened within five seconds before the first completed leg. A completed losing group starts 30 minutes of cooldown. Two consecutive losses in a firm day pause entries until reset. Preserve exits, cancellations and protective edits. No automatic liquidation.
+- A paired Chrome profile receives a status-only grant for 24 hours. Recognized entry controls in supported tabs pause on a lock or unverified evidence. Profile-wide scope requires a dedicated profile for one login. Other devices, pending fills, unrecognized controls, disabling the extension, delayed data and losses on existing exposure remain possible. Account-wide blocking requires separately verified provider support.
+- Local focused tests passed after independent review raised exit identification, delayed reset and pairing concerns. Follow exact-head checks and review evidence on #317. Before distribution verify authenticated pairing, stale-data behavior, account matching, exits and every supported order surface on the isolated demo. Confirm provider permission and private staging isolation. No release, paid resources, order submission or change to the launch hold.
+
 ### 2026-12-22 Pacific · Guardian Pro demo key check and monitoring
 
 - Codex verified the signed-in workspace still shows paper-only protection and unavailable limit alerts on the selected API connection. One authorized private notification test reached Telegram Desktop. Fast monitoring was already enabled. This verifies chat delivery only. Device pushes, limit warnings and broker actions remain unverified.
