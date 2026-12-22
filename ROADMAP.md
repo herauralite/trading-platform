@@ -107,12 +107,12 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 
 | Priority | Gate | Baseline and next action | Lead / dependency |
 | --- | --- | --- | --- |
-| P0 | Historical Neon credentials | **INCONCLUSIVE**: two historical exposed values; production migrated to Railway. No historical authentication was attempted and revocation not proven. Obtain dated provider reset/deletion evidence covering both values; no secret disclosure, no unauthorized testing, no silent waiver. | Owner + Work / Neon |
+| P0 | Historical Neon credentials | **INCONCLUSIVE**. Owner reported project deletion on Dec 21. Preserve private dated provider evidence covering both exposures and retained branches. Never try the historical credentials. | Owner + Work / Neon |
 | P0 | QA isolation (#192) | Merged. Preserve disposable local data and per-run identity checks. Recheck isolation before each rehearsal. | Codex |
-| P0 | FundingPips and fee integrity | #202 → #203 and #173 remain open. Reconcile provenance, charges and the current firm reset with authorized demo evidence. | Engineering + owner |
-| P0 | Live Guardian Pro only | #296 → #297 → #298 → #305 are drafts. Require independent acceptance, written scope and isolated demo evidence. No activation. | Engineering + owner |
-| P1 | Recovery | Logical F7 PASS, export allowance consumed. Physical restore, point-in-time coverage and coordinated rollback unverified. | Operations + owner |
-| P1 | Telegram and OIDC | Retest opt-outs and scoped delivery. Review #306 as the current integration of #145. Keep OIDC disabled. | Engineering + Work |
+| P0 | FundingPips and fee integrity | #308 adapts #173 to #304 and addresses duplicate fees on incomplete fills. Choose one integration path. #202 → #203, demo comparisons, payout and firm-day evidence remain open. | Engineering + owner |
+| P0 | Live Guardian Pro only | Owner reported execution approval Dec 21. #296 → #297 → #298 → #305 remain drafts. Verify written scope, expiry, account consent and isolated demo behavior before activation. | Engineering + owner |
+| P1 | Recovery | Logical F7 PASS, export allowance consumed. Prior pair listed as candidates. Local code reversal loses open-swap verification. See #309 for isolated rehearsal. Managed restore and operator rollback remain open. | Operations + owner |
+| P1 | Telegram and OIDC | #306 scoped review passed. #309 covers synthetic founder access. Verify real sign-in, opt-outs and scoped test delivery. Keep OIDC disabled. | Engineering + Work |
 | P1 | API TLS hardening | Last public report: apex A+, www A+/A, API B for TLS 1.0/1.1 support; chains passed. Verify current settings and overrides, propose minimum TLS 1.2 with TLS 1.3 retained, obtain approval for changes and retest protocols/readiness. Do not weaken TLS. | Work + owner Cloudflare access |
 | P1 | Safari certificate warning / reputation | Cause unconfirmed; do not infer categorization is the cause. Capture affected hostname, issuer, dates, error and network without bypassing warning. Check authoritative reputation/category and request accurate SaaS/IT categorization only if warranted and authorized. | Owner device + Work / provider |
 | P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. Local real-API acceptance of #190/#191/#193/#194 passed 2026-12-04 and found the #196 defects below. | Work + designated test session |
@@ -159,6 +159,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
+
+### 2026-12-21 Pacific · Owner follow-up
+
+- Owner reports Neon deletion and execution approval. Work needs dated evidence and the approved action boundaries. No change to production scope.
+- Codex and the independent reviewer checked [#308](https://github.com/herauralite/trading-platform/pull/308) at `35a7f77c` for fee double counting. [#309](https://github.com/herauralite/trading-platform/pull/309) adds signed-session and recovery tests only. [Evidence and operator handoff](docs/qa-evidence/2026-12-21-launch.md#owner-follow-up).
+- Both providers now identify the #303 pair as rollback candidates. Local reversal suppressed one verified breach classification. Retain manual broker checks during any approved fallback. No provider action taken.
 
 ### 2026-12-21 Pacific · Release review
 
