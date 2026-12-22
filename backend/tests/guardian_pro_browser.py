@@ -420,11 +420,20 @@ async def run_extension(pw, source, session, handle, endpoint, transport, cross_
         context = await pw.chromium.launch_persistent_context(
             str(Path(tmp) / "profile"), channel="chromium", headless=True, reduced_motion="reduce",
             viewport={"width": 1280, "height": 850}, args=[
-                "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND",
+                "--disable-background-networking", "--no-proxy-server",
+                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
                 f"--disable-extensions-except={dest}", f"--load-extension={dest}"])
         try:
             worker = (context.service_workers or [await context.wait_for_event("serviceworker", timeout=10000)])[0]
             assert worker.url.startswith("chrome-extension://") and worker.url.endswith("/background.js")
+            # Verify loopback reachability before authentication. Nothing else is routable.
+            context.on("requestfailed", lambda r: transport["errors"].append(r.failure)
+                       if r.url == endpoint + STATE else None)
+            code = await worker.evaluate("""async url=>{
+                try{return (await fetch(url,{credentials:'omit',redirect:'error'})).status}
+                catch(e){return e.name}
+            }""", endpoint + STATE)
+            assert code == 401, (code, transport)
             await exercise(context, 1280, session, TOKEN, handle, None, True, (worker, endpoint, transport, cross_cap))
         finally:
             await context.close()
@@ -437,7 +446,7 @@ STATE = "/guardian-pro/entry/browser/state"
 async def status_listener(client):
     """A disposable HTTP boundary with a single status GET and no access logs or broker path."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    transport = {"offline": False, "outages": 0, "states": []}
+    transport = {"offline": False, "outages": 0, "states": [], "codes": [], "errors": []}
 
     @app.get(STATE)
     async def state(request: Request):
@@ -447,6 +456,7 @@ async def status_listener(client):
         if request.url.query or request.headers.get("cookie"):
             return Response(status_code=400)
         result = await client.get(STATE, headers={"authorization": request.headers.get("authorization", "")})
+        transport["codes"].append(result.status_code)
         if result.status_code == 200:
             transport["states"].append(result.json()["state"])
         return Response(content=result.content, status_code=result.status_code, media_type="application/json",
