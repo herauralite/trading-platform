@@ -2078,7 +2078,7 @@ document.addEventListener('click',e=>{
  if(!a)return;
  const key=esc(id);
  const row=(glyph,label,detail,attr)=>`<button class="menurow" ${attr}>${icon(glyph)}<span><b>${label}</b><small>${detail}</small></span>${icon('chev')}</button>`;
- openDialog('Account actions',`<div class="walletContext">${guardianMark(guardianState(a).tone)}<div><h3>${esc(a.firm)} · #${esc(a.number)}</h3>${freshness(a,true)}</div></div>`+
+ openDialog('Account actions',`<div class="walletContext" data-sync-account="${esc(accountMenuKey(a))}">${accountMenuStatus(a,false)}</div>`+
   row('guardian',a.id===selected?'Account details':'Open account','View risk and limits',`data-guardian="${key}"`)+
   (reviewLink(a)?row('review','Review trades','Explore your closed trades',`data-lens-id="${key}"`):'')+
   (!ownerAccess&&canRemove(a)?row('unplug','Disconnect account','Stop syncing and delete the saved key',`data-remove-login="${key}"`):'')+
@@ -2508,11 +2508,30 @@ function settleSelection(){
  switchContext(choice);
  if(choice&&choice!==rememberedId)rememberSelection(choice);
 }
+function accountMenuStatus(a,manage){
+ const g=guardianState(a);
+ if(!manage)return guardianMark(g.tone)+'<div><h3>'+esc(a.firm)+' · #'+esc(a.number)+'</h3>'+freshness(a,true)+'</div>';
+ return freshness(a)+(a.freshness==='disconnected'?'':pill(g.label,g.tone))+(archivedIds.has(a.id)?pill('Archived','neutral'):'');
+}
+// A menu can belong to a different login than the selected workspace.
+// Dismiss it if the identity or available actions change between polls.
+function accountMenuKey(a){
+ return JSON.stringify([a.id,a.number,a.firm,a.provider,a.currency,a.connectionStatus,
+   archivedIds.has(a.id),selected===a.id,ownerAccess]);
+}
+function refreshAccountMenu(){
+ const status=$('#dialog [data-sync-account]');
+ if(!status)return;
+ const next=[...accounts,...archivedAccounts].find(a=>accountMenuKey(a)===status.dataset.syncAccount);
+ if(!next){closeDialog();return;}
+ // Leave focus, pending buttons and notices intact.
+ status.innerHTML=accountMenuStatus(next,!!$('#manageNotice'));
+}
 function manageDialog(id){
  const a=[...accounts,...archivedAccounts].find(x=>x.id===id);
  if(!a||!ownerAccess||!workspaceAccepted)return;
- const archived=archivedIds.has(id),g=guardianState(a);
- openDialog('Manage account','<h3>'+esc(a.firm)+' · #'+esc(a.number)+'</h3><p class="small muted">'+esc(a.provider)+(a.currency?' · '+esc(a.currency):'')+'</p><p class="row" style="flex-wrap:wrap;gap:6px">'+freshness(a)+(a.freshness==='disconnected'?'':pill(g.label,g.tone))+(archived?pill('Archived','neutral'):'')+'</p>'+
+ const archived=archivedIds.has(id);
+ openDialog('Manage account','<h3>'+esc(a.firm)+' · #'+esc(a.number)+'</h3><p class="small muted">'+esc(a.provider)+(a.currency?' · '+esc(a.currency):'')+'</p><p class="row" data-sync-account="'+esc(accountMenuKey(a))+'" style="flex-wrap:wrap;gap:6px">'+accountMenuStatus(a,true)+'</p>'+
   (!archived&&a.id!==selected?btn('Switch to this account','data-select="'+esc(a.id)+'"'):'')+
   (!archived&&a.connectionStatus==='needs_reauth'?btn('Reconnect Match-Trader','data-link-id="'+esc(a.id)+'"','primary'):'')+
   '<div class="divider"></div>'+(archived
@@ -5154,7 +5173,7 @@ function telegramAvatar(photo,initials){
 function renderSync(){
  if($('.sessionCheck'))updateCheck();
   syncBehindDialog=!$('#overlay').hidden;
-  if(syncBehindDialog)return;
+  if(syncBehindDialog){refreshAccountMenu();return;}
   const active=document.activeElement,visual=$('.tv-account');
   const wallet=active?.closest('.walletCard')&&active.dataset.wallet;
   const keepChart=visual?.dataset.account===selected&&visual?.dataset.scope;
