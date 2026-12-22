@@ -270,7 +270,7 @@ async def test_stop_only_workspace(linked, monkeypatch, width, isolated):
                 k: headers[k] for k in ("authorization", "content-type") if k in headers})
             assert reply.status_code == 200
             assert "no-store" in reply.headers["cache-control"]
-            if method == "PUT" and json.loads(body)["action"] == "check_key":
+            if path == CHANGE and method == "PUT" and json.loads(body)["action"] == "check_key":
                 assert not broker.writes and not await _secret(db) and not await _history(db)
             return reply.status_code, reply.json()
 
