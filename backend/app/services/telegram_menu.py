@@ -232,7 +232,13 @@ def launch(uid, *, founder=False):
 
 async def alerts_enabled(uid):
     from sqlalchemy import text
+    from app.services import telegram_limits as limits
     async with community_bot.engine.connect() as conn:
+        if limits.released(uid) and await conn.scalar(text("SELECT to_regclass('mtapi_connections') IS NOT NULL")):
+            if await conn.scalar(text(f"""SELECT EXISTS(SELECT 1 FROM mtapi_connections c
+                WHERE c.user_id=:u AND c.status='active' AND c.disconnected_at IS NULL
+                AND {limits.SUBSCRIBED})"""), {"u":uid}):
+                return True
         return bool(await conn.scalar(text(
             "SELECT EXISTS (SELECT 1 FROM telegram_alert_preferences WHERE user_id=:u)"), {"u": uid}))
 
@@ -254,7 +260,7 @@ async def settings(uid, action, number):
             await community_bot.subscribe(uid, action == "alerts_on", message_id=number)
         enabled = await alerts_enabled(uid)
         return message(uid, "TaliTrade · Alerts " + ("on" if enabled else "off") +
-                       "\nPrivate account and market updates. Your accounts stay linked when alerts are off.",
+                       "\nAccount updates start on link where available. Turning alerts off also mutes market updates. Your accounts stay linked.",
                        "alerts", enabled=enabled)
     if uid == guardian_alerts.owner() and action in {"checkins", "guardian_on", "guardian_off"}:
         command = "/guardian_status" if action == "checkins" else "/" + action

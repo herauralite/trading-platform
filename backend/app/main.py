@@ -1531,6 +1531,9 @@ async def lifespan(app: FastAPI):
                 if pro_membership.enabled():
                     tasks.append(sup(asyncio.create_task(pro_membership.renewals()), "guardian_pro_membership"))
             from app.services import guardian_alerts
+            from app.services import telegram_limits
+            if telegram_limits.cohort():
+                tasks.append(sup(asyncio.create_task(telegram_limits.run()), "account_alerts"))
             if guardian_alerts.owner():
                 tasks.append(sup(asyncio.create_task(guardian_alerts.run()), "guardian_alerts"))
                 from app.services import guardian_review

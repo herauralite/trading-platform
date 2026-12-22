@@ -38,7 +38,9 @@ def test_private_guardian_flow(env,monkeypatch,case):
     monkeypatch.setenv(review.FLAG,"true")
 
     async def api(client,method,*,data,**kw):
-        assert method=="sendMessage" and data["chat_id"]==uid
+        assert method in ("sendMessage","sendPhoto") and data["chat_id"]==uid
+        if method=="sendPhoto":
+            assert "STOP TRADING" in data["caption"] and kw["files"]["photo"][2]=="image/png"
         sent.append(data)
         return {"chat":{"type":"private","id":int(uid)}}
     monkeypatch.setattr(bot,"api",api)

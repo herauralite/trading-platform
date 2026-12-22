@@ -168,6 +168,9 @@ async def subscribe(user_id, enabled, *, message_id=None):
                     WHERE user_id=:u AND event_key=:previous"""), {"u": user_id, "previous": previous})
             await conn.execute(text("""INSERT INTO telegram_alert_receipts(user_id,event_key)
                 VALUES (:u,:marker)"""), {"u": user_id, "marker": f"alert-pref-order:{message_id}"})
+        if not enabled and message_id is None:
+            await conn.execute(text("""INSERT INTO telegram_alert_receipts(user_id,event_key)
+                VALUES (:u,'account-muted') ON CONFLICT DO NOTHING"""), {"u": user_id})
         sql = ("INSERT INTO telegram_alert_preferences(user_id) VALUES (:u) ON CONFLICT DO NOTHING"
                if enabled else "DELETE FROM telegram_alert_preferences WHERE user_id=:u")
         await conn.execute(text(sql), {"u": user_id})
@@ -245,7 +248,9 @@ async def alert_image(section, title, detail):
         return None
 
 
-async def account_pass():
+async def account_pass(*, losses_only=False):
+    from app.services import telegram_limits as limits
+    scope = limits.cohort()
     queries = ["""SELECT a.user_id, 'account:' || a.id AS key, 'Connected account: ' ||
         COALESCE(a.display_label,a.broker_name,'Trading account') AS message, NULL::text AS fill_detail
         FROM trading_accounts a JOIN telegram_alert_preferences p ON p.user_id=a.user_id
@@ -266,10 +271,29 @@ async def account_pass():
                   -- Only closes after THIS connection was linked. A relink creates a new connection row and
                   -- backfills past closes under it (new keys); without this they were all alerted again.
                   AND t.close_time>=c.created_at""")
+        if losses_only and (not scope or len(queries)<3):
+            return
+        if scope and len(queries)==3:
+            # A link default covers this account only. Explicit subscriptions keep
+            # their original start time, including after an off/on cycle.
+            audience = f"""JOIN LATERAL (
+                SELECT COALESCE((SELECT enabled_since FROM telegram_alert_preferences
+                                  WHERE user_id=c.user_id),c.created_at) AS enabled_since
+                WHERE EXISTS (SELECT 1 FROM telegram_alert_preferences WHERE user_id=c.user_id)
+                   OR ((:scope='all' OR c.user_id=:scope) AND c.status='active' AND {limits.SUBSCRIBED})
+                ) p ON true"""
+            queries[1:] = [sql.replace("JOIN telegram_alert_preferences p ON p.user_id=c.user_id", audience)
+                           for sql in queries[1:]]
+            if losses_only:
+                queries = [queries[2]+""" AND (:scope='all' OR c.user_id=:scope)
+                    AND t.net_profit<0 AND t.close_time BETWEEN now()-interval '3 minutes' AND now()"""]
         rows = (await conn.execute(text("SELECT e.* FROM (" + " UNION ALL ".join(queries) +
-            ") e WHERE NOT EXISTS (SELECT 1 FROM telegram_alert_receipts r WHERE r.user_id=e.user_id AND r.event_key=e.key) LIMIT 100"))).all()
+            ") e WHERE NOT EXISTS (SELECT 1 FROM telegram_alert_receipts r WHERE r.user_id=e.user_id AND r.event_key=e.key) LIMIT 100"), {"scope":scope})).all()
     for uid, key, message, fill_detail in rows:
         try:
+            if key.startswith(("mt:","close:")) and limits.released(uid):
+                await limits.send_event(uid, key)
+                continue
             parts = message.split(" · ")
             if key.startswith("close:"):
                 image = await alert_image("Trade closed", " · ".join(parts[1:2] + parts[3:]), parts[2] if len(parts)>2 else "Trading account")

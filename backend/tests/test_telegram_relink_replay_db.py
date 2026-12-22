@@ -148,7 +148,7 @@ def test_guardian_private_delivery(env,monkeypatch):
         assert "is on" in await g.command(uid,"/guardian_on",1)
         await g.command(uid,"/guardian_test",2)
         await g.command(uid,"/guardian_test",2)
-        assert len(sent)==1 and "test only" in sent[0]["text"]
+        assert len(sent)==1 and "test only" in sent[0]["caption"]
         assert "pending" in await g.command(uid,"/guardian_status",3)
         now=datetime.now(timezone.utc)
         cid=await _connect(db,uid,uid+".example.test","8765",now-timedelta(hours=1))
@@ -173,7 +173,7 @@ def test_guardian_private_delivery(env,monkeypatch):
         async with db.begin() as conn:
             await conn.execute(text("DELETE FROM mtapi_positions WHERE connection_id=:id"),{"id":cid})
         await asyncio.gather(g.check(),g.check())
-        assert len(sent)==2 and "8765" in sent[1]["text"] and sent[1]["chat_id"]==uid
+        assert len(sent)==2 and "8765" in sent[1]["caption"] and "STOP TRADING" in sent[1]["caption"] and sent[1]["chat_id"]==uid
         assert "pending" not in await g.command(uid,"/guardian_status",4)
         await g.command(uid,"/stop",5)
         await g.command(uid,"/guardian_on",1)
@@ -269,3 +269,70 @@ def test_tris_reviews_isolate_active_accounts(env, monkeypatch):
         assert not sent
 
     run(db, scenario)
+
+
+def test_account_default_private_loss_opt_out_and_relink(env,monkeypatch):
+    from app.services import telegram_limits as limits, telegram_menu
+    db,sent=env
+    uid=str(uuid.uuid4().int % 10**10 + 1000)
+    monkeypatch.setenv(limits.FLAG,uid)
+
+    async def scenario():
+        now=datetime.now(timezone.utc)
+        async def link(login):
+            cid=await _connect(db,uid,uid+".example.test",login,now-timedelta(minutes=1))
+            async with db.begin() as conn:
+                await limits.on_link(conn,uid,cid)
+            return cid
+        cid=await link("1234567")
+        assert await telegram_menu.alerts_enabled(uid)
+        async with db.connect() as conn:
+            assert not await conn.scalar(text("SELECT 1 FROM telegram_alert_preferences WHERE user_id=:u"),{"u":uid})
+        await _import_closes(db,cid,[("old","INDEX",now-timedelta(hours=1),-18),("new","INDEX",now,-45)])
+        await asyncio.gather(community_bot.account_pass(losses_only=True),community_bot.account_pass())
+        notices=_texts(sent,uid)
+        assert len(notices)==2 and sum("TAKE A BREAK" in m for m in notices)==1
+        assert any("-45.00" in m and "…4567" in m for m in notices)
+        assert await community_bot.subscribe(uid,False,message_id=55)
+        assert not await community_bot.subscribe(uid,True,message_id=54)
+        other=await link("7654321")
+        await _import_closes(db,other,[("next","INDEX",now,-1)])
+        assert not await telegram_menu.alerts_enabled(uid)
+        await community_bot.account_pass()
+        assert _texts(sent,uid)==notices
+    run(db,scenario)
+
+
+def test_daily_notice_claim_rechecks_sample_generation_and_mute(env,monkeypatch):
+    from decimal import Decimal
+    from dataclasses import replace
+    from app.services import telegram_limits as limits
+    db,sent=env
+    uid=str(uuid.uuid4().int % 10**10 + 1000)
+    monkeypatch.setenv(limits.FLAG,uid)
+    monkeypatch.setattr(limits.config,"worker_enabled",lambda: True)
+    monkeypatch.setattr(limits.setup,"enabled",lambda: True)
+
+    async def api(client,method,*,data,files):
+        sent.append(data["caption"])
+        return {"message_id":1,"chat":{"type":"private","id":int(uid)}}
+    monkeypatch.setattr(community_bot,"api",api)
+
+    async def scenario():
+        now=datetime.now(timezone.utc)
+        cid=await _connect(db,uid,uid+".example.test","1234567",now-timedelta(minutes=1))
+        async with db.begin() as conn:
+            await limits.on_link(conn,uid,cid)
+            await conn.execute(text("""INSERT INTO mtapi_account_summary(connection_id,balance,equity,fetched_at)
+                VALUES(:cid,50000,48650,:stamp)"""),dict(cid=cid,stamp=now))
+        w=limits.Watch("personal",now-timedelta(minutes=5),now+timedelta(seconds=55),2,Decimal(150),now)
+        async def send(watch,gen=1):
+            return await limits.dispatch(community_bot,uid,cid,gen,watch,"USD")
+        assert not await send(w,2)
+        assert not await send(replace(w,equity_at=now-timedelta(seconds=1)))
+        assert sum(await asyncio.gather(send(w),send(w)))==1
+        assert not await send(replace(w,level=1))
+        await community_bot.subscribe(uid,False,message_id=55)
+        assert not await send(replace(w,level=3))
+        assert len(sent)==1 and "STOP TRADING" in sent[0] and "Your floor" in sent[0]
+    run(db,scenario)

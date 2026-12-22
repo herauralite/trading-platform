@@ -270,6 +270,10 @@ class ReadModels:
                 # The account figures and calculation inputs share the same repeatable-read
                 # transaction. Do not use a separate read_owned_progress() transaction here.
                 guardian = {"guardian_progress": {"connection_id": connection_id, **progress.build(facts, guardian_tz)}}
+                from app.services import telegram_limits
+                coverage = await telegram_limits.coverage(conn,user_id,connection_id,guardian["guardian_progress"],now)
+                if coverage is not None:
+                    guardian["account_alerts"] = coverage
         return {
             **guardian,
             "sync_request": public_sync_request(dict(request) if request else None),

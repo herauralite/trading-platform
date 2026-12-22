@@ -423,9 +423,19 @@ test('entered daily threshold expires independently and never passes for automat
  const rec={...snap.guardian_progress.rows[0],dashboard_day:'2026-12-14',expires_at:'2026-12-14T20:00:00Z',
   counted_from:'sod_higher',equity_at:stamp,reference:{kind:'dashboard',source:'entered_threshold',status:'confirmed_manual'},
   alert_eligible:false,remaining:'1400',used:'100',floor:'48500',limit:'1500'}
- const read=(over={},meta={})=>D.fromApi(card,{...profile,type:'evaluation'},{...snap,guardian_progress:{
+ const read=(over={},meta={},account_alerts)=>D.fromApi(card,{...profile,type:'evaluation'},{...snap,account_alerts,guardian_progress:{
   ...snap.guardian_progress,features:{firm_reset:false},rows:[{...rec,...over},snap.guardian_progress.rows[1]],...meta}},closed,now)
  const a=read()
+ const active={state:'personal',expires:new Date(Date.parse(stamp)+50000).toISOString()}
+ const on=read({},{},active)
+ assert.equal(on.limitAlerts,true)
+ assert.equal(on.alertCoverage,'personal')
+ assert.equal(D.staleAccount(on).limitAlerts,false)
+ assert.equal(read({},{},{state:'off'}).alertCoverage,'off')
+ assert.equal(read({},{},{...active,state:'verified'}).limitAlerts,false)
+ assert.equal(read({},{},{...active,expires:stamp}).limitAlerts,false)
+ assert.equal(read({},{connection_id:19},active).limitAlerts,false)
+ assert.equal(read({stale:true},{},active).limitAlerts,false)
  assert.equal(a.rules[0].manual,true)
  assert.equal(a.rules[0].remaining,1400)
  assert.equal(D.staleAccount(a).rules[0].remaining,null)
