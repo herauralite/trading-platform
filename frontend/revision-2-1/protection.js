@@ -417,7 +417,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       positions+describe(r,true)+
       (stops?'<small>Each position needs an initial stop on the loss side of entry.</small>':'')+
       (exits?'<small>Account exits need verified USD limits, reset data and current trade history.</small>':'')+
-      '<p class="protectionOff">Delays, price gaps and fees can cause losses or limit breaches. Adding or changing a position or losing sync can stop protection. Check your broker regularly.</p>'+
+      '<p class="protectionOff">Delays, price gaps and fees can cause losses or limit breaches. Adding or changing a position or losing sync can stop protection. Stop Guardian and wait for confirmation before editing stops manually. Simultaneous changes can overwrite a tighter stop. Check your broker regularly.</p>'+
       '<div class="gpOptions"><label>Trading API token for this login'+
       '<input type="password" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="none" maxlength="4096" data-broker-token></label></div>'+
       '<small>Guardian uses this key only for this watch. Your read-only sync connection stays separate. In API Access, create a custom token for this login. Allow reads for platform details, account, summary and positions'+

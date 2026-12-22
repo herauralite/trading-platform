@@ -149,6 +149,47 @@ async def _history(db):
             FROM guardian_pro_execution_audit WHERE connection_id=1 ORDER BY event_id"""))).all()
 
 
+@pytest.mark.parametrize("status", ["needs_reauth", "paused", "disconnected"])
+async def test_owner_can_stop_after_sync_loss(linked, status):
+    db, _, broker, _ = linked
+    await _arm()
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_connections SET status=:status, generation=generation+1"),
+                           {"status": status})
+    with pytest.raises(read_models.NotFound):
+        await live.change(OTHER, 1, "stop", 0)
+    assert await _secret(db)
+    stopped = await live.change(OWNER, 1, "stop", 0)
+    assert stopped["status"] == "stopped" and stopped["eligible"] is False
+    assert not await _secret(db) and not broker.writes
+    assert [r.event_kind for r in await _history(db)] == ["owner_consent", "owner_stop"]
+
+
+@pytest.mark.parametrize("fresh_stop", [115, 90])
+async def test_wait_for_poll_started_after_readback(linked, fresh_stop):
+    db, _, broker, _ = linked
+    await _arm()
+    await _move(db, broker)
+    before = live.now_utc()
+    await live.sweep()
+    assert broker.writes == [("A", Decimal("115"))]
+
+    async def publish(started, stop):
+        async with db.begin() as conn:
+            await conn.execute(text("UPDATE guardian_pro_live SET checked_at=now()-interval '8 seconds'"))
+            await conn.execute(text("UPDATE mtapi_positions SET sl_price=:stop, fetched_at=:at"),
+                               {"stop": stop, "at": started})
+            await conn.execute(text("UPDATE mtapi_sync_state SET last_success_at=now(), snapshot_at=:at"),
+                               {"at": started})
+        await live.sweep()
+        return (await live.read(OWNER, 1))["status"]
+
+    # A pre-PATCH poll commits late. It must neither cancel nor trigger a second write.
+    assert await publish(before, 90) == "active"
+    assert await publish(live.now_utc(), fresh_stop) == ("active" if fresh_stop == 115 else "stopped")
+    assert len(broker.writes) == 1
+
+
 async def test_failed_audit_prevents_broker_request(linked, monkeypatch):
     db, _, broker, _ = linked
     await _arm()

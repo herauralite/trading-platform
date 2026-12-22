@@ -1547,6 +1547,7 @@ test('active login key replacement uses rotate once, retains setup and never arm
   f.elements.token.value=brokerInput;
   f.requestSubmit();
   assert.deepEqual(posts,[]);
+  assert.match(f.textContent,/Keep Trading off/);
   f.elements.confirmReplacement.click();f.requestSubmit();
   assert.equal(f.elements.token.value,'');
   await until(()=>title(w)==='API key replaced');

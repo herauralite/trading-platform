@@ -22,6 +22,7 @@ from app.services.guardian_pro.execution import (
     PREFIX, Halt, check_actions, deadline, evaluate, inventory, permission, require, verify_exit, verify_positions,
 )
 from app.services.matchtrader_api import engine as mt, ratelimit, read_models, worker
+from app.services.matchtrader_api.store import now_utc
 
 log = logging.getLogger(__name__)
 # Separate from read-only keys. On process restart all old leases are stopped, never resumed.
@@ -191,6 +192,10 @@ async def _public(conn, params, row, account, now):
         if row["status"] in ("active", "dispatching"):
             await _interrupt(conn, params, row, now, str(exc))
         eligible, reason = False, row["reason"] if row["status"] == "review" else str(exc)
+    return _status(row, eligible, reason)
+
+
+def _status(row, eligible, reason):
     return dict(eligible=eligible, reason=reason, events=row["events"][:15],
                 pending_confirmation=row["status"] == "dispatching",
                 status="active" if row["status"] == "dispatching" else row["status"],
@@ -266,13 +271,18 @@ async def change(user, cid, action, revision, *, rules=None, token=None, scope=N
     params = {"u": user, "id": cid}
     async with store.engine().begin() as conn:
         now = await _lock(conn, params)
-        account = await _current(conn, params)
         row = await _load(conn, params)
-        # Even a stop during the out-of-transaction setup probe fences that pending arm.
         if action == "stop" and row["status"] != "review":
+            # _load matches both owner and connection. A persisted watch can always
+            # be revoked, including after the read-only key expires. Without a row,
+            # verify ownership first so a stop can still fence an in-flight arm.
+            if row["status"] == "off":
+                await _current(conn, params)
             await _interrupt(conn, params, row, now, "Live protection stopped. Existing broker stops remain.",
                              event="owner_stop")
-            return await _public(conn, params, row, account, now)
+            # Never imply eligibility until the next full, current account review.
+            return _status(row, False, row["reason"])
+        account = await _current(conn, params)
         if row["revision"] != revision:
             raise store.Conflict()
         if action == "acknowledge" and row["status"] == "review":
@@ -392,7 +402,8 @@ async def _dispatch(params, row, account, approval, snapshot, result):
         _validate(current, await _current(conn, params), now)
         if not closing:
             current["memory"]["state"] = result["state"]
-            current["memory"]["awaiting"] = result["state"]["observed"]
+            # Use the same application clock as the sync worker's pre-fetch stamp.
+            current["memory"]["awaiting"] = now_utc().isoformat()
         await _save(conn, params, current, now, "stopped" if closing else "active",
                     "Broker confirmed " + ", ".join(messages) + ".", event="batch_confirmed",
                     evidence={"reserved_revision": row["revision"], "count": len(messages)})
@@ -409,10 +420,15 @@ async def _tick(params, revision, checked):
         approval = _validate(row, account, now)
         memory = row["memory"]
         if memory.get("awaiting"):
-            # A successful PATCH can predate the next ordinary read-only snapshot.
+            # A poll can start before a PATCH and commit afterward with the old stop.
+            # Match this exact snapshot, not a later poll that raced with _snapshot.
             stamp = policy.tris._at(snapshot["freshness"]["positions"]["last_success_at"])
-            if stamp <= policy.tris._at(memory["awaiting"]):
+            started = await conn.scalar(text("""SELECT snapshot_at FROM mtapi_sync_state
+                WHERE connection_id=:id AND resource='positions' AND last_success_at=:stamp"""),
+                {**params, "stamp": stamp})
+            if not started or started <= policy.tris._at(memory["awaiting"]):
                 require(now < stamp + timedelta(seconds=60), "Stop updates need a fresh position sync.")
+                # Do not advance checked_at. The normal idle cutoff bounds this wait.
                 return
             del memory["awaiting"]
         result, actions = evaluate(snapshot, params["id"], now, row["rules"], approval, memory)
