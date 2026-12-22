@@ -38,6 +38,17 @@ logger = logging.getLogger("app.matchtrader_api")
 ClientFactory = Callable[[str, ratelimit.AccountRateBudget], Any]
 
 
+def _trial_sample(opened, connection_id):
+    # Retain an existing observation only for the one admitted demo. No new requests.
+    import os
+    if not os.getenv("TALITRADE_E8_TRIAL_GUARD"):
+        return False
+    from app.services.guardian_pro.entry_guard import admission
+    day = admission(opened.get("user_id"), connection_id, now_utc())
+    return bool(day and opened.get("external_login") == day[0]
+                and opened.get("platform_host") == "mtr.e8markets.com" and opened.get("account_type") == "DEMO")
+
+
 def default_client_factory(token: str, budget: ratelimit.AccountRateBudget):
     return api.MatchTraderApiClient(token, budget=budget)
 
@@ -314,6 +325,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                                           results={name: into[name] for name, _ in wanted}, fetched_at=fetched_at, finish_request=finishing,
                                           release=final, live_in=next_live_in(),
                                           keep_sample=("summary" in values and (config.firm_reset_enabled(connection_id, opened.get("user_id"))
+                                                       or _trial_sample(opened, connection_id)
                                                        or needs_equity_sample(opened.get("daily_rules"), fetched_at.get("summary")))))
                 except StaleWriter:
                     for name, _ in wanted:

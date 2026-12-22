@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "TaliTrade Guardian · E8 trial",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnz3qbeqapT1lTsN5z9PqmZ4joJrxL18Wd0KL+trVqC84kB3YP7uRPPHsgiSritRztDFHJWg9gpIQxTg+zmgrlURSKNBqW4iZoXEvadCVzuGge+RFZhPs6EDKZPytxiizNdtYGQUKIjiK7NyiU5QDosw0xSv6oFTD+/z5TOmwzYu8VR7qohNO1DYd+U0TdZwFfqog2l1itUEDzBAeNqsdnr/+Asm1clFqrIECokjImemQL8gKQ8KnWz3RSaZc0pPJ1c7vXzKBmFG2Z8LVuc/Vsc5M6DZJTffjnXkLBZ7C0OIabWCboV455nivYT5ZA7Um1rMcaF6/UtHK5Wkze7HX3QIDAQAB",
+  "description": "Pause recognized E8 web entry buttons in a dedicated, paired trial profile.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://api.talitrade.com/*"
+  ],
+  "externally_connectable": {
+    "matches": [
+      "https://www.talitrade.com/app"
+    ]
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://mtr.e8markets.com/*"
+      ],
+      "js": [
+        "entry-guard.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

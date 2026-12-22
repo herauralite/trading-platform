@@ -153,6 +153,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const before=p.data
     p.data=d
     if(d.live)p.plan=null
+    if(p.mode==='entry'&&!monitoring(d.live)&&d.entry_guard===true)return
     if(monitoring(d.live)||d.live?.status==='stopped'&&p.mode==='live'){
       if(p.mode==='live' && before?.live?.status===d.live.status && before.live.revision===d.live.revision){
         updateLive(p)
@@ -206,7 +207,10 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     wipe(p)
     p.mode=mode
     p.root.dataset.step=mode
-    p.root.innerHTML='<div class="gpIdentity"><span>'+e(p.name)+'</span><b>'+(p.live?(mode==='live'?'Broker account':'Live setup'):'Paper only')+'</b></div><div role="status" data-stop-check></div>'+body+'<div class="gpError" data-notice role="alert"></div>'
+    if(p.data?.entry_guard===true&&eligible(context())&&['edit','status','live'].includes(mode)&&!monitoring(p.data.live)){
+      body=button('entry','Daily cap & cooldown')+body
+    }
+    p.root.innerHTML='<div class="gpIdentity"><span>'+e(p.name)+'</span><b>'+(mode==='entry'?'E8 web guard':p.live?(mode==='live'?'Broker account':'Live setup'):'Paper only')+'</b></div><div role="status" data-stop-check></div>'+body+'<div class="gpError" data-notice role="alert"></div>'
     refreshCheck()
     const dialog=q('#dialog')
     dialog.scrollTop=0
@@ -535,6 +539,84 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const draft=p.mode==='edit'?readEditor(p):p.rules
     membership.present('plan',()=>open(!problem(draft)?draft:null))
   }
+  const extensionId='hphdoffoflpicfimmmjhogjjinmjlfln'
+  const entryLabels={off:'No cap set',unverified:'Data unverified · check the browser banner',daily_cap:'Daily cap reached',
+    cooldown:'30-minute cooldown',two_losses:'Two losses · done for the day',clear:'No pause reported'}
+  function extensionMessage(message){
+    return new Promise((resolve,reject)=>{
+      if(!window.chrome?.runtime?.sendMessage)return reject(Error())
+      const timer=setTimeout(()=>reject(Error()),3000)
+      window.chrome.runtime.sendMessage(extensionId,message,r=>{
+        clearTimeout(timer)
+        if(window.chrome.runtime.lastError||!r)reject(Error())
+        else resolve(r)
+      })
+    })
+  }
+  async function entryPanel(p,key){
+    if(!valid(p)||p.busy||!eligible(context())||p.data?.entry_guard!==true||monitoring(p.data.live))return
+    const save=key==='entry-save'||key==='entry-off',pair=key==='entry-pair'
+    if((save||pair)&&(p.mode!=='entry'||!p.entry||!p.root.querySelector('[data-entry-consent]')?.checked))
+      return notice(p,'Confirm the browser coverage and limits first.')
+    const url='/guardian-pro/entry/'+p.id.slice(6)
+    const guard=()=>valid(p)&&eligible(context())&&p.data?.entry_guard===true
+    let options={token:p.token,guard}
+    if(save){
+      const raw=p.root.querySelector('[data-entry-cap]').value.trim()
+      const off=key==='entry-off'
+      if(!off&&(!/^\d{1,7}(?:\.\d{1,2})?$/.test(raw)||Number(raw)<=0||Number(raw)>1000000))
+        return notice(p,'Enter a positive dollar cap up to $1,000,000 with at most two decimal places.')
+      options={...options,method:'PUT',body:{cap_cents:off?0:Math.round(Number(raw)*100),revision:p.entry.revision,consent:true}}
+    }
+    p.busy=true
+    ++readSeq
+    paint(p,'entry','<p role="status">Checking the verified firm day…</p>')
+    try{
+      if(pair){
+        const available=await extensionMessage({type:'TALI_GUARD_PRESENT'})
+        if(!guard())return
+        if(available.supported!==true)throw Error()
+        options={...options,method:'POST',body:{consent:true}}
+      }
+      const d=await request(url+(pair?'/pair':''),options)
+      if(!guard())return
+      if(!Object.hasOwn(entryLabels,d?.state)||!Number.isSafeInteger(d.revision))throw Error()
+      if(pair){
+        const grant=d.pairing_key
+        delete d.pairing_key
+        if(!/^\d{1,4}$/.test(d.pairing_label)||typeof grant!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(grant))throw Error()
+        const accepted=await extensionMessage({type:'TALI_GUARD_PAIR',key:grant,label:d.pairing_label})
+        if(!guard())return
+        if(accepted.paired!==true)throw Error()
+      }
+      p.entry=d
+      const active=d.state!=='off'
+      const room=Number.isSafeInteger(d.remaining_cents)?dollars(d.remaining_cents):'Unverified'
+      const proposed=d.next_cap===0?'Turn off at reset':d.next_cap?dollars(d.next_cap)+' from next reset':''
+      paint(p,'entry','<div class="gpLead"><h3>Daily cap &amp; cooldown</h3><p role="status">'+entryLabels[d.state]+'</p></div>'+
+        (active?'<div class="gpGuide"><strong>'+dollars(d.cap_cents)+' daily cap · '+room+' remaining</strong>'+
+          (d.until?'<p>Paused until '+e(stamp(d.until))+' at the earliest.</p>':'')+
+          (d.reset?'<p>Firm reset · '+e(stamp(d.reset))+'</p>':'')+
+          (proposed?'<p>'+e(proposed)+'</p>':'')+'<small>Snapshot only. Refresh to check again.</small></div>':'')+
+        '<div class="gpOptions"><label>Daily loss cap (USD)<input data-entry-cap type="text" inputmode="decimal" maxlength="10" placeholder="Enter amount" value="'+
+        (Number.isSafeInteger(d.cap_cents)?(d.cap_cents/100).toFixed(2):'')+'"></label></div>'+
+        '<p>Uses equity from the verified daily reference, including open P&amp;L. The tighter firm limit applies. Reductions apply now. Increases and turning off wait for the next verified reset.</p>'+
+        '<ul class="gpSummary"><li>One losing attempt pauses new entries for 30 minutes.</li><li>Two consecutive losses or the cap pause entries until reset. A win resets the streak, a scratch does not.</li><li>Positions opened together within five seconds count once. Cooldown starts after the last leg closes. A new entry after a close starts a new attempt.</li></ul>'+
+        '<p class="protectionOff">Pair the extension to block recognized new-order buttons in every E8 Match-Trader web tab of this browser profile. Use a dedicated profile for this account. Other tabs, apps, shortcuts and existing pending orders may still trade. Exits and stop edits stay available. Delayed data, gaps and open trades can take losses past the cap.</p>'+
+        '<small>Pairing expires at the verified E8 reset. New dashboard verification and pairing are required to resume. Missing or stale data pauses recognized entries. Re-pair after expiry. The extension receives a status-only credential and the last four login digits. It checks the full visible demo login locally before allowing recognized entries. A missing or different login keeps entries paused. Pairing replaces the previous guard in this profile. Confirm its banner in E8 Match-Trader.</small>'+
+        '<label class="gpConsent"><input type="checkbox" data-entry-consent><span>I understand this is a browser restriction and authorize the selected change.</span></label>'+
+        '<div class="gpActions">'+button('entry-save',active?'Update cap':'Save cap',true)+
+        (active?button('entry-pair','Pair this browser')+button('entry-off','Turn off at reset'):'')+
+        button('entry','Refresh')+button('reload','Back to Guardian')+'</div>')
+      if(pair)notice(p,'Pairing sent. Verify the Guardian web banner in your E8 Match-Trader tab.')
+      else if(save)notice(p,'Settings saved. Browser blocking requires a paired extension.')
+    }catch{
+      if(!valid(p))return
+      paint(p,'entry','<p role="alert">'+(pair?'Pairing unconfirmed. Check the TaliTrade E8 extension and refresh.':
+        'Could not confirm settings. Check the demo login, firm reset, loss rules and current sync.')+
+        ' Verify your broker directly.</p>'+button('entry','Refresh')+button('reload','Back to Guardian'))
+    }finally{p.busy=false}
+  }
   async function open(draft=null){
     const a=context()
     if(!a)return
@@ -558,6 +640,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       const key=event.target.closest('button')?.dataset.pro
       if(!key||!valid(p)||p.busy)return
       event.stopPropagation()
+      if(['entry','entry-save','entry-pair','entry-off'].includes(key))return entryPanel(p,key)
       if(key==='live-mode'||key==='paper-mode')return chooseMode(p,key==='live-mode')
       if(key==='live-arm'||key==='stop'||key==='acknowledge')return writeLive(p,key==='live-arm'?'arm':key)
       if(key==='live-refresh')return sync(true)

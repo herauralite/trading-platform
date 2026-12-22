@@ -1,0 +1,174 @@
+"""Synthetic E8 trial only. No provider clients or external databases."""
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+import json
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import text
+
+from tests.test_pro_live_postgres import linked, pytestmark as db_marks
+from app.services.guardian_pro import entry_guard as gate, store
+from app.services.matchtrader_api import engine, read_models
+
+
+def config(now):
+    start = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+    return dict(connection=1, login="12345", start=start.isoformat(), observed=(now-timedelta(hours=1)).isoformat(),
+                reset=(start+timedelta(days=1)).isoformat(), initial=5000000, entry=5000000, peak=5000000,
+                daily_floor=4800000, dynamic_floor=4700000)
+
+
+def fill(pid, start, end, net):
+    return dict(position_id=pid, symbol="TEST", open_time=NOW+timedelta(seconds=start),
+                close_time=NOW+timedelta(seconds=end), net_profit=Decimal(net))
+
+
+NOW = datetime(2026, 6, 1, 12, tzinfo=timezone.utc)
+
+
+def scenario(rows, equity=50000, low=50000, hit=False, cap=10000, positions=None, rule=None):
+    f = SimpleNamespace(now=NOW, positions=positions or [], balance=Decimal(50000), equity=Decimal(equity))
+    facts = (NOW-timedelta(hours=1), NOW+timedelta(hours=23), Decimal(50000), Decimal(48000),
+             Decimal(47000), hit, Decimal(low))
+    return gate.decide(f, facts, rule or dict(cap_cents=cap), rows)
+
+
+def test_groups_and_partial_fills():
+    legs = [fill("A", -60, -50, -10), fill("A", -60, -45, -5), fill("B", -56, -40, -5)]
+    assert scenario(legs)["state"] == "cooldown"
+    assert scenario(legs)["until"] == NOW+timedelta(seconds=1760)
+    pending = dict(external_id="B", open_time=NOW-timedelta(seconds=56), symbol="TEST")
+    assert scenario(legs, positions=[pending])["state"] == "clear"
+    assert scenario(legs+[fill("C", -39, -30, -1)])["state"] == "two_losses"
+    assert scenario([fill("A", -10, -9, -1), fill("B", -8, -7, -1)])["state"] == "two_losses"
+    assert scenario([fill("A", -2200, -1800, -10)])["state"] == "clear"
+    for net, expected in [(1, "cooldown"), (0, "two_losses")]:
+        assert scenario([fill("A", -90, -75, -1), fill("B", -70, -50, net),
+                         fill("C", -40, -30, -1)])["state"] == expected
+
+
+def test_open_loss_tighter_firm_floor_and_recovery_latch():
+    assert scenario([], equity=49901)["remaining_cents"] == 100
+    assert scenario([], equity=49900)["state"] == "daily_cap"
+    assert scenario([], equity=48000, cap=500000)["state"] == "daily_cap"
+    assert scenario([], hit=True)["state"] == "daily_cap"
+    first = scenario([], low=49800)
+    assert scenario([], rule=dict(first, cap_cents=10000))["state"] == "daily_cap"
+
+
+def test_admission(monkeypatch):
+    monkeypatch.setattr(store, "enabled", lambda: True)
+    now = datetime.now(timezone.utc)
+    cfg = config(now)
+    monkeypatch.setenv("TALITRADE_DISCIPLINE", "1001")
+    monkeypatch.delenv(gate.FLAG, raising=False)
+    assert not gate.offered("1001", 1)
+    monkeypatch.setenv(gate.FLAG, json.dumps(cfg))
+    identity = dict(user_id="1001", external_login="12345", platform_host="mtr.e8markets.com", account_type="DEMO")
+    assert engine._trial_sample(identity, 1)
+    assert not engine._trial_sample(dict(identity, account_type="LIVE"), 1)
+    assert not gate.offered("1001", 2) and not gate.offered("2002", 1)
+    assert not gate.admission("1001", 1, datetime.fromisoformat(cfg["reset"]))
+    for key, value in (("peak", 1), ("dynamic_floor", 1), ("daily_floor", 1), ("login", "1234"),
+                       ("reset", "bad"), ("observed", (now+timedelta(hours=1)).isoformat())):
+        monkeypatch.setenv(gate.FLAG, json.dumps(dict(cfg, **{key: value})))
+        assert not gate.offered("1001", 1)
+    monkeypatch.setenv(gate.FLAG, json.dumps(cfg))
+    monkeypatch.setenv("TALITRADE_DISCIPLINE", "true")
+    assert not gate.offered("1001", 1)
+
+
+async def seed(db, monkeypatch):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setenv("TALITRADE_DISCIPLINE", "1001")
+    monkeypatch.setenv(gate.FLAG, json.dumps(config(now)))
+    await store.ensure_schema()
+    profile = dict(status="saved", type="trial", size=dict(currency="USD", amount="50000"),
+                   trial=dict(target="6", daily="4", overall="6"))
+    async with db.begin() as conn:
+        await conn.execute(text("""UPDATE mtapi_connections SET broker_name='E8 Markets',
+            platform_host='mtr.e8markets.com', account_created_at=now()-interval '90 minutes'"""))
+        await conn.execute(text("""INSERT INTO account_setup_profiles(user_id,provider,platform_host,external_login,version,data)
+            VALUES ('1001','matchtrader_api','mtr.e8markets.com','12345',1,CAST(:data AS jsonb))"""), {"data": json.dumps(profile)})
+        await conn.execute(text("DELETE FROM mtapi_positions"))
+        await conn.execute(text("UPDATE mtapi_sync_state SET last_success_at=now(),snapshot_at=now()"))
+        await conn.execute(text("UPDATE mtapi_account_summary SET fetched_at=now()"))
+        await conn.execute(text("INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity) VALUES(1,now(),50000,50000)"))
+        await conn.execute(text("""INSERT INTO mtapi_ledgers(connection_id,external_id,entry_type,amount,entry_time,raw)
+            VALUES (1,'a','DEPOSIT',50000,now()-interval '90 minutes','{}')"""))
+        for res in ["closed_positions", "ledgers"]:
+            await conn.execute(text("INSERT INTO mtapi_sync_state(connection_id,resource,last_success_at) VALUES (1,:res,now())"), {"res": res})
+            await conn.execute(text("""INSERT INTO mtapi_history_intervals(connection_id,resource,range_from,range_to,status)
+                VALUES (1,:res,0,CAST(EXTRACT(EPOCH FROM now())*1000 AS bigint),'done')"""), {"res": res})
+
+
+async def close(db, pid, delta, minutes):
+    async with db.begin() as conn:
+        await conn.execute(text("""INSERT INTO mtapi_closed_positions(connection_id,uid,position_id,symbol,open_time,close_time,net_profit,raw)
+            VALUES (1,:pid,:pid,'TEST',now()-make_interval(mins=>:mins)-interval '10 seconds',
+            now()-make_interval(mins=>:mins),:delta,'{}')"""), dict(pid=pid, delta=delta, mins=minutes))
+        await conn.execute(text("UPDATE mtapi_account_summary SET balance=balance+:delta,equity=equity+:delta,fetched_at=now()"),
+                           {"delta": delta})
+        await conn.execute(text("DELETE FROM mtapi_balance_samples"))
+        await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
+            SELECT 1,fetched_at,balance,equity FROM mtapi_account_summary"""))
+
+
+@pytest.mark.asyncio
+@db_marks[1]
+async def test_real_storage_pair_rotate_stale_latch_and_isolation(linked, monkeypatch):
+    db, _, broker, _ = linked
+    await seed(db, monkeypatch)
+    async def access(**kw):
+        return await gate.access("1001", 1, **kw)
+    with pytest.raises(read_models.NotFound):
+        await gate.access("2002", 1)
+    assert (await access())["state"] == "off"
+    assert (await access(change=SimpleNamespace(cap_cents=10000, revision=0)))["state"] == "clear"
+    old = (await access(pairing=True))["pairing_key"]
+    key = (await access(pairing=True))["pairing_key"]
+    with pytest.raises(read_models.NotFound):
+        await gate.browser(old)
+    d = await gate.browser(key)
+    assert set(d) == {"binding", "ttl", "state"} and 0 < d["ttl"] <= 8
+    assert (await access(change=SimpleNamespace(cap_cents=20000, revision=1)))["cap_cents"] == 10000
+    with pytest.raises(store.Conflict):
+        await access(change=SimpleNamespace(cap_cents=20000, revision=1))
+    await close(db, "1", -25, 40)
+    assert (await gate.browser(key))["state"] == "clear"
+    await close(db, "2", -25, 1)
+    assert (await gate.browser(key))["state"] == "two_losses"
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_balance_samples SET equity=49900"))
+        await conn.execute(text("UPDATE mtapi_account_summary SET equity=49900"))
+    assert (await gate.browser(key))["state"] == "daily_cap"
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_balance_samples SET equity=49950"))
+        await conn.execute(text("UPDATE mtapi_account_summary SET equity=49950"))
+    assert (await gate.browser(key))["state"] == "daily_cap"
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=now()-interval '2 minutes' WHERE resource='positions'"))
+    assert (await gate.browser(key))["state"] == "unverified"
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_connections SET generation=generation+1"))
+    with pytest.raises(read_models.NotFound):
+        await gate.browser(key)
+    assert not broker.writes
+
+
+@pytest.mark.asyncio
+@db_marks[1]
+async def test_dynamic_peak_caps_at_initial_and_disagreement_blocks(linked, monkeypatch):
+    db, _, broker, _ = linked
+    await seed(db, monkeypatch)
+    await close(db, "1", 4500, 10)
+    rule = SimpleNamespace(cap_cents=400000, revision=0)
+    result = await gate.access("1001", 1, change=rule)
+    assert result["remaining_cents"] == 450000
+    await close(db, "2", -4500, 1)
+    assert (await gate.access("1001", 1))["state"] == "daily_cap"
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_ledgers SET amount=49999"))
+    assert (await gate.access("1001", 1))["state"] == "unverified"
+    assert not broker.writes
