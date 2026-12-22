@@ -8,6 +8,8 @@ on:
       - 'backend/tests/test_pro_live_postgres.py'
       - 'frontend/revision-2-1/**'
       - 'frontend/qa/guardian_workspace.py'
+      - 'frontend/qa/guardian_extension.py'
+      - 'extension/**'
       - '.github/workflows/guardian-pro-browser.yml'
 permissions:
   contents: read

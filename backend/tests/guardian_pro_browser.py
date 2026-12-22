@@ -31,6 +31,7 @@ pytestmark = db_marks
 APP = Path(__file__).resolve().parents[2] / "frontend" / "revision-2-1"
 FIXTURE = runpy.run_path(str(APP / "chromium-acceptance.py"))
 QA = runpy.run_path(str(APP.parent / "qa" / "guardian_workspace.py"))
+QA_EXTENSION = runpy.run_path(str(APP.parent / "qa" / "guardian_extension.py"))
 ASSETS = set(QA["ASSETS"])
 READ, CHANGE = "/guardian-pro/1", "/guardian-pro/live/1"
 
@@ -41,7 +42,7 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
     assets = QA["assemble"]() if isolated else {}
     sign_ins = []
     if extension:
-        worker, endpoint, transport, cross_cap = extension
+        worker, endpoint, transport, observe = extension
         assets["protection.js"] = QA["once"](assets["protection.js"], "aigdpcmfcnnjkbdikpnblooomhjlkcao",
                                                urlsplit(worker.url).hostname)
     context = browser if extension else await browser.new_context(
@@ -224,12 +225,18 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
             assert transport["outages"] > 0
             transport["offline"] = False
             await expect(banner).to_contain_text("No entry pause", timeout=13000)
-            await cross_cap()
+            for event, message in (("first", "Cooling down"), ("second", "Two consecutive losses")):
+                await observe(event)
+                await expect(banner).to_contain_text(message, timeout=13000)
+                for selector in ("#buy span", "#sell span", "#advanced", "#exit"):
+                    await ticket.click(selector)
+            assert await ticket.evaluate("window.seen") == ["buy", "exit", "exit", "exit"]
+            await observe("cap")
             await expect(banner).to_contain_text("Daily loss cap reached", timeout=13000)
             for selector in ("#buy span", "#sell span", "#advanced", "#exit"):
                 await ticket.click(selector)
-            assert await ticket.evaluate("window.seen") == ["buy", "exit", "exit"]
-            assert "clear" in transport["states"] and "daily_cap" in transport["states"]
+            assert await ticket.evaluate("window.seen") == ["buy", "exit", "exit", "exit", "exit"]
+            assert {"clear", "cooldown", "two_losses", "daily_cap"} <= set(transport["states"])
             assert not failures and not actions
             return
         await panel.locator('[data-pro="demo-key"]').click()
@@ -382,15 +389,28 @@ async def exercise_pairing(pw, scoped, client, db, session, handle):
     async def observations(conn, *args, **kwargs):
         stamp = await conn.scalar(text("SELECT clock_timestamp()"))
         start, _ = gate.progress.last_reset(stamp, gate.progress.zone("UTC"), "20:00")
-        facts = feed(now=stamp, reset=start)
+        count = await conn.scalar(text("""SELECT count(*) FROM mtapi_closed_positions
+            WHERE connection_id=1 AND close_time>=:start"""), {"start": start})
+        total = -20 * count
+        facts = feed(now=stamp, reset=start, closed_today=str(total))
+        facts.equity = facts.balance = facts.balance + total
+        facts.firm_day.update(entries=count, positions=count)
+        facts.all_trades.update(entries=count, positions=count, net=facts.firm_day["net"])
         facts.closed.synced_at = facts.ledgers.synced_at = facts.summary_at = stamp
         facts.firm_day["cut"] = stamp
         return facts
 
-    async def cross_cap():
+    async def observe(event):
         async with db.begin() as conn:
+            if event in ("first", "second"):
+                await conn.execute(text("""INSERT INTO mtapi_closed_positions
+                    (connection_id,uid,position_id,symbol,open_time,close_time,net_profit,raw)
+                    VALUES (1,:uid,:uid,'DJI30',now()-interval '1 second',now(),-20,'{}')"""),
+                                   {"uid": event})
+                return
+            assert event == "cap"
             await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
-                VALUES (1,clock_timestamp(),50000,49900)"""))
+                VALUES (1,clock_timestamp(),49960,49900)"""))
 
     scoped.setattr(gate.progress, "gather", observations)
     async with db.begin() as conn:
@@ -399,23 +419,27 @@ async def exercise_pairing(pw, scoped, client, db, session, handle):
             VALUES (1,clock_timestamp(),50000,50000)"""))
     source = APP.parents[1] / "extension"
     async with status_listener(client) as (endpoint, transport):
-        await run_extension(pw, source, session, handle, endpoint, transport, cross_cap)
+        await run_extension(pw, source, session, handle, endpoint, transport, observe)
 
 
-async def run_extension(pw, source, session, handle, endpoint, transport, cross_cap):
+async def run_extension(pw, source, session, handle, endpoint, transport, observe):
     with TemporaryDirectory() as tmp:
         dest = Path(tmp) / "extension"
         dest.mkdir()
-        for filename in ("manifest.json", "background.js", "entry-guard.js", "content.js", "popup.html", "popup.js"):
-            data = (source / filename).read_text(encoding="utf8")
-            for original, replacement in [("www.talitrade.com", "guardian.talitrade.test"),
-                                          ("https://api.talitrade.com", endpoint),
-                                          ("mtr-platform.fundingpips.com", "ticket.test"),
-                                          ("talitrade.com", "unused.test")]:
-                data = data.replace(original, replacement)
-            if filename == "manifest.json":
-                data = data.replace(endpoint+"/*", "http://127.0.0.1/*")
-            assert "fundingpips.com" not in data and "talitrade.com" not in data
+        make = QA_EXTENSION["assemble"]
+        assert QA_EXTENSION["PAIR_SITE"] == QA["SITE"] and QA_EXTENSION["API"] == QA["API"]
+        for bad in ("https://api.talitrade.com", "https://other.test",
+                    "http://127.0.0.1:8000@other.test", endpoint+"/redirect", "http://127.0.0.1:65536"):
+            with pytest.raises(ValueError):
+                make(source, bad)
+        assert json.loads(make(source)["manifest.json"])["host_permissions"] == [QA["API"] + "/*"]
+        assets = make(source, endpoint)
+        manifest = json.loads(assets["manifest.json"])
+        assert manifest["permissions"] == ["storage"]
+        assert manifest["externally_connectable"]["matches"] == [QA["SITE"] + "/app"]
+        assert manifest["content_scripts"][0]["matches"] == ["https://ticket.test/orders"]
+        assert set(assets) == {"manifest.json", "background.js", "entry-guard.js", "popup.js", "popup.html"}
+        for filename, data in assets.items():
             (dest / filename).write_text(data, encoding="utf8")
         context = await pw.chromium.launch_persistent_context(
             str(Path(tmp) / "profile"), channel="chromium", headless=True, reduced_motion="reduce",
@@ -434,7 +458,7 @@ async def run_extension(pw, source, session, handle, endpoint, transport, cross_
                 catch(e){return e.name}
             }""", endpoint + STATE)
             assert code == 401, (code, transport)
-            await exercise(context, 1280, session, TOKEN, handle, None, True, (worker, endpoint, transport, cross_cap))
+            await exercise(context, 1280, session, TOKEN, handle, None, True, (worker, endpoint, transport, observe))
         finally:
             await context.close()
 
