@@ -1,0 +1,31 @@
+name: guardian-signed-check
+on:
+  pull_request:
+    paths:
+      - 'qa/guardian-signed/**'
+      - 'qa/guardian-signed-test.py'
+      - '.github/workflows/guardian-signed-check.yml'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the actual container without external networking
+        run: |
+          set -eu
+          node --check qa/guardian-signed/check.js
+          docker build -f qa/guardian-signed/Dockerfile -t private-check .
+          docker run --rm --network none --entrypoint /bin/bash private-check -c 'if bash signed/run.sh; then exit 1; fi'
+          sed 's|python -m uvicorn signed.server:create .*|PYTHONPATH=/check/backend:/check/backend/signed python /tmp/check.py|; /--workers 1/d' qa/guardian-signed/run.sh > "$RUNNER_TEMP/check.sh"
+          docker run --rm --network none --cpus 1 --memory 1g --entrypoint /bin/bash \
+            -v "$RUNNER_TEMP/check.sh:/tmp/check.sh:ro" -v "$PWD/qa/guardian-signed-test.py:/tmp/check.py:ro" \
+            -e PYTHONPATH=/check/backend -e RAILWAY_PUBLIC_DOMAIN=qa-guardian.up.railway.app \
+            -e RAILWAY_ENVIRONMENT_NAME=guardian-qa -e RAILWAY_SERVICE_NAME=guardian-signed-check \
+            -e QA_HOST=qa-guardian.up.railway.app -e QA_CLIENT=123456789 \
+            -e QA_OWNER="$(openssl rand -hex 32)" -e QA_SALT="$(openssl rand -hex 32)" \
+            private-check /tmp/check.sh | grep PRIVATE_GUARDIAN_SIGNIN_OK
