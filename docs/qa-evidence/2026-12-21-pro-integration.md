@@ -8,7 +8,29 @@ Main `7f3b6cfc` plus #296 `f2628e94`, #297 `eba75515`, #298 `b0ca13e1` and #305 
 
 - Local synthetic tests passed 408 backend cases with 94 skips and 207 workspace cases. The build and route rehearsal passed. [Disposable PostgreSQL](https://github.com/herauralite/trading-platform/actions/runs/50950763859) covers the worker with a simulated HTTP broker. [Browser acceptance](https://github.com/herauralite/trading-platform/actions/runs/50950764036) intercepts the network. Use #312 for conclusions and skips.
 - A second disposable checkout added #308 `35a7f77c`, #310 `a8ba7cda` and the two Revision 2.1 portal files from #306 `e826a574`. Local tests passed 435 backend with 134 skips and 211 workspace cases plus the build and routes. Counts overlap. No combined hosted run. Recheck fee evidence before considering account exits.
-- The production backend still served #304 at the check. The development service was on an older revision. Neither was used for broker testing. No provider change, user data access, broker call, credential change, payment or deployment.
+- The production backend still served #304 at the check. The development service was on an older revision. Neither was used for broker testing. No provider change, broker call, credential change, payment or deployment during integration testing.
+
+## Independent review
+
+Claude reviewed the public diff and tests at `008c6f23` against `7f3b6cfc` and selected source files. Static code PASS for one isolated FundingPips DEMO login with `tighten_stops` only. Codex verified the source against GitHub. Claude did not run tests, independently verify the repository SHA, inspect deployments or verify broker behavior. This review is separate from GitHub approval and broker acceptance.
+
+The reviewer identified a late poll that can falsely interrupt protection after a successful stop update, a dependency on healthy sync when the owner presses Stop, and missing guidance on separate credentials and simultaneous edits. A manual edit between a final broker read and the update can be overwritten. Stop protection and confirm it has stopped before editing at the broker. Never run another position manager concurrently.
+
+Remaining concerns include failure diagnostics, evidence of the exact submitted price after rounding on an unconfirmed request, and detecting reuse of the same token across both roles. Use two distinct credentials. Retain independent operator oversight and reconcile any pending dispatch before disabling the feature. Check stop, revocation and restart timing, access to audit records, and the broker's behavior when take profit is omitted from an update.
+
+[Follow-up #314](https://github.com/herauralite/trading-platform/pull/314) at `52973810` on #312 received a second static PASS from Claude for the same limited scope. Codex verified the six changed files and the referenced sync code. The server can revoke an owned watch after sync loss. The worker waits for a poll started after a confirmed readback, bound to the exact successful sync and limited by the idle timeout. The UI restores the instruction to keep trading off for sync and warns against concurrent stop edits.
+
+Local results were 220 backend cases passed with 30 skipped and 135 interface cases passed. See the [PostgreSQL run](https://github.com/herauralite/trading-platform/actions/runs/50957163760) and [browser run](https://github.com/herauralite/trading-platform/actions/runs/50957163809) for this head. Recheck the PR for final conclusions and skips. These suites use simulated providers.
+
+A reload during sync loss can still hide the Stop control. Check the broker independently and revoke the separate key there if needed. A stop request cannot recall an in-flight update. For an uncertain outcome wait at least 45 seconds, verify positions and orders independently, and reconcile before any further action. Remaining test cases include losing sync while dispatching and a failed poll immediately after a successful one.
+
+## Staging and key entry
+
+The December 21 read-only configuration check found no working isolated sign-in route for this candidate. The development API had no service or custom domain and was running an older revision without the Match-Trader and Guardian Pro configuration. The web client restricts sign-in to its canonical host. Its production API target and browser policy are unsuitable for a test service. Ordinary previews must continue to reject sign-in.
+
+Before accepting any broker credential, verify a separate restricted origin, its own API target and browser policy, test-only Telegram registration and callback, isolated application secrets, a disposable database and the exact reviewed revision. Confirm authentication fails across environments. Exercise the entire route with synthetic accounts and an intercepted broker before any separately authorized demo. Never copy a production link, session or key into staging.
+
+The ordinary replacement field rotates the stored sync credential. It cannot grant execution rights. In the candidate, submitting the separate trading credential via **Start live protection** arms a watch after validation. The worker can subsequently change eligible stops without a second prompt. This is not a check-only operation. No key should be submitted just to discover trading rights. Preserve the original sync credential and keep stop changes disabled until all checks and separate authorization are complete.
 
 ## First demo scope
 
@@ -24,7 +46,7 @@ The initial UI accepted incomplete permission metadata for displaying exit optio
 
 ## Demo admission and evidence
 
-**Blocked pending a designated isolated demo and independent review.** Keep all approval records private. Never include account numbers, credentials, private correspondence or customer snapshots in a PR.
+**Blocked pending an isolated environment, a verified disposable demo and private operator approval.** Keep all approval records private. Never include account numbers, credentials, private correspondence or customer snapshots in a PR.
 
 | Owner | Check before advancing | Stop condition |
 | --- | --- | --- |

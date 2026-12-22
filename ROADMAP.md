@@ -163,8 +163,8 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 ### 2026-12-21 Pacific · Guardian Pro integration
 
 - Codex combined #296, #297, #298 and #305 on #304 in [draft #312](https://github.com/herauralite/trading-platform/pull/312) at `008c6f23`. Review this candidate once. Do not also merge the original stack. All 14 changed files matched the tested copy.
-- **Local PASS** for 207 workspace and 408 focused backend cases with 94 skips. See [the separate rehearsal and broker demo checklist](docs/qa-evidence/2026-12-21-pro-integration.md). Hosted PostgreSQL and browser results belong to #312.
-- **Execution HOLD.** A separate reviewer must check the combined candidate. The owner's first demo scope is stop tightening only on an existing link. Work must verify demo isolation, eligibility and private approval. Full exits are excluded. No changes to production, billing, Discipline or launch permissions.
+- **Local PASS** for 207 workspace and 408 focused backend cases with 94 skips. See [the separate rehearsal and broker demo checklist](docs/qa-evidence/2026-12-21-pro-integration.md). All five hosted workflows passed on #312. See #314 for separate hosted results.
+- **Execution HOLD.** Claude completed static review of #312 and [the stop and sync follow-up #314](https://github.com/herauralite/trading-platform/pull/314) at `52973810`. Code PASS only for an isolated stop-only DEMO. No isolated sign-in route is ready. The owner's first demo scope is stop tightening only on an existing link. Work must verify demo isolation, eligibility and private approval. Full exits are excluded. No changes to production, billing, Discipline or launch permissions.
 
 ### 2026-12-21 Pacific · Guardian account menus
 
