@@ -272,7 +272,9 @@ async def test_fast_poll_to_history_to_cooldown(linked, monkeypatch):
 @db_marks[1]
 async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
     """Exercise the worker and actual data stores using only an in-memory provider."""
+    import asyncio
     from tests.mt_fakes import configure_keys, TOKEN_A
+    from app.services import guardian_alerts
     from app.services.matchtrader_api import schemas, crypto, store as mt_store
 
     db, _, broker, _ = linked
@@ -281,14 +283,16 @@ async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
     aad = crypto.build_associated_data(user_id="1001", connection_id=1,
                                        platform_host="mtr.e8markets.com", external_login="12345")
     async with db.begin() as conn:
+        await guardian_alerts.setup(conn)
         await conn.execute(text("""INSERT INTO mtapi_credentials(connection_id,ciphertext,key_version,generation)
             VALUES (1,:blob,'v1',1)"""), {"blob": crypto.encrypt_token(TOKEN_A, aad)})
     await gate.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
     key = (await gate.access("1001", 1, pairing=True))["pairing_key"]
     sql = mt_store.SqlStore(lambda: db)
-    import asyncio
-    await asyncio.sleep(0.01)
-    start = int(datetime.now(timezone.utc).timestamp()*1000)
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_balance_samples SET observed_at=now()-interval '30 seconds'"))
+        await conn.execute(text("UPDATE mtapi_account_summary SET fetched_at=now()-interval '30 seconds'"))
+    start = int(datetime.now(timezone.utc).timestamp()*1000) - 20000
 
     class FakeFeed:
         end = None
@@ -327,17 +331,29 @@ async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
 
     await poll()
     assert (await gate.browser(key))["state"] == "clear"
+    # Only the equity age changes. Both readings postdate the open and
+    # still match the latest retained sample and verified trade history.
+    for age, expected in [(9, "unverified"), (2, "clear")]:
+        async with db.begin() as conn:
+            at = await conn.scalar(text("SELECT now()-make_interval(secs=>CAST(:age AS double precision))"), {"age": age})
+            await conn.execute(text("""UPDATE mtapi_balance_samples SET observed_at=:at
+                WHERE observed_at=(SELECT fetched_at FROM mtapi_account_summary WHERE connection_id=1)"""), {"at": at})
+            await conn.execute(text("UPDATE mtapi_account_summary SET fetched_at=:at"), {"at": at})
+        assert (await gate.browser(key))["state"] == expected
     async with db.begin() as conn:
-        # A stale summary must never yield a clear decision on an open position.
-        old = await conn.scalar(text("SELECT now()-interval '9 seconds'"))
-        await conn.execute(text("UPDATE mtapi_account_summary SET fetched_at=:at"), {"at": old})
-    assert (await gate.browser(key))["state"] == "unverified"
+        await conn.execute(text("""INSERT INTO telegram_guardian_pilot(user_id,enabled_since,fast_since,last_command)
+            VALUES ('1001',now(),now(),1)"""))
+    async def fast_poll():
+        return await engine.sync_connection(sql, 1, history=False, schedule=True, client_factory=lambda *_: feed)
+    assert await fast_poll() == {"positions": "ok"}
     feed.end = int(datetime.now(timezone.utc).timestamp()*1000)
+    result = await fast_poll()
+    assert result["positions"] == result["closed_positions"] == "ok" and "summary" not in result
+    assert (await gate.browser(key))["state"] == "unverified"
     await poll()
     assert (await gate.browser(key))["state"] == "cooldown"
 
     async def stalled(*args):
-        import asyncio
         await asyncio.sleep(10)
 
     with monkeypatch.context() as patch:
