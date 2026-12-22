@@ -34,11 +34,12 @@ class Permission:
 
 def _firm_clearance(account, cfg, now, until):
     """Only operator-reviewed records can describe a firm's written authorization."""
-    label = (account["platform_host"] + account["broker_name"]).casefold()
-    fundingpips = "fundingpips" in re.sub("[^a-z]", "", label)
-    if not fundingpips and "firm_clearance" not in cfg:
-        return until, True
     reason = "Live protection needs current firm approval for this login and program."
+    # This pilot has one reviewed firm. An unknown alias must never inherit
+    # permission through a generic broker fallback.
+    broker = re.sub(r"[ ._-]", "", account["broker_name"].casefold())
+    host = re.sub("[^a-z]", "", account["platform_host"].casefold())
+    require(broker == "fundingpips" and "competition" not in host, reason)
     review = cfg.get("firm_clearance")
     require(isinstance(review, dict) and review.get("hosted_matchtrader") is True, reason)
     for key in ("id", "generation", "setup_version"):
@@ -48,6 +49,11 @@ def _firm_clearance(account, cfg, now, until):
     for key in ("program", "reference"):
         value = review.get(key)
         require(isinstance(value, str) and value.isprintable() and 0 < len(value.strip()) <= 128, reason)
+    # Match-Trader's DEMO/REAL field does not identify a firm program. Require
+    # positive operator evidence, including an explicit competition exclusion.
+    require(review.get("firm") == "fundingpips"
+            and review["program"] in ("evaluation", "master")
+            and review.get("monthly_competition") is False, reason)
     scope = review.get("actions")
     require(scope in ("tighten_stops", "tighten_stops_and_close"), reason)
     expires = datetime.fromisoformat(review["expires_at"].replace("Z", "+00:00"))

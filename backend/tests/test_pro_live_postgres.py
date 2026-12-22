@@ -46,13 +46,17 @@ async def linked(monkeypatch):
         monkeypatch.setenv(flag, "true")
     for flag in ("GRANTS", "HALT", "STRIPE_SANDBOX"):
         monkeypatch.delenv(live.PREFIX+flag, raising=False)
-    config = dict(owner=OWNER, host="example.invalid", broker="Synthetic", account_type="DEMO",
+    config = dict(owner=OWNER, host="example.invalid", broker="Funding-Pips", account_type="DEMO",
                   generation=1, expires_at=expires, hosted_automation_approved=True,
                   instruments={"INDEX": dict(tick="1", min_distance="1")})
+    config["firm_clearance"] = dict(id=1, setup_version=0, generation=1, broker_name=config["broker"],
+        account_type="DEMO", platform_host=config["host"], hosted_matchtrader=True,
+        firm="fundingpips", program="evaluation", monthly_competition=False,
+        reference="test-only", expires_at=expires, actions="tighten_stops_and_close")
     monkeypatch.setenv(live.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"1": config}))
 
     class FakeBroker:
-        broker_name, currency, created_ms = "Synthetic", "USD", None
+        broker_name, currency, created_ms = "Funding-Pips", "USD", None
         login = "12345"
         mark = 100
         writes = []
@@ -104,7 +108,7 @@ async def linked(monkeypatch):
         async with db.begin() as conn:
             await conn.execute(text("""INSERT INTO mtapi_connections
                 (user_id,platform_host,external_login,account_currency,account_type,broker_name)
-                VALUES ('1001','example.invalid','12345','USD','DEMO','Synthetic')"""))
+                VALUES ('1001','example.invalid','12345','USD','DEMO','Funding-Pips')"""))
             await conn.execute(text("""INSERT INTO mtapi_sync_state(connection_id,resource,last_success_at)
                 VALUES (1,'summary',now()), (1,'positions',now())"""))
             await conn.execute(text("""INSERT INTO mtapi_account_summary(connection_id,balance,equity,fetched_at)
@@ -435,7 +439,7 @@ async def test_stop_update_requires_matching_broker_readback(linked, monkeypatch
         paths.append((request.method, path))
         if request.method == "GET":
             return httpx.Response(200, json={
-                "/v1/platform-details": dict(platformUrl="https://example.invalid", brokerName="Synthetic"),
+                "/v1/platform-details": dict(platformUrl="https://example.invalid", brokerName="Funding-Pips"),
                 "/v1/account": dict(login="12345", accessRight="FULL", accountType="DEMO", currency="USD"),
                 "/v1/positions": dict(positions=[trade]),
                 "/v1/symbols": dict(symbols=[dict(symbol="INDEX", pricePrecision=2, sessionOpen=True)]),
@@ -468,18 +472,18 @@ async def test_stop_update_requires_matching_broker_readback(linked, monkeypatch
     assert len(writes) == 1
 
 
-async def test_scoped_firm_review_revoked_before_dispatch(linked, monkeypatch):
+@pytest.mark.parametrize("withdrawal", ["removed", "competition", "program_changed"])
+async def test_scoped_firm_review_revoked_before_dispatch(linked, monkeypatch, withdrawal):
     db, _, broker, expires = linked
     key = live.PREFIX + "EXECUTION_ACCOUNTS"
     approvals = json.loads(os.environ[key])
     config = approvals["1"]
-    config["broker"] = broker.broker_name = "Funding-Pips"
-    async with db.begin() as conn:
-        await conn.execute(text("UPDATE mtapi_connections SET broker_name='Funding-Pips' WHERE id=1"))
+    del config["firm_clearance"]
     monkeypatch.setenv(key, json.dumps(approvals))
     assert not (await live.read(OWNER, 1))["eligible"]
     config["firm_clearance"] = dict(id=1, setup_version=0, generation=1, broker_name=config["broker"],
-        account_type="DEMO", platform_host=config["host"], hosted_matchtrader=True, program="Synthetic",
+        account_type="DEMO", platform_host=config["host"], hosted_matchtrader=True,
+        firm="fundingpips", program="evaluation", monthly_competition=False,
         reference="test-only", expires_at=expires, actions="tighten_stops")
     monkeypatch.setenv(key, json.dumps(approvals))
     review = (await live.read(OWNER, 1))["review"]
@@ -489,9 +493,16 @@ async def test_scoped_firm_review_revoked_before_dispatch(linked, monkeypatch):
     assert not await _secret(db)
     assert (await _arm())["status"] == "active"
     await _move(db, broker)
-    del config["firm_clearance"]
+    if withdrawal == "removed":
+        del config["firm_clearance"]
+    elif withdrawal == "competition":
+        config["firm_clearance"]["monthly_competition"] = True
+    else:
+        config["firm_clearance"]["program"] = "master"
     monkeypatch.setenv(key, json.dumps(approvals))
     await live.sweep()
     state = await live.read(OWNER, 1)
-    assert state["status"] == "stopped" and not state["eligible"]
+    assert state["status"] == "stopped"
+    # A different allowed program can be reviewed afresh, never silently resumed.
+    assert state["eligible"] is (withdrawal == "program_changed")
     assert not broker.writes and not await _secret(db)
