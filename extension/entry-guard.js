@@ -8,7 +8,7 @@
     unverified:'Waiting for verified data. Check Guardian and renew pairing if needed.',
     clear:'No entry pause reported. Broker limits still apply.'
   }
-  let state='unpaired', expires=0, seq=0, banner, enabled=false
+  let label='', state='unpaired', expires=0, seq=0, banner, enabled=false
   function current(){
     return state==='clear' && performance.now()>=expires?'unverified':state
   }
@@ -21,7 +21,7 @@
       banner.style.cssText='position:fixed;bottom:8px;left:50%;transform:translateX(-50%);max-width:min(510px,88vw);padding:8px 14px;z-index:2147483647;border-radius:12px;box-shadow:0 3px 15px #0003;pointer-events:none;font:600 13px/1.45 system-ui;color:#fff'
     }
     const mode=current()
-    banner.textContent=(blocked?'Entry blocked · ':'Guardian web · ')+labels[mode]
+    banner.textContent=(blocked?'Entry blocked · ':'Guardian web · ')+label+labels[mode]
     banner.style.background=mode==='clear'?'#12514f':'#832d39'
     if(!banner.isConnected)document.body.appendChild(banner)
   }
@@ -30,14 +30,24 @@
     const control=path.find(el=>el.matches('button,[role="button"],input[type="submit"]'))||
       path.find(el=>el.matches('[data-testid]'))
     if(!control && ev.type!=='submit')return false
-    const label=ev.type==='submit'?'':(control?.getAttribute('aria-label')||control?.value||control?.textContent||'').trim()
-    const names=path.slice(0,10).map(el=>[el.localName,el.getAttribute('data-testid'),el.getAttribute('aria-label')].join(' ')).join(' ')
-    // Exit, reduce, cancel and protective edit actions always take precedence.
-    if(/close|reduce|cancel|modify|edit|stop.loss|take.profit|liquidate|flatten|exit|manage.position|open.positions/i.test(names+' '+label))return false
-    if(/(?:new.order|open.position|one.click|quick.trade|place.order|market.order|pending.order).*(?:buy|sell|submit|confirm)/i.test(names))return true
-    if(/^(?:place (?:new )?order|open (?:new )?position|new order|(?:buy|sell) (?:now|market|limit|stop|at market))$/i.test(label))return true
-    const ticket=/new.order|order.ticket|place.order|quick.trade|one.click|order.entry|trade.order.form|trading.panel/i.test(names)
-    return ticket && (ev.type==='submit'||/^(buy|sell|confirm|submit|place|open)\b/i.test(label))
+    const describe=el=>[el.localName,el.getAttribute('data-testid'),el.getAttribute('aria-label')].join(' ')
+    const surface=path.find(el=>el.matches('dialog,[role="dialog"],[role="alertdialog"]'))
+    const form=path.find(el=>el.matches('form,[role="form"]'))
+    const scope=surface?path.slice(0,path.indexOf(surface)+1):path
+    const action=ev.submitter||control
+    const caption=action&&action!==form?(action.getAttribute('aria-label')||action.value||action.textContent||'').trim():''
+    const heading=surface?.querySelector('h1,h2,h3,[role="heading"]')?.textContent||''
+    const names=scope.map(describe).join(' ')
+    if(/close|reduce|cancel|modify|edit|stop.loss|take.profit|liquidate|flatten|exit|manage.position|open.positions/i.test(names+' '+heading+' '+caption))return false
+    const order=/new.order|open.position|order.entry|place.order|quick.trade|one.click|market.order|pending.order/i
+    const ownForm=form&&scope.includes(form)&&order.test(describe(form))
+    // Generic submits and confirmations in broad trading panels can be exits.
+    if(ev.type==='submit')return !!ownForm
+    if(!action)return false
+    if(/^(?:place (?:new )?order|open (?:new )?position|new order|(?:buy|sell) (?:now|market|limit|stop|at market))$/i.test(caption))return true
+    if(order.test(describe(action))&&/(?:buy|sell|submit|confirm)/i.test(describe(action)))return true
+    if(/^(buy|sell)\b/i.test(caption)&&(/order.ticket|trade.order.form/i.test(names)||order.test(names)))return true
+    return !!ownForm && /^(confirm|submit|place|open)\b/i.test(caption)
   }
   function intercept(ev){
     if(!enabled||['off','unpaired','clear'].includes(current()))return
@@ -60,7 +70,8 @@
     }
     show()
   }
-  function bind(value){
+  function bind(value,suffix){
+    label=typeof suffix==='string'&&/^\d{1,4}$/.test(suffix)?'…'+suffix+' · ':' '
     ++seq
     enabled=!!value
     state=enabled?'unverified':'unpaired'
@@ -71,10 +82,10 @@
   for(const event of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','click','dblclick','keydown','keyup','submit'])
     window.addEventListener(event,intercept,{capture:true,passive:false})
   chrome.storage.onChanged.addListener((changes,area)=>{
-    if(area==='local'&&changes.tali_guard_lease)bind(changes.tali_guard_lease.newValue)
+    if(area==='local'&&changes.tali_guard_lease)bind(changes.tali_guard_lease.newValue,changes.tali_guard_label?.newValue)
   })
   const initial=seq
-  chrome.storage.local.get('tali_guard_lease').then(r=>{if(seq===initial)bind(r.tali_guard_lease)})
+  chrome.storage.local.get(['tali_guard_lease','tali_guard_label']).then(r=>{if(seq===initial)bind(r.tali_guard_lease,r.tali_guard_label)})
   document.addEventListener('visibilitychange',()=>{if(enabled){state='unverified';++seq;show();if(!document.hidden)void read()}})
   window.addEventListener('pageshow',()=>{if(enabled){state='unverified';void read()}})
   setInterval(()=>{if(enabled&&!document.hidden)void read()},4500)

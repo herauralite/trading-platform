@@ -3,6 +3,7 @@ import json
 import re
 from typing import Literal
 
+from sqlalchemy.exc import DBAPIError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
@@ -152,6 +153,10 @@ async def _entry(response, operation):
         return await operation
     except NotFound:
         raise HTTPException(404, "Entry guard unavailable.") from None
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) in ("23505", "40001", "40P01"):
+            raise HTTPException(409, "Concurrent change. Refresh Guardian.") from None
+        raise HTTPException(503, "Guard data unavailable.") from None
     except (store.Conflict, ValueError):
         raise HTTPException(409, "Refresh and verify the firm day, account data and cap.") from None
 

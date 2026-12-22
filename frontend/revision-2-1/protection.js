@@ -676,8 +676,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       if(pair){
         const grant=d.pairing_key
         delete d.pairing_key
-        if(typeof grant!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(grant))throw Error()
-        const accepted=await extensionMessage({type:'TALI_GUARD_PAIR',key:grant})
+        if(!/^\d{1,4}$/.test(d.pairing_label)||typeof grant!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(grant))throw Error()
+        const accepted=await extensionMessage({type:'TALI_GUARD_PAIR',key:grant,label:d.pairing_label})
         if(!guard())return
         if(accepted.paired!==true)throw Error()
       }
@@ -695,7 +695,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
         '<p>Uses equity from the verified daily reference, including open P&amp;L. The tighter firm limit applies. Reductions apply now. Increases and turning off wait for the next verified reset.</p>'+
         '<ul class="gpSummary"><li>One losing attempt pauses new entries for 30 minutes.</li><li>Two consecutive losses or the cap pause entries until reset. A win resets the streak, a scratch does not.</li><li>Positions opened together within five seconds count once. A new entry after a close starts a new attempt.</li></ul>'+
         '<p class="protectionOff">Pair the extension to block recognized new-order buttons in every FundingPips web tab of this browser profile. Use a dedicated profile for this account. Other tabs, apps, shortcuts and existing pending orders may still trade. Exits and stop edits stay available. Delayed data, gaps and open trades can take losses past the cap.</p>'+
-        '<small>Pairing lasts 24 hours. Missing or stale data pauses recognized entries. Re-pair after expiry. The extension receives a status-only credential. Confirm its banner in FundingPips.</small>'+
+        '<small>Pairing lasts 24 hours. Missing or stale data pauses recognized entries. Re-pair after expiry. The extension receives a status-only credential and the last four login digits. Pairing replaces the previous guard in this profile. Confirm its banner in FundingPips.</small>'+
         '<label class="gpConsent"><input type="checkbox" data-entry-consent><span>I understand this is a browser restriction and authorize the selected change.</span></label>'+
         '<div class="gpActions">'+button('entry-save',active?'Update cap':'Save cap',true)+
         (active?button('entry-pair','Pair this browser')+button('entry-off','Turn off at reset'):'')+

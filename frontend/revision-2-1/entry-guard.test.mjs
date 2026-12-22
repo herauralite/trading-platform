@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {JSDOM} from 'jsdom'
 const script=readFileSync(new URL('../../extension/entry-guard.js',import.meta.url),'utf8')
 async function mount(t,decision,paired=true){
-  const dom=new JSDOM('<body><form data-testid="order-ticket"><button type="button"><span>Buy</span></button><button type="button">Sell</button></form><button>Close position</button><button>Cancel order</button><button>Edit stop loss</button><button>Reduce position</button></body>',{runScripts:'outside-only'})
+  const dom=new JSDOM('<body><form data-testid="new-order-ticket"><button type="button"><span>Buy</span></button><button type="button">Sell</button></form><button>Close position</button><button>Cancel order</button><button>Edit stop loss</button><button>Reduce position</button></body>',{runScripts:'outside-only'})
   t.after(()=>dom.window.close())
   const w=dom.window
   w.chrome={storage:{local:{get:async()=>paired?{tali_guard_lease:'stub'}:{}},onChanged:{addListener(){}}},
@@ -34,4 +34,30 @@ test('unpaired browser is untouched, expired decisions refuse another entry',asy
   w.performance.now=()=>10000
   assert.equal(send(buttons[1]),false)
   assert.equal(send(buttons[2]),true)
+})
+test('generic actions in an exit or stop dialog are never entry controls',async t=>{
+  const {w,send}=await mount(t,{state:'daily_cap'})
+  for(const title of ['Close position?', 'Reduce exposure', 'Edit stop loss','']){
+    const el=w.document.createElement('div')
+    el.setAttribute('data-testid','trading-panel')
+    el.innerHTML='<div role="dialog"><h2>'+title+'</h2><form><button type="button">Confirm</button></form></div>'
+    w.document.body.appendChild(el)
+    assert.equal(send(el.querySelector('button')),true)
+    assert.equal(send(el.querySelector('form'),'submit'),true)
+  }
+})
+test('expired or unavailable pairing can be removed without contacting any service',async t=>{
+  const dom=new JSDOM(readFileSync(new URL('../../extension/popup.html',import.meta.url),'utf8'),{runScripts:'outside-only'})
+  t.after(()=>dom.window.close())
+  const w=dom.window
+  const state={tali_guard_lease:'test-grant',tali_guard_label:'1234',other:'preserve'}
+  w.chrome={storage:{local:{get:async()=>({...state}),remove:async keys=>keys.forEach(k=>delete state[k])}}}
+  w.eval(readFileSync(new URL('../../extension/popup.js',import.meta.url),'utf8'))
+  await new Promise(r=>setTimeout(r,0))
+  assert.ok(w.document.querySelector('#unpair').disabled)
+  w.document.querySelector('#confirm').click()
+  w.document.querySelector('#unpair').click()
+  await new Promise(r=>setTimeout(r,0))
+  assert.deepEqual(state,{other:'preserve'})
+  assert.match(w.document.querySelector('#status').textContent,/blocking is off/)
 })

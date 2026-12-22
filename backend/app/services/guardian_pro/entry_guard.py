@@ -32,7 +32,7 @@ def require(ok):
         raise ValueError("Unverified entry evidence")
 
 
-def attempts(rows, open_ids, now):
+def attempts(rows, positions, now):
     """Combine partial fills by ticket, then group simultaneous opens across symbols.
 
     The window is anchored at the first entry, never extended. An entry after
@@ -50,6 +50,14 @@ def attempts(rows, open_ids, now):
             require(leg[0] == start and leg[3] == r["symbol"])
             leg[1] = max(end, leg[1])
             leg[2] += net
+        open_ids = set()
+        for p in positions:
+            pid, start = p["external_id"], p["open_time"]
+            require(pid and start and start <= now)
+            open_ids.add(pid)
+            # Include siblings with no closed fills yet. They keep a group incomplete.
+            leg = tickets.setdefault(pid, [start, now, Decimal(0), p["symbol"]])
+            require(leg[0] == start and leg[3] == p["symbol"])
         groups = []
         for pid, (start, end, net, _) in sorted(tickets.items(), key=lambda pair: pair[1][0]):
             if not groups or start - groups[-1][0] > GROUP or start >= groups[-1][1]:
@@ -116,7 +124,7 @@ def decide(f, facts, rule, rows, low_equity, low_balance):
     if min(f.equity, low_equity) <= floor or (lower and min(f.balance, low_balance) <= overall_floor):
         latch = "daily_cap"
     streak, pause = 0, rule.get("pause_until")
-    for closed, net in attempts(rows, {p["external_id"] for p in f.positions}, f.now):
+    for closed, net in attempts(rows, f.positions, f.now):
         if net < 0:
             pause = max(pause or closed, closed + PAUSE)
             if closed >= start:
@@ -139,6 +147,16 @@ async def ensure_schema(conn):
         day_start TIMESTAMPTZ, day_end TIMESTAMPTZ, baseline NUMERIC, floor NUMERIC,
         pause_until TIMESTAMPTZ, latched TEXT, browser_hash TEXT UNIQUE, browser_until TIMESTAMPTZ,
         PRIMARY KEY(user_id,connection_id))"""))
+    await conn.execute(text("ALTER TABLE guardian_entry_rules ADD COLUMN IF NOT EXISTS inactive BOOLEAN NOT NULL DEFAULT FALSE"))
+
+
+def rollover_cap(current, proposed, base):
+    # A dip in the next day's opening value cannot strand the rule.
+    ceiling = int(base * 100) - 1
+    require(ceiling > 0)
+    if proposed is not None and 0 < proposed <= ceiling:
+        return proposed
+    return min(current, ceiling)
 
 
 async def _measure(conn, params, row):
@@ -151,13 +169,16 @@ async def _measure(conn, params, row):
     params = {**params, "start": start, "from_time": start-PAUSE, "cut": f.summary_at}
     if row.get("day_start") and row["day_start"] != start:
         require(start >= row["day_end"])
-        if row["next_cap"] is not None:
-            if row["next_cap"] == 0:
-                await conn.execute(text("DELETE FROM guardian_entry_rules WHERE user_id=:u AND connection_id=:id"), params)
-                return dict(state="off", revision=0)
-            row.update(cap_cents=row["next_cap"], next_cap=None, revision=row["revision"]+1)
+        if row["next_cap"] == 0:
+            # Keep the status grant until expiry so a browser polling second also sees off.
+            await conn.execute(text("""UPDATE guardian_entry_rules SET inactive=TRUE, revision=revision+1
+                WHERE user_id=:u AND connection_id=:id"""), params)
+            return dict(state="off", revision=row["revision"]+1)
+        row.update(cap_cents=rollover_cap(row["cap_cents"], row["next_cap"], facts[2]),
+                   next_cap=None, revision=row["revision"]+1)
     rows = (await conn.execute(text("""SELECT position_id,symbol,open_time,close_time,net_profit
-        FROM mtapi_closed_positions WHERE connection_id=:id AND close_time>=:from_time
+        FROM mtapi_closed_positions WHERE connection_id=:id AND position_id IN (
+            SELECT position_id FROM mtapi_closed_positions WHERE connection_id=:id AND close_time>=:from_time)
         ORDER BY close_time DESC LIMIT 1001"""), params)).mappings().all()
     require(sum(r["close_time"] >= start for r in rows) == f.firm_day["entries"])
     lows = (await conn.execute(text("""SELECT MIN(equity),MIN(balance) FROM mtapi_balance_samples
@@ -180,7 +201,7 @@ async def access(user, cid, *, change=None, pairing=False, digest=None):
     async with store.engine().connect() as conn:
         await conn.execution_options(isolation_level="REPEATABLE READ")
         async with conn.begin():
-            account = (await conn.execute(text("""SELECT account_type,broker_name FROM mtapi_connections
+            account = (await conn.execute(text("""SELECT account_type,broker_name,external_login FROM mtapi_connections
                 WHERE id=:id AND user_id=:u AND status='active'"""), params)).mappings().first()
             if not (account and account["account_type"] == "DEMO" and config.firm_reset_enabled(cid, user)
                     and re.sub(r"[ ._-]", "", (account["broker_name"] or "").casefold()) == "fundingpips"
@@ -192,7 +213,17 @@ async def access(user, cid, *, change=None, pairing=False, digest=None):
             now = await conn.scalar(text("SELECT clock_timestamp()"))
             if digest and (not row or row["browser_hash"] != digest or row["browser_until"] <= now):
                 raise read_models.NotFound()
-            if change:
+            if row and row["inactive"]:
+                if not change:
+                    if pairing:
+                        raise store.Conflict()
+                    return dict(state="off", revision=row["revision"])
+                if change.revision != row["revision"] or not change.cap_cents:
+                    raise store.Conflict()
+                await conn.execute(text("""UPDATE guardian_entry_rules SET inactive=FALSE, browser_hash=NULL,
+                    browser_until=NULL WHERE user_id=:u AND connection_id=:id"""), params)
+                row.update(cap_cents=change.cap_cents, next_cap=None, revision=row["revision"]+1)
+            elif change:
                 cap = change.cap_cents
                 if row and now >= row["day_end"]:
                     raise store.Conflict()
@@ -207,7 +238,7 @@ async def access(user, cid, *, change=None, pairing=False, digest=None):
                     row.update(cap_cents=cap, next_cap=None, revision=row["revision"]+1)
                 else:
                     # Never loosen a cap during the current firm day.
-                    if not row["day_start"] or now >= row["day_end"]:
+                    if not row["day_start"] or cap >= row["baseline"]*100:
                         raise store.Conflict()
                     row.update(next_cap=cap, revision=row["revision"]+1)
             if not row:
@@ -227,6 +258,7 @@ async def access(user, cid, *, change=None, pairing=False, digest=None):
                 await conn.execute(text("""UPDATE guardian_entry_rules SET browser_hash=:hash,browser_until=:until
                     WHERE user_id=:u AND connection_id=:id"""), {**params, "hash": fingerprint(key), "until": now+timedelta(hours=24)})
                 result["pairing_key"] = key
+                result["pairing_label"] = str(account["external_login"])[-4:]
             if digest and result["state"] == "clear":
                 stamp = await conn.scalar(text("SELECT clock_timestamp()"))
                 result["ttl"] = max(0, min(LEASE, int((min(result["expires"], row["browser_until"])-stamp).total_seconds())))

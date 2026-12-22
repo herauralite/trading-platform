@@ -26,14 +26,14 @@ chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => 
     // Only the canonical first-party app can request pairing. Never return its key.
     let url
     try { url = new URL(sender.url) } catch { return false }
-    if (url.origin !== 'https://www.talitrade.com' || url.pathname !== '/app' ||
+    if ((url.protocol !== 'https:' || url.host !== 'www.talitrade.com') || url.pathname !== '/app' ||
         (sender.frameId != null && sender.frameId !== 0)) return false
     if (type === 'TALI_GUARD_PRESENT') {
       sendResponse({ supported: true })
       return false
     }
-    if (typeof message.key !== 'string' || !/^[a-zA-Z0-9_-]{43}$/.test(message.key)) return false
-    mutatePairing(()=>chrome.storage.local.set({ tali_guard_lease: message.key })).then(
+    if (typeof message.label !== 'string' || !/^\d{1,4}$/.test(message.label) || typeof message.key !== 'string' || !/^[a-zA-Z0-9_-]{43}$/.test(message.key)) return false
+    mutatePairing(()=>chrome.storage.local.set({ tali_guard_lease: message.key, tali_guard_label: message.label })).then(
       () => sendResponse({ paired: true }), () => sendResponse({ paired: false }))
     return true
   }
@@ -245,7 +245,7 @@ async function guardRead() {
       if(state==='off'){
         return mutatePairing(async()=>{
           if((await chrome.storage.local.get('tali_guard_lease')).tali_guard_lease!==key)return {state:'unverified'}
-          await chrome.storage.local.remove('tali_guard_lease')
+          await chrome.storage.local.remove(['tali_guard_lease','tali_guard_label'])
           return {state:'off'}
         })
       }

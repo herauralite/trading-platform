@@ -48,7 +48,7 @@ def test_grouped_entries_partial_fills_and_reentries():
     assert decision(fill("a", 6, duration=1), fill("b", 3, duration=1))["state"] == "two_losses"
     partial = [fill("a", 120), fill("a", 10, "21", 170)]
     assert decision(*partial)["state"] == "clear"
-    assert gate.attempts(partial, {"a"}, NOW) == []
+    assert gate.attempts(partial, [dict(external_id="a", symbol="DJI30", open_time=partial[0]["open_time"])], NOW) == []
     assert decision(fill("a", 1800))["state"] == "clear"
     assert decision(fill("a", 1799))["state"] == "cooldown"
     assert decision(fill("a", 600), fill("b", 400, "1"), fill("c", 60))["state"] == "cooldown"
@@ -136,3 +136,49 @@ async def test_persistent_entry_latch_and_pairing(linked, monkeypatch):
         f.floor_inputs_fresh = False
         assert (await http.get(path, headers=headers)).json()["state"] == "unverified"
         assert not broker.writes
+
+
+def test_unfinished_sibling_keeps_aggregate_open_and_lower_baseline_is_safe():
+    loss = fill("a", 31)
+    sibling = dict(external_id="b", symbol="OTHER", open_time=loss["open_time"]+timedelta(seconds=3))
+    assert gate.attempts([loss], [sibling], NOW) == []
+    assert gate.rollover_cap(5000, 8000, D("70")) == 5000
+    assert gate.rollover_cap(5000, 6500, D("70")) == 6500
+    assert gate.rollover_cap(5000, None, D("40")) == 3999
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(db_marks[1].args[0], reason="loopback test DB only")
+async def test_web_reads_first_after_turnoff_and_oversized_increase_refused(linked, monkeypatch):
+    db, _, _, _ = linked
+    monkeypatch.setenv(gate.FLAG, "true")
+    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", "1:1001")
+    f = feed()
+
+    async def gather(*args, **kwargs):
+        return f
+
+    monkeypatch.setattr(gate.progress, "gather", gather)
+    async with db.begin() as conn:
+        await gate.ensure_schema(conn)
+        await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
+            VALUES (1,:stamp,50000,50000)"""), {"stamp": f.summary_at})
+    async with client() as http:
+        body = dict(**RULE, revision=0, consent=True)
+        assert (await http.put(URL, json=body, headers=auth())).status_code == 200
+        key = (await http.post(URL+"/pair", json={"consent":True}, headers=auth())).json()["pairing_key"]
+        async with db.begin() as conn:
+            # Exercise a live setting request on the server clock with synthetic firm facts.
+            await conn.execute(text("UPDATE guardian_entry_rules SET day_end=now()+interval '1 day'"))
+        bad = {**body, "revision":1, "cap_cents":5000000}
+        assert (await http.put(URL, json=bad, headers=auth())).status_code == 409
+        async with db.begin() as conn:
+            await conn.execute(text("""UPDATE guardian_entry_rules SET next_cap=0,
+                day_start=:previous,day_end=:current"""), {"previous":RESET-timedelta(days=1),"current":RESET})
+        assert (await http.get(URL, headers=auth())).json()["state"] == "off"
+        headers = {"Authorization": "Guardian "+key}
+        path = "/guardian-pro/entry/browser/state"
+        assert (await http.get(path, headers=headers)).json() == {"state":"off","ttl":0}
+        async with db.begin() as conn:
+            await conn.execute(text("UPDATE guardian_entry_rules SET browser_until=now()-interval '1 second'"))
+        assert (await http.get(path, headers=headers)).status_code == 404

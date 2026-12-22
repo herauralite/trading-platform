@@ -234,6 +234,8 @@ async def test_stop_only_workspace(linked, monkeypatch, width, isolated):
                 "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"])
             try:
                 await exercise(browser, width, session, TOKEN, handle, advance, isolated)
+                if isolated:
+                    await exercise_entry_controls(browser, width)
             finally:
                 await browser.close()
 
@@ -244,3 +246,38 @@ async def test_stop_only_workspace(linked, monkeypatch, width, isolated):
     assert [r.event_kind for r in rows] == [
         "owner_consent", "reserved", "broker_readback", "batch_confirmed", "owner_stop"]
     assert TOKEN not in str(rows) and session not in str(rows)
+
+
+async def exercise_entry_controls(browser, width):
+    """Run the shipped content script with a synthetic ticket and an in-memory extension bridge."""
+    page = await browser.new_page(viewport={"width": width, "height": 850}, service_workers="block")
+    try:
+        await page.route("**/*", lambda route: route.abort())
+        await page.set_content("""
+        <form data-testid="new-order-ticket"><input id="size">
+          <button id="buy">Buy</button><button id="sell">Sell</button></form>
+        <div role="dialog"><h2>Close position</h2><form><button id="exit">Confirm</button></form></div>
+        <button id="protect">Edit stop loss</button>
+        <script>
+        window.events = []
+        document.addEventListener('click',e=>window.events.push(e.target.id))
+        document.addEventListener('submit',e=>{e.preventDefault();window.events.push('submit')})
+        </script>""")
+        guard = (APP.parents[1] / "extension" / "entry-guard.js").read_text(encoding="utf8")
+        await page.add_script_tag(content="""(() => {
+          const chrome = {storage:{local:{get:async()=>({tali_guard_lease:'synthetic'})},
+            onChanged:{addListener(){}}},runtime:{sendMessage:async()=>({state:'daily_cap'})}}
+        """ + guard + "\n})()")
+        status = page.get_by_role("status")
+        await expect(status).to_contain_text("Daily loss cap reached")
+        await page.click("#buy")
+        await page.click("#sell")
+        await page.press("#size", "Enter")
+        await page.eval_on_selector("form", "form=>form.requestSubmit()")
+        await expect(status).to_contain_text("Entry blocked")
+        assert await page.evaluate("window.events") == []
+        await page.click("#exit")
+        await page.click("#protect")
+        assert await page.evaluate("window.events") == ["exit", "submit", "protect"]
+    finally:
+        await page.close()

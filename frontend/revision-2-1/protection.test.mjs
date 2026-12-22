@@ -615,7 +615,7 @@ test('per-account daily cap, browser pairing consent and no trading credential',
     assert.ok(url.startsWith('/guardian-pro/entry/7'))
     if(opts.method)writes.push([url,opts.method,JSON.stringify(opts.body)])
     if(opts.method==='PUT')saved={state:'cooldown',revision:1,cap_cents:opts.body.cap_cents,remaining_cents:5800}
-    return opts.method==='POST'?{...saved,pairing_key:credential}:saved
+    return opts.method==='POST'?{...saved,pairing_key:credential,pairing_label:'1234'}:saved
   })
   await pro.open()
   btn('entry').click()
