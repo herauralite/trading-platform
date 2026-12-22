@@ -160,6 +160,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-22 Pacific · Private Guardian rehearsal remains blocked
+
+The owner-authorized isolated Railway run of [#320](https://github.com/herauralite/trading-platform/pull/320) at `d5ea6a33c545e637f8ec0b03b2888ad94da99f35` used a pinned commit, one replica, no inbound domain or proxy, no persistent volume, no user secrets and no restart. The synthetic identity suite passed 34 cases and the cap suite passed 13. **The hosted Chromium suite failed.** Its original sanitized output did not identify the case or assertion. The [same build in CI](https://github.com/herauralite/trading-platform/actions/runs/51111169716) passed all 51 cases. CI success cannot replace the failed hosted result. The operator removed the service and verified zero services and zero pending work. No broker, production or live Telegram sign-in acceptance.
+
+- Engineering owns reproducing the hosted failure with credential-safe case and source line diagnostics. Recheck on a reviewed revision before any hosted retry. Keep the entry pause and the separate stop pilot disabled. The full [PostgreSQL workflow](https://github.com/herauralite/trading-platform/actions/runs/51111169443) passed 1,348 cases with two skips, for private bot database and Python-specific TLS behavior.
+- All six checks on [#317](https://github.com/herauralite/trading-platform/pull/317) at `c86fc4583caca89dd48db56bcffe2b3dee991900` passed after test-only timing corrections for the animated welcome and simulated quote. The latter prevents a rounded mock timestamp from landing ahead of the broker clock. These later test edits were outside the hosted commit.
+- Real demo admission still requires a restricted separate origin, dedicated Telegram sign-in and callback, operator evidence and written program clearance. Provider support for an account-wide close-only restriction remains unverified. No authority to activate trading, transfer existing credentials or merge drafts.
+
 ### 2026-12-22 Pacific · Guardian demo tab verification and isolated QA
 
 This checkpoint supersedes earlier browser and pairing status below. Codex verified the visible demo account selector and Market Watch entry controls read-only. No trading control was exercised at the provider.
