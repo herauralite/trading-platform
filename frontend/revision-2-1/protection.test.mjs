@@ -142,7 +142,9 @@ function liveFixture(status='off'){
   const f=fixture()
   f.data.entitled=false
   f.data.expires_at=null
-  f.data.live={status,eligible:true,revision:4,reason:'Check open trades.',checked_at:new Date(Date.now()-(status==='review'?50000:0)).toISOString(),
+  f.data.live={status,eligible:true,revision:4,
+    review:{scope:'a'.repeat(64),positions:[{symbol:'TEST',side:'BUY',volume:'1',open_price:'100',sl_price:'95'}]},
+    reason:'Check open trades.',checked_at:new Date(Date.now()-(status==='review'?50000:0)).toISOString(),
     expires_at:'2099-01-01T00:00:00Z',events:[],rules:status==='off'?null:f.rules}
   return {...f,btn:key=>f.q('[data-pro="'+key+'"]'),consents:()=>[...f.dom.window.document.querySelectorAll('[data-live-consent]')]}
 }
@@ -165,6 +167,7 @@ test('free live setup requires each permission, submits once, clears the credent
   assert.ok(arm.disabled)
   const key=fillSecret(f)
   assert.equal(key.type,'password')
+  assert.match(q('[data-covered]').textContent,/TEST · BUY · 1 lots.*Entry 100 · Stop 95/)
   assert.equal(consents().length,2)
   consents()[0].click()
   assert.ok(arm.disabled)
@@ -182,6 +185,7 @@ test('free live setup requires each permission, submits once, clears the credent
   assert.equal(requests.length,2)
   assert.equal(key.value,'')
   assert.equal(requests.at(-1)[1].body.token,undefined)
+  assert.equal(requests.at(-1)[1].body.scope,data.live.review.scope)
   assert.doesNotMatch(q('#dialog').innerHTML,/synthetic-fixture-credential/)
   assert.equal(pro.label(),'Live protection')
   assert.match(q('[data-record]').textContent,/Access ends.*Live rules.*Updated stop/)
@@ -421,4 +425,46 @@ test('stop comparison keeps distinct ticks and refuses malformed prices',async t
     pro.refreshCheck()
     assert.match(q('.gpCheck').textContent,/unverified/)
   }
+})
+
+test('changed stops clear the key and all live consents before activation',async t=>{
+  const f=liveFixture(),{dom,pro,btn,consents,requests,data,intercept}=f
+  t.after(()=>dom.window.close())
+  await pro.open()
+  btn('review').click()
+  const key=fillSecret(f)
+  consents().forEach(c=>c.click())
+  intercept(()=>({...data,live:{...data.live,review:{...data.live.review,scope:'b'.repeat(64)}}}))
+  await pro.sync(true)
+  assert.equal(key.value,'')
+  assert.equal(btn('live-arm'),null)
+  assert.equal(consents().length,0)
+  assert.ok(requests.every(([,opts])=>!opts.method||opts.method==='GET'))
+})
+test('paper account explains firm restriction without asking for an execution key',async t=>{
+  const {dom,account,pro,q}=fixture()
+  t.after(()=>dom.window.close())
+  account.name='Funding-Pips'
+  await pro.open()
+  assert.match(q('[data-access]').textContent,/FundingPips/)
+  assert.equal(q('[data-broker-token]'),null)
+})
+
+test('firm authorization can allow stops while refusing account exits even with fresh history',async t=>{
+  const f=liveFixture(),{dom,data,btn,q,pro,consents}=f
+  t.after(()=>dom.window.close())
+  data.live.review.allow_exits=false
+  data.live.review.approval_until='2099-01-01T00:00:00Z'
+  data.fresh_history=true
+  await pro.open()
+  for(const key of ['buffer','profit']){
+    const input=q('[data-rule='+key+']')
+    assert.equal(input.disabled,true)
+    assert.equal(input.checked,false)
+  }
+  assert.match(q('#dialog').textContent,/stop adjustments only/)
+  btn('review').click()
+  assert.equal(consents().length,1)
+  assert.match(q('#dialog').textContent,/Approval ends/)
+  assert.doesNotMatch(q('#dialog').textContent,/close covered positions/)
 })
