@@ -160,6 +160,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-22 Pacific · Fresh E8 trial reached the creation-time check
+
+- The owner authorized one separate private read-only run. The service used the reviewed [draft #325](https://github.com/herauralite/trading-platform/pull/325) commit `f3c43747917c0524ebefcb3764cbef33b549014a` with all five workflows green. The owner created a distinct free trial after the dashboard reset. The matching Chrome trial showed no open positions, pending orders or closed positions before the run.
+- Telegram owner verification and the connection request succeeded. The server recorded `stopped_identity` with reason `creation_before_day`. The UI agreed. This means the platform, broker, designated login, DEMO and USD checks passed, then the nonzero broker creation value compared earlier than the verified daily boundary. Zero flat samples and zero browser reads. No pairing, entry blocking, broker writes or production changes. The previous generic identity failure cannot be attributed to this same cause.
+- [Match-Trader](https://app.theneo.io/match-trade/trader-api) defines timestamps as UTC epoch milliseconds. Six offline cases with the same reset and observation boundaries rejected earlier and later timestamps and accepted both boundaries. The raw timestamp was intentionally omitted. The offset and cause remain unknown. Do not assume the trial assignment and trading account creation are the same event.
+- The fresh read-only key was verified revoked. The owner confirmed the QA address was absent from both Telegram allowlists. The observer was removed and Developer Mode restored. The single-use broker check ended before setup, with a bounded QA container and automatic restarts disabled. Keep the reserved address.
+- **HOLD** for pairing and enforcement. Before another hosted test, design and independently review an offline case for a previously provisioned trading login. Require verified trial assignment, uninterrupted history, opening credit and the exact dashboard reset and balance. Reject any unverified gap. Do not silently substitute the assignment date, reinterpret units or bypass the creation guard.
+
 ### 2026-12-22 Pacific · Private E8 diagnostic retry
 
 - The first hosted observation stopped during identity checks with zero samples and zero browser reads. The earlier code reported only a shared stage. That record cannot distinguish a missing field, an eligibility mismatch or an unsuccessful broker request. The owner confirmed revocation of the first test key and removal of the first temporary redirect.
