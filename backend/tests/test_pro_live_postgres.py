@@ -46,13 +46,17 @@ async def linked(monkeypatch):
         monkeypatch.setenv(flag, "true")
     for flag in ("GRANTS", "HALT", "STRIPE_SANDBOX"):
         monkeypatch.delenv(live.PREFIX+flag, raising=False)
-    config = dict(owner=OWNER, host="example.invalid", broker="Synthetic", account_type="DEMO",
+    config = dict(owner=OWNER, host="example.invalid", broker="Funding-Pips", account_type="DEMO",
                   generation=1, expires_at=expires, hosted_automation_approved=True,
                   instruments={"INDEX": dict(tick="1", min_distance="1")})
+    config["firm_clearance"] = dict(id=1, setup_version=0, generation=1, broker_name=config["broker"],
+        account_type="DEMO", platform_host=config["host"], hosted_matchtrader=True,
+        firm="fundingpips", program="evaluation", monthly_competition=False,
+        reference="test-only", expires_at=expires, actions="tighten_stops_and_close")
     monkeypatch.setenv(live.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"1": config}))
 
     class FakeBroker:
-        broker_name, currency, created_ms = "Synthetic", "USD", None
+        broker_name, currency, created_ms = "Funding-Pips", "USD", None
         login = "12345"
         mark = 100
         writes = []
@@ -104,7 +108,7 @@ async def linked(monkeypatch):
         async with db.begin() as conn:
             await conn.execute(text("""INSERT INTO mtapi_connections
                 (user_id,platform_host,external_login,account_currency,account_type,broker_name)
-                VALUES ('1001','example.invalid','12345','USD','DEMO','Synthetic')"""))
+                VALUES ('1001','example.invalid','12345','USD','DEMO','Funding-Pips')"""))
             await conn.execute(text("""INSERT INTO mtapi_sync_state(connection_id,resource,last_success_at)
                 VALUES (1,'summary',now()), (1,'positions',now())"""))
             await conn.execute(text("""INSERT INTO mtapi_account_summary(connection_id,balance,equity,fetched_at)
@@ -160,6 +164,33 @@ async def test_failed_audit_prevents_broker_request(linked, monkeypatch):
     await live.sweep()
     assert not broker.writes and await _secret(db) is None
     assert [r.event_kind for r in await _history(db)] == ["owner_consent", "interrupted"]
+
+
+async def test_owner_stop_survives_database_audit_failure(linked, monkeypatch):
+    db, _, broker, _ = linked
+    await _arm()
+    audit = live._audit
+
+    async def broken(conn, *args, **kwargs):
+        await conn.execute(text("SELECT 1/0"))
+
+    monkeypatch.setattr(live, "_audit", broken)
+    halted = await live.change(OWNER, 1, "stop", 0)
+    assert halted["status"] == "review" and await _secret(db) is None
+    assert "Audit incomplete" in halted["reason"]
+    monkeypatch.setattr(live, "_audit", audit)
+    await _move(db, broker)
+    await live.sweep()
+    assert not broker.writes
+    assert (await live.read(OWNER, 1))["status"] == "review"
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE guardian_pro_live SET checked_at=now()-interval '60 seconds'"))
+    ack = await live.change(OWNER, 1, "acknowledge", halted["revision"])
+    assert ack["status"] == "stopped"
+    history = await _history(db)
+    assert [r.event_kind for r in history] == ["owner_consent", "owner_review"]
+    assert history[-1].details["audit_incomplete"] is True
+    assert history[-1].details["reviewed_revision"] == halted["revision"]
 
 
 async def test_restart_stops_once_and_history_outlives_ui_window(linked):
@@ -285,7 +316,8 @@ async def test_stop_between_reservation_and_provider_call_fences_mutation(linked
     assert await _secret(db) is None and not broker.writes
 
 
-async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monkeypatch):
+@pytest.mark.parametrize("scenario", ["success", "changed_stop", "partial"])
+async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monkeypatch, scenario):
     """Fixed firm-day clock, isolated DB, no external I/O. Exercise the close path end-to-end."""
     from tests.test_pro_policy import NOW, snapshot, trade
     from uuid import UUID
@@ -295,22 +327,22 @@ async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monk
     original_lock = live._lock
     tick = [NOW]
     equity = ["50000"]
-    ticket = dict(trade(ticket="A"), symbol="INDEX")
+    tickets = [dict(trade(ticket=key), symbol="INDEX") for key in ("AB" if scenario == "partial" else "A")]
 
     async def clock(conn, params):
         await original_lock(conn, params)
         return tick[0]
 
     async def feed(params):
-        data = snapshot(ticket, equity=equity[0], now=tick[0])
+        data = snapshot(*tickets, equity=equity[0], now=tick[0])
         data["connection"].update(id=1, account_key="mtapi:1")
         data["guardian_progress"]["connection_id"] = 1
         return data
 
     async def positions(self):
-        return [schemas.OpenPosition(id="A", symbol="INDEX", side="BUY", volume=1, openPrice=100,
-                                     currentPrice=100, slPrice=90,
-                                     openTime=schemas.datetime_to_ms(NOW-timedelta(minutes=25)))]
+        return [schemas.OpenPosition(id=t["id"], symbol="INDEX", side="BUY", volume=1, openPrice=100,
+                                     currentPrice=100, slPrice=t["sl_price"],
+                                     openTime=schemas.datetime_to_ms(NOW-timedelta(minutes=25))) for t in tickets]
 
     async def summary(self):
         return schemas.AccountSummary(balance=50000, equity=equity[0])
@@ -320,8 +352,11 @@ async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monk
         assert isinstance(key, UUID)
         async with db.connect() as conn:
             pending = await conn.scalar(text("SELECT pending FROM guardian_pro_live WHERE status='dispatching'"))
-            assert pending[0]["key"] == str(key) and pending[0]["kind"] == "buffer"
+            action = pending[len(self.writes)]
+            assert action["key"] == str(key) and action["kind"] == "buffer"
         self.writes.append((position.id, key))
+        if position.id == "B":
+            raise BrokerError("Unconfirmed second close.")
 
     monkeypatch.setattr(live, "_lock", clock)
     monkeypatch.setattr(live, "_snapshot", feed)
@@ -330,18 +365,34 @@ async def test_account_exit_journal_and_no_retry_with_no_membership(linked, monk
     monkeypatch.setattr(broker, "close", close)
 
     def reserve(self, count, *, closing):
-        assert count == 1 and closing
+        assert count == len(tickets) and closing
 
     monkeypatch.setattr(broker, "reserve_batch", reserve)
 
     scope = (await live.read(OWNER, 1))["review"]["scope"]
-    armed = await live.change(OWNER, 1, "arm", 0, rules=policy.DEFAULTS, token=TOKEN, scope=scope)
+    rules = dict(policy.DEFAULTS, trail=False, breakeven=False) if scenario == "changed_stop" else policy.DEFAULTS
+    armed = await live.change(OWNER, 1, "arm", 0, rules=rules, token=TOKEN, scope=scope)
     assert armed["status"] == "active"
+    if scenario == "changed_stop":
+        tickets[0]["sl_price"] = "95"
     tick[0] += timedelta(seconds=10)
     equity[0] = "47580"
     async with db.connect() as conn:
         checked = await conn.scalar(text("SELECT checked_at FROM guardian_pro_live"))
     await live._check(OWNER, 1, armed["revision"], checked, "active")
+    if scenario == "changed_stop":
+        assert not broker.writes and await _secret(db) is None
+        assert [r.event_kind for r in await _history(db)] == ["owner_consent", "interrupted"]
+        return
+    if scenario == "partial":
+        assert (await live.read(OWNER, 1))["status"] == "review"
+        assert await _secret(db) is None
+        rows = await _history(db)
+        assert [r.event_kind for r in rows] == ["owner_consent", "reserved", "broker_readback", "interrupted"]
+        assert rows[2].details["action_id"] == str(broker.writes[0][1])
+        await live._check(OWNER, 1, armed["revision"], checked, "active")
+        assert [ticket for ticket, _ in broker.writes] == ["A", "B"]
+        return
     assert len(broker.writes) == 1
     assert (await live.read(OWNER, 1))["status"] == "stopped"
     assert await _secret(db) is None
@@ -388,7 +439,7 @@ async def test_stop_update_requires_matching_broker_readback(linked, monkeypatch
         paths.append((request.method, path))
         if request.method == "GET":
             return httpx.Response(200, json={
-                "/v1/platform-details": dict(platformUrl="https://example.invalid", brokerName="Synthetic"),
+                "/v1/platform-details": dict(platformUrl="https://example.invalid", brokerName="Funding-Pips"),
                 "/v1/account": dict(login="12345", accessRight="FULL", accountType="DEMO", currency="USD"),
                 "/v1/positions": dict(positions=[trade]),
                 "/v1/symbols": dict(symbols=[dict(symbol="INDEX", pricePrecision=2, sessionOpen=True)]),
@@ -421,18 +472,18 @@ async def test_stop_update_requires_matching_broker_readback(linked, monkeypatch
     assert len(writes) == 1
 
 
-async def test_scoped_firm_review_revoked_before_dispatch(linked, monkeypatch):
+@pytest.mark.parametrize("withdrawal", ["removed", "competition", "program_changed"])
+async def test_scoped_firm_review_revoked_before_dispatch(linked, monkeypatch, withdrawal):
     db, _, broker, expires = linked
     key = live.PREFIX + "EXECUTION_ACCOUNTS"
     approvals = json.loads(os.environ[key])
     config = approvals["1"]
-    config["broker"] = broker.broker_name = "Funding-Pips"
-    async with db.begin() as conn:
-        await conn.execute(text("UPDATE mtapi_connections SET broker_name='Funding-Pips' WHERE id=1"))
+    del config["firm_clearance"]
     monkeypatch.setenv(key, json.dumps(approvals))
     assert not (await live.read(OWNER, 1))["eligible"]
     config["firm_clearance"] = dict(id=1, setup_version=0, generation=1, broker_name=config["broker"],
-        account_type="DEMO", platform_host=config["host"], hosted_matchtrader=True, program="Synthetic",
+        account_type="DEMO", platform_host=config["host"], hosted_matchtrader=True,
+        firm="fundingpips", program="evaluation", monthly_competition=False,
         reference="test-only", expires_at=expires, actions="tighten_stops")
     monkeypatch.setenv(key, json.dumps(approvals))
     review = (await live.read(OWNER, 1))["review"]
@@ -442,9 +493,16 @@ async def test_scoped_firm_review_revoked_before_dispatch(linked, monkeypatch):
     assert not await _secret(db)
     assert (await _arm())["status"] == "active"
     await _move(db, broker)
-    del config["firm_clearance"]
+    if withdrawal == "removed":
+        del config["firm_clearance"]
+    elif withdrawal == "competition":
+        config["firm_clearance"]["monthly_competition"] = True
+    else:
+        config["firm_clearance"]["program"] = "master"
     monkeypatch.setenv(key, json.dumps(approvals))
     await live.sweep()
     state = await live.read(OWNER, 1)
-    assert state["status"] == "stopped" and not state["eligible"]
+    assert state["status"] == "stopped"
+    # A different allowed program can be reviewed afresh, never silently resumed.
+    assert state["eligible"] is (withdrawal == "program_changed")
     assert not broker.writes and not await _secret(db)

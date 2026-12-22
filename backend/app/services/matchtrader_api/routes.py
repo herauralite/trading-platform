@@ -299,6 +299,8 @@ async def rotate(connection_id: int, body: TokenBody, principal: Principal = Dep
                                                 encrypt=_encryptor(token, principal.user_id, identity),
                                                 key_version=crypto.key_version_of, token_hint=crypto.mask_token(token), capabilities=probe["capabilities"],
                                                 account_created_ms=identity.get("account_created_ms"))
+    except IdentityConflict:
+        raise HTTPException(409, "The account opening time could not be verified. Nothing was replaced.") from None
     except StaleWriter:
         raise HTTPException(status_code=404, detail="Connection not found") from None
     return {"ok": True, "connection": _public(updated)}

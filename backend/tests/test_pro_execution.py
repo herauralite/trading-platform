@@ -10,7 +10,7 @@ from app.services.matchtrader_api.schemas import AccountSummary
 from tests.test_pro_policy import NOW, snapshot, trade, STOPS
 from tests.test_pro_service import auth, client, enabled, OWNER
 
-ACCOUNT = dict(id=7, user_id=OWNER, platform_host="broker.invalid", broker_name="Example",
+ACCOUNT = dict(id=7, user_id=OWNER, platform_host="broker.invalid", broker_name="Funding-Pips", setup_version=5,
                generation=2, account_type="DEMO")
 APPROVAL = ex.Permission(NOW + timedelta(hours=1), {"US30": (Decimal("1"), Decimal("1"))}, "fixture")
 PATH = "/guardian-pro/live/7"
@@ -23,9 +23,8 @@ def test_execution_does_not_inherit_paper_or_stripe_access(enabled, monkeypatch)
     assert live.enabled() and not membership.enabled()
     with pytest.raises(ex.Halt):
         live._approval(ACCOUNT, NOW)
-    cfg = dict(broker="Example", host="broker.invalid", account_type="DEMO", generation=2,
-               owner=OWNER, hosted_automation_approved=True, expires_at=APPROVAL.until.isoformat(),
-               instruments={"US30": dict(tick="1", min_distance="0")})
+    _, cfg, review = _firm_fixture()
+    cfg["firm_clearance"] = {**review, "expires_at": cfg["expires_at"]}
     monkeypatch.setenv(ex.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"7": cfg}))
     assert live._approval(ACCOUNT, NOW).until == APPROVAL.until
     for change in (dict(user_id="2002"), dict(generation=3), dict(account_type="REAL"),
@@ -118,6 +117,24 @@ def test_confirm_account_exit_against_direct_equity(profit, first, second, kind)
             ex.verify_exit(data, result, rules, AccountSummary(balance=balance, equity=equity), kind)
 
 
+@pytest.mark.parametrize("initial,current", [("90", "95"), ("90", None), (None, "90")])
+@pytest.mark.parametrize("profit,first,last", [(False, "50000", "47580"), (True, "50520", "50360")])
+def test_exit_only_watches_remember_stops_across_ticks(initial, current, profit, first, last):
+    rules = dict(policy.DEFAULTS, breakeven=False, trail=False, profit=profit, buffer=not profit)
+    memory = _arm(trade(stop=initial), rules=rules, equity=first)
+    now = NOW + timedelta(seconds=5)
+    sample = snapshot(trade(stop=initial), equity=first, now=now)
+    result, actions = ex.evaluate(sample, 7, now, rules, APPROVAL, memory)
+    assert not actions
+    memory["state"] = result["state"]
+    now += timedelta(seconds=5)
+    with pytest.raises(ex.Halt, match="broker stop changed"):
+        ex.evaluate(snapshot(trade(stop=current), equity=last, now=now), 7, now, rules, APPROVAL, memory)
+    same = snapshot(trade(stop="90.00" if initial else None), equity=last, now=now)
+    _, actions = ex.evaluate(same, 7, now, rules, APPROVAL, memory)
+    assert actions == [("profit" if profit else "buffer", trade()["id"], None)]
+
+
 def test_manual_stop_change_blocks_account_exit():
     memory = _arm(trade(), rules=policy.DEFAULTS)
     now = NOW + timedelta(seconds=10)
@@ -130,7 +147,8 @@ def _firm_fixture():
     account = dict(ACCOUNT, broker_name="Funding-Pips", setup_version=5)
     review = {k: account[k] for k in ("id", "generation", "setup_version", "account_type",
                                        "broker_name", "platform_host")}
-    review.update(hosted_matchtrader=True, program="Synthetic evaluation", reference="synthetic-only",
+    review.update(hosted_matchtrader=True, firm="fundingpips", program="evaluation",
+                  monthly_competition=False, reference="synthetic-only",
                   actions="tighten_stops", expires_at=(NOW + timedelta(minutes=15)).isoformat())
     cfg = dict(broker=account["broker_name"], host=account["platform_host"], account_type="DEMO",
                generation=account["generation"], owner=OWNER, hosted_automation_approved=True,
@@ -180,3 +198,63 @@ def test_firm_clearance_limits_actions_and_invalidates_changed_consent(monkeypat
     del cfg["firm_clearance"]
     with pytest.raises(ex.Halt):
         read()
+
+
+@pytest.mark.parametrize("changes", [
+    {"program": "Monthly Competition"}, {"program": "monthly_competition"},
+    {"program": "evaluation "}, {"program": "trial"}, {"program": "master", "monthly_competition": True},
+    {"monthly_competition": None}, {"monthly_competition": "false"}, {"monthly_competition": 0},
+    {"firm": "other"}, {"firm": None},
+])
+def test_fundingpips_excludes_competition_and_unverified_programs(monkeypatch, changes):
+    account, cfg, review = _firm_fixture()
+    cfg["firm_clearance"] = {**review, **changes}
+    monkeypatch.setenv(ex.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"7": cfg}))
+    with pytest.raises(ex.Halt):
+        ex.permission(account, NOW)
+
+
+def test_fundingpips_requires_positive_evidence_and_invalidates_review_on_program_change(monkeypatch):
+    account, cfg, review = _firm_fixture()
+    cfg["firm_clearance"] = review
+
+    def read():
+        monkeypatch.setenv(ex.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"7": cfg}))
+        return ex.permission(account, NOW)
+
+    prior = read()
+    review["program"] = "master"
+    current = read()
+    assert prior.fingerprint != current.fingerprint and not current.allow_exits
+    data = snapshot(trade("110"))
+    assert live._review(account, prior, 0, data, NOW)["scope"] != live._review(account, current, 0, data, NOW)["scope"]
+    del review["monthly_competition"]
+    with pytest.raises(ex.Halt):
+        read()
+
+
+@pytest.mark.parametrize("host,broker", [
+    ("funding-pips.invalid", "Monthly Competition"),
+    ("monthly-competition.invalid", "Funding Pips"),
+    ("alias.invalid", "Monthly Competition"),
+])
+def test_firm_attestation_cannot_override_competition_identity(monkeypatch, host, broker):
+    account, cfg, review = _firm_fixture()
+    account.update(platform_host=host, broker_name=broker)
+    review.update(platform_host=host, broker_name=broker)
+    cfg.update(host=host, broker=broker, firm_clearance=review)
+    monkeypatch.setenv(ex.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"7": cfg}))
+    with pytest.raises(ex.Halt):
+        ex.permission(account, NOW)
+
+@pytest.mark.parametrize("firm", [None, "other", "fundingpips"])
+@pytest.mark.parametrize("broker", ["Monthly Competition", "Unknown"])
+def test_alias_cannot_inherit_generic_exit_rights(monkeypatch, firm, broker):
+    account, cfg, review = _firm_fixture()
+    account["broker_name"] = cfg["broker"] = broker
+    if firm is not None:
+        cfg["firm_clearance"] = dict(review, firm=firm, broker_name=broker,
+                                     actions="tighten_stops_and_close")
+    monkeypatch.setenv(ex.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"7": cfg}))
+    with pytest.raises(ex.Halt):
+        ex.permission(account, NOW)
