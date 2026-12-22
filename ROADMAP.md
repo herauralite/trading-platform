@@ -1,7 +1,7 @@
 # TaliTrade — Product roadmap and release objectives
 
 **Canonical shared plan for the owner, Claude Code, ChatGPT Work, Codex, and other engineering sessions.**
-Latest release checkpoint 2026-12-21 Pacific. The December 4 snapshot is historical. This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
+Latest release checkpoint 2026-12-22 Pacific. The December 4 snapshot is historical. This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
 
 **Release decision: NO-GO for production Discipline and public launch. GO for scoped stabilization and isolated local QA.**
 **Public launch target: January 1, 2027.** It is a target, not permission to bypass a release gate.
@@ -160,10 +160,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
-### 2026-12-22 Pacific · Guardian Pro browser and database rehearsal
+### 2026-12-22 Pacific · Guardian Pro demo key check and monitoring
 
-- Codex added [draft #315](https://github.com/herauralite/trading-platform/pull/315) at `e5e1e417` on #314. [Two isolated Chromium tests passed](https://github.com/herauralite/trading-platform/actions/runs/51087795736) through the FastAPI router and disposable PostgreSQL with a simulated broker. Mobile and desktop verified stop-only consent, owner isolation, a single simulated tightening and key removal on stop.
-- **Execution HOLD.** [Evidence and admission requirements](docs/qa-evidence/2026-12-21-pro-integration.md) distinguish this from hosted sign-in or broker acceptance. No infrastructure change. Private staging approval, environment isolation and the designated disposable demo remain open.
+- Codex verified the signed-in workspace still shows paper-only protection and unavailable limit alerts on the selected API connection. One authorized private notification test reached Telegram Desktop. Fast monitoring was already enabled. This verifies chat delivery only. Device pushes, limit warnings and broker actions remain unverified.
+- [Draft #315](https://github.com/herauralite/trading-platform/pull/315) at `760f0f52` passed [four Chromium cases](https://github.com/herauralite/trading-platform/actions/runs/51088889223). [Draft #316](https://github.com/herauralite/trading-platform/pull/316) at `f0459e11` adds an optional read-only demo login check with a separate scope, no credential persistence and no position prerequisite. It cannot verify write permissions. The existing sync connection stays separate. Watch activation still requires fresh key entry, reviewed positions and explicit consent.
+- [Four Chromium cases passed on #316](https://github.com/herauralite/trading-platform/actions/runs/51093876523) using a disposable PostgreSQL database, an in-process API and simulated broker responses. Mobile and desktop checked that login verification left no watch secret, audit event or broker change. Only a separate simulated watch tightened the stop. Local workspace tests passed 210 cases. Local backend Pro tests passed 221 cases with 45 skips. Check #316 for the complete hosted run. Claude's independent source review passed both revisions for isolated synthetic QA only. Remaining evidence gaps include isolating the active/review status guard from stale scope rejection and exercising shared request budgets.
+- **Execution HOLD.** The owner designated the existing login as an isolated demo for stop tightening only. Work must independently verify the exact private record, program, operator clearance, expiry and instrument constraints. No account identifiers or secrets belong here. Follow the [admission checklist](docs/qa-evidence/2026-12-21-pro-integration.md). Restricted staging still needs approval, separate identity, bot, database and secrets. No changes to production, payments, positions, Discipline or launch permissions. Leave #312, #314, #315 and #316 unmerged.
 
 ### 2026-12-21 Pacific · Guardian Pro integration
 
