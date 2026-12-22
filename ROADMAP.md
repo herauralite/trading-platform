@@ -1,10 +1,12 @@
 # TaliTrade — Product roadmap and release objectives
 
 **Canonical shared plan for the owner, Claude Code, ChatGPT Work, Codex, and other engineering sessions.**
-Last baseline review: 2026-12-04 (UTC). This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
+Latest release checkpoint 2026-12-21 Pacific. The December 4 snapshot is historical. This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
 
 **Release decision: NO-GO for production Discipline and public launch. GO for scoped stabilization and isolated local QA.**
 **Public launch target: January 1, 2027.** It is a target, not permission to bypass a release gate.
+
+**December 21 decision.** Keep the private pilot at its existing scope. Hold public access, live Guardian Pro actions, real payments and production Discipline. The January 1 read-only cohort is conditional on the [December 28 checklist](docs/qa-evidence/2026-12-21-launch.md). Monitor the deployed baseline while engineering resolves release blockers in drafts. This checkpoint takes precedence over older status entries.
 
 ## 1. Mission and product direction
 
@@ -29,7 +31,11 @@ Success means users can understand account status and limitations, complete a us
 - Match-Trader dashboard uses polling. No SSE implementation was found in the inspected app. Replace the obsolete SSE-only gate with live transport recovery; apply SSE-specific tests only if an actual event stream is introduced.
 - Earlier `TALITRADE_CONTEXT.md` and original blueprint documents include historical architecture, routes and assumptions. They are not current release authorization. Inspect source and current provider configuration; do not reuse obsolete auth paths, credentials, or insecure compatibility behavior.
 
-### Verified GitHub snapshot, 2026-12-04 (Codex continuation)
+### Current release baseline · December 21 Pacific
+
+GitHub main, Vercel production and Railway backend matched [7f3b6cfc](https://github.com/herauralite/trading-platform/commit/7f3b6cfc0ebcff128e01e6dc69f69f518b9e2a05) after #304. All four main workflows passed. Revision 2.1 serves /app. Founding access and broker authorization remain separate. The public login configuration reported legacy widget with OIDC off. Startup and database readiness passed at the observation time. No new freeze or rollout was authorized.
+
+### Historical GitHub snapshot, 2026-12-04
 
 | Item | Observed state at baseline |
 | --- | --- |
@@ -70,9 +76,9 @@ Vercel production READY on the main SHA above at baseline; Railway API and Postg
 
 ### Milestone B — Reusable QA and release engineering (parallel, active)
 - Use local isolated QA and existing CI at zero added paid infrastructure cost.
-- Review #192 independently before merging: loopback-only services, isolated TLS-verified QA database, fail-closed environment/host checks, staging-only or ephemeral keys, test tokens and artifacts gitignored, no production auth paths, no external broker or Telegram traffic from synthetic QA. Inspect actual deployment packaging and outbound controls, not only documented intent.
+- Maintain the isolation verified for merged #192: loopback-only services, isolated TLS-verified QA database, fail-closed environment/host checks, staging-only or ephemeral keys, test tokens and artifacts gitignored, no production auth paths, no external broker or Telegram traffic from synthetic QA. Inspect actual deployment packaging and outbound controls, not only documented intent.
 - Preserve repeatable real FastAPI/PostgreSQL acceptance, browser/keyboard tests, extension runtime on a local-only QA build, concurrency/replay tests and outage checks. Investigate the account-setup timing flake rather than masking it.
-- Use [release verification](docs/RELEASE_VERIFICATION.md) as the test matrix and promotion process. The local live QA runbook/evidence from #192 becomes canonical only after review and merge.
+- Use [release verification](docs/RELEASE_VERIFICATION.md) as the test matrix and promotion process. Use the [local QA runbook](docs/LOCAL_QA_RUNBOOK.md) from #192.
 - Hosted staging is deferred pending actual budget/allowance verification and explicit approval. If approved, use separate API/database/frontend and restricted ingress, separate secrets and test bot, no production data or authentication bypasses. A protected frontend preview alone is not an isolated staging system.
 - Exit: reviewed, reproducible isolated QA and evidence; no path for synthetic users or secrets into production; tests distinguish fixture, real local backend, staging, and live production.
 
@@ -102,7 +108,11 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 | Priority | Gate | Baseline and next action | Lead / dependency |
 | --- | --- | --- | --- |
 | P0 | Historical Neon credentials | **INCONCLUSIVE**: two historical exposed values; production migrated to Railway. No historical authentication was attempted and revocation not proven. Obtain dated provider reset/deletion evidence covering both values; no secret disclosure, no unauthorized testing, no silent waiver. | Owner + Work / Neon |
-| P0 | QA isolation (#192) | Launcher-owned provision, OID-bound startup and cleanup verified against a fresh scratch database. Exact-head source review found no blocker in the documented boundary. The pinned CA and dedicated scratch path are trust anchors. Abrupt termination can leave an orphan. Owner approval open. | Codex + owner |
+| P0 | QA isolation (#192) | Merged. Preserve disposable local data and per-run identity checks. Recheck isolation before each rehearsal. | Codex |
+| P0 | FundingPips and fee integrity | #202 → #203 and #173 remain open. Reconcile provenance, charges and the current firm reset with authorized demo evidence. | Engineering + owner |
+| P0 | Live Guardian Pro only | #296 → #297 → #298 → #305 are drafts. Require independent acceptance, written scope and isolated demo evidence. No activation. | Engineering + owner |
+| P1 | Recovery | Logical F7 PASS, export allowance consumed. Physical restore, point-in-time coverage and coordinated rollback unverified. | Operations + owner |
+| P1 | Telegram and OIDC | Retest opt-outs and scoped delivery. Review #306 as the current integration of #145. Keep OIDC disabled. | Engineering + Work |
 | P1 | API TLS hardening | Last public report: apex A+, www A+/A, API B for TLS 1.0/1.1 support; chains passed. Verify current settings and overrides, propose minimum TLS 1.2 with TLS 1.3 retained, obtain approval for changes and retest protocols/readiness. Do not weaken TLS. | Work + owner Cloudflare access |
 | P1 | Safari certificate warning / reputation | Cause unconfirmed; do not infer categorization is the cause. Capture affected hostname, issuer, dates, error and network without bypassing warning. Check authoritative reputation/category and request accurate SaaS/IT categorization only if warranted and authorized. | Owner device + Work / provider |
 | P1 | Guardian production acceptance | Desktop API disclosure previously passed; live mobile, legacy dashboard, account switching, payout progress and supported delivery need current evidence. Local real-API acceptance of #190/#191/#193/#194 passed 2026-12-04 and found the #196 defects below. | Work + designated test session |
@@ -130,7 +140,7 @@ Keep the older historical risk assessment distinct from the current release gate
 
 One integration lead per shared PR/branch. Before touching a branch, fetch remote refs, inspect worktree status and open PRs, and coordinate with the current lead. Prefer scoped PRs from current main. Do not force-push, reset another agent's work, duplicate fixes, or merge a PR already assigned to another agent. Synchronize via normal merge or fast-forward where appropriate. Verify exact-head CI after meaningful changes. If blocked by access, complete independent tasks and report precise dependency; avoid loops of repeated audits.
 
-No agent may treat this roadmap as authorization to merge #186/#192, enable Discipline, change production infrastructure, create paid services, initiate payment, perform trades, send real customer notifications, alter real customer data, or rotate/delete credentials. Existing specific owner approvals apply only to their stated scope. Reconfirm before new gated actions.
+No agent may treat this roadmap as authorization to merge #186, enable Discipline, change production infrastructure, create paid services, initiate payment, perform trades, send real customer notifications, alter real customer data, or rotate/delete credentials. Existing specific owner approvals apply only to their stated scope. Reconfirm before new gated actions.
 
 ### Session handoff template
 
@@ -149,6 +159,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
+
+### 2026-12-21 Pacific · Release review
+
+- Codex reconciled [#263](https://github.com/herauralite/trading-platform/pull/263) and [#284](https://github.com/herauralite/trading-platform/pull/284) against the newer #304 baseline. #192, #196 and #199 merged. #300 incorporated #295 and the measurement explanations from #299. Preserve the independent release gates.
+- [#305](https://github.com/herauralite/trading-platform/pull/305) addresses stop changes, credential identity and interruption handling on top of #298. [#306](https://github.com/herauralite/trading-platform/pull/306) adapts the one-use OIDC attempt to the current app. Both are for review only.
+- [Evidence, provider limitations, accountable owners and next checks](docs/qa-evidence/2026-12-21-launch.md). No production writes, exports, messages to customers, live trading or release changes.
 
 ### 2026-12-19 Pacific · Founder account verification
 
