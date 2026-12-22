@@ -1534,3 +1534,45 @@ test('dashboard opening needs a fresh selected account and an explicit single sa
    body:{firm_day:'2026-11-20',opening_equity:'50000.00',threshold:'48500'}}])
  }finally{w.close()}
 })
+
+
+// Two independent synthetic identities. A disconnected view must never retain
+// the on state, and a reconnect must use a fresh, matching subscription.
+for(const [state,label] of [
+ ['verified','Telegram daily loss alerts on.'],
+ ['off','Account alerts off.'],
+ ['waiting','Daily loss alerts paused.'],
+ [null,'Daily loss alerts unavailable.']
+])test('Telegram coverage after reconnect for '+(state||'control'),async()=>{
+ const a=api();a.connected=true
+ const base=a.fetch
+ const reply=async body=>({ok:true,status:200,json:async()=>body})
+ a.fetch=async(url,opts)=>{
+  const path=new URL(url).pathname
+  if(path!=='/auth/telegram/config')assert.equal(opts?.headers?.Authorization,'Bearer '+session)
+  if(path==='/auth/me')return reply({user:{telegram_user_id:state==='verified'?'101001':'202002',first_name:'Fixture'},accounts:[]})
+  if(path==='/account-setup/profiles')return reply({profiles:[{connection_id:7,profile:{status:'saved',type:'evaluation',size:{amount:'50000',currency:'USD'}}}]})
+  if(path.endsWith('/snapshot')){
+   if(a.offline)throw new Error('Offline')
+   const stamp=new Date().toISOString()
+   const f={status:'fresh',is_stale:false,last_success_at:stamp,last_error:null}
+   return reply({connection:{id:7,account_key:'mtapi:7',currency:'USD',status:'active'},summary:{balance:50000,equity:48800,fetched_at:stamp},freshness:{summary:f,positions:f,pending_orders:f,closed_positions:f},positions:[],pending_orders:[],history:{coverage_status:'complete_for_requested_range',closed_entry_count:0,period_stats:{net_profit:0}},background_refresh:{enabled:true},server_time:stamp,account_alerts:state&&{state,expires:new Date(Date.now()+55000).toISOString()},guardian_progress:{connection_id:7,currency:'USD',server_time:stamp,features:{firm_reset:true},daily_pnl:{day_end:new Date(Date.now()+86400000).toISOString(),status:'verified',value:0},rows:[{id:'daily_loss',stale:false,measurable:true,alert_eligible:true,counted_from:'sod_higher',reference:{status:'verified'},status:'near',remaining:'300',limit:'1500'},{id:'overall_drawdown',stale:false,measurable:true,status:'within',remaining:'2500',limit:'3000'}]}})
+  }
+  return base(url,opts)
+ }
+ const w=await boot(a,{token:session})
+ try{
+  await until(()=>w.eval('workspaceAccepted && !workspaceBusy && accounts.length===1'))
+  const msg=()=>w.eval('telegramLabel(current())')
+  assert.equal(w.eval('current().alertCoverage'),state)
+  assert.ok(msg().startsWith(label))
+  assert.ok(w.eval('notificationContent()').includes(label))
+  assert.equal(w.eval('current().limitAlerts'),state==='verified')
+  a.offline=true;await w.eval('refreshWorkspace()')
+  assert.ok(!w.eval('current()?.limitAlerts'))
+  a.offline=false;await w.eval('refreshWorkspace()')
+  assert.equal(w.eval('current().alertCoverage'),state)
+  assert.equal(w.eval('current().limitAlerts'),state==='verified')
+  assert.ok(msg().startsWith(label))
+ }finally{w.close()}
+})
