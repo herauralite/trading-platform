@@ -593,21 +593,25 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       const active=d.state!=='off'
       const room=Number.isSafeInteger(d.remaining_cents)?dollars(d.remaining_cents):'Unverified'
       const proposed=d.next_cap===0?'Turn off at reset':d.next_cap?dollars(d.next_cap)+' from next reset':''
-      paint(p,'entry','<div class="gpLead"><h3>Daily cap &amp; cooldown</h3><p role="status">'+entryLabels[d.state]+'</p></div>'+
-        (active?'<div class="gpGuide" style="position:static"><strong>'+dollars(d.cap_cents)+' daily cap · '+room+' remaining</strong>'+
+      const paused=['cooldown','two_losses','daily_cap'].includes(d.state)
+      const actionGrid='<div class="gpActions" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch">'
+      paint(p,'entry','<div class="gpLead"><h3>Daily cap &amp; cooldown</h3>'+
+        '<div role="status" style="border-left:3px solid currentColor;padding:10px 12px;margin:12px 0;border-radius:6px;background:var(--bg);color:'+
+        (paused?'var(--amber)': 'var(--text)')+'"><strong>'+(paused?'PAUSE · ':'')+entryLabels[d.state]+'</strong></div></div>'+
+        (active?'<div class="gpGuide" style="position:static;margin-bottom:12px"><strong>'+dollars(d.cap_cents)+' daily cap · '+room+' remaining</strong>'+
           (d.until?'<p>Paused until '+e(stamp(d.until))+' at the earliest.</p>':'')+
           (d.reset?'<p>Firm reset · '+e(stamp(d.reset))+'</p>':'')+
           (proposed?'<p>'+e(proposed)+'</p>':'')+'<small>Snapshot only. Refresh to check again.</small></div>':'')+
         '<div class="gpOptions"><label>Daily loss cap (USD)<input data-entry-cap type="text" inputmode="decimal" maxlength="10" placeholder="Enter amount" value="'+
         (Number.isSafeInteger(d.cap_cents)?(d.cap_cents/100).toFixed(2):'')+'"></label></div>'+
-        '<p>The tighter limit wins. Guardian checks balance and equity, including open losses. A lower cap applies now. Increases and turning off wait for the next verified reset.</p>'+
-        '<ul class="gpSummary"><li>One loss → pause for 30 minutes.</li><li>Two losses in a row or the cap → stop until reset. Only a win clears the streak.</li><li>Entries within five seconds count together until a position closes. Cooldown starts after the last leg closes.</li></ul>'+
-        '<p class="protectionOff">Pair the extension to block recognized new-order buttons in every E8 Match-Trader web tab of this browser profile. Use a dedicated profile for this account. Other profiles, apps, third-party charts, shortcuts and pending orders can still trade. Same-site frames stay paused while paired. Verify access to exits and stop edits. Delayed data, gaps and open trades can take losses past the cap.</p>'+
-        '<small>Check the E8 banner. Stale data, a login mismatch or reset pauses recognized entries. Verify the next day and pair again to resume.</small>'+
-        '<details><summary>How pairing works</summary><p>The extension receives a status-only key and the last four digits of the account. It checks the full login locally. Pairing replaces this profile’s previous guard. You can remove pairing in the extension.</p></details>'+
+        '<p>Guardian uses the tighter of your cap and E8’s limits, including open losses. Lowering your cap takes effect now. Raising it or turning it off waits until reset.</p>'+
+        '<details><summary>When entries pause</summary><ul class="gpSummary"><li>One loss → pause for 30 minutes.</li><li>Two losses in a row or the cap → stop until reset. Only a win clears the streak.</li><li>Entries within five seconds count together until a position closes. Cooldown starts after the last leg closes.</li></ul></details>'+
+        '<p class="protectionOff"><strong>Browser only</strong> · Pair a dedicated profile and check the E8 banner. Guardian pauses recognized entry buttons. Other apps, shortcuts, external charts and pending orders can still trade. Open positions and sync delays can take losses past your cap. A brief dip between readings can be missed.</p>'+
+        '<small>With open positions, entries pause when equity is eight seconds old. Stale data, login mismatches and reset also pause entries. Verify the next day and pair again to resume.</small>'+
+        '<details><summary>How pairing works</summary><p>The extension receives a status-only key and the last four digits of the account. It checks the full login locally. Pairing replaces this profile’s previous guard. The pause applies to every E8 tab here. Embedded E8 frames stay paused. Verify exits and stop edits. Remove pairing in the extension.</p></details>'+
         '<label class="gpConsent"><input type="checkbox" data-entry-consent><span>I understand this is a browser restriction and authorize the selected change.</span></label>'+
-        '<div class="gpActions">'+button('entry-save',active?'Update cap':'Save cap',true)+
-        (active?button('entry-pair','Pair this browser')+button('entry-off','Turn off at reset'):'')+
+        '<div class="gpActions">'+button('entry-save',active?'Update cap':'Save cap',true)+'</div>'+
+        actionGrid+(active?button('entry-pair','Pair this browser')+button('entry-off','Turn off at reset'):'')+
         button('entry','Refresh')+button('reload','Back to Guardian')+'</div>')
       if(pair)notice(p,'Pairing sent. Verify the Guardian web banner in your E8 Match-Trader tab.')
       else if(save)notice(p,'Settings saved. Browser blocking requires a paired extension.')

@@ -185,6 +185,11 @@ test('expanded E8 ticket uses inline Market and Pending tabs with price buttons'
   panel.innerHTML='<div>Market Pending</div><div>Volume Risk Mode</div><div>Stop Loss Take Profit</div><div>Required margin</div><footer><button>SELL<span>20.01</span></button><button>BUY<span>20.03</span></button></footer>'
   w.document.body.appendChild(panel)
   for(const el of panel.querySelectorAll('span,button'))assert.equal(send(el),false)
+  for(const button of panel.querySelectorAll('button')){
+    button.setAttribute('aria-label',button.textContent.slice(0,button.textContent.startsWith('BUY')?3:4))
+    button.querySelector('span').textContent=' 1 200.25 · 0.10 lots'
+    assert.equal(send(button),false)
+  }
   const row=w.document.createElement('button')
   row.textContent='BUY 20.03'
   w.document.body.appendChild(row)

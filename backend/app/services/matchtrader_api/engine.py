@@ -322,7 +322,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 if "positions" in values and _trial_sample(opened, connection_id):
                     from app.services.guardian_pro.entry_guard import observe
                     try:
-                        await observe(opened, fetched_at["positions"], values["positions"])
+                        await asyncio.wait_for(observe(opened, fetched_at["positions"], values["positions"]), timeout=0.75)
                     except Exception:
                         # This optional guard cannot interrupt the ordinary read-only sync.
                         logger.warning("Trial observation unavailable")

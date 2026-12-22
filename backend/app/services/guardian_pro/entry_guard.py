@@ -221,6 +221,7 @@ async def ensure_schema(conn):
         connection_id INTEGER PRIMARY KEY REFERENCES mtapi_connections(id) ON DELETE CASCADE,
         day_start TIMESTAMPTZ NOT NULL, generation INTEGER NOT NULL, stamp TIMESTAMPTZ NOT NULL,
         sizes JSONB NOT NULL, recheck_after TIMESTAMPTZ)"""))
+    await conn.execute(text("ALTER TABLE guardian_e8_observations ADD COLUMN IF NOT EXISTS recheck_after TIMESTAMPTZ"))
     await conn.execute(text("""CREATE TABLE IF NOT EXISTS guardian_e8_trial_rules (
         user_id TEXT NOT NULL, connection_id INTEGER NOT NULL REFERENCES mtapi_connections(id) ON DELETE CASCADE,
         revision BIGINT NOT NULL, cap_cents BIGINT NOT NULL CHECK (cap_cents>0), next_cap BIGINT,

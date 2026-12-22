@@ -266,3 +266,86 @@ async def test_fast_poll_to_history_to_cooldown(linked, monkeypatch):
         await conn.execute(text("INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity) VALUES(1,now(),49975,49975)"))
     assert (await gate.browser(key))["state"] == "cooldown"
     assert not broker.writes
+
+
+@pytest.mark.asyncio
+@db_marks[1]
+async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
+    """Exercise the worker and actual data stores using only an in-memory provider."""
+    from tests.mt_fakes import configure_keys, TOKEN_A
+    from app.services.matchtrader_api import schemas, crypto, store as mt_store
+
+    db, _, broker, _ = linked
+    await seed(db, monkeypatch)
+    configure_keys(monkeypatch)
+    aad = crypto.build_associated_data(user_id="1001", connection_id=1,
+                                       platform_host="mtr.e8markets.com", external_login="12345")
+    async with db.begin() as conn:
+        await conn.execute(text("""INSERT INTO mtapi_credentials(connection_id,ciphertext,key_version,generation)
+            VALUES (1,:blob,'v1',1)"""), {"blob": crypto.encrypt_token(TOKEN_A, aad)})
+    await gate.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
+    key = (await gate.access("1001", 1, pairing=True))["pairing_key"]
+    sql = mt_store.SqlStore(lambda: db)
+    import asyncio
+    await asyncio.sleep(0.01)
+    start = int(datetime.now(timezone.utc).timestamp()*1000)
+
+    class FakeFeed:
+        end = None
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def account_summary(self):
+            amount = 49975 if self.end else 50000
+            return schemas.AccountSummary(balance=amount, equity=amount, profit=0)
+
+        async def positions(self):
+            return [] if self.end else [schemas.OpenPosition(id="p", symbol="TEST", side="BUY",
+                                                           volume=1, openPrice=100, currentPrice=100, openTime=start)]
+
+        async def pending_orders(self):
+            return []
+
+        async def closed_positions(self, left, right, **kwargs):
+            if self.end and left <= self.end <= right:
+                return [schemas.ClosedPosition(uid="q", id="p", symbol="TEST", volume=1,
+                                               openTime=start, closeTime=self.end, netProfit=-25)]
+            return []
+
+        async def ledgers(self, *args, **kwargs):
+            return []
+
+    feed = FakeFeed()
+
+    async def poll():
+        result = await engine.sync_connection(sql, 1, schedule=True, client_factory=lambda *_: feed)
+        assert result["positions"] == result["summary"] == "ok"
+
+    await poll()
+    assert (await gate.browser(key))["state"] == "clear"
+    async with db.begin() as conn:
+        # A stale summary must never yield a clear decision on an open position.
+        old = await conn.scalar(text("SELECT now()-interval '9 seconds'"))
+        await conn.execute(text("UPDATE mtapi_account_summary SET fetched_at=:at"), {"at": old})
+    assert (await gate.browser(key))["state"] == "unverified"
+    feed.end = int(datetime.now(timezone.utc).timestamp()*1000)
+    await poll()
+    assert (await gate.browser(key))["state"] == "cooldown"
+
+    async def stalled(*args):
+        import asyncio
+        await asyncio.sleep(10)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gate, "observe", stalled)
+        await poll()
+    assert (await gate.browser(key))["state"] == "unverified"
+    await poll()
+    assert (await gate.browser(key))["state"] == "unverified"
+    await poll()
+    assert (await gate.browser(key))["state"] == "cooldown"
+    assert not broker.writes

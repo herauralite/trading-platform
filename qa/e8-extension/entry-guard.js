@@ -77,13 +77,15 @@
        /^(?:advanced order|(?:buy|sell)\s*[0-9]+(?:[.,][0-9]+)*)$/i.test(caption))return true
     // E8 also expands the ticket inline. Match the paired quote controls and
     // local order fields together, never a generic Buy or Sell elsewhere.
-    if(!surface&&action?.matches('button')&&/^(buy|sell)\s*[\d.,]+$/i.test(caption)){
+    const quote=action?.innerText||action?.textContent||''
+    if(!surface&&action?.matches('button')&&[/^(buy|sell)\b/i,/^(buy|sell)\s*\d/i].some(
+      pattern=>pattern.test(caption)||pattern.test(quote.trim()))){
       for(const box of path.slice(1,12)){
         if(box.matches('body,html,main,[role=main]'))break
         const words=box.innerText||box.textContent||''
         if(words.length>1100)break
         if(/market\s*pending/i.test(words)&&/risk\s*mode/i.test(words)&&/volume/i.test(words)&&
-           /required\s*margin/i.test(words)&&/buy\s*[\d.,]+/i.test(words)&&/sell\s*[\d.,]+/i.test(words)&&
+           /required\s*margin/i.test(words)&&/buy\s*\d/i.test(words)&&/sell\s*\d/i.test(words)&&
            !/open positions|close position|reduce position|modify order/i.test(words))return true
       }
     }
