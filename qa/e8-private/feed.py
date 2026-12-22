@@ -22,7 +22,7 @@ from app.services.account_setup.store import SetupStore
 from app.services.account_workspace_prefs.store import WorkspacePrefsStore
 from app.services.guardian_pro import entry_guard as gate
 from app.services.matchtrader_api import client, crypto, engine
-from app.services.matchtrader_api.store import SqlStore
+from app.services.matchtrader_api.store import SqlStore, plausible_creation_ms
 
 USER = "88002"  # disposable surrogate, never a Telegram recipient
 HOST = "mtr.e8markets.com"
@@ -53,7 +53,7 @@ def reader(token, budget=None):
 IDENTITY_STEPS = frozenset({
     "window", "client", "platform", "platform_url", "broker", "account",
     "login", "account_type", "currency", "creation_missing", "creation_before_day",
-    "creation_after_observation", "cap",
+    "creation_after_observation", "creation_invalid", "assignment", "cap",
 })
 
 
@@ -91,6 +91,60 @@ def clock():
     return start, observed, reset
 
 
+def verify_assignment(raw, start, observed, reset, size, created_ms):
+    """Operator evidence from E8X, never from the browser request or the API key.
+
+    Bracket the assignment with the last verified absence and the first
+    confirmed appearance. Neither timestamp replaces broker creation.
+    """
+    proof = json.loads(raw)
+    expected = dict(account=os.environ["QA_ACCOUNT"], owner=os.environ["QA_OWNER"],
+                    observed=observed.isoformat(), reset=reset.isoformat(),
+                    initial=size, entry=size, peak=size,
+                    daily_floor=size*96//100, dynamic_floor=size*94//100)
+    check(type(proof) is dict and set(proof) == set(expected) | {"absent_at", "assigned_by"})
+    for field, value in expected.items():
+        check(type(proof[field]) is type(value) and proof[field] == value)
+    absent, assigned = (datetime.fromisoformat(proof[k]) for k in ("absent_at", "assigned_by"))
+    check(all(t.utcoffset() == timedelta(0) for t in (start, observed, reset, absent, assigned)))
+    check(start <= absent < assigned <= observed < reset)
+    check(created_ms <= assigned.timestamp()*1000)
+
+
+async def verify_history(conn, created_ms, observed, size):
+    """Require completed, continuous ranges, including both boundary milliseconds.
+
+    A coverage start alone cannot prove an interior interval was fetched.
+    Count the original unfiltered ledger, including fees and adjustments.
+    """
+    complete = await conn.scalar(text("""
+        WITH bounds AS (
+            SELECT int8range(CAST(:created AS bigint),
+                floor(extract(epoch FROM fetched_at)*1000)::bigint, '[]') AS needed
+            FROM mtapi_account_summary WHERE connection_id=1
+        ), coverage AS (
+            SELECT resource, range_agg(int8range(range_from, range_to, '()'))
+                FILTER (WHERE status='done') AS ranges,
+                bool_and(status='done') AS complete
+            FROM mtapi_history_intervals
+            WHERE connection_id=1 AND resource IN ('closed_positions','ledgers')
+            GROUP BY resource
+        )
+        SELECT count(*)=2 FROM coverage CROSS JOIN bounds
+        WHERE complete AND ranges @> needed AND NOT isempty(needed)
+    """), {"created": created_ms})
+    if not complete:
+        return "history_incomplete"
+    funded = await conn.scalar(text("""
+        SELECT count(*)=1 AND count(*) FILTER (WHERE entry_type='DEPOSIT'
+               AND amount*100=:size AND revision=1
+               AND entry_time >= to_timestamp(CAST(:created AS bigint)/1000.0)
+               AND entry_time <= :observed)=1
+        FROM mtapi_ledgers WHERE connection_id=1
+    """), {"size": size, "created": created_ms, "observed": observed})
+    return None if funded else "opening_credit"
+
+
 async def start():
     logging.disable(logging.CRITICAL)
     check(os.environ["QA_DB"].startswith("postgresql://guardianqa:") and db.url.host == "127.0.0.1"
@@ -112,6 +166,7 @@ class Observation:
         self.stage = "ready"
         self.identity_step = "window"
         self.reason = None
+        self.prior_creation = None
         self.samples = self.lookups = 0
         self.until = 0
         self.task = None
@@ -167,13 +222,22 @@ class Observation:
         check(profile.currency == "USD")
         self.identity_step = "creation_missing"
         check(profile.createTime)
-        self.identity_step = "creation_before_day"
-        check(start.timestamp()*1000 <= profile.createTime)
+        self.identity_step = "creation_invalid"
+        check(plausible_creation_ms(profile.createTime) is not None)
         self.identity_step = "creation_after_observation"
         check(profile.createTime <= observed.timestamp()*1000)
         self.identity_step = "cap"
         size = int(os.environ["QA_SIZE"])
-        check(0 < cap < size and size % 100 == 0)
+        check(type(cap) is int and 0 < cap < size <= 10**10 and size % 100 == 0)
+        prior = profile.createTime < start.timestamp()*1000
+        proof = os.getenv("QA_ASSIGNMENT")
+        if prior and not proof:
+            self.identity_step = "creation_before_day"
+            check(False)
+        if proof:
+            self.identity_step = "assignment"
+            verify_assignment(proof, start, observed, reset, size, profile.createTime)
+        self.prior_creation = profile.createTime if prior else None
         return start, observed, reset, platform, profile, size
 
     async def link(self, token, cap):
@@ -194,7 +258,9 @@ class Observation:
             check(cid == 1)
             return crypto.encrypt_token(token, crypto.build_associated_data(
                 user_id=USER, connection_id=cid, platform_host=HOST, external_login=login))
-        await sql.create_connection(user_id=USER, identity=identity, capabilities=dict(
+        backfill = ((self.prior_creation - 1, int(observed.timestamp()*1000) + 1)
+                    if self.prior_creation is not None else None)
+        await sql.create_connection(user_id=USER, identity=identity, backfill_range=backfill, capabilities=dict(
             pending_orders=True, closed_positions=True, ledgers=True), status="active", status_detail=None,
             linked_external_account_id=None, token_hint="QA", encrypt=encrypt, key_version=crypto.key_version_of)
         setup = dict(status="saved", type="trial", size=dict(currency="USD", amount=str(size//100)),
@@ -206,13 +272,16 @@ class Observation:
                 dict(user=USER, host=HOST, login=login, data=json.dumps(setup)))
 
     async def sample(self, cap):
-        clock()
+        _, observed, _ = clock()
         full = self.samples % 3 == 0
         result = await engine.sync_connection(sql, 1, schedule=True, history=full, client_factory=reader)
         check(result.get("positions") == "ok" and all(v == "ok" for v in result.values()))
         if full:
             check({"summary","pending_orders","closed_positions","ledgers"} <= result.keys())
         async with db.connect() as conn:
+            if full and self.prior_creation is not None:
+                self.reason = await verify_history(conn, self.prior_creation, observed, int(os.environ["QA_SIZE"]))
+                check(self.reason is None)
             check(await conn.scalar(text("""SELECT balance * 100 = :size AND equity = balance
                 AND NOT EXISTS (SELECT 1 FROM mtapi_positions)
                 AND NOT EXISTS (SELECT 1 FROM mtapi_pending_orders)

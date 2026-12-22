@@ -4,8 +4,11 @@ on:
     paths:
       - 'qa/e8-private/**'
       - 'backend/app/services/guardian_pro/entry_guard.py'
+      - 'backend/app/services/matchtrader_api/**'
       - 'qa/e8-extension/**'
       - 'qa/e8-private-test.py'
+      - 'qa/e8-identity-offline.py'
+      - 'qa/e8-login-offline.cjs'
       - '.github/workflows/e8-private-check.yml'
 permissions:
   contents: read
@@ -17,18 +20,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Check sign-in and safe stop messages
+        run: |
+          npm ci --prefix frontend --ignore-scripts
+          node --test qa/e8-login-offline.cjs
       - name: Test the actual container without external networking
         run: |
           set -euo pipefail
           node --check qa/e8-private/check.js
           docker build -f qa/e8-private/Dockerfile -t private-check .
+          docker run --rm --network none --entrypoint python \
+            -e PYTHONPATH=/check/backend:/check/backend/signed \
+            -v "$PWD/qa/e8-identity-offline.py:/check/qa/e8-identity-offline.py:ro" \
+            private-check -B /check/qa/e8-identity-offline.py
           docker run --rm --network none --entrypoint /bin/bash private-check -c 'if bash signed/run.sh; then exit 1; fi'
-          sed 's|python -m uvicorn signed.server:create .*|PYTHONPATH=/check/backend:/check/backend/signed python /tmp/check.py|; /--workers 1/d' qa/e8-private/run.sh > "$RUNNER_TEMP/check.sh"
-          for mode in exposure expiry; do
-            if [ "$mode" = expiry ]; then
-              sed -i 's|PYTHONPATH=/check/backend:/check/backend/signed python|CHECK_EXPIRY=1 PYTHONPATH=/check/backend:/check/backend/signed python|' "$RUNNER_TEMP/check.sh"
-            fi
+          sed 's|python -m uvicorn signed.server:create .*|CHECK_CASE="$CHECK_CASE" PYTHONPATH=/check/backend:/check/backend/signed python /tmp/check.py|; /--workers 1/d' qa/e8-private/run.sh > "$RUNNER_TEMP/check.sh"
+          for mode in prior-expiry prior-exposure same-expiry same-exposure; do
+            echo "Testing $mode"
             docker run --rm --network none --cpus 1 --memory 1g --entrypoint /bin/bash \
+            -e CHECK_CASE="$mode" -e QA_ASSIGNMENT=synthetic-pass-through \
             -v "$RUNNER_TEMP/check.sh:/tmp/check.sh:ro" -v "$PWD/qa/e8-private-test.py:/tmp/check.py:ro" \
             -e PYTHONPATH=/check/backend -e RAILWAY_PUBLIC_DOMAIN=qa-guardian.up.railway.app \
             -e RAILWAY_ENVIRONMENT_NAME=guardian-qa -e RAILWAY_SERVICE_NAME=guardian-e8-check \

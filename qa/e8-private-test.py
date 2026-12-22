@@ -1,6 +1,7 @@
 """Offline signed-login test. The key and identities exist only in this process."""
 import asyncio
 import httpx
+import json
 import os
 import re
 import time
@@ -16,12 +17,19 @@ from app.services.matchtrader_api import schemas
 
 now = datetime.now(timezone.utc)
 start = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
-created = int((start.timestamp()+600)*1000)
+# Exercise both the original same-day path and a login that predates even
+# the sync engine's 48-hour reconciliation window.
+case = os.environ["CHECK_CASE"]
+assert case in ("same-expiry","same-exposure","prior-expiry","prior-exposure")
+older = case.startswith("prior-")
+created = int((start.timestamp()+(-30*86400 if older else 600))*1000)
+credit = int((start.timestamp()+600)*1000) + 1000
 os.environ.update(QA_OBSERVED=(now-timedelta(minutes=5)).isoformat(),
                   QA_RESET=(start+timedelta(days=1)).isoformat())
 
 class Fake:
     exposed = False
+    history_calls = 0
 
     async def __aenter__(self):
         return self
@@ -36,6 +44,8 @@ class Fake:
         return schemas.AccountProfile(login="12345", currency="USD", accountType="DEMO", createTime=created)
 
     async def account_summary(self):
+        if older:
+            await asyncio.sleep(.2)
         return schemas.AccountSummary(balance=50000, equity=50000, profit=0)
 
     async def positions(self):
@@ -47,11 +57,16 @@ class Fake:
         return []
 
     async def closed_positions(self, *args, **kw):
+        if older:
+            await asyncio.sleep(.12)
         return []
 
     async def ledgers(self, left, right, **kw):
-        if left <= created+1000 <= right:
-            return [schemas.LedgerEntry(id="1", amount=50000, type="DEPOSIT", timestamp=created+1000)]
+        self.history_calls += 1
+        if older:
+            await asyncio.sleep(.15)
+        if left <= credit <= right:
+            return [schemas.LedgerEntry(id="1", amount=50000, type="DEPOSIT", timestamp=credit)]
         return []
 
 
@@ -94,10 +109,65 @@ async def cleanup_check(app):
         assert await app.state.pool.fetchval("SELECT count(*) FROM " + table) == 0
 
 
+async def check_prior_evidence():
+    observed = datetime.fromisoformat(os.environ["QA_OBSERVED"])
+    async with feed.db.connect() as conn:
+        async def confirm(reason=None):
+            assert await feed.verify_history(conn, created, observed, 5000000) == reason
+        assert int((await conn.scalar(feed.text(
+            "SELECT account_created_at FROM mtapi_connections WHERE id=1"))).timestamp()*1000) == created
+        await confirm()
+        # Tamper only inside rolled-back savepoints in this disposable test.
+        for op in ("UPDATE mtapi_ledgers SET amount=49999",
+                   "UPDATE mtapi_ledgers SET entry_type='TRANSFER'",
+                   "UPDATE mtapi_ledgers SET revision=2",
+                   "UPDATE mtapi_ledgers SET entry_time=now()",
+                   "DELETE FROM mtapi_ledgers",
+                   "INSERT INTO mtapi_ledgers(connection_id,external_id,entry_type,amount,entry_time,raw)"
+                   " VALUES(1,'other','DEPOSIT',1,now(),'{}')"):
+            txn = await conn.begin_nested()
+            await conn.execute(feed.text(op))
+            await confirm("opening_credit")
+            await txn.rollback()
+        for resource in ("closed_positions", "ledgers"):
+            # Reproduce the engine's overlapping halves and then remove one
+            # interior millisecond. Neither the first nor last endpoint moves.
+            txn = await conn.begin_nested()
+            params = dict(resource=resource, mid=created+7*86400000)
+            await conn.execute(feed.text("""INSERT INTO mtapi_history_intervals
+                (connection_id,resource,range_from,range_to,kind,status)
+                SELECT connection_id,resource,:mid,range_to,kind,status
+                FROM mtapi_history_intervals WHERE kind='backfill' AND resource=:resource"""), params)
+            await conn.execute(feed.text("""UPDATE mtapi_history_intervals
+                SET range_to=CAST(:mid AS bigint)+1
+                WHERE resource=:resource AND kind='backfill' AND range_from<:mid"""), params)
+            await confirm()
+            await conn.execute(feed.text("""UPDATE mtapi_history_intervals SET range_to=:mid
+                WHERE resource=:resource AND kind='backfill' AND range_from<:mid"""), params)
+            await confirm("history_incomplete")
+            await txn.rollback()
+            for edit in ("status='queued'", "status='gap'", "range_from=range_from+1",
+                         "range_to=range_from+100"):
+                txn = await conn.begin_nested()
+                await conn.execute(feed.text("UPDATE mtapi_history_intervals SET " + edit +
+                    " WHERE resource=:resource AND kind='backfill'"), dict(resource=resource))
+                await confirm("history_incomplete")
+                await txn.rollback()
+        await confirm()
+
+
 def run():
     asyncio.run(transport_check())
     assert os.environ["QA_DB"].startswith("postgresql://guardianqa:")
-    os.environ.update(QA_SALT=SALT, QA_ACCOUNT=server.digest(SALT+":e8:12345"))
+    assert os.environ["QA_ASSIGNMENT"] == "synthetic-pass-through"
+    os.environ.update(QA_SALT=SALT, QA_ACCOUNT=server.digest(SALT+":e8:12345"),
+                      QA_OWNER=server.digest(SALT+":"+str(UID)), QA_ASSIGNMENT="")
+    if older:
+        os.environ["QA_ASSIGNMENT"] = json.dumps(dict(
+            account=os.environ["QA_ACCOUNT"], owner=os.environ["QA_OWNER"], absent_at=start.isoformat(),
+            assigned_by=(start+timedelta(minutes=11)).isoformat(), observed=os.environ["QA_OBSERVED"],
+            reset=os.environ["QA_RESET"], initial=5000000, entry=5000000, peak=5000000,
+            daily_floor=4800000, dynamic_floor=4700000))
     fake = Fake()
     feed.reader = lambda *args: fake
     app = server.build(HOST,CLIENT,SALT,server.digest(SALT+":"+str(UID)))
@@ -128,7 +198,7 @@ def run():
         assert c.post("/connect",json=data).status_code == 200
         assert c.post("/connect",json=data).status_code != 200
         def wait(when):
-            for _ in range(150):
+            for _ in range(400):
                 state = c.get("/status").json()
                 if when(state):
                     return
@@ -136,7 +206,10 @@ def run():
                     break
                 time.sleep(.1)
             raise AssertionError(state)
-        wait(lambda s:s["samples"] >= 2)
+        wait(lambda s:s["samples"] >= (4 if older else 2))
+        if older:
+            assert fake.history_calls >= 4
+            c.portal.call(check_prior_evidence)
         pair = c.post("/pair",json={}).json()
         assert set(pair)=={"key","label"} and pair["label"]=="2345"
         assert c.post("/pair",json={}).status_code == 403
@@ -146,7 +219,7 @@ def run():
         assert c.get(path,headers={"Authorization":"Guardian "+"a"*43}).status_code != 200
         result = c.get(path,headers=auth).json()
         assert result["state"] == "clear" and 0 < result["ttl"] <= 5 and len(result["binding"]) == 64
-        if os.environ.get("CHECK_EXPIRY"):
+        if case.endswith("-expiry"):
             app.state.observation.until = time.monotonic()
             wait(lambda s:s["stage"] == "ended")
         else:

@@ -11,7 +11,7 @@ const origin='https://synthetic-qa.up.railway.app'
 const privateText='fixture-only-never-render'
 const tick=()=>new Promise(resolve=>setImmediate(resolve))
 
-function page(t,{login=true,nonce='first',sdk=true,verify=true,reason}={}){
+function page(t,{login=true,nonce='first',sdk=true,verify=true,reason,stage='stopped_identity'}={}){
   const html=read(login?'login.html':'check.html').replace('CLIENT_ID','123456789').replace('NONCE_VALUE',nonce)
   const dom=new JSDOM(html,{url:origin+(login?'/':'/app')})
   t.after(()=>dom.window.close())
@@ -25,7 +25,7 @@ function page(t,{login=true,nonce='first',sdk=true,verify=true,reason}={}){
     fetch:async(path,options)=>{
       calls.push([path,options])
       if(path==='/verify')return {ok:verify,json:async()=>({ok:true})}
-      if(path==='/status')return {ok:true,json:async()=>({stage:'stopped_identity',samples:0,lookups:0,reason})}
+      if(path==='/status')return {ok:true,json:async()=>({stage,samples:0,lookups:0,reason})}
       throw Error('Unexpected route')
     }
   }
@@ -94,6 +94,7 @@ test('only known reasons produce specific guidance and no stopped state can pair
     ['platform_url',/platform address/],['broker',/broker name/],['login',/trial login/],
     ['account_type',/demo account/],['currency',/USD/],['creation_missing',/time was missing/],
     ['creation_before_day',/precedes/],['creation_after_observation',/follows/],
+    ['assignment',/trial assignment/],['creation_invalid',/timestamp is invalid/],
     ['platform_unauthorized',/platform check.*authentication/],
     ['account_forbidden',/account check.*denied access/],
     ['account_invalid_response',/account check.*validated/],
@@ -109,5 +110,17 @@ test('only known reasons produce specific guidance and no stopped state can pair
     assert.equal(p.el('setup').hidden,true)
     assert.equal(p.el('start').disabled,true)
     assert.deepEqual(p.calls.map(x=>x[0]),['/status'])
+  }
+})
+
+test('history failures give fixed instructions without pairing',async t=>{
+  for(const stage of ['stopped_sync','stopped_flat']){
+    for(const [reason,expected] of [['history_incomplete',/history has a gap/],['opening_credit',/deposit/]]){
+      const p=page(t,{login:false,reason,stage})
+      await tick()
+      assert.match(p.status(),expected)
+      assert.equal(p.el('setup').hidden,true)
+      assert.deepEqual(p.calls.map(x=>x[0]),['/status'])
+    }
   }
 })

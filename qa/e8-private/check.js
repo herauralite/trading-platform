@@ -57,6 +57,10 @@ if(login){
 function stopMessage(stage,reason){
   if(stage==='ended')return 'Check ended.'
   const fallback='Stopped. Data could not be verified.'
+  if(stage==='stopped_sync'||stage==='stopped_flat'){
+    if(reason==='history_incomplete')return 'Stopped. Trade or ledger history has a gap.'
+    if(reason==='opening_credit')return 'Stopped. The original deposit could not be verified.'
+  }
   if(stage!=='stopped_identity'||typeof reason!=='string')return fallback
   const labels={
     window:'The verified time window is unavailable.',
@@ -67,7 +71,9 @@ function stopMessage(stage,reason){
     account_type:'The broker did not confirm a demo account.',
     currency:'The broker did not confirm USD.',
     creation_missing:'The account creation time was missing.',
-    creation_before_day:'The account creation time precedes the verified day.',
+    creation_before_day:'The login precedes the verified day. E8 trial assignment evidence is required.',
+    creation_invalid:'The broker creation timestamp is invalid.',
+    assignment:'The trial assignment or dashboard limits could not be verified.',
     creation_after_observation:'The account creation time follows the dashboard check.',
     cap:'The trial size or daily cap could not be verified.'
   }

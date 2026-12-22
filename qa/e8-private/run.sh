@@ -45,6 +45,7 @@ url="postgresql+asyncpg://guardianqa:$(cat "$tmp/pass")@127.0.0.1:55432/guardian
 timeout --kill-after=10s "${remaining}s" env -i PATH="$PATH" HOME="$tmp" LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
     QA_HOST="$QA_HOST" QA_CLIENT="$QA_CLIENT" QA_SALT="$QA_SALT" QA_OWNER="$QA_OWNER" \
     QA_ACCOUNT="$QA_ACCOUNT" QA_RESET="$QA_RESET" QA_OBSERVED="$QA_OBSERVED" QA_SIZE="$QA_SIZE" \
+    QA_ASSIGNMENT="${QA_ASSIGNMENT:-}" \
     QA_EXT="$QA_EXT" QA_UNTIL="$QA_UNTIL" \
     QA_DB="${url/+asyncpg/}" PGSSLROOTCERT="$tmp/ca.crt" \
     DATABASE_URL="$url" TALITRADE_DB_SSL_ROOT_CERT="$tmp/ca.crt" \

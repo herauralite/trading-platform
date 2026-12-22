@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import io
+import json
 import os
 import sys
 import time
@@ -40,6 +41,7 @@ class Identity(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {
             "QA_SALT": "test", "QA_ACCOUNT": hashlib.sha256(b"test:e8:12345").hexdigest(),
+            "QA_ASSIGNMENT": "", "QA_OWNER": "b"*64,
             "QA_SIZE": "5000000", "QA_UNTIL": str(int(time.time())+300),
             "QA_RESET": (START+timedelta(days=1)).isoformat(), "QA_OBSERVED": OBSERVED.isoformat()}))
         self.enterContext(patch("socket.socket.connect", side_effect=AssertionError("network access")))
@@ -115,6 +117,58 @@ class Identity(unittest.IsolatedAsyncioTestCase):
             with self.subTest(field=field, code=code):
                 self.account = {**ACCOUNT, field:value}
                 await self.stop(code)
+
+    def assignment(self):
+        return dict(account=os.environ["QA_ACCOUNT"], owner=os.environ["QA_OWNER"],
+                    absent_at=START.isoformat(), assigned_by=(START+timedelta(hours=1)).isoformat(),
+                    observed=OBSERVED.isoformat(), reset=os.environ["QA_RESET"],
+                    initial=5000000, entry=5000000, peak=5000000,
+                    daily_floor=4800000, dynamic_floor=4700000)
+
+    async def test_earlier_login_preserves_real_creation(self):
+        os.environ["QA_ASSIGNMENT"] = json.dumps(self.assignment())
+        for age in (1, 90000000, 7*86400000):
+            created = int(START.timestamp()*1000) - age
+            self.account["createTime"] = created
+            obs = feed.Observation()
+            result = await obs.verify_identity(SENTINEL, 10000)
+            self.assertEqual(result[4].createTime, created)
+            self.assertEqual(obs.prior_creation, created)
+            self.assertEqual(obs.samples, 0)
+            self.assertFalse(obs.paired)
+        self.database.begin.assert_not_called()
+
+    async def test_operator_evidence_must_match_entire_dashboard(self):
+        self.account["createTime"] = int(START.timestamp()*1000)-10000
+        proof = self.assignment()
+        for field in proof:
+            broken = proof.copy()
+            del broken[field]
+            os.environ["QA_ASSIGNMENT"] = json.dumps(broken)
+            await self.stop("assignment")
+        for change in (dict(owner="a"*64), dict(account="f"*64), dict(initial=5000000.0),
+                       dict(peak=5000001), dict(entry=4999999), dict(daily_floor=4799999),
+                       dict(dynamic_floor=4699999), dict(assigned_by=proof["absent_at"]),
+                       dict(absent_at=(START-timedelta(seconds=1)).isoformat()),
+                       dict(assigned_by=(OBSERVED+timedelta(seconds=1)).isoformat()),
+                       dict(reset=START.isoformat()), dict(observed=START.isoformat()),
+                       dict(absent_at=START.replace(tzinfo=None).isoformat()), dict(extra=True)):
+            os.environ["QA_ASSIGNMENT"] = json.dumps({**proof, **change})
+            await self.stop("assignment")
+        os.environ["QA_ASSIGNMENT"] = SENTINEL
+        await self.stop("assignment")
+
+    async def test_assignment_cannot_override_bad_creation_or_identity(self):
+        os.environ["QA_ASSIGNMENT"] = json.dumps(self.assignment())
+        for change, error in ((dict(createTime=int(START.timestamp())), "creation_invalid"),
+                              (dict(createTime=-5), "creation_invalid"),
+                              (dict(createTime=None), "creation_missing"),
+                              (dict(createTime=int(OBSERVED.timestamp()*1000)+1), "creation_after_observation"),
+                              (dict(createTime=int(OBSERVED.timestamp()*1000)), "assignment"),
+                              (dict(accountType="REAL"), "account_type"),
+                              (dict(login="54321"), "login"), (dict(currency="EUR"), "currency")):
+            self.account = {**ACCOUNT, **change}
+            await self.stop(error)
 
     async def test_broker_http_and_transport(self):
         for step, path, count in (("platform", "/v1/platform-details", 1), ("account", "/v1/account", 2)):
