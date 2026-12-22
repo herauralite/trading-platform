@@ -167,3 +167,26 @@ def test_ledger_history_not_back_to_the_opening_never_confirms():
               ledgers=cov(earliest_ms=ms(NOW - timedelta(days=7))))
     t = {x["id"]: x for x in pg.build(f, "UTC")["rows"]}["phase_target"]
     assert t["status"] == "unconfirmed" and "possible_opening" not in (t.get("unexplained") or {})     # not the earliest imported: left as before
+
+
+# ───────── fee ledger rows that restate the trades' own swap ─────────
+@pytest.mark.parametrize("cash, created", [
+    ([e("O", "DEPOSIT", "100000", OPEN_AT)], CREATED),
+    ([e("O", "DEPOSIT", "100000", CREATED + timedelta(days=3))], CREATED),          # opening deposit outside the funding window
+], ids=["documented opening", "opening outside the window"])
+def test_fee_rows_already_in_trade_results_leave_the_three_figures_unchanged(cash, created):
+    """The trades' net -764.11 already includes -0.20 of swap, and COMMISSION/SWAP ledger rows repeat that
+    -0.20. They count once (inside the trades): the cards stay -764.11 / 2,977.08 / 9,235.89 and the
+    reconciliation shows no 0.20 difference and no unrecognised fee entry."""
+    f = facts(PROFILE, balance=D("99235.89"), equity=D("99235.89"), floating=D("0"), positions=[], cash=cash, account_created_at=created)
+    f.all_trades = {"net": D("-764.11"), "entries": 12, "positions": 12, "unvalued": 0, "last": None}
+    f.fees = {"rows": 3, "ledger": D("-0.20"), "trades": D("-0.20"), "unproven": 0, "first": NOW - timedelta(days=5), "last": NOW - timedelta(days=1)}
+    start, _ = pg.last_reset(NOW, CHI, "15:00")
+    f.firm_day = {"net": D("0"), "entries": 0, "positions": 0, "unvalued": 0, "start": start, "cut": f.summary_at}
+    f.reset = {"open_across": 0, "open_unknown": 0}
+    out = pg.build(f, "UTC")
+    r = {x["id"]: x for x in out["rows"]}
+    assert balance_figures(r) == SNAPSHOT and r["daily_loss"]["remaining"] == "2977.08"
+    rec = out["reconciliation"]
+    assert rec["difference"] == "0.00" and rec["fee_entries"]["status"] == "in_trade_results"
+    assert pg.FEE_RESIDUAL_TYPE not in rec["unknown"]["types"] and "unexplained" not in r["daily_loss"]
