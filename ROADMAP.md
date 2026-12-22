@@ -160,6 +160,11 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-22 Pacific · Guardian Pro browser and database rehearsal
+
+- Codex added [draft #315](https://github.com/herauralite/trading-platform/pull/315) at `e5e1e417` on #314. [Two isolated Chromium tests passed](https://github.com/herauralite/trading-platform/actions/runs/51087795736) through the FastAPI router and disposable PostgreSQL with a simulated broker. Mobile and desktop verified stop-only consent, owner isolation, a single simulated tightening and key removal on stop.
+- **Execution HOLD.** [Evidence and admission requirements](docs/qa-evidence/2026-12-21-pro-integration.md) distinguish this from hosted sign-in or broker acceptance. No infrastructure change. Private staging approval, environment isolation and the designated disposable demo remain open.
+
 ### 2026-12-21 Pacific · Guardian Pro integration
 
 - Codex combined #296, #297, #298 and #305 on #304 in [draft #312](https://github.com/herauralite/trading-platform/pull/312) at `008c6f23`. Review this candidate once. Do not also merge the original stack. All 14 changed files matched the tested copy.

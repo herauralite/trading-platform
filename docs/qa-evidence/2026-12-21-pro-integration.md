@@ -2,6 +2,20 @@
 
 December 21, 2026 Pacific · Codex · [#312](https://github.com/herauralite/trading-platform/pull/312) · [source and operating limits](https://github.com/herauralite/trading-platform/blob/008c6f237e951a0dbb2c86df4566ad50b0e469ff/docs/GUARDIAN_PRO_EXECUTION.md)
 
+## December 22 browser and database rehearsal
+
+**PASS in isolated CI.** Codex tested [#315 at e5e1e417](https://github.com/herauralite/trading-platform/pull/315) on #314 `52973810`. Both [Chromium cases](https://github.com/herauralite/trading-platform/actions/runs/51087795736) passed, with no skips. The test uses 390 and 1280 pixel widths, actual workspace source assets, ephemeral signed sessions, the FastAPI Guardian router in process and disposable PostgreSQL 16. Browser requests are intercepted. Workspace account data and the broker are simulated. No listening service, production data, production login, payment or external broker transaction is required. Local Chromium was unavailable. The two results are from the hosted runner.
+
+- The anonymous request failed with 401. A different signed user could neither read the account nor stop its watch. Both exit switches were disabled. The review showed one existing stop at 90 and a single consent box.
+- Entering the test token and checking consent generated no activation request. Explicit submission requested only stop management. The server encrypted the watch key. The test found no token in the response, page storage, URL or execution history.
+- A synthetic position update triggered one simulated change to 115. The workspace displayed the confirmation. Owner stop cleared the encrypted key. The next sweep made no additional change. The audit retained consent, reservation, readback, confirmation and stop in order.
+
+This run exercises the application boundary after sign-in. It does not exercise a hosted staging domain, Telegram authentication, an external broker, trade permissions, network latency or a deployment. The earlier Claude review covers the application parent. The new QA workflow remains separate.
+
+### Private staging prerequisites
+
+The December 22 configuration check still found no development API domain or Match-Trader and Guardian Pro configuration. Keep the production client and ordinary previews unchanged. Before hosting, record operator approval and the cost boundary, then verify restricted frontend and API origins, dedicated Telegram test identity, independent secrets and database, owner and control identities, and a designated non-competition disposable broker demo. Configure the test API to allow only the test frontend origin. Validate login and rejection of cross-environment sessions before any credential entry. Never paste a trading credential in a sync field. Treat a full-account label as insufficient evidence of token permissions.
+
 ## Evidence on the review candidate
 
 Main `7f3b6cfc` plus #296 `f2628e94`, #297 `eba75515`, #298 `b0ca13e1` and #305 `e0bb6b63`. Retained both the monitoring and key replacement tests in the one conflicting test file. The original branches remain untouched.
