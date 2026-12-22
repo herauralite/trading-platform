@@ -160,6 +160,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-22 Pacific · Guardian account alerts and delivery
+
+[Draft #321](https://github.com/herauralite/trading-platform/pull/321) at `8f2bb688a3ea289f2a99878dedbb5a74ab267529` proposes private account events by default on new API and explicit connector links in the approved rollout. Preserve deliberate mutes across relinks and keep market subscriptions and private behavioral check-ins separate. Prioritize a recent loss, render short visual Telegram warnings and distinguish verified daily limits from expiring user-entered comparisons in Workspace. Alerts follow imported data and cannot block an order.
+
+Codex ran synthetic local tests (196 frontend and 315 backend passed, 90 backend skipped). All five GitHub workflows passed on this head, including [PostgreSQL integration](https://github.com/herauralite/trading-platform/actions/runs/51133182791) and [Chromium and WebKit acceptance](https://github.com/herauralite/trading-platform/actions/runs/51133182749). Vercel reported preview success. Independent review and private bot delivery on the current build remain pending. The prior hosted rehearsal covered a different revision. Keep rollout unset pending approval. No production, payment or broker change.
+
 ### 2026-12-22 Pacific · Private Guardian synthetic rehearsal passed
 
 The isolated [#320](https://github.com/herauralite/trading-platform/pull/320) retry at `5d3060e71c4ba24375dc41360d88552ddbb8b810` passed **34 synthetic identity, 13 loss-cap and four browser cases** on Railway. All five GitHub workflows passed at this revision, including the [constrained container check](https://github.com/herauralite/trading-platform/actions/runs/51124202088). Claude reviewed the test runner for one synthetic retry only. Codex verified the deployed revision and completion markers, removed the service and confirmed zero services and zero pending work.
