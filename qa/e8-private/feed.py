@@ -21,7 +21,7 @@ from app.services import guardian_alerts
 from app.services.account_setup.store import SetupStore
 from app.services.account_workspace_prefs.store import WorkspacePrefsStore
 from app.services.guardian_pro import entry_guard as gate
-from app.services.matchtrader_api import client, crypto, engine
+from app.services.matchtrader_api import client, crypto, engine, progress
 from app.services.matchtrader_api.store import SqlStore, plausible_creation_ms
 
 USER = "88002"  # disposable surrogate, never a Telegram recipient
@@ -135,14 +135,19 @@ async def verify_history(conn, created_ms, observed, size):
     """), {"created": created_ms})
     if not complete:
         return "history_incomplete"
-    funded = await conn.scalar(text("""
-        SELECT count(*)=1 AND count(*) FILTER (WHERE entry_type='DEPOSIT'
+    credit = await conn.scalar(text("""
+        SELECT CASE WHEN count(*)=1 AND count(*) FILTER (WHERE entry_type='DEPOSIT'
                AND amount*100=:size AND revision=1
                AND entry_time >= to_timestamp(CAST(:created AS bigint)/1000.0)
-               AND entry_time <= :observed)=1
+               AND entry_time <= :observed)=1 THEN min(entry_time) END
         FROM mtapi_ledgers WHERE connection_id=1
     """), {"size": size, "created": created_ms, "observed": observed})
-    return None if funded else "opening_credit"
+    if credit is None:
+        return "opening_credit"
+    # Preserve the shared reconciliation policy, including its original clock.
+    if credit > datetime.fromtimestamp(created_ms/1000, timezone.utc) + progress.FUNDING_WINDOW:
+        return "late_credit"
+    return None
 
 
 async def start():

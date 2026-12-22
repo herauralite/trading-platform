@@ -115,7 +115,8 @@ test('only known reasons produce specific guidance and no stopped state can pair
 
 test('history failures give fixed instructions without pairing',async t=>{
   for(const stage of ['stopped_sync','stopped_flat']){
-    for(const [reason,expected] of [['history_incomplete',/history has a gap/],['opening_credit',/deposit/]]){
+    for(const [reason,expected] of [['history_incomplete',/history has a gap/],['opening_credit',/deposit/],
+                                    ['late_credit',/opening funding window/]]){
       const p=page(t,{login:false,reason,stage})
       await tick()
       assert.match(p.status(),expected)

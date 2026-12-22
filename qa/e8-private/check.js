@@ -60,6 +60,7 @@ function stopMessage(stage,reason){
   if(stage==='stopped_sync'||stage==='stopped_flat'){
     if(reason==='history_incomplete')return 'Stopped. Trade or ledger history has a gap.'
     if(reason==='opening_credit')return 'Stopped. The original deposit could not be verified.'
+    if(reason==='late_credit')return 'Stopped. The deposit was outside the opening funding window.'
   }
   if(stage!=='stopped_identity'||typeof reason!=='string')return fallback
   const labels={

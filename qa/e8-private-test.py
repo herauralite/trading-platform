@@ -20,10 +20,10 @@ start = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
 # Exercise both the original same-day path and a login that predates even
 # the sync engine's 48-hour reconciliation window.
 case = os.environ["CHECK_CASE"]
-assert case in ("same-expiry","same-exposure","prior-expiry","prior-exposure")
+assert case in ("same-expiry","same-exposure","prior-expiry","prior-exposure","prior-late")
 older = case.startswith("prior-")
 created = int((start.timestamp()+(-30*86400 if older else 600))*1000)
-credit = int((start.timestamp()+600)*1000) + 1000
+credit = int((start.timestamp()+600)*1000) + 1000 if case=="prior-late" else created+1000
 os.environ.update(QA_OBSERVED=(now-timedelta(minutes=5)).isoformat(),
                   QA_RESET=(start+timedelta(days=1)).isoformat())
 
@@ -117,6 +117,12 @@ async def check_prior_evidence():
         assert int((await conn.scalar(feed.text(
             "SELECT account_created_at FROM mtapi_connections WHERE id=1"))).timestamp()*1000) == created
         await confirm()
+        txn = await conn.begin_nested()
+        await conn.execute(feed.text("UPDATE mtapi_ledgers SET entry_time=to_timestamp(CAST(:created AS bigint)/1000.0) + interval '48 hours'"), {"created": created})
+        await confirm()
+        await conn.execute(feed.text("UPDATE mtapi_ledgers SET entry_time=entry_time + interval '1 millisecond'"))
+        await confirm("late_credit")
+        await txn.rollback()
         # Tamper only inside rolled-back savepoints in this disposable test.
         for op in ("UPDATE mtapi_ledgers SET amount=49999",
                    "UPDATE mtapi_ledgers SET entry_type='TRANSFER'",
@@ -206,6 +212,12 @@ def run():
                     break
                 time.sleep(.1)
             raise AssertionError(state)
+        if case=="prior-late":
+            wait(lambda s:s["stage"]=="stopped_sync")
+            assert c.get("/status").json()==dict(stage="stopped_sync", reason="late_credit", samples=0, lookups=0)
+            assert c.post("/pair",json={}).status_code != 200
+            c.portal.call(cleanup_check, app)
+            return
         wait(lambda s:s["samples"] >= (4 if older else 2))
         if older:
             assert fake.history_calls >= 4
@@ -229,8 +241,8 @@ def run():
         assert c.get(path,headers=auth).status_code != 200
         c.cookies.clear()
         assert c.get("/app").status_code == 403
-    print("PRIVATE_GUARDIAN_SIGNIN_OK")
 
 
 if __name__ == "__main__":
     run()
+    print("PRIVATE_GUARDIAN_SIGNIN_OK")
