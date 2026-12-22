@@ -18,7 +18,9 @@ STYLES = {
     "limit": ("#ff554c", "DAILY LOSS", "STOP TRADING", "No new entries. Check your risk.", "🛑"),
     "profit": ("#52d9cf", "OPEN PROFIT", "CHECK YOUR STOP", "Review your exit plan.", "🛡"),
     "closed": ("#66c9ff", "TRADE CLOSED", "TRADE CLOSED", "Review your result.", "📊"),
-    "linked": ("#66c9ff", "ACCOUNT LINKED", "ALERTS ON", "Trade updates are enabled.", "🔔"),
+    "linked": ("#66c9ff", "ACCOUNT LINKED", "ALERTS ON", "Account alerts are enabled.", "🔔"),
+    "risk": ("#ffb347", "EXTENSION ALERT", "SLOW DOWN", "Check your risk before adding.", "⚠️"),
+    "halt": ("#ff554c", "EXTENSION ALERT", "STOP TRADING", "Step away. Check your limits.", "🛑"),
     "test": ("#75baff", "DELIVERY TEST", "TEST ONLY", "Your alert channel works.", "🔔"),
 }
 
@@ -84,7 +86,7 @@ def render(notice):
     def octagon(r):
         return [(x+round(r*math.cos(math.pi*(2*i+1)/8)),
                  y+round(r*math.sin(math.pi*(2*i+1)/8))) for i in range(8)]
-    if notice.kind in ("limit","stop","critical"):
+    if notice.kind in ("limit","stop","critical","halt"):
         d.polygon(octagon(112),fill=accent)
         d.polygon(octagon(102),outline="#ffffff",width=4)
         d.rounded_rectangle((858,207,982,235),radius=7,fill="white")
@@ -93,7 +95,7 @@ def render(notice):
         if notice.kind=="loss":
             for a in (883,932):
                 d.rounded_rectangle((a,177,a+25,265),radius=6,fill=accent)
-        elif notice.kind=="near":
+        elif notice.kind in ("near","risk"):
             d.rounded_rectangle((911,169,929,232),radius=8,fill=accent)
             d.ellipse((909,248,931,270),fill=accent)
         else:

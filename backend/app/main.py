@@ -3320,8 +3320,15 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
     if not tg_uid:
         logger.info("Extension heartbeat without telegramUserId account=%s", account_id)
 
+    import re
+    from app.services import guardian_cards, telegram_limits
+    visual = telegram_limits.released(tg_uid)
+    allowed = await telegram_limits.connector_allowed(tg_uid)
     for alert in data.alerts:
-        if prev_alerts.get(alert.get("type")) != alert.get("level"):
+        if allowed and prev_alerts.get(alert.get("type")) != alert.get("level"):
+            if visual:
+                await telegram_limits.extension_warning(tg_uid, account_id, alert)
+                continue
             await send_telegram(alert.get("message", "") + f"\n\n<i>Account: {account_id}</i>", chat_id=notify_chat)
 
     # Closed-trade alerts go through community_bot.deliver: receipt and send in one transaction.
@@ -3336,7 +3343,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
     from app.services import community_bot
     undelivered_closes = 0
     rejected_closes = 0
-    telegram_configured = bool(os.getenv("TELEGRAM_BOT_TOKEN")) and bool(tg_uid)
+    telegram_configured = allowed and bool(os.getenv("TELEGRAM_BOT_TOKEN")) and bool(tg_uid)
     for ct in data.closedTrades:
         if not telegram_configured:
             break
@@ -3346,6 +3353,13 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
                                  limit_usage_text("Overall", ct.get("overallLossUsed"), ct.get("overallLossLimit"))])
         bal = ct.get("balanceAfter"); bal_line = f"Balance: ${bal:,.2f}\n" if bal else ""
         message = f"{icon} <b>Trade Closed</b>\nAccount: {account_id}\n{ct.get('symbol','?')} {ct.get('direction','?')} | <b>{'+'if pnl>=0 else ''}{pnl:.2f}</b>\n{bal_line}{usage_line}"
+        if visual:
+            symbol = str(ct.get("symbol") or "")
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,24}",symbol):
+                symbol = "Position"
+            message = guardian_cards.Notice("loss" if pnl<0 else "closed",f"Net {pnl:+,.2f}",
+                f"{symbol} · {telegram_limits.masked(account_id)}",
+                "Extension close. No orders blocked.")
         try:
             await community_bot.deliver(tg_uid, "closed_trade:" + closed_trade_fingerprint(account_id, ct), message,
                                         require_subscription=False, parse_mode="HTML", settle_permanent_failures=True)
@@ -3359,7 +3373,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
                            type(exc).__name__, getattr(exc, "status_code", None), getattr(exc, "error_code", None))
 
     prev_profit = prev.get("profit"); curr_profit = data.profit
-    if curr_profit is not None and prev_profit is not None:
+    if allowed and not visual and curr_profit is not None and prev_profit is not None:
         if prev_profit - curr_profit >= 10:
             await send_telegram(f"📉 <b>Profit Drop</b>\nAccount: {account_id}\n${prev_profit:.2f} → ${curr_profit:.2f}  (-${prev_profit-curr_profit:.2f})", chat_id=notify_chat)
         if prev_profit < 0 and curr_profit >= 0:

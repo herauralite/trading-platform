@@ -40,14 +40,18 @@ SUBSCRIBED = """(
 )"""
 
 
-async def on_link(conn, uid, cid):
+CONNECTOR_SUBSCRIBED = SUBSCRIBED.replace("account-default:", "connector-default:")
+
+
+async def on_link(conn, uid, cid, *, connector=False):
+    prefix="connector-default:" if connector else "account-default:"
     if released(uid):
         await conn.execute(text("""
             INSERT INTO telegram_alert_receipts(user_id,event_key)
             SELECT :uid,:key WHERE NOT EXISTS (
               SELECT 1 FROM telegram_alert_receipts WHERE user_id=:uid
               AND (event_key='account-muted' OR event_key LIKE 'alert-pref-order:%'))
-            ON CONFLICT DO NOTHING"""), {"uid":uid,"key":f"account-default:{cid}"})
+            ON CONFLICT DO NOTHING"""), {"uid":uid,"key":f"{prefix}{cid}"})
 
 
 async def subscribed(conn, uid, cid):
@@ -82,7 +86,7 @@ class Watch:
 def watch(report, cid, now):
     """Manual comparisons can only describe a personal floor, never certify a firm breach."""
     try:
-        if (type(cid) is not int or type(report["connection_id"]) is not int or cid!=report["connection_id"]
+        if (type(cid) is not int or cid<=0 or type(report["connection_id"]) is not int or cid!=report["connection_id"]
                 or report["setup"]!="saved" or not re.fullmatch(r"[A-Z]{3}",report["currency"])):
             return None
         row, = [x for x in report["rows"] if x["id"]=="daily_loss"]
@@ -95,7 +99,7 @@ def watch(report, cid, now):
         server = tris._at(report["server_time"])
         limit, used, left = [tris._cash(row[k]) for k in ("limit","used","remaining")]
         status = progress._status_limit(used,limit)[0]
-        if (limit<=0 or used<0 or row["status"]!=status or min(server,account_at)>now
+        if (limit<=0 or used<0 or row["status"]!=status
                 or not account_at<=server<=now or now-account_at>=timedelta(seconds=60)):
             return None
         if ref.get("kind")=="dashboard":
@@ -124,6 +128,8 @@ def watch(report, cid, now):
                     return None
                 start=tris._at(ref["reset_at"])
                 zone=progress.zone(row["reset_zone"])
+                if not zone or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d",row["reset"]):
+                    return None
                 current,end=progress.last_reset(now,zone,row["reset"])
                 trades=tris._at(row["trades_synced_at"])
                 if (not zone or start!=current or start!=tris._at(row["day_start"])
@@ -190,6 +196,45 @@ async def dispatch(bot, uid, cid, generation, w, currency):
     return True
 
 
+async def extension_warning(uid, account, alert):
+    from app.services import community_bot as bot
+    labels = {"daily_loss":"Daily loss", "overall_loss":"Overall loss", "risk_per_trade_idea":"Trade risk"}
+    level=alert.get("level")
+    kind="halt" if level=="critical" else "risk"
+    reason=labels.get(alert.get("type"),"Account risk")
+    notice=cards.Notice(kind,reason,masked(account),"Extension estimate. Check your dashboard. No orders blocked.")
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            await cards.send(bot,client,uid,notice)
+    except Exception as exc:
+        log.warning("Extension warning unavailable (%s)",type(exc).__name__)
+
+
+async def connector_allowed(uid):
+    """Existing extension notices default on, subject to the trader's explicit mute."""
+    if not released(uid):
+        return True
+    from app.services import community_bot as bot
+    async with bot.engine.connect() as conn:
+        return bool(await conn.scalar(text("""SELECT
+            EXISTS(SELECT 1 FROM telegram_alert_preferences WHERE user_id=:uid)
+            OR NOT EXISTS(SELECT 1 FROM telegram_alert_receipts WHERE user_id=:uid
+                AND (event_key='account-muted' OR event_key LIKE 'alert-pref-order:%'))"""),{"uid":uid}))
+
+
+async def send_link(uid,key):
+    from app.services import community_bot as bot
+    async with bot.engine.begin() as conn:
+        claimed=await conn.scalar(text(f"""INSERT INTO telegram_alert_receipts(user_id,event_key)
+            SELECT c.user_id,:key FROM trading_accounts c WHERE c.user_id=:uid AND c.id=:id
+              AND c.is_active AND {CONNECTOR_SUBSCRIBED} ON CONFLICT DO NOTHING RETURNING 1"""),
+            dict(uid=uid,key=key,id=int(key.split(":")[1])))
+    if claimed:
+        async with httpx.AsyncClient(timeout=5) as client:
+            await cards.send(bot,client,uid,cards.Notice("linked","Account connected","Workspace",
+                "Available updates depend on the connector. Check coverage in Guardian."))
+
+
 async def send_event(uid, key):
     """Re-read the event and claim before sending, including across both polling loops."""
     from app.services import community_bot as bot
@@ -235,7 +280,10 @@ async def check():
     scope=cohort()
     if not scope or not config.worker_enabled() or not os.getenv("TELEGRAM_BOT_TOKEN","").strip():
         return
-    await bot.account_pass(losses_only=True)
+    try:
+        await bot.account_pass(losses_only=True)
+    except Exception as exc:
+        log.warning("Loss notices unavailable (%s)",type(exc).__name__)
     if not setup.enabled():
         return
     async with bot.engine.connect() as conn:

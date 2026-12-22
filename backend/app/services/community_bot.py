@@ -221,7 +221,11 @@ async def deliver(user_id, key, message, photo=None, *, require_subscription=Tru
             return False
         try:
             async with httpx.AsyncClient(timeout=8) as client:
-                if photo:
+                from app.services import guardian_cards as cards
+                if isinstance(message,cards.Notice):
+                    from app.services import community_bot as bot
+                    await cards.send(bot,client,user_id,message)
+                elif photo:
                     data = {"chat_id": user_id, "caption": message}
                     if parse_mode:
                         data["parse_mode"] = parse_mode
@@ -271,6 +275,14 @@ async def account_pass(*, losses_only=False):
                   -- Only closes after THIS connection was linked. A relink creates a new connection row and
                   -- backfills past closes under it (new keys); without this they were all alerted again.
                   AND t.close_time>=c.created_at""")
+        if scope and not losses_only:
+            queries[0] = f"""SELECT c.user_id,'account:' || c.id AS key,'Account connected' AS message,
+                NULL::text AS fill_detail FROM trading_accounts c
+                WHERE c.is_active AND (:scope='all' OR c.user_id=:scope)
+                  AND EXISTS (SELECT 1 FROM telegram_alert_receipts r WHERE r.user_id=c.user_id
+                      AND r.event_key='connector-default:' || c.id)
+                  AND {limits.CONNECTOR_SUBSCRIBED}
+                UNION ALL """ + queries[0]
         if losses_only and (not scope or len(queries)<3):
             return
         if scope and len(queries)==3:
@@ -291,6 +303,9 @@ async def account_pass(*, losses_only=False):
             ") e WHERE NOT EXISTS (SELECT 1 FROM telegram_alert_receipts r WHERE r.user_id=e.user_id AND r.event_key=e.key) LIMIT 100"), {"scope":scope})).all()
     for uid, key, message, fill_detail in rows:
         try:
+            if key.startswith("account:") and limits.released(uid):
+                await limits.send_link(uid,key)
+                continue
             if key.startswith(("mt:","close:")) and limits.released(uid):
                 await limits.send_event(uid, key)
                 continue

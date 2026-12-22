@@ -336,3 +336,27 @@ def test_daily_notice_claim_rechecks_sample_generation_and_mute(env,monkeypatch)
         assert not await send(replace(w,level=3))
         assert len(sent)==1 and "STOP TRADING" in sent[0] and "Your floor" in sent[0]
     run(db,scenario)
+
+
+def test_explicit_connector_link_default_and_extension_mute(env,monkeypatch):
+    from app.services import connector_ingest, telegram_limits as limits, telegram_menu
+    db,sent=env
+    uid=str(uuid.uuid4().int % 10**10 + 1000)
+    monkeypatch.setenv(limits.FLAG,uid)
+
+    async def scenario():
+        provider="fundingpips_extension"
+        account=dict(user_id=uid,connector_type=provider,external_account_id=uid+"12345",
+                     broker_name="Test",is_active=True)
+        await connector_ingest.upsert_trading_account(account,insert_only=True)
+        assert not await telegram_menu.alerts_enabled(uid)
+        with connector_ingest.explicit_reconnect(uid,provider):
+            await connector_ingest.upsert_trading_account(account)
+        assert await telegram_menu.alerts_enabled(uid)
+        assert await limits.connector_allowed(uid)
+        await community_bot.account_pass()
+        assert len(_texts(sent,uid))==1 and "ALERTS ON" in _texts(sent,uid)[0]
+        await community_bot.subscribe(uid,False,message_id=22)
+        assert not await limits.connector_allowed(uid)
+        assert not await telegram_menu.alerts_enabled(uid)
+    run(db,scenario)

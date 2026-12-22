@@ -82,3 +82,13 @@ def test_rejection_only_fallback(monkeypatch):
     with pytest.raises(TimeoutError):
         asyncio.run(cards.send(bot,None,"51",n))
     assert api.await_count==3
+
+
+def test_extension_cannot_inject_alert_copy(monkeypatch):
+    api=AsyncMock()
+    monkeypatch.setattr(bot,"api",api)
+    alert=dict(type="overall_loss",level="critical",message="arbitrary text")
+    asyncio.run(limits.extension_warning("71","123456789",alert))
+    caption=api.call_args.kwargs["data"]["caption"]
+    assert "STOP TRADING" in caption and "Overall loss" in caption and "…6789" in caption
+    assert "arbitrary" not in caption and "123456789" not in caption

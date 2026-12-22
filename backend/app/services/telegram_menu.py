@@ -234,6 +234,10 @@ async def alerts_enabled(uid):
     from sqlalchemy import text
     from app.services import telegram_limits as limits
     async with community_bot.engine.connect() as conn:
+        if limits.released(uid) and await conn.scalar(text("SELECT to_regclass('trading_accounts') IS NOT NULL")):
+            if await conn.scalar(text(f'''SELECT EXISTS(SELECT 1 FROM trading_accounts c
+                WHERE c.user_id=:u AND c.is_active AND {limits.CONNECTOR_SUBSCRIBED})'''), {"u":uid}):
+                return True
         if limits.released(uid) and await conn.scalar(text("SELECT to_regclass('mtapi_connections') IS NOT NULL")):
             if await conn.scalar(text(f"""SELECT EXISTS(SELECT 1 FROM mtapi_connections c
                 WHERE c.user_id=:u AND c.status='active' AND c.disconnected_at IS NULL
