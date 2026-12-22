@@ -13,7 +13,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from app.services import community_bot as bot, discipline
+from app.services import community_bot as bot, discipline, guardian_cards as cards
 from app.services.matchtrader_api import config
 
 log = logging.getLogger(__name__)
@@ -112,9 +112,12 @@ async def _send(uid, message, *, markup=None):
         raise PermissionError()
     start = time.monotonic()
     async with httpx.AsyncClient(timeout=5) as client:
-        result = await bot.api(client, "sendMessage", data={
-            "chat_id": uid, "text": message, "disable_web_page_preview": "true",
-            **({"reply_markup": markup} if markup else {})})
+        if isinstance(message, cards.Notice):
+            result = await cards.send(bot,client,uid,message,markup)
+        else:
+            result = await bot.api(client, "sendMessage", data={
+                "chat_id": uid, "text": message, "disable_web_page_preview": "true",
+                **({"reply_markup": markup} if markup else {})})
     chat = result.get("chat") if isinstance(result, dict) else None
     if not isinstance(chat, dict) or str(chat.get("id")) != uid or chat.get("type") != "private":
         raise ValueError("Unexpected Telegram acknowledgment")
@@ -205,8 +208,7 @@ async def command(uid, name, number):
     if not await bot.claim_once(uid, f"guardian-test:{number}"):
         return None
     try:
-        ms = await _send(uid, "Guardian · Delivery test only\nYour private notification path is connected. "
-                         "No trade event triggered this message. /guardian_status for timing.")
+        ms = await _send(uid, cards.Notice("test","Delivery test only","Guardian","No trade triggered this test."))
     except Exception:
         return "Test delivery unconfirmed. No automatic resend."
     async with bot.engine.begin() as conn:
@@ -307,10 +309,8 @@ async def notify(uid, scope, symbol, end):
             token, markup = guardian_review.offer()
         except Exception as exc:
             log.warning("Guardian buttons unavailable (%s)", type(exc).__name__)
-    message = (f"Guardian · {label} · …{suffix}\nThree separate losing intervals ended within "
-                     "10 minutes. Both re-entries were within 90 seconds. Take a moment to check your plan?\n"
-                     f"Last exit {end:%H:%M:%S} UTC · imported history may lag.\n"
-                     "https://www.talitrade.com/app\n/guardian_off to stop")
+    message = cards.Notice("stop", "3 losses in 10 min", f"{label} · …{suffix}",
+                           f"Step away. Both re-entries took 90s or less.\n{end:%H:%M:%S UTC} · No orders blocked. /guardian_off to mute.")
     ms = await _deliver(uid, message, **({"markup": markup} if markup else {}))
     if ms is None:
         return
@@ -403,6 +403,8 @@ async def _profit(uid, row):
         AND x.fetched_at=s.snapshot_at AND x.open_time<=s.snapshot_at
         AND x.volume>0 AND x.volume<'Infinity'::numeric
         AND x.net_profit>0 AND x.net_profit<'Infinity'::numeric
+        AND NOT EXISTS (SELECT 1 FROM mtapi_closed_positions l WHERE l.connection_id=c.id
+            AND l.net_profit<0 AND l.close_time>=now()-interval '30 minutes')
     """
     async with bot.engine.connect() as conn:
         positions = (await conn.execute(text(query),params)).mappings().all()
@@ -424,11 +426,10 @@ async def _profit(uid, row):
         suffix = row["suffix"] if re.fullmatch(r"[0-9]{4}", row["suffix"]) else "••••"
         trail = claimed["trailing_distance"]
         stop = claimed["sl_price"]
-        detail = ("Trailing stop reported. Check your exit plan." if trail and trail.is_finite() and trail > 0 else
-                  "Stop price reported. Does your plan call for trailing it?" if stop and stop.is_finite() and stop > 0 else "Stop status unconfirmed. Review your exit plan.")
-        ms = await _deliver(uid, f"Guardian · {label} · …{suffix}\nPositive open net P&L observed at "
-                    f"{claimed['snapshot_at']:%H:%M:%S} UTC. {detail} "
-                    "Prices can change. No order changed.\n/guardian_slow to stop profit reminders.")
+        detail = ("Trailing stop reported" if trail and trail.is_finite() and trail > 0 else
+                  "Stop price reported" if stop and stop.is_finite() and stop > 0 else "Stop unconfirmed")
+        ms = await _deliver(uid, cards.Notice("profit", detail, f"{label} · …{suffix}",
+                        f"Open profit at {claimed['snapshot_at']:%H:%M UTC}. /guardian_slow to mute."))
         if ms is None:
             continue
         async with bot.engine.begin() as conn:

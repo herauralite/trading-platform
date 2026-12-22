@@ -664,6 +664,8 @@ class SqlStore(FastOps):
                     FROM (SELECT 1) one LEFT JOIN req ON TRUE
                 """), {"id": row["id"], "c": blob, "k": key_version(blob), "g": row["generation"], "queue": bool(active and queue_first_sync),
                        "backfill": json.dumps(backfill)})).mappings().first()
+                from app.services import telegram_limits
+                await telegram_limits.on_link(conn,user_id,row["id"])
                 created = dict(row)
                 created["sync_request"] = dict(extra) if extra and extra["request_id"] is not None else None
                 created["initial_backfill_resources"] = [b["resource"] for b in backfill]

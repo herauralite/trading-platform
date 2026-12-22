@@ -185,10 +185,16 @@
         ?'Opening balance and equity tracking is off for this account. Check the daily limit with your firm.'
         :'The reset is unconfirmed and opening balance and equity tracking is off. Check the daily limit with your firm.';
     }
+    const state=s?.account_alerts?.state,until=Date.parse(s?.account_alerts?.expires);
+    const daily=p?.rows?.find?.(r=>r?.id==='daily_loss');
+    const matches=state==='personal'?measured[0].manual===true:
+      state==='verified'&&daily?.alert_eligible===true&&daily.reference?.status==='verified'&&p?.features?.firm_reset===true;
+    const limitAlerts=Boolean(checked&&matches&&measured[0].status!=='unknown'&&until>now&&until<=Date.parse(s.server_time)+60000);
+    const alertCoverage=limitAlerts?state:state==='off'?'off':state?'waiting':null;
     return {id:card.account_key,connectionStatus:card.status,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
       phaseTarget,starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
-      ...(profile?.status==='saved'?measuredRules(profile.firmRules,profile):{setupDetail:null,dailyConfigured:false}),setupStatus:profile?.status==='saved'?'saved':profile?.status==='in_progress'?'in_progress':'none',limitAlerts:false,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
-      validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd,measured[0].expiry??Infinity):summaryUntil,rules:measured,historyRecovery:checked?historyRecovery(s,p,now):null,positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      ...(profile?.status==='saved'?measuredRules(profile.firmRules,profile):{setupDetail:null,dailyConfigured:false}),setupStatus:profile?.status==='saved'?'saved':profile?.status==='in_progress'?'in_progress':'none',limitAlerts,alertCoverage,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
+      validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd,measured[0].expiry??Infinity,limitAlerts?until:Infinity):summaryUntil,rules:measured,historyRecovery:checked?historyRecovery(s,p,now):null,positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
       pendingUntil:fresh&&resources(s,'pending_orders',now)?Date.parse(s.freshness.pending_orders.last_success_at)+60000:0,
       positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,
@@ -207,7 +213,7 @@
   // Last-known amounts are permitted only within the same accepted session.
   // Never retain live rule, position, pending-order or history claims on a failed read.
   function staleAccount(a){
-    return {...a,freshness:a.freshness==='disconnected'?'disconnected':'delayed',age:a.lastSync||'time unknown',validUntil:0,
+    return {...a,limitAlerts:a.limitAlerts==null?null:false,alertCoverage:a.alertCoverage==="off"?"off":a.alertCoverage?"waiting":null,freshness:a.freshness==='disconnected'?'disconnected':'delayed',age:a.lastSync||'time unknown',validUntil:0,
       historyRecovery:null,phaseTarget:null,today:null,net:null,positions:null,pending:null,closed:null,rules:rules(null,0)};
   }
   function reconcileAccounts(previous,next,apiListingAvailable){

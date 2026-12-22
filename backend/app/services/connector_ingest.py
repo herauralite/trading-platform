@@ -621,6 +621,9 @@ async def upsert_trading_account(account: dict[str, Any], *, conn=None, insert_o
         return None
     user_id = _normalize_user_id(account.get("user_id"))
     if user_id:
+        if not insert_only and row["is_active"] and reconnect_authorized(user_id,row["connector_type"]):
+            from app.services import telegram_limits
+            await telegram_limits.on_link(conn,user_id,row["id"],connector=True)
         await upsert_connector_lifecycle(
             user_id=user_id,
             connector_type=row["connector_type"],

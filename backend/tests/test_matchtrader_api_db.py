@@ -1428,6 +1428,9 @@ def test_guardian_immediate_close(ctx, monkeypatch):
         assert (await tick())["closed_positions"] == "ok"
         await g.check()
         await g.check()
-        assert len(sent) == 1 and "Three separate losing intervals" in sent[0]
+        assert len(sent) == 1
+        assert sent[0].kind == "stop"
+        assert sent[0].splitlines()[:2] == ["🛑 STOP TRADING", "3 losses in 10 min"]
+        assert "Both re-entries took 90s or less" in sent[0] and "No orders blocked" in sent[0]
 
     run_db(ctx, scenario)

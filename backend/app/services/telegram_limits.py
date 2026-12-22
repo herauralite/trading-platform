@@ -1,0 +1,422 @@
+"""Account-only notices. No trading, bot registration or market subscription changes."""
+import asyncio
+import hashlib
+import logging
+import os
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+
+import httpx
+from sqlalchemy import text
+
+from app.services import guardian_cards as cards, tris_guardian as tris
+from app.services.account_setup import config as setup
+from app.services.matchtrader_api import config, progress
+from app.services.matchtrader_api.read_models import ReadModels
+
+log = logging.getLogger(__name__)
+FLAG = "TALITRADE_ACCOUNT_ALERTS_ROLLOUT"
+
+
+def cohort():
+    # Deployment switch, independent of each trader's setting. No implicit global launch.
+    value = os.getenv(FLAG, "")
+    return value if re.fullmatch(r"[1-9][0-9]{1,18}|all", value) else ""
+
+
+def released(uid):
+    return bool(re.fullmatch(r"[1-9][0-9]{1,18}", str(uid))) and cohort() in (str(uid), "all")
+
+
+# Link-specific defaults never create general marketing consent. The ordered
+# opt-out receipt survives disconnect, relink and older command replays.
+SUBSCRIBED = """(
+    EXISTS (SELECT 1 FROM telegram_alert_preferences p WHERE p.user_id=c.user_id)
+    OR (EXISTS (SELECT 1 FROM telegram_alert_receipts d WHERE d.user_id=c.user_id
+                AND d.event_key='account-default:' || c.id)
+        AND NOT EXISTS (SELECT 1 FROM telegram_alert_receipts m WHERE m.user_id=c.user_id
+            AND (m.event_key='account-muted' OR m.event_key LIKE 'alert-pref-order:%')))
+)"""
+
+
+CONNECTOR_SUBSCRIBED = SUBSCRIBED.replace("account-default:", "connector-default:")
+
+
+async def on_link(conn, uid, cid, *, connector=False):
+    if not released(uid):
+        return
+    try:
+        async with conn.begin_nested():
+            # An existing user without an ordered preference could have muted
+            # before markers existed. Never infer their consent from a relink.
+            for table,kind in (("trading_accounts","connector"),("mtapi_connections","account")):
+                if not await conn.scalar(text("SELECT to_regclass(CAST(:table AS text)) IS NOT NULL"),{"table":table}):
+                    continue
+                exclude=cid if connector==(kind=="connector") else -1
+                if await conn.scalar(text(f"""SELECT 1 FROM {table} c WHERE c.user_id=:uid AND c.id<>:id
+                    AND NOT EXISTS (SELECT 1 FROM telegram_alert_receipts r WHERE r.user_id=c.user_id
+                    AND r.event_key='{kind}-default:' || c.id) LIMIT 1"""),dict(uid=uid,id=exclude)):
+                    return
+            if connector and await conn.scalar(text("""SELECT 1 FROM trading_accounts
+                WHERE id=:cid AND user_id=:uid AND created_at<now()"""),dict(uid=uid,cid=cid)):
+                return
+            await _default(conn,uid,cid,connector)
+    except Exception as exc:
+        log.warning("Account alert default unavailable (%s)",type(exc).__name__)
+
+
+async def _default(conn,uid,cid,connector):
+    prefix="connector-default:" if connector else "account-default:"
+    if released(uid):
+        await conn.execute(text("""
+            INSERT INTO telegram_alert_receipts(user_id,event_key)
+            SELECT :uid,:key WHERE NOT EXISTS (
+              SELECT 1 FROM telegram_alert_receipts WHERE user_id=:uid
+              AND (event_key='account-muted' OR event_key LIKE 'alert-pref-order:%'))
+            ON CONFLICT DO NOTHING"""), {"uid":uid,"key":f"{prefix}{cid}"})
+
+
+async def subscribed(conn, uid, cid):
+    return bool(await conn.scalar(text(f"""SELECT {SUBSCRIBED} FROM mtapi_connections c
+        WHERE c.user_id=:uid AND c.id=:cid AND c.status='active' AND c.disconnected_at IS NULL"""),
+        {"uid":uid,"cid":cid}))
+
+
+def masked(login):
+    return "…" + login[-4:] if isinstance(login,str) and re.fullmatch(r"[0-9]{5,}",login) else "Account"
+
+
+@dataclass(frozen=True)
+class Watch:
+    source: str
+    start: datetime
+    expires: datetime
+    level: int
+    remaining: Decimal
+    equity_at: datetime
+    reference: Decimal
+    limit: Decimal
+
+    def prefix(self,cid):
+        terms=f"{self.source}:{self.reference:.2f}:{self.limit:.2f}"
+        tag=hashlib.sha256(terms.encode()).hexdigest()[:24]
+        return f"risk:{cid}:{int(self.start.timestamp())}:{tag}:"
+
+    def notice(self, suffix, currency):
+        amount = f"{currency} {abs(self.remaining):,.2f}"
+        edge = "your floor" if self.source == "personal" else "daily limit"
+        reason = (f"{amount} left" if self.remaining>0 else
+                  f"{amount} past {edge}" if self.remaining<0 else f"At {edge}")
+        return cards.Notice(("near","near","critical","limit")[self.level], reason,
+            f"{edge.capitalize()} · {suffix}",
+            f"{self.equity_at:%H:%M UTC} · Check your account. No orders blocked.")
+
+
+def watch(report, cid, now):
+    """Manual comparisons can only describe a personal floor, never certify a firm breach."""
+    try:
+        if (type(cid) is not int or cid<=0 or type(report["connection_id"]) is not int or cid!=report["connection_id"]
+                or report["setup"]!="saved" or not re.fullmatch(r"[A-Z]{3}",report["currency"])):
+            return None
+        row, = [x for x in report["rows"] if x["id"]=="daily_loss"]
+        ref = row["reference"]
+        if (row.get("measurement_issue") or row.get("unconfirmed_reason") or row["stale"] is not False
+                or row["measurable"] is not True or row["counted_from"]!="sod_higher"
+                or ref.get("reset_conflict") or ref.get("reset_uncertain")):
+            return None
+        account_at = tris._at(row["equity_at"]).astimezone(timezone.utc)
+        server = tris._at(report["server_time"])
+        limit, used, left = [tris._cash(row[k]) for k in ("limit","used","remaining")]
+        status = progress._status_limit(used,limit)[0]
+        if (limit<=0 or used<0 or row["status"]!=status
+                or not account_at<=server<=now or now-account_at>=timedelta(seconds=60)):
+            return None
+        if ref.get("kind")=="dashboard":
+            # progress.dashboard_daily has already checked ownership, capital changes,
+            # eligibility, common winter window and the stored dashboard entry.
+            if (ref["source"]!="entered_threshold" or ref["status"]!="confirmed_manual"
+                    or report["features"]["firm_reset"] is not False or report["currency"]!="USD"
+                    or row["alert_eligible"] is not False or row["measured_on"]!="equity"):
+                return None
+            end=tris._at(row["expires_at"]).astimezone(timezone.utc)
+            start=end-timedelta(hours=22)
+            opening, floor = tris._cash(ref["amount"]), tris._cash(row["floor"])
+            if (end.strftime("%Y-%m-%d")!=row["dashboard_day"] or end.time().isoformat()!="20:00:00"
+                    or not start<=tris._at(ref["at"])<=server or not start<=account_at<=now<end
+                    or floor<=0 or progress.dashboard_floor(opening)!=floor or opening-floor!=limit
+                    or used!=max(Decimal(0),limit-left)):
+                return None
+            source="personal"
+        else:
+            # Reuse the reviewed verified-reference policy, including its history
+            # freshness and clock checks. Never promote an estimate to an alert.
+            if report["features"]["firm_reset"] is not True or row["alert_eligible"] is not True:
+                return None
+            if status=="within":
+                if ref["status"]!="verified" or left!=limit-used:
+                    return None
+                start=tris._at(ref["reset_at"])
+                zone=progress.zone(row["reset_zone"])
+                if not zone or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d",row["reset"]):
+                    return None
+                current,end=progress.last_reset(now,zone,row["reset"])
+                trades=tris._at(row["trades_synced_at"])
+                if (not zone or start!=current or start!=tris._at(row["day_start"])
+                        or ref["reset_conflict"] is not False or ref["reset_uncertain"] is not False
+                        or min(account_at,trades)<start or not trades<=now<trades+timedelta(seconds=60)):
+                    return None
+                end=min(end,trades+timedelta(seconds=60))
+            else:
+                decision=tris.evaluate(report,cid,now)
+                if not decision:
+                    return None
+                start,end=decision.reset,decision.expires
+            opening=tris._cash(ref["amount"])
+            if opening<=0:
+                return None
+            source="verified"
+        level = 3 if left<=0 else 2 if left<=limit*Decimal("0.10") else 1 if status=="near" else 0
+        return Watch(source,start,min(end,account_at+timedelta(seconds=60)),level,left,account_at,opening,limit)
+    except (TypeError, KeyError, ValueError, AttributeError, InvalidOperation, OverflowError):
+        return None
+
+
+def running(uid):
+    return bool(released(uid) and config.worker_enabled() and setup.enabled()
+                and os.getenv("TELEGRAM_BOT_TOKEN","").strip())
+
+
+async def coverage(conn, uid, cid, report, now):
+    if not running(uid):
+        return None
+    try:
+        async with conn.begin_nested():
+            return await _coverage(conn,uid,cid,report,now)
+    except Exception as exc:
+        log.warning("Coverage unavailable (%s)",type(exc).__name__)
+        return {"state":"waiting"}
+
+
+async def _coverage(conn,uid,cid,report,now):
+    if not await subscribed(conn,uid,cid):
+        return {"state":"off"}
+    w=watch(report,cid,now)
+    if not w or (w.source=="verified" and not config.firm_reset_enabled(cid,uid)):
+        return {"state":"waiting"}
+    state=await _last(conn,uid,w.prefix(cid))
+    if state and state[1]!="sent":
+        return {"state":"waiting"}
+    return {"state":w.source,"expires":w.expires.isoformat()}
+
+
+async def _last(conn,uid,prefix):
+    key=await conn.scalar(text("""SELECT event_key FROM telegram_alert_receipts
+        WHERE user_id=:uid AND event_key LIKE :pattern ORDER BY event_key DESC LIMIT 1"""),
+        dict(uid=uid,pattern=prefix+"%"))
+    if key:
+        level,status,retry=key[len(prefix):].split(":")
+        return int(level),status,int(retry)
+
+
+async def _finish(bot,uid,key,outcome):
+    async with bot.engine.begin() as conn:
+        await conn.execute(text("""UPDATE telegram_alert_receipts SET event_key=:outcome
+            WHERE user_id=:uid AND event_key=:key"""),dict(uid=uid,key=key,outcome=outcome))
+
+
+
+async def dispatch(bot, uid, cid, generation, w, currency):
+    if not w or not w.level or not running(uid):
+        return False
+    if w.source=="verified" and not config.firm_reset_enabled(cid,uid):
+        return False
+    # Highest level wins per exact rule. Claim uncertainty before network I/O.
+    prefix=w.prefix(cid)
+    level_key=prefix+str(w.level)+":"
+    async with bot.engine.begin() as conn:
+        login=await conn.scalar(text(f"""SELECT c.external_login FROM mtapi_connections c
+           JOIN mtapi_account_summary s ON s.connection_id=c.id
+           WHERE c.id=:cid AND c.user_id=:uid AND c.generation=:gen AND c.account_currency=:currency
+             AND c.status='active' AND c.disconnected_at IS NULL AND s.fetched_at=:sample
+             AND clock_timestamp()<:expires AND {SUBSCRIBED} FOR UPDATE OF c"""),
+           dict(uid=uid,cid=cid,gen=generation,currency=currency,sample=w.equity_at,expires=w.expires))
+        if not login:
+            return False
+        state=await _last(conn,uid,prefix)
+        now=await conn.scalar(text("SELECT clock_timestamp()"))
+        if now>=w.expires or not running(uid):
+            return False
+        if state and (state[0]>w.level or (state[0]==w.level and
+                (state[1]!="retry" or now.timestamp()<state[2]))):
+            return False
+        retry=bool(state and state[0]==w.level)
+        key=level_key+"uncertain:0"
+        if retry:
+            await conn.execute(text("""DELETE FROM telegram_alert_receipts
+                WHERE user_id=:uid AND event_key=:old"""),dict(uid=uid,old=level_key+"retry:"+str(state[2])))
+        await conn.execute(text("""INSERT INTO telegram_alert_receipts(user_id,event_key)
+            VALUES(:uid,:key)"""),dict(uid=uid,key=key))
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            result=await cards.send(bot,client,uid,w.notice(masked(login),currency))
+    except bot.TelegramApiError as exc:
+        # Only affirmative Telegram rejections are retryable, at most once.
+        # Re-enter through check() to re-evaluate consent and current data.
+        if exc.error_code in (400,401,403,429):
+            status="rejected:0"
+            if not retry and exc.error_code in (400,429):
+                status="retry:"+str(int(now.timestamp())+max(10,exc.retry_after or 0)+1)
+            await _finish(bot,uid,key,level_key+status)
+        raise
+    if (not isinstance(result,dict) or not isinstance(result.get("chat"),dict) or not result.get("message_id")
+            or str(result["chat"].get("id"))!=uid or result["chat"].get("type")!="private"):
+        raise ValueError("Unexpected Telegram acknowledgement")
+    await _finish(bot,uid,key,level_key+"sent:0")
+    return True
+
+
+_pending=set()
+
+
+async def extension_warning(uid, account, alert):
+    if not released(uid) or len(_pending)>=32:
+        return
+    task=asyncio.create_task(_extension_warning(uid,account,alert))
+    _pending.add(task)
+    task.add_done_callback(_pending.discard)
+
+
+async def _extension_warning(uid, account, alert):
+    from app.services import community_bot as bot
+    labels = {"daily_loss":"Daily loss", "overall_loss":"Overall loss", "risk_per_trade_idea":"Trade risk"}
+    level=alert.get("level")
+    if level not in ("warn","danger","critical") or alert.get("type") not in tuple(labels):
+        return
+    try:
+        if not released(uid) or not await connector_allowed(uid,account):
+            return
+        kind="halt" if level=="critical" else "risk"
+        reason=labels[alert["type"]]
+        async with bot.engine.connect() as conn:
+            stamp=await conn.scalar(text("SELECT clock_timestamp()"))
+        tag=hashlib.sha256(f"{account}:{reason}:{level}".encode()).hexdigest()[:24]
+        if not await bot.claim_once(uid,f"ext-risk:{tag}:{int(stamp.timestamp())//60}"):
+            return
+        notice=cards.Notice(kind,reason,masked(account),
+            f"{stamp:%H:%M UTC} · Extension estimate. No orders blocked.")
+        async with httpx.AsyncClient(timeout=5) as client:
+            await cards.send(bot,client,uid,notice)
+    except Exception as exc:
+        log.warning("Extension warning unavailable (%s)",type(exc).__name__)
+
+
+async def connector_allowed(uid,account=None):
+    if not released(uid):
+        return True
+    from app.services import community_bot as bot
+    try:
+        async with bot.engine.connect() as conn:
+            # The legacy close queue is chat scoped. Require coverage on every
+            # active extension link if the caller has no account identifier.
+            return bool(await conn.scalar(text(f"""SELECT bool_and({CONNECTOR_SUBSCRIBED})
+                FROM trading_accounts c WHERE c.user_id=:uid AND c.is_active
+                AND (CAST(:account AS text) IS NULL OR c.external_account_id=:account)
+                AND c.connector_type='fundingpips_extension'"""),
+                dict(uid=uid,account=account)))
+    except Exception as exc:
+        log.warning("Connector subscription unavailable (%s)",type(exc).__name__)
+        return False
+
+
+async def send_link(uid,key):
+    from app.services import community_bot as bot
+    async with bot.engine.begin() as conn:
+        claimed=await conn.scalar(text(f"""INSERT INTO telegram_alert_receipts(user_id,event_key)
+            SELECT c.user_id,:key FROM trading_accounts c WHERE c.user_id=:uid AND c.id=:id
+              AND c.is_active AND {CONNECTOR_SUBSCRIBED} ON CONFLICT DO NOTHING RETURNING 1"""),
+            dict(uid=uid,key=key,id=int(key.split(":")[1])))
+    if claimed:
+        async with httpx.AsyncClient(timeout=5) as client:
+            await cards.send(bot,client,uid,cards.Notice("linked","Account connected","Workspace",
+                "Coverage depends on your connector. /stop to mute."))
+
+
+async def send_event(uid, key):
+    """Re-read the event and claim before sending, including across both polling loops."""
+    from app.services import community_bot as bot
+    kind, raw_cid, *rest = key.split(":", 2)
+    cid = int(raw_cid)
+    if not released(uid):
+        return
+    async with bot.engine.begin() as conn:
+        row = (await conn.execute(text(f"""SELECT c.external_login,c.account_currency,
+              t.symbol,t.net_profit,t.close_time,now() AS stamp
+            FROM mtapi_connections c
+            LEFT JOIN mtapi_closed_positions t ON t.connection_id=c.id AND t.uid=:trade
+            LEFT JOIN telegram_alert_preferences p ON p.user_id=c.user_id
+            WHERE c.id=:cid AND c.user_id=:uid AND c.status='active' AND c.disconnected_at IS NULL
+              AND {SUBSCRIBED}
+              AND ((:linked AND c.created_at>=COALESCE(p.enabled_since,c.created_at))
+                OR (NOT :linked AND t.close_time BETWEEN greatest(c.created_at,p.enabled_since) AND now()))
+            FOR UPDATE OF c"""),dict(uid=uid,cid=cid,linked=kind=="mt",trade=rest[0] if rest else None))).mappings().first()
+        if not row or not await conn.scalar(text("""INSERT INTO telegram_alert_receipts(user_id,event_key)
+            VALUES (:uid,:key) ON CONFLICT DO NOTHING RETURNING 1"""),dict(uid=uid,key=key)):
+            return
+    suffix=masked(row["external_login"])
+    if kind=="mt":
+        notice=cards.Notice("linked","Match-Trader",suffix,"Check daily coverage in Guardian. /stop to mute.")
+    else:
+        symbol=row["symbol"] or ""
+        symbol=symbol if re.fullmatch(r"[A-Za-z0-9._-]{1,24}",symbol) else "Position"
+        cur=row["account_currency"] or ""
+        cur=cur if re.fullmatch(r"[A-Z]{3}",cur) else ""
+        net=row["net_profit"]
+        known=net is not None and net.is_finite()
+        recent=known and net<0 and row["stamp"]-row["close_time"]<=timedelta(minutes=3)
+        stamp=row["close_time"].astimezone(timezone.utc)
+        notice=cards.Notice("loss" if recent else "closed",
+            f"{cur} {net:,.2f}" if known else "Net unavailable",f"{symbol} · {suffix}",
+            ("Pause for 30 minutes. " if recent else "")+f"Closed {stamp:%b %d %H:%M UTC}. No orders blocked.",recent_loss=recent)
+    async with httpx.AsyncClient(timeout=5) as client:
+        await cards.send(bot,client,uid,notice)
+
+
+async def check():
+    from app.services import community_bot as bot
+    scope=cohort()
+    if not scope or not config.worker_enabled() or not os.getenv("TELEGRAM_BOT_TOKEN","").strip():
+        return
+    try:
+        await bot.account_pass(losses_only=True)
+    except Exception as exc:
+        log.warning("Loss notices unavailable (%s)",type(exc).__name__)
+    if not setup.enabled():
+        return
+    async with bot.engine.connect() as conn:
+        rows=(await conn.execute(text(f"""SELECT c.id,c.user_id,c.generation FROM mtapi_connections c
+            WHERE c.status='active' AND c.disconnected_at IS NULL AND (:scope='all' OR c.user_id=:scope)
+            AND {SUBSCRIBED} ORDER BY c.id"""),{"scope":scope})).all()
+    reader=ReadModels(lambda:bot.engine)
+    for cid,uid,generation in rows:
+        if not running(uid):
+            continue
+        try:
+            report=await reader.read_owned_progress(cid,uid,tz="UTC",setup_enabled=True)
+            async with bot.engine.connect() as conn:
+                now=await conn.scalar(text("SELECT clock_timestamp()"))
+            w=watch(report,cid,now)
+            if w and w.level:
+                await dispatch(bot,uid,cid,generation,w,report["currency"])
+        except Exception as exc:
+            log.warning("Account alert unavailable (%s)",type(exc).__name__)
+
+
+async def run():
+    while True:
+        try:
+            await check()
+        except Exception as exc:
+            log.warning("Account alert scan unavailable (%s)",type(exc).__name__)
+        await asyncio.sleep(5)
