@@ -160,6 +160,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-21 Pacific · Guardian Pro integration
+
+- Codex combined #296, #297, #298 and #305 on #304 in [draft #312](https://github.com/herauralite/trading-platform/pull/312) at `3fa65778`. Review this candidate once. Do not also merge the original stack. All 14 changed files matched the tested copy.
+- **Local PASS** for 201 workspace and 408 focused backend cases with 94 skips. See [the separate rehearsal and broker demo checklist](docs/qa-evidence/2026-12-21-pro-integration.md). Hosted PostgreSQL and browser results belong to #312.
+- **Execution HOLD.** A separate reviewer must check the combined candidate. Work and the owner still need an isolated demo, private login clearance and broker evidence before any pilot decision. No changes to production, billing, Discipline or launch permissions.
+
 ### 2026-12-21 Pacific · Guardian account menus
 
 - **FAIL on the #304 baseline in isolated QA.** When only one snapshot failed, its open menu continued to show “Synced” and could report “Within monitored limits”. The selected account was a different, healthy login.
