@@ -38,7 +38,7 @@ jobs:
             private-check -B /check/qa/e8-identity-offline.py
           docker run --rm --network none --entrypoint /bin/bash private-check -c 'if bash signed/run.sh; then exit 1; fi'
           sed 's|python -m uvicorn signed.server:create .*|CHECK_CASE="$CHECK_CASE" PYTHONPATH=/check/backend:/check/backend/signed python /tmp/check.py|; /--workers 1/d' qa/e8-private/run.sh > "$RUNNER_TEMP/check.sh"
-          for mode in prior-late prior-expiry prior-exposure same-expiry same-exposure; do
+          for mode in prior-assigned-expiry prior-assigned-exposure prior-assigned-replaced prior-outside prior-late prior-expiry prior-exposure same-expiry same-exposure; do
             echo "Testing $mode"
             docker run --rm --network none --cpus 1 --memory 1g --entrypoint /bin/bash \
             -e CHECK_CASE="$mode" -e QA_ASSIGNMENT=synthetic-pass-through \

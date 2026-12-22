@@ -20,16 +20,21 @@ start = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
 # Exercise both the original same-day path and a login that predates even
 # the sync engine's 48-hour reconciliation window.
 case = os.environ["CHECK_CASE"]
-assert case in ("same-expiry","same-exposure","prior-expiry","prior-exposure","prior-late")
+assert case in ("same-expiry","same-exposure","prior-expiry","prior-exposure","prior-late","prior-assigned-expiry","prior-assigned-exposure","prior-outside","prior-assigned-replaced")
 older = case.startswith("prior-")
 created = int((start.timestamp()+(-30*86400 if older else 600))*1000)
-credit = int((start.timestamp()+600)*1000) + 1000 if case=="prior-late" else created+1000
+created += 123
+assigned_case = case.startswith("prior-assigned")
+credit = int((start.timestamp()+600)*1000) + 1000 if assigned_case or case=="prior-late" else created+1000
+if case=="prior-outside":
+    credit = int((start.timestamp()+660)*1000) + 1
 os.environ.update(QA_OBSERVED=(now-timedelta(minutes=5)).isoformat(),
                   QA_RESET=(start+timedelta(days=1)).isoformat())
 
 class Fake:
     exposed = False
     history_calls = 0
+    ledger_id = "1"
 
     async def __aenter__(self):
         return self
@@ -66,7 +71,7 @@ class Fake:
         if older:
             await asyncio.sleep(.15)
         if left <= credit <= right:
-            return [schemas.LedgerEntry(id="1", amount=50000, type="DEPOSIT", timestamp=credit)]
+            return [schemas.LedgerEntry(id=self.ledger_id, amount=50000, type="DEPOSIT", timestamp=credit)]
         return []
 
 
@@ -104,22 +109,57 @@ async def transport_check():
 
 async def cleanup_check(app):
     await asyncio.wait_for(asyncio.shield(app.state.observation.task), timeout=5)
+    assert app.state.observation.trial_credit is None
     assert feed.crypto.KEYS_ENV not in os.environ and feed.gate.FLAG not in os.environ
     for table in ("mtapi_credentials", "guardian_e8_trial_rules"):
         assert await app.state.pool.fetchval("SELECT count(*) FROM " + table) == 0
 
 
-async def check_prior_evidence():
+async def check_prior_evidence(proof):
     observed = datetime.fromisoformat(os.environ["QA_OBSERVED"])
     async with feed.db.connect() as conn:
-        async def confirm(reason=None):
-            assert await feed.verify_history(conn, created, observed, 5000000) == reason
+        original = "late_credit" if assigned_case else None
+        async def confirm(reason=original):
+            actual = await feed.verify_history(conn, created, observed, 5000000)
+            assert actual == reason
         assert int((await conn.scalar(feed.text(
             "SELECT account_created_at FROM mtapi_connections WHERE id=1"))).timestamp()*1000) == created
         await confirm()
+        if assigned_case:
+            assert proof and proof.deposited == datetime.fromtimestamp(credit/1000, timezone.utc)
+            assert await feed.verify_history(conn, created, observed, 5000000,
+                assignment=(proof.absent, proof.assigned), login="12345") == proof
+            await proof.verify_snapshot(conn, {"u":feed.USER, "id":1})
+            for params in ({"u":"other","id":1}, {"u":feed.USER,"id":2}):
+                try:
+                    await proof.verify_snapshot(conn, params)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("wrong owner or connection accepted")
+            for op in ("UPDATE mtapi_ledgers SET revision=2",
+                       "UPDATE mtapi_ledgers SET amount=50000.001",
+                       "UPDATE mtapi_ledgers SET previous_raw='{}'",
+                       "INSERT INTO mtapi_pending_orders(connection_id,external_id,symbol,fetched_at)"
+                       " VALUES(1,'pending','TEST',now())",
+                       "UPDATE mtapi_ledgers SET external_id='replacement'",
+                       "UPDATE mtapi_ledgers SET entry_time=entry_time+interval '1 millisecond'",
+                       "UPDATE mtapi_sync_state SET snapshot_at=now()-interval '50 seconds' WHERE resource='pending_orders'",
+                       "UPDATE mtapi_history_intervals SET status='gap' WHERE resource='ledgers'",
+                       "INSERT INTO mtapi_ledgers(connection_id,external_id,entry_type,amount,entry_time,raw)"
+                       " VALUES(1,'extra','CLOSE_POSITION',0,now(),'{}')"):
+                txn = await conn.begin_nested()
+                await conn.execute(feed.text(op))
+                try:
+                    await proof.verify_snapshot(conn, {"u":feed.USER, "id":1})
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("changed snapshot accepted")
+                await txn.rollback()
         txn = await conn.begin_nested()
         await conn.execute(feed.text("UPDATE mtapi_ledgers SET entry_time=to_timestamp(CAST(:created AS bigint)/1000.0) + interval '48 hours'"), {"created": created})
-        await confirm()
+        await confirm(None)
         await conn.execute(feed.text("UPDATE mtapi_ledgers SET entry_time=entry_time + interval '1 millisecond'"))
         await confirm("late_credit")
         await txn.rollback()
@@ -174,6 +214,10 @@ def run():
             assigned_by=(start+timedelta(minutes=11)).isoformat(), observed=os.environ["QA_OBSERVED"],
             reset=os.environ["QA_RESET"], initial=5000000, entry=5000000, peak=5000000,
             daily_floor=4800000, dynamic_floor=4700000))
+        if assigned_case or case=="prior-outside":
+            proof = json.loads(os.environ["QA_ASSIGNMENT"])
+            proof.update(absent_at=(start+timedelta(minutes=8)).isoformat(), verify_late_credit=True)
+            os.environ["QA_ASSIGNMENT"] = json.dumps(proof)
     fake = Fake()
     feed.reader = lambda *args: fake
     app = server.build(HOST,CLIENT,SALT,server.digest(SALT+":"+str(UID)))
@@ -212,16 +256,37 @@ def run():
                     break
                 time.sleep(.1)
             raise AssertionError(state)
-        if case=="prior-late":
+        if case in ("prior-late","prior-outside"):
             wait(lambda s:s["stage"]=="stopped_sync")
-            assert c.get("/status").json()==dict(stage="stopped_sync", reason="late_credit", samples=0, lookups=0)
+            reason = "late_credit" if case=="prior-late" else "credit_outside_assignment"
+            assert c.get("/status").json()==dict(stage="stopped_sync", reason=reason, samples=0, lookups=0)
             assert c.post("/pair",json={}).status_code != 200
             c.portal.call(cleanup_check, app)
+            return
+        if case == "prior-assigned-replaced":
+            wait(lambda s:s["samples"] == 2)
+            pair = c.post("/pair",json={}).json()
+            path = "/guardian-pro/entry/browser/state"
+            auth = {"Authorization":"Guardian "+pair["key"]}
+            assert c.get(path,headers=auth).json()["state"] == "clear"
+            wait(lambda s:s["samples"] == 3)
+            # Replace the original with an otherwise identical record between
+            # full syncs. It would pass the amount and timestamp checks alone.
+            async def replace_deposit():
+                async with app.state.observation.lock:
+                    fake.ledger_id = "2"
+                    await app.state.pool.execute("UPDATE mtapi_ledgers SET external_id='2'")
+            c.portal.call(replace_deposit)
+            assert c.get(path,headers=auth).json()["state"] == "unverified"
+            wait(lambda s:s["stage"] == "stopped_flat")
+            assert c.get("/status").json()["reason"] == "opening_credit"
+            c.portal.call(cleanup_check, app)
+            assert c.get(path,headers=auth).status_code != 200
             return
         wait(lambda s:s["samples"] >= (4 if older else 2))
         if older:
             assert fake.history_calls >= 4
-            c.portal.call(check_prior_evidence)
+            c.portal.call(check_prior_evidence, app.state.observation.trial_credit)
         pair = c.post("/pair",json={}).json()
         assert set(pair)=={"key","label"} and pair["label"]=="2345"
         assert c.post("/pair",json={}).status_code == 403
@@ -231,6 +296,11 @@ def run():
         assert c.get(path,headers={"Authorization":"Guardian "+"a"*43}).status_code != 200
         result = c.get(path,headers=auth).json()
         assert result["state"] == "clear" and 0 < result["ttl"] <= 5 and len(result["binding"]) == 64
+        if assigned_case:
+            # No private evidence travels with the browser key. Ordinary
+            # (non-QA) reads of this very same grant must still fail closed.
+            assert c.portal.call(feed.gate.browser, pair["key"])["state"] == "unverified"
+            assert c.get(path,headers=auth).json()["state"] == "clear"
         if case.endswith("-expiry"):
             app.state.observation.until = time.monotonic()
             wait(lambda s:s["stage"] == "ended")

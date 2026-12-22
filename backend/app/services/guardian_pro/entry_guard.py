@@ -3,6 +3,7 @@
 Only server-owned observations affect the decision. No broker calls or account
 permission changes. A clear result is a short lease, never an order approval.
 """
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, localcontext
 import hashlib
@@ -118,7 +119,82 @@ def check_coverage(start, samples, spans):
         require(i == len(spans) or spans[i][0] >= right[0])
 
 
-def evidence(f, window, rows, samples):
+async def complete_trial_history(conn, cid, created_ms):
+    """Both feeds must cover every millisecond through the current summary."""
+    return await conn.scalar(text("""
+        WITH bounds AS (
+            SELECT int8range(CAST(:created AS bigint),
+                floor(extract(epoch FROM fetched_at)*1000)::bigint, '[]') AS needed
+            FROM mtapi_account_summary WHERE connection_id=:id
+        ), coverage AS (
+            SELECT resource, range_agg(int8range(range_from, range_to, '()'))
+                FILTER (WHERE status='done') AS ranges,
+                bool_and(status='done') AS complete
+            FROM mtapi_history_intervals
+            WHERE connection_id=:id AND resource IN ('closed_positions','ledgers')
+            GROUP BY resource
+        )
+        SELECT count(*)=2 FROM coverage CROSS JOIN bounds
+        WHERE complete AND ranges @> needed AND NOT isempty(needed)
+    """), {"created": created_ms, "id": cid})
+
+
+@dataclass(frozen=True)
+class TrialCredit:
+    """Private read-only observation only. No HTTP input or saved authorization."""
+    owner: str
+    connection: int
+    login: str
+    created: datetime
+    absent: datetime
+    assigned: datetime
+    observed: datetime
+    amount: Decimal
+    ledger_id: str
+    deposited: datetime
+
+    def verify_times(self, start):
+        require(all(t.utcoffset() == timedelta(0) for t in
+                    (self.created, start, self.absent, self.assigned, self.observed, self.deposited)))
+        require(self.created < start <= self.absent < self.deposited <= self.assigned <= self.observed)
+        require(self.assigned - self.absent <= timedelta(minutes=5))
+        require(self.deposited > self.created + progress.FUNDING_WINDOW)
+
+    async def verify_snapshot(self, conn, params):
+        # Run inside the same repeatable-read transaction as every decision.
+        require((self.owner, self.connection) == (params["u"], params["id"]))
+        require(await complete_trial_history(conn, self.connection, progress.ms(self.created)))
+        require(await conn.scalar(text("""
+            SELECT count(*)=1 AND bool_and(external_id=:ledger AND revision=1
+                AND previous_raw IS NULL AND entry_type='DEPOSIT'
+                AND entry_time=:at AND amount=:amount)
+                AND NOT EXISTS (SELECT 1 FROM mtapi_pending_orders WHERE connection_id=:id)
+                AND EXISTS (SELECT 1 FROM mtapi_sync_state WHERE connection_id=:id
+                    AND resource='pending_orders' AND last_error_code IS NULL AND consecutive_failures=0
+                    AND snapshot_at BETWEEN :observed AND now()
+                    AND snapshot_at > now() - interval '40 seconds')
+            FROM mtapi_ledgers WHERE connection_id=:id
+        """), dict(id=self.connection, ledger=self.ledger_id, at=self.deposited,
+                   amount=self.amount, observed=self.observed)))
+
+    def reconcile_flat(self, f, window, rows, samples, rec):
+        login, start, observed, _, size, base, _, peak = window
+        self.verify_times(start)
+        require(self.login == login and self.observed == observed and self.created == f.account_created_at)
+        require(self.amount == size == peak == base == f.balance == f.equity and f.floating == 0)
+        require(not rows and f.positions == [] and f.all_trades["entries"] == 0
+                and f.all_trades["net"] == 0 and f.all_trades["unvalued"] == 0)
+        require(samples and all(equity == balance == size for _, equity, balance in samples))
+        require(self.ledger_id.strip() and f.cash[0]["id"] == self.ledger_id and f.cash[0]["at"] == self.deposited)
+        require(rec["status"] == "incomplete" and rec["gaps"] == ["opening_credit_unverified"]
+                and rec["adds_up"] is True and rec["duplicates_ignored"] == 0)
+        # Only the flat trial decision can use this classification. Do not
+        # rewrite account creation, cash rows or the shared progress report.
+        return progress.reconcile(f, progress.Cash(funding=f.cash[0], flows=[], truncated=False,
+                                                  funding_basis="e8_assignment", opened=self.deposited))
+
+
+def evidence(f, window, rows, samples, *, trial_credit=None):
     _, start, observed, end, size, base, daily, dashboard_peak = window
     p = f.profile
     require(p["type"] == "trial" and p["status"] == "saved" and not p.get("firmRules"))
@@ -138,6 +214,8 @@ def evidence(f, window, rows, samples):
     require(len(f.cash) == 1 and not f.cash_truncated and f.cash[0]["type"] == "DEPOSIT"
             and f.cash[0]["amount"] == size and f.account_created_at <= f.cash[0]["at"] <= f.summary_at)
     rec = progress.build(f, "UTC")["reconciliation"]
+    if trial_credit is not None:
+        rec = trial_credit.reconcile_flat(f, window, rows, samples, rec)
     require(rec["status"] == "reconciled" and rec["adds_up"] is True and rec["gaps"] == []
             and tris._cash(rec["difference"]) == 0 and tris._cash(rec["broker_balance"]) == f.balance)
     require(len(rows) == f.all_trades["entries"] <= MAX_ROWS and not f.all_trades["unvalued"])
@@ -290,7 +368,7 @@ def rollover_cap(current, proposed, base):
     return min(current, ceiling)
 
 
-async def _measure(conn, params, row, window):
+async def _measure(conn, params, row, window, trial_credit=None):
     f = await progress.gather(conn, read_models.ReadModels(store.engine), params["id"], params["u"],
                               tz=progress.zone("UTC"), setup_enabled=True)
     if not f:
@@ -311,7 +389,10 @@ async def _measure(conn, params, row, window):
         WHERE connection_id=:id AND observed_at>=:start AND observed_at<=:cut
         ORDER BY observed_at LIMIT 50001"""), params)).all())
     reconcile_positions(observed["sizes"], f.positions, rows)
-    facts = evidence(f, window, rows, samples)
+    if trial_credit is not None:
+        require(not observed["sizes"] and not observed["recheck_after"])
+        await trial_credit.verify_snapshot(conn, params)
+    facts = evidence(f, window, rows, samples, trial_credit=trial_credit)
     if row.get("day_start") and row["day_start"] != start:
         require(start >= row["day_end"])
         if row["next_cap"] == 0:
@@ -335,7 +416,7 @@ async def _measure(conn, params, row, window):
                 revision=row["revision"], cap_cents=row["cap_cents"], next_cap=row["next_cap"], expires=expires)
 
 
-async def access(user, cid, *, change=None, pairing=False, digest=None):
+async def access(user, cid, *, change=None, pairing=False, digest=None, trial_credit=None):
     if not offered(user, cid) or not 0 < cid < 2**31:
         raise read_models.NotFound()
     params = {"u": user, "id": cid}
@@ -392,7 +473,7 @@ async def access(user, cid, *, change=None, pairing=False, digest=None):
                     raise store.Conflict()
                 return dict(state="off", revision=0)
             try:
-                result = await _measure(conn, params, row, window)
+                result = await _measure(conn, params, row, window, trial_credit)
             except (ValueError, KeyError, TypeError, ArithmeticError, OverflowError, AttributeError):
                 if change or pairing:
                     raise store.Conflict() from None
@@ -416,7 +497,7 @@ def fingerprint(key):
     return hashlib.sha256(key.encode("ascii")).hexdigest()
 
 
-async def browser(key):
+async def browser(key, *, trial_credit=None):
     if not enabled() or not re.fullmatch(r"[a-zA-Z0-9_-]{43}", key):
         raise read_models.NotFound()
     digest = fingerprint(key)
@@ -425,7 +506,7 @@ async def browser(key):
             WHERE browser_hash=:digest AND browser_until>clock_timestamp()"""), {"digest": digest})).first()
     if not owner:
         raise read_models.NotFound()
-    result = await access(*owner, digest=digest)
+    result = await access(*owner, digest=digest, trial_credit=trial_credit)
     decision = {"state": result["state"], "ttl": result.get("ttl", 0)}
     if result["state"] == "clear" and decision["ttl"] > 0:
         # No raw broker login in the status response, URL or extension storage.

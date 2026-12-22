@@ -1,5 +1,7 @@
 """Offline local regression checks. No server, database, credentials or external network."""
 import asyncio
+from dataclasses import replace
+from decimal import Decimal
 import hashlib
 import io
 import json
@@ -185,6 +187,84 @@ class Identity(unittest.IsolatedAsyncioTestCase):
             await self.stop("window", 0)
         with patch.dict(os.environ, QA_SIZE="10000"):
             await self.stop("cap")
+
+    async def test_late_credit_requires_explicit_narrow_assignment(self):
+        self.account["createTime"] = CREATED - 30*86400000
+        proof = self.assignment()
+        for value in (1, False, "true", None, True):
+            # Even a true opt-in cannot use the hour-wide fixture.
+            os.environ["QA_ASSIGNMENT"] = json.dumps(dict(proof, verify_late_credit=value))
+            await self.stop("assignment")
+        end = START + timedelta(minutes=5)
+        proof.update(assigned_by=end.isoformat(), verify_late_credit=True)
+        os.environ["QA_ASSIGNMENT"] = json.dumps(proof)
+        obs = feed.Observation()
+        await obs.verify_identity(SENTINEL, 10000)
+        self.assertEqual(obs.assignment, (START, end))
+        self.assertEqual(obs.login, ACCOUNT["login"])
+
+    async def test_deposit_boundaries(self):
+        old = CREATED - 30*86400000 + 123
+        created = datetime.fromtimestamp(old / 1000, timezone.utc)
+        ms = timedelta(milliseconds=1)
+        end = START + timedelta(minutes=4)
+        self.conn.scalar.return_value = True
+        self.conn.execute.return_value = MagicMock()
+        rows = self.conn.execute.return_value.mappings.return_value
+        async def read(at, *, proof=True):
+            rows.all.return_value = [dict(external_id="one", entry_type="DEPOSIT",
+                amount=Decimal(50000), entry_time=at, revision=1, original=True)]
+            return await feed.verify_history(self.conn, old, OBSERVED, 5000000,
+                assignment=(START, end) if proof else None, login=ACCOUNT["login"])
+        self.assertIsNone(await read(created+timedelta(hours=48)))
+        self.assertEqual(await read(created+timedelta(hours=48)+ms, proof=False), "late_credit")
+        self.assertEqual(await read(end, proof=False), "late_credit")
+        for at in (START-ms, START, end+ms):
+            self.assertEqual(await read(at), "credit_outside_assignment")
+        for at in (START+ms, end):
+            credit = await read(at)
+            self.assertIsInstance(credit, feed.gate.TrialCredit)
+            credit.verify_times(START)
+        self.conn.scalar.return_value = False
+        self.assertEqual(await read(end), "history_incomplete")
+
+    def test_reconcile_one_verified_flat_trial_only(self):
+        old = START - timedelta(days=30)
+        deposit = START + timedelta(minutes=2)
+        now = OBSERVED + timedelta(seconds=10)
+        size = Decimal(50000)
+        proof = feed.gate.TrialCredit(feed.USER, 1, "12345", old, START, deposit, OBSERVED, size, "one", deposit)
+        window = ("12345", START, OBSERVED, START+timedelta(days=1), size, size, Decimal(48000), size)
+        coverage = feed.progress.Coverage(synced_at=now, earliest_ms=feed.progress.ms(old))
+        profile = dict(type="trial", status="saved", size=dict(currency="USD",amount="50000"),
+                       trial=dict(daily=4,overall=6,target=6))
+        f = feed.progress.Facts(now, "USD", old, balance=size, equity=size, floating=Decimal(0),
+            summary_at=now, positions=[], closed=coverage, ledgers=coverage, setup_enabled=True,
+            floor_inputs_fresh=True, profile=profile, broker_name="E8 Markets",
+            cash=[dict(id="one", type="DEPOSIT", amount=size, at=deposit)],
+            day=dict(start=START,end=START+timedelta(days=1),date=START.date(),entries=0,positions=0,unvalued=0,net=Decimal(0)),
+            all_trades=dict(entries=0, positions=0, unvalued=0, net=Decimal(0)))
+        samples = [(now, size, size)]
+        def evidence(p=proof, facts=f, history=samples):
+            return feed.gate.evidence(facts, window, [], history, trial_credit=p)
+        with self.assertRaises(ValueError):
+            evidence(None)
+        self.assertEqual(evidence()[2], size)
+        self.assertEqual(feed.progress.build(f, "UTC")["reconciliation"]["gaps"], ["opening_credit_unverified"])
+        self.assertEqual(f.account_created_at, old)
+        for fields in (dict(login="98765"), dict(ledger_id="changed"), dict(created=START),
+                       dict(assigned=START+timedelta(minutes=6)), dict(absent=deposit),
+                       dict(observed=now), dict(amount=1), dict(deposited=deposit-timedelta(seconds=1))):
+            with self.assertRaises(ValueError):
+                evidence(replace(proof, **fields))
+        for fields in (dict(balance=size-Decimal(".001")), dict(equity=size+1), dict(floating=Decimal(1)),
+                       dict(cash_truncated=True), dict(cash=f.cash*2), dict(positions=[dict(volume=1)]),
+                       dict(all_trades=dict(f.all_trades,entries=1)), dict(ledgers=replace(coverage,stale=True)),
+                       dict(closed=replace(coverage,gaps=[(feed.progress.ms(old),feed.progress.ms(now))]))):
+            with self.assertRaises(ValueError):
+                evidence(facts=replace(f, **fields))
+        with self.assertRaises(ValueError):
+            evidence(history=[(OBSERVED, size-1, size)]+samples)
 
     async def test_owner_only_status(self):
         self.failure = ("/v1/account",403)

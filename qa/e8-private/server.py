@@ -168,7 +168,7 @@ def build(host, client, salt, owner):
         async with observation.lock:
             observation.valid()
             require(not observation.paired and observation.samples >= 2)
-            result = await guard.access(feed.USER, 1, pairing=True)
+            result = await guard.access(feed.USER, 1, pairing=True, trial_credit=observation.trial_credit)
             require(result["state"] == "clear")
             observation.paired = True
             return dict(key=result["pairing_key"], label=result["pairing_label"])
@@ -179,7 +179,7 @@ def build(host, client, salt, owner):
         require(observation.paired and re.fullmatch("Guardian [A-Za-z0-9_-]{43}", header))
         async with observation.lock:
             observation.valid()
-            result = await guard.browser(header.split()[1])
+            result = await guard.browser(header.split()[1], trial_credit=observation.trial_credit)
             observation.valid()
             if result["state"] == "clear":
                 observation.lookups += 1

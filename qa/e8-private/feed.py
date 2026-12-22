@@ -1,6 +1,7 @@
 """One Telegram owner, one flat trial, one short observation. No order client."""
 import asyncio
 import base64
+from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
@@ -102,6 +103,8 @@ def verify_assignment(raw, start, observed, reset, size, created_ms):
                     observed=observed.isoformat(), reset=reset.isoformat(),
                     initial=size, entry=size, peak=size,
                     daily_floor=size*96//100, dynamic_floor=size*94//100)
+    if type(proof) is dict and "verify_late_credit" in proof:
+        expected["verify_late_credit"] = True
     check(type(proof) is dict and set(proof) == set(expected) | {"absent_at", "assigned_by"})
     for field, value in expected.items():
         check(type(proof[field]) is type(value) and proof[field] == value)
@@ -109,45 +112,37 @@ def verify_assignment(raw, start, observed, reset, size, created_ms):
     check(all(t.utcoffset() == timedelta(0) for t in (start, observed, reset, absent, assigned)))
     check(start <= absent < assigned <= observed < reset)
     check(created_ms <= assigned.timestamp()*1000)
+    if proof.get("verify_late_credit"):
+        check(assigned - absent <= timedelta(minutes=5))
+        return absent, assigned
 
 
-async def verify_history(conn, created_ms, observed, size):
-    """Require completed, continuous ranges, including both boundary milliseconds.
-
-    A coverage start alone cannot prove an interior interval was fetched.
-    Count the original unfiltered ledger, including fees and adjustments.
-    """
-    complete = await conn.scalar(text("""
-        WITH bounds AS (
-            SELECT int8range(CAST(:created AS bigint),
-                floor(extract(epoch FROM fetched_at)*1000)::bigint, '[]') AS needed
-            FROM mtapi_account_summary WHERE connection_id=1
-        ), coverage AS (
-            SELECT resource, range_agg(int8range(range_from, range_to, '()'))
-                FILTER (WHERE status='done') AS ranges,
-                bool_and(status='done') AS complete
-            FROM mtapi_history_intervals
-            WHERE connection_id=1 AND resource IN ('closed_positions','ledgers')
-            GROUP BY resource
-        )
-        SELECT count(*)=2 FROM coverage CROSS JOIN bounds
-        WHERE complete AND ranges @> needed AND NOT isempty(needed)
-    """), {"created": created_ms})
-    if not complete:
+async def verify_history(conn, created_ms, observed, size, *, assignment=None, login=None):
+    """Return a stop reason, the standard path (None), or a pinned QA-only deposit."""
+    if not await gate.complete_trial_history(conn, 1, created_ms):
         return "history_incomplete"
-    credit = await conn.scalar(text("""
-        SELECT CASE WHEN count(*)=1 AND count(*) FILTER (WHERE entry_type='DEPOSIT'
-               AND amount*100=:size AND revision=1
-               AND entry_time >= to_timestamp(CAST(:created AS bigint)/1000.0)
-               AND entry_time <= :observed)=1 THEN min(entry_time) END
-        FROM mtapi_ledgers WHERE connection_id=1
-    """), {"size": size, "created": created_ms, "observed": observed})
-    if credit is None:
+    rows = (await conn.execute(text("""
+        SELECT external_id, entry_type, amount, entry_time, revision, previous_raw IS NULL AS original
+        FROM mtapi_ledgers WHERE connection_id=1 LIMIT 2
+    """))).mappings().all()
+    created = datetime.fromtimestamp(created_ms / 1000, timezone.utc)
+    amount = Decimal(size) / 100
+    if len(rows) != 1:
         return "opening_credit"
-    # Preserve the shared reconciliation policy, including its original clock.
-    if credit > datetime.fromtimestamp(created_ms/1000, timezone.utc) + progress.FUNDING_WINDOW:
+    row = rows[0]
+    credit = row["entry_time"]
+    if not (row["external_id"].strip() and row["entry_type"] == "DEPOSIT" and row["amount"] == amount
+            and row["revision"] == 1 and row["original"] and created <= credit <= observed):
+        return "opening_credit"
+    if credit <= created + progress.FUNDING_WINDOW:
+        return None
+    if not assignment or not login:
         return "late_credit"
-    return None
+    absent, assigned = assignment
+    if not absent < credit <= assigned:
+        return "credit_outside_assignment"
+    return gate.TrialCredit(USER, 1, login, created, absent, assigned, observed,
+                            amount, row["external_id"], credit)
 
 
 async def start():
@@ -172,6 +167,7 @@ class Observation:
         self.identity_step = "window"
         self.reason = None
         self.prior_creation = None
+        self.assignment = self.login = self.trial_credit = None
         self.samples = self.lookups = 0
         self.until = 0
         self.task = None
@@ -184,6 +180,7 @@ class Observation:
 
     async def retire(self, reason):
         self.stage = reason
+        self.assignment = self.login = self.trial_credit = None
         os.environ.pop(crypto.KEYS_ENV, None)
         os.environ.pop(gate.FLAG, None)
         async with db.begin() as conn:
@@ -241,7 +238,8 @@ class Observation:
             check(False)
         if proof:
             self.identity_step = "assignment"
-            verify_assignment(proof, start, observed, reset, size, profile.createTime)
+            self.assignment = verify_assignment(proof, start, observed, reset, size, profile.createTime)
+            self.login = login
         self.prior_creation = profile.createTime if prior else None
         return start, observed, reset, platform, profile, size
 
@@ -285,7 +283,14 @@ class Observation:
             check({"summary","pending_orders","closed_positions","ledgers"} <= result.keys())
         async with db.connect() as conn:
             if full and self.prior_creation is not None:
-                self.reason = await verify_history(conn, self.prior_creation, observed, int(os.environ["QA_SIZE"]))
+                result = await verify_history(conn, self.prior_creation, observed, int(os.environ["QA_SIZE"]),
+                                              assignment=self.assignment, login=self.login)
+                if isinstance(result, str):
+                    self.reason = result
+                elif self.samples and result != self.trial_credit:
+                    self.reason = "opening_credit"
+                else:
+                    self.trial_credit = result
                 check(self.reason is None)
             check(await conn.scalar(text("""SELECT balance * 100 = :size AND equity = balance
                 AND NOT EXISTS (SELECT 1 FROM mtapi_positions)
@@ -293,7 +298,7 @@ class Observation:
                 AND NOT EXISTS (SELECT 1 FROM mtapi_closed_positions)
                 FROM mtapi_account_summary WHERE connection_id=1"""), {"size": int(os.environ["QA_SIZE"])}))
         change = SimpleNamespace(cap_cents=cap, revision=0) if not self.samples else None
-        result = await gate.access(USER, 1, change=change)
+        result = await gate.access(USER, 1, change=change, trial_credit=self.trial_credit)
         check(result["state"] == "clear" and result["cap_cents"] == cap)
         self.samples += 1
         self.stage = "flat"
