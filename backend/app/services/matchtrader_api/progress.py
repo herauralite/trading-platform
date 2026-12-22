@@ -81,7 +81,7 @@ DEFINITIONS = {
     "daily_loss_higher": "Daily loss room = current equity - (opening reference - limit), with deposits and withdrawals since the reset taken out. Opening reference = the higher of the balance and the equity at the firm's reset. The limit is a percent of that reference (or a fixed amount). The opening balance is rebuilt from history (balance now - trades closed since the reset - cash since the reset). With no position open at the reset, opening equity equals opening balance and the reference is verified. With a position open, the equity at the reset is taken from the nearest balance/equity reading within 15 minutes (an estimate, never used for alerts) unless the trader has entered the firm's own opening figures for that day, which are then used and the reference is verified. A reading further away makes the reference stale; none at all makes it missing.",
     "opening_credit": "The opening credit is counted once, as the starting point, and never again as a deposit. It is the first DEPOSIT within 2 days of the account opening, or - for a broker that books the opening balance under another type - the earliest ledger entry, when it is positive, within 2 days of the opening, exactly the starting size the trader saved, and the ledger history is imported back to the opening.",
     "unexplained_entry": "A ledger entry of a type TaliTrade doesn't recognise is not treated as a deposit or withdrawal: it stays in the balance. Every figure it touches is Unconfirmed, with no percentage and no limit status, and the figure it would be if the entry were cash is shown beside it.",
-    "fee_entries": "COMMISSION and SWAP ledger rows are compared with the commission and swap the imported closed trades report inside their net result. When the two totals agree to the cent (and every trade's net result equals its profit plus commission plus swap), the rows restate costs already counted and are left out. Any part the trades don't account for - a standalone fee, or a fee on a position still open - can't be tied to a row, so it is kept in the balance as one unrecognised entry, and every figure measured across it is Unconfirmed.",
+    "fee_entries": "COMMISSION and SWAP ledger rows are compared with the commission and swap the imported closed trades report inside their net result. When the two totals agree to the cent (and every trade's net result equals its profit plus commission plus swap), the rows restate costs already counted and are left out. An extra verified debit stays in the balance as an unrecognised entry. If the fee breakdown is incomplete, the ledger amount remains a warning and is excluded from the reconstruction. Affected figures stay Unconfirmed.",
     "reconciliation": "Broker balance compared with opening credit + deposits + withdrawals + unrecognised entries + the net result of every imported closed trade, each ledger id counted once. Reconciled only when trade and ledger history are both imported back to the account opening, every trade has a net result, the opening credit is identified, no entry is unrecognised, and the two agree to the cent. The broker reports no total trade count, so the imported count is shown but can't be checked.",
 }
 ROW_DEFINITION = {"phase_target": "phase_target", "payout_target": "payout_target", "firm_min": "payout_target", "growth_target": "payout_target",
@@ -491,8 +491,8 @@ def fee_check(f: Facts) -> tuple[dict | None, dict | None]:
       read as a charge (nor a shortfall of charges as a credit). No entry is created, the reconstructed
       balance is not adjusted, and the reconciliation reports it as a gap.
     * ``insufficient_evidence`` - some trade has no net result or no fee breakdown, so the trades prove
-      nothing about the rows. The rows' own total (real ledger amounts, nothing derived) stays in the
-      balance as one unrecognised entry, and the reconciliation reports it as a gap."""
+      nothing about the rows. Keep their amount visible for warnings only. The net result may already
+      include it, so reconciliation must never book the amount again."""
     fees = f.fees
     if not fees or not fees.get("rows"):
         return None, None
@@ -523,7 +523,8 @@ def fee_check(f: Facts) -> tuple[dict | None, dict | None]:
         summary.update(status=status, unmatched_amount=money(left))
         if status != "unmatched":
             return summary, None
-    return summary, {"id": None, "type": FEE_RESIDUAL_TYPE, "amount": left, "at": fees["last"], "first_at": fees["first"], "fee_residual": True}
+    return summary, {"id": None, "type": FEE_RESIDUAL_TYPE, "amount": left, "at": fees["last"], "first_at": fees["first"], "fee_residual": True,
+                     "warning_only": summary["status"] == "insufficient_evidence"}
 
 
 def fee_attribution(f: Facts) -> dict | None:
@@ -795,7 +796,7 @@ def unexplained(row: dict, entries: list[dict], f: Facts) -> dict:
         # is counted neither way, and no "if it were cash" figure is offered (that figure would subtract
         # the opening balance a second time, the very error this guards against).
         info["possible_opening"] = {"amount": money(opening["amount"]), "at": iso(opening["at"])}
-    if row.get("measurable") and opening is None:
+    if row.get("measurable") and opening is None and not any(c.get("warning_only") for c in entries):
         if row.get("kind") == "target" and row.get("current") is not None:
             info["if_cash"] = {"current": money(D(row["current"]) - amt)}
         elif row.get("id") == "overall_drawdown" and row.get("remaining") is not None:
@@ -844,10 +845,13 @@ def reconcile(f: Facts, cash: Cash) -> dict:
     if cash.fees and cash.fees["status"] in ("unresolved", "insufficient_evidence"):
         gaps.append("fee_entries_unresolved")
     opening = cash.funding["amount"] if cash.funding else Decimal(0)
-    rebuilt = opening + flow_sum(deposits) + flow_sum(withdrawals) + flow_sum(cash.unknown) + trades_net
+    # An incomplete trade breakdown cannot establish an additional debit or credit.
+    booked = [c for c in cash.unknown if not c.get("warning_only")]
+    rebuilt = opening + flow_sum(deposits) + flow_sum(withdrawals) + flow_sum(booked) + trades_net
     diff = (f.balance - rebuilt) if f.balance is not None else None
     adds_up = None if diff is None else abs(diff) <= TOLERANCE
     coverage_gap = any(g for g in gaps if g not in ("unknown_entries", "opening_credit_unverified", "fee_entries_unresolved"))
+    coverage_gap = coverage_gap or len(booked) != len(cash.unknown)
     status = "reconciled" if adds_up and not gaps else "mismatch" if adds_up is False and not coverage_gap else "incomplete"
     return {
         "status": status, "adds_up": adds_up, "gaps": gaps,

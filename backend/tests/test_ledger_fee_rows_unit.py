@@ -68,6 +68,8 @@ def test_fees_that_trades_do_not_break_down_are_never_assumed_included():
     out = pg.build(account(fees(unproven=1)), "UTC")
     rec = out["reconciliation"]
     assert rec["unknown"]["amount"] == "-0.20" and rec["fee_entries"]["status"] == "insufficient_evidence"
+    assert (rec["status"], rec["reconstructed_balance"], rec["difference"]) == ("incomplete", "99587.63", "0.00")
+    assert "if_cash" not in row(out, "phase_target")["unexplained"]
     assert rec["fee_entries"]["trades_without_fee_breakdown"] == 1 and row(out, "phase_target")["status"] == "unconfirmed"
 
 
@@ -93,3 +95,11 @@ def test_a_credit_shortfall_is_never_booked_as_a_charge():
     assert rec["fee_entries"]["by_sign"] == {"debits_unmatched": "0.00", "credits_unmatched": "-5.00"}
     assert rec["unknown"]["count"] == 0 and rec["reconstructed_balance"] == "99587.63" and "fee_entries_unresolved" in rec["gaps"]
     assert "unexplained" not in row(out, "phase_target")
+
+def test_unverified_fee_credit_does_not_hide_independent_cash_or_claim_a_mismatch():
+    adjustment = {"id": "A", "type": "ADJUSTMENT", "amount": D("-5"), "at": NOW - timedelta(days=1)}
+    rec = pg.build(account(fees(ledger="2", trades="0", unproven=1),
+                           cash=[adjustment], balance="99584.63"), "UTC")["reconciliation"]
+    assert rec["status"] == "incomplete" and "fee_entries_unresolved" in rec["gaps"]
+    assert rec["reconstructed_balance"] == "99582.63" and rec["difference"] == "2.00"
+    assert rec["adds_up"] is False

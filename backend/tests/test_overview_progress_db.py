@@ -893,19 +893,27 @@ def test_sub_cent_fees_whose_signs_round_alike_but_whose_net_differs_leave_the_s
 
 
 @pytest.mark.parametrize("commission,swap,kind", [(None, -2, "SWAP"), (-2, None, "COMMISSION")])
-def test_missing_fee_component_is_not_a_verified_zero(ctx, monkeypatch, commission, swap, kind):
+@pytest.mark.parametrize("fills", [1, 2])
+def test_missing_fee_component_is_not_a_verified_zero(ctx, monkeypatch, commission, swap, kind, fills):
     """A matching net alone cannot confirm an incomplete fee breakdown."""
+    def partial_fills(now):
+        result = [closed("m1", "P1", now - DAY_MS, net=str(100 // fills - 2),
+                         profit=100 // fills, commission=commission, swap=swap)]
+        if fills == 2:
+            result.append(closed("m2", "P1", now - DAY_MS + 1000, net="50", profit=50, commission=0, swap=0))
+        return result
+
     async def scenario():
         body, _ = await fee_progress(
-            ctx, monkeypatch, balance=100098,
-            trades=lambda now: [closed("m1", "P1", now - DAY_MS, net="98", profit=100,
-                                       commission=commission, swap=swap)],
+            ctx, monkeypatch, balance=100098, trades=partial_fills,
             ledgers=lambda now: [{"id": "F1", "comment": "", "amount": -2,
                                   "timestamp": now - DAY_MS, "type": kind}])
         rec = body["reconciliation"]
         assert rec["fee_entries"]["status"] == "insufficient_evidence"
         assert rec["fee_entries"]["trades_without_fee_breakdown"] == 1
         assert "fee_entries_unresolved" in rec["gaps"]
-        assert rec["status"] != "reconciled"
+        assert rec["trade_count"]["closed_entries"] == fills
+        assert rec["status"] == "incomplete" and rec["adds_up"] is True
+        assert rec["reconstructed_balance"] == "100098.00" and rec["difference"] == "0.00"
 
     run_db(ctx, scenario)
