@@ -275,11 +275,19 @@ def run():
             async def replace_deposit():
                 async with app.state.observation.lock:
                     fake.ledger_id = "2"
-                    await app.state.pool.execute("UPDATE mtapi_ledgers SET external_id='2'")
+                    await app.state.pool.execute("""UPDATE mtapi_ledgers SET external_id='2',
+                        raw=jsonb_set(raw,'{id}',to_jsonb('2'::text))""")
             c.portal.call(replace_deposit)
             assert c.get(path,headers=auth).json()["state"] == "unverified"
             wait(lambda s:s["stage"] == "stopped_flat")
             assert c.get("/status").json()["reason"] == "opening_credit"
+            async def confirm_original_revision():
+                # The ID pin must catch a replacement even when the raw
+                # payload is consistent and revision checking alone passes.
+                assert await app.state.pool.fetchval("""SELECT count(*)=1 AND bool_and(
+                    external_id='2' AND raw->>'id'='2' AND revision=1 AND previous_raw IS NULL)
+                    FROM mtapi_ledgers""")
+            c.portal.call(confirm_original_revision)
             c.portal.call(cleanup_check, app)
             assert c.get(path,headers=auth).status_code != 200
             return
