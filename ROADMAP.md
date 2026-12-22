@@ -160,6 +160,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-21 Pacific · Guardian account menus
+
+- **FAIL on the #304 baseline in isolated QA.** When only one snapshot failed, its open menu continued to show “Synced” and could report “Within monitored limits”. The selected account was a different, healthy login.
+- **Local PASS** for [draft #310](https://github.com/herauralite/trading-platform/pull/310) at `a8ba7cda`. Both menus now follow the displayed login through failure and recovery, preserve focus and close on a changed identity. Codex verified 198 workspace and 221 frontend tests. A separate rehearsal with the #306 portal changes passed 200 workspace tests. Counts overlap. See [the browser run](https://github.com/herauralite/trading-platform/actions/runs/50946685058) and the PR for hosted results.
+- **Live acceptance BLOCKED.** Work and the designated demo operator still need [S1–S5](docs/RELEASE_VERIFICATION.md) on the approved candidate. Include a partial outage with another account selected. Independent review and owner approval remain open. No change to release holds.
+
 ### 2026-12-21 Pacific · Owner follow-up
 
 - Owner reports Neon deletion and execution approval. Work needs dated evidence and the approved action boundaries. No change to production scope.
