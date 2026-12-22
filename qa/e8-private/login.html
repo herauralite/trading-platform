@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guardian · Private check</title><style>
+*{box-sizing:border-box}body{background:#0c151d;color:#ecf5f5;font:16px/1.5 system-ui;margin:0;display:grid;min-height:100svh;place-items:center}
+main{width:min(92%,460px);padding:30px 0}small{color:#74e5cc;font-size:12px;font-weight:750;letter-spacing:2px}h1{font-size:34px;line-height:1.08;letter-spacing:-1px;margin:16px 0}p{color:#b6cad3}button,input{padding:14px;border-radius:14px;border:1px solid #36505c;width:100%;font:inherit;font-weight:650}
+button{background:#1d303f;color:white;cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #68e6c3}input{margin-top:6px;color:white;background:#17242d}
+button:hover,button[aria-pressed=true]{background:#81ebce;color:#0a2725}section{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+output{display:block;border-radius:18px;margin-top:20px;padding:20px;background:#193748;white-space:pre-line;font-size:18px;font-weight:650}
+output[data-lock=yes]{background:#6e2335;color:#fff}a{color:#91f2d9}#login{background:#81ebce;color:#0a2725}footer{margin-top:20px;color:#94acb9;font-size:14px}</style>
+<main><small>TALITRADE &nbsp; / &nbsp; PRIVATE QA</small><h1>Check Guardian</h1><p>Sign in with the Telegram account approved for this private test. Only the QA bot is used.</p>
+<button id="login" data-client="CLIENT_ID" data-nonce="NONCE_VALUE">Sign in with Telegram</button><p id="status" role="status"></p>
+<footer>E8 trial · Observation only. Use a separate read-only API key only after sign-in. No trades or blocking.</footer></main>
+<script src="https://oauth.telegram.org/js/telegram-login.js"></script><script src="/check.js"></script></html>
