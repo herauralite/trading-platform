@@ -578,3 +578,23 @@ test('demo check fails closed on approval loss, server error and changed account
   assert.equal(last.value,'')
   assert.equal(requests.length,count)
 })
+
+test('demo key errors use fixed copy and Back restores a valid draft',async t=>{
+  const f=liveFixture(),{dom,data,q,pro,btn,intercept}=f
+  t.after(()=>dom.window.close())
+  data.live.key_check_scope='c'.repeat(64)
+  await pro.open()
+  q('[data-rule="be_at"]').value='bad'
+  for(const [status,message] of [[401,/Sign in again/],[409,/Account status changed/],[429,/Wait ten minutes/],[503,/Service unavailable/]]){
+    btn('demo-key').click()
+    assert.match(q('#dialog').textContent,/five attempts per ten minutes/)
+    fillSecret(f)
+    intercept(()=>{throw Object.assign(Error('synthetic-fixture-credential'),{status})})
+    btn('check-key').click()
+    await turn()
+    assert.match(q('#dialog').textContent,message)
+    assert.doesNotMatch(q('#dialog').textContent,/synthetic-fixture-credential/)
+    btn('back-key').click()
+    assert.equal(q('[data-rule="be_at"]').value,'1')
+  }
+})

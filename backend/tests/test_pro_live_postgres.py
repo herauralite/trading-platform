@@ -695,6 +695,98 @@ async def test_demo_check_fences_relink_and_cannot_arm(linked, monkeypatch):
         return []
 
     monkeypatch.setattr(broker, "positions", relink)
-    with pytest.raises((Halt, store.Conflict, read_models.NotFound)):
+    with pytest.raises(Halt):
         await live.check_key(OWNER, 1, 0, token=TOKEN, scope=scope)
     assert not broker.writes and not await _secret(db) and not await _history(db)
+
+
+@pytest.mark.parametrize("case", ["ok", "denied", "timeout", "rate", "stop", "arm"])
+async def test_demo_check_real_adapter_only_reads(linked, monkeypatch, case):
+    import httpx
+    from app.services.guardian_pro.broker import Broker
+
+    db, _, fake, _ = linked
+    config = json.loads(os.environ[live.PREFIX+"EXECUTION_ACCOUNTS"])
+    config["1"]["firm_clearance"]["actions"] = "tighten_stops"
+    monkeypatch.setenv(live.PREFIX+"EXECUTION_ACCOUNTS", json.dumps(config))
+    scope = (await live.read(OWNER, 1))["key_check_scope"]
+    calls = []
+    payload = {
+        "/v1/platform-details": dict(platformUrl="https://example.invalid/", brokerName="Funding-Pips"),
+        "/v1/account": dict(login="12345", accessRight="FULL", accountType="DEMO", currency="USD"),
+        "/v1/positions": {"positions": []},
+    }
+
+    async def respond(req):
+        assert req.method == "GET" and not req.url.query and not req.content
+        assert req.url.host == "trader-api.match-trader.com" and req.url.scheme == "https"
+        assert req.headers["Authorization"] == "Bearer " + TOKEN
+        calls.append(req.url.path)
+        if case == "timeout":
+            raise httpx.ReadTimeout(TOKEN)
+        if case in ("denied", "rate"):
+            return httpx.Response(403 if case == "denied" else 429, text=TOKEN)
+        if req.url.path == "/v1/positions":
+            if case == "stop":
+                await live.change(OWNER, 1, "stop", 0)
+            if case == "arm":
+                with monkeypatch.context() as nested:
+                    nested.setattr(live, "Broker", fake)
+                    await _arm()
+        return httpx.Response(200, json=payload[req.url.path])
+
+    def adapter(token, *, limits, budget, guard):
+        assert guard is None
+        return Broker(token, limits=limits, transport=httpx.MockTransport(respond))
+
+    monkeypatch.setattr(live, "Broker", adapter)
+    checking = live.check_key(OWNER, 1, 0, token=TOKEN, scope=scope)
+    if case == "ok":
+        assert (await checking)["matched"]
+    elif case in ("stop", "arm"):
+        with pytest.raises(store.Conflict):
+            await checking
+    else:
+        with pytest.raises(BrokerError) as exc:
+            await checking
+        assert TOKEN not in str(exc.value)
+    assert calls == (list(payload) if case in ("ok", "stop", "arm") else ["/v1/platform-details"])
+    assert not fake.writes and bool(await _secret(db)) == (case == "arm")
+
+
+@pytest.mark.parametrize("reason", ["real", "expired", "missing", "halt", "active", "review", "paper"])
+async def test_demo_check_denies_before_opening_broker(linked, monkeypatch, reason):
+    db, _, _, _ = linked
+    key = live.PREFIX+"EXECUTION_ACCOUNTS"
+    config = json.loads(os.environ[key])
+    grant = config["1"]
+    grant["firm_clearance"]["actions"] = "tighten_stops"
+    monkeypatch.setenv(key, json.dumps(config))
+    state = await live.read(OWNER, 1)
+    scope, revision = state["key_check_scope"], 0
+    if reason in ("active", "review"):
+        revision = (await _arm())["revision"]
+        if reason == "review":
+            async with db.begin() as conn:
+                await conn.execute(text("UPDATE guardian_pro_live SET status='review', secret=NULL"))
+    elif reason == "paper":
+        async with db.begin() as conn:
+            await conn.execute(text("""INSERT INTO guardian_pro_paper
+                (user_id,connection_id,revision,generation,setup_version,checked_at,status,rules,reason,events)
+                VALUES (:u,1,1,1,0,now(),'watching','{}','fixture','[]')"""), {"u": OWNER})
+    elif reason == "real":
+        async with db.begin() as conn:
+            await conn.execute(text("UPDATE mtapi_connections SET account_type='REAL'"))
+        grant["account_type"] = grant["firm_clearance"]["account_type"] = "REAL"
+        monkeypatch.setenv(key, json.dumps(config))
+        assert "key_check_scope" not in await live.read(OWNER, 1)
+    elif reason == "expired":
+        grant["expires_at"] = "2001-01-01T00:00:00+00:00"
+        monkeypatch.setenv(key, json.dumps(config))
+    elif reason == "missing":
+        monkeypatch.delenv(key)
+    else:
+        monkeypatch.setenv(live.PREFIX+"HALT", "true")
+    monkeypatch.setattr(live, "Broker", lambda *a, **kw: pytest.fail("unexpected broker request"))
+    with pytest.raises(Halt if reason in ("expired", "missing", "halt") else store.Conflict):
+        await live.check_key(OWNER, 1, revision, token=TOKEN, scope=scope)

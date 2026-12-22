@@ -412,11 +412,15 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
   const demoButton=p=>canCheckKey(p)?button('demo-key','Check demo key'):''
   function demoKey(p){
     if(!canCheckKey(p)||!['edit','live'].includes(p.mode))return
-    if(p.mode==='edit')p.rules=readEditor(p)
+    if(p.mode==='edit'){
+      const draft=readEditor(p)
+      if(!problem(draft))p.rules=draft
+    }
     p.scope=p.data.live.key_check_scope
     paint(p,'key-check','<div class="gpLead"><h3>Check demo key</h3>'+
       '<p>Check the linked Match-Trader login and read open positions. No open trade is required.</p></div>'+
       '<p>Your sync key stays unchanged. This check cannot start a watch, move stops or confirm trading permissions. Guardian does not save this key.</p>'+
+      '<small>Key checks and watch starts share five attempts per ten minutes. You can always request a stop.</small>'+
       '<div class="gpOptions"><label>Demo API token<input type="password" data-broker-token autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="4096"></label></div>'+
       '<div class="gpActions">'+button('check-key','Check login only',true)+button('back-key','Back')+'</div>')
     observeKey(p)
@@ -437,18 +441,23 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     p.root.querySelectorAll('button,input').forEach(el=>el.disabled=true)
     notice(p,'Checking the demo login…')
     const guard=()=>valid(p)&&eligible(context())&&seq===readSeq
-    let matched=false
+    let matched=false, failure='Check the selected account, key permissions and sync status, then refresh.'
     try{
       const r=await request('/guardian-pro/live/'+p.id.slice(6),{token:p.token,method:'PUT',body,timeout:15000,guard})
       matched=r?.matched===true&&r.write_verified===false&&r.revision===body.revision
-    }catch{/* Suppress all provider responses, including echoed input. */}
-    finally{delete body.token;p.busy=false}
+    }catch(err){
+      // Never display a provider message or echoed input.
+      if(err?.status===401)failure='Sign in again before checking the key.'
+      else if(err?.status===429)failure='Too many attempts. Wait ten minutes before checking again.'
+      else if(err?.status===409)failure='Account status changed. Refresh Guardian before checking again.'
+      else if(err?.status>=500||err?.name==='AbortError')failure='Service unavailable. Check your account directly in Match-Trader.'
+    }finally{delete body.token;p.busy=false}
     if(!valid(p))return
     if(!guard())return open()
     paint(p,'key-check','<div class="gpLead"><h3 role="status">'+
       (matched?'Demo login matched':'Could not verify demo login')+'</h3><p>'+
       (matched?'Account and position reads passed. Stop update permissions remain unverified.':
-        'Check the selected account, key permissions and sync status, then refresh.')+'</p></div>'+
+        failure)+'</p></div>'+
       '<p>This check started no watch and saved no key. Your sync connection is unchanged.</p>'+
       button('back-key','Back to Guardian',true))
   }
