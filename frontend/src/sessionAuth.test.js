@@ -142,3 +142,9 @@ test('OIDC correlation values are cleared after callback completion or failure',
   assert.equal(fakeStorage.getItem(OIDC_STATE_KEY), null)
   assert.equal(fakeStorage.getItem(OIDC_ATTEMPT_KEY), null)
 })
+
+test('cancelled or ambiguous OIDC callbacks fail before exchange', () => {
+  for (const hash of ['#error=access_denied', '#id_token=a&state=s&error=', '#id_token=a&id_token=b&state=s', '#id_token=a&state=s&state=s']) {
+    assert.equal(parseOidcCallbackPayload(hash, { expectedState: 's', storedNonce: 'nonce' }).ok, false)
+  }
+})

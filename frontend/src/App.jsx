@@ -239,15 +239,14 @@ function App() {
     })
     if (oidc) {
       window.history.replaceState({}, document.title, window.location.pathname)
-      if (!oidc.ok) {
-        clearOidcCorrelation(sessionStorage)
+      const attempt = sessionStorage.getItem(OIDC_ATTEMPT_KEY)
+      clearOidcCorrelation(sessionStorage)
+      if (!oidc.ok || !attempt || !oidc.nonce) {
         clearSession()
-        setStatus(`Telegram OIDC callback rejected: ${oidc.error}`)
+        setStatus(`Telegram OIDC callback rejected: ${oidc.error || 'Missing sign-in attempt.'}`)
         setIsBootstrapping(false)
         return
       }
-      const attempt = sessionStorage.getItem(OIDC_ATTEMPT_KEY)
-      sessionStorage.removeItem(OIDC_ATTEMPT_KEY)   // single use
       void signInWithOidcToken(oidc.idToken, oidc.nonce, attempt)
       return
     }
@@ -452,7 +451,6 @@ function App() {
     } catch {
       setStatus('Telegram sign-in failed. Please retry.')
     } finally {
-      clearOidcCorrelation(sessionStorage)
       setIsBootstrapping(false)
     }
   }
@@ -824,7 +822,21 @@ function App() {
     return fetchMt5BridgeRegistrationStatus(sessionToken)
   }
 
+  const oidcStarting = useRef(false)
   const startOidcFlow = async () => {
+    if (oidcStarting.current) return
+    oidcStarting.current = true
+    try {
+      clearOidcCorrelation(sessionStorage)
+      await requestOidcAttempt()
+    } catch {
+      setStatus('Telegram sign in could not start. Please retry.')
+    } finally {
+      oidcStarting.current = false
+    }
+  }
+
+  const requestOidcAttempt = async () => {
     const cfg = telegramConfig
     if (!cfg?.oidcAuthorizeUrl || !cfg?.oidcClientId) {
       setStatus('Telegram OIDC is not configured by backend. Use widget mode or contact support.')

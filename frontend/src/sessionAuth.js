@@ -35,7 +35,10 @@ export function parseOidcCallbackPayload(hash, { expectedState = null, storedNon
   if (!hash || !hash.startsWith('#')) return null
   const params = new URLSearchParams(hash.slice(1))
   const idToken = params.get('id_token')
-  if (!idToken) return null
+  if (!params.has('id_token') && !params.has('error')) return null
+  if (params.has('error') || !idToken || params.getAll('id_token').length !== 1 || params.getAll('state').length > 1) {
+    return { ok: false, error: 'Invalid or cancelled OIDC callback.' }
+  }
 
   const state = params.get('state')
   if (!expectedState || !state) {

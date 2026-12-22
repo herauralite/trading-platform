@@ -1258,7 +1258,27 @@ async function showTelegramStep() {
   await maybeCompleteTelegramOidcCallback();
 }
 
+let telegramOidcStarting = false;
+function clearOidcAttempt() {
+  for (const key of [TALI_AUTH_STATE_KEY, TALI_AUTH_NONCE_KEY, TALI_AUTH_ATTEMPT_KEY, TALI_AUTH_FLOW_KEY]) {
+    sessionStorage.removeItem(key);
+  }
+}
+
 async function startTelegramOidcFlow() {
+  if (telegramOidcStarting) return;
+  telegramOidcStarting = true;
+  try {
+    clearOidcAttempt();
+    await requestTelegramOidcAttempt();
+  } catch (_) {
+    setGateTelegramError('Telegram sign in could not start. Please retry.');
+  } finally {
+    telegramOidcStarting = false;
+  }
+}
+
+async function requestTelegramOidcAttempt() {
   clearGateTelegramError();
   // The server issues the nonce and binds it to an attempt secret that only this tab keeps; the callback
   // must present both, once, within ten minutes.
@@ -1302,7 +1322,8 @@ function parseTelegramOidcCallbackFromLocation() {
   const idToken = params.get('id_token');
   const state = params.get('state');
   const error = params.get('error');
-  if (!idToken && !error) return null;
+  if (!params.has('id_token') && !params.has('error')) return null;
+  if (params.has('error') || !idToken || params.getAll('id_token').length !== 1 || params.getAll('state').length !== 1) return {error:true};
   return {
     idToken,
     state,
@@ -1322,18 +1343,12 @@ async function maybeCompleteTelegramOidcCallback() {
   if (!cb) return;
   clearTelegramOidcCallbackFromUrl();
 
-  if (cb.error) {
-    setGateTelegramError('Telegram sign in was cancelled or failed: ' + cb.error);
-    return;
-  }
-
-  const expectedState = sessionStorage.getItem(TALI_AUTH_STATE_KEY) || '';
-  const expectedNonce = sessionStorage.getItem(TALI_AUTH_NONCE_KEY) || '';
-  const attempt = sessionStorage.getItem(TALI_AUTH_ATTEMPT_KEY) || '';
-  // The attempt is single use: forget it now so a reload cannot post it twice.
-  sessionStorage.removeItem(TALI_AUTH_ATTEMPT_KEY);
-  if (!cb.state || cb.state !== expectedState) {
-    setGateTelegramError('Telegram sign in failed state validation. Please retry.');
+  const expectedState = sessionStorage.getItem(TALI_AUTH_STATE_KEY);
+  const expectedNonce = sessionStorage.getItem(TALI_AUTH_NONCE_KEY);
+  const attempt = sessionStorage.getItem(TALI_AUTH_ATTEMPT_KEY);
+  clearOidcAttempt();
+  if (cb.error || !attempt || !expectedNonce || !cb.state || cb.state !== expectedState) {
+    setGateTelegramError('Telegram sign in could not be verified. Please retry.');
     return;
   }
 
@@ -1359,9 +1374,6 @@ async function maybeCompleteTelegramOidcCallback() {
       setGateTelegramError(msg);
       throw new Error(msg);
     }
-    sessionStorage.removeItem(TALI_AUTH_STATE_KEY);
-    sessionStorage.removeItem(TALI_AUTH_NONCE_KEY);
-    sessionStorage.removeItem(TALI_AUTH_FLOW_KEY);
     await finishTelegramLogin(data);
   } catch (e) {
     document.getElementById('gate-signing').style.display = 'none';
