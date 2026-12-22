@@ -31,6 +31,9 @@ jobs:
           done
       - name: Verify disposable PostgreSQL, identity, caps and browser behavior
         run: |
-          docker run --rm --cpus=1 --memory=2000000000 --network none --shm-size=64m \
+          # With no interface Chromium reports offline and the workspace refuses
+          # sign-in before sending a request. Provide a route with loopback DNS.
+          # Chromium blocks all non-loopback resolution and tests intercept requests.
+          docker run --rm --cpus=1 --memory=2000000000 --network bridge --dns 127.0.0.1 --shm-size=64m \
             --add-host www.talitrade.com:127.0.0.1 --add-host api.talitrade.com:127.0.0.1 \
             --add-host oauth.telegram.org:127.0.0.1 -e RAILWAY_ENVIRONMENT_NAME=guardian-qa guardian-private
