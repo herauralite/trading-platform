@@ -90,12 +90,12 @@ root = ET.parse(sys.argv[2])
 cases = root.findall(".//testcase")
 if not cases or any(root.findall(".//"+kind) for kind in ("skipped", "error", "failure")):
     raise SystemExit("Incomplete suite")
-if len(cases) != {"identity": 34, "caps": 13, "browser": 4}[sys.argv[1]]:
+if len(cases) != {"identity": 34, "caps": 36, "browser": 4}[sys.argv[1]]:
     raise SystemExit("Unexpected test count")
 print("GUARDIAN_QA", sys.argv[1], "passed", len(cases))
 PY
 }
 run_suite identity tests/test_telegram_webapp_auth.py tests/test_widget_and_guardian_delivery.py::test_widget_expiry_one_time_use_and_private_logs
-run_suite caps tests/test_pro_entry_guard.py
+run_suite caps tests/test_pro_entry_guard.py tests/test_entry_engine.py
 run_suite browser tests/guardian_pro_browser.py
 echo 'GUARDIAN_QA complete'
