@@ -5,7 +5,7 @@
     daily_cap:'Daily loss cap reached. Paused until the verified reset.',
     two_losses:'Two consecutive losses. Paused until the verified reset.',
     cooldown:'Cooling down after a loss. Wait 30 minutes from the close.',
-    unverified:'Waiting for verified data. Check Guardian, renew pairing or remove it in the extension popup.',
+    unverified:'Entries paused. Waiting for verified data. Check Guardian, renew pairing or remove it in the extension popup.',
     account:'Cannot verify this demo. Switch to the paired login. Entries paused.',
     clear:'No entry pause reported. Broker limits still apply.'
   }

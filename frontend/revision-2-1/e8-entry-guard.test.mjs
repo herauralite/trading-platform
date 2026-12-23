@@ -229,3 +229,14 @@ test('explicit new-entry confirmations pause, ambiguous sides and protective edi
     }
   }
 })
+test('wording never claims more protection than the pilot has',()=>{
+  const read=path=>readFileSync(new URL(path,import.meta.url),'utf8')
+  const panel=read('./protection.js')
+  // The panel cannot see whether a browser is paired, so it cannot say entries are paused.
+  assert.match(panel,/unverified:'Data unverified · check the browser banner'/)
+  assert.match(panel,/Temporary pilot limit:<\/strong> in a paired browser, entries stay paused while any position is open/)
+  assert.equal(panel.split('Fast monitoring must be running.').length,3)
+  assert.doesNotMatch(panel,/eight seconds old/)
+  assert.match(script,/unverified:'Entries paused while a position is open or data is unverified\./)
+  assert.match(read('../../extension/entry-guard.js'),/unverified:'Entries paused\. Waiting for verified data\./)
+})

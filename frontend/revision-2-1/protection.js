@@ -634,7 +634,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
   // Each provider has its own extension and grant. An unknown provider has no panel.
   const extensionIds={fundingpips:'aigdpcmfcnnjkbdikpnblooomhjlkcao',e8:'hphdoffoflpicfimmmjhogjjinmjlfln'}
   const entryGuard=p=>p.data?.entry_guard===true&&Object.hasOwn(extensionIds,p.data.entry_provider)?p.data.entry_provider:null
-  const entryLabels={off:'No cap set',unverified:'Data unverified · entries paused',daily_cap:'Daily cap reached',
+  const entryLabels={off:'No cap set',unverified:'Data unverified · check the browser banner',daily_cap:'Daily cap reached',
     cooldown:'30-minute cooldown',two_losses:'Two losses · done for the day',clear:'No pause reported'}
   function extensionMessage(provider,message){
     return new Promise((resolve,reject)=>{
@@ -694,7 +694,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
         const actionGrid='<div class="gpActions" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch">'
         paint(p,'entry','<div class="gpLead"><h3>Daily cap &amp; cooldown</h3>'+
           '<div role="status" style="border-left:3px solid currentColor;padding:10px 12px;margin:12px 0;border-radius:6px;background:var(--bg);color:'+
-          (paused?'var(--amber)': 'var(--text)')+'"><strong>'+(paused?'PAUSE · ':'')+(d.state==='unverified'?'Data unverified · check the browser banner':entryLabels[d.state])+'</strong></div></div>'+
+          (paused?'var(--amber)': 'var(--text)')+'"><strong>'+(paused?'PAUSE · ':'')+entryLabels[d.state]+'</strong></div></div>'+
           (active?'<div class="gpGuide" style="position:static;margin-bottom:12px"><strong>'+dollars(d.cap_cents)+' daily cap · '+room+' remaining</strong>'+
             (d.until?'<p>Paused until '+e(stamp(d.until))+' at the earliest.</p>':'')+
             (d.reset?'<p>Firm reset · '+e(stamp(d.reset))+'</p>':'')+
@@ -704,7 +704,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
           '<p>Guardian uses the tighter of your cap and E8’s limits, including open losses. Lowering your cap takes effect now. Raising it or turning it off waits until reset.</p>'+
           '<details><summary>When entries pause</summary><ul class="gpSummary"><li>One loss → pause for 30 minutes.</li><li>Two losses in a row or the cap → stop until reset. Only a win clears the streak.</li><li>Entries within five seconds count together until a position closes. Cooldown starts after the last leg closes.</li></ul></details>'+
           '<p class="protectionOff"><strong>Browser only</strong> · Pair a dedicated profile and check the E8 banner. Guardian pauses recognized entry buttons. Other apps, shortcuts, external charts and pending orders can still trade. Verify exits and stop edits before use. Open positions and sync delays can take losses past your cap. A brief dip between readings can be missed.</p>'+
-          '<small>With open positions, entries pause when equity is eight seconds old. Stale data, login mismatches and reset also pause entries. Verify the next day and pair again to resume.</small>'+
+          '<small><strong>Temporary pilot limit:</strong> in a paired browser, entries stay paused while any position is open. E8 equity cannot yet be read often enough to check them safely. Exits and stop edits are not paused. Fast monitoring must be running. Stale data, login mismatches and reset also pause entries. Verify the next day and pair again to resume.</small>'+
           '<details><summary>How pairing works</summary><p>The extension receives a status-only key and the last four digits of the account. It checks the full login locally. Pairing replaces this profile’s previous guard. The pause applies to every E8 tab here. Embedded E8 frames stay paused. Remove pairing in the extension.</p></details>'+
           '<label class="gpConsent"><input type="checkbox" data-entry-consent><span>I understand this is a browser restriction and authorize the selected change.</span></label>'+
           '<div class="gpActions">'+button('entry-save',active?'Update cap':'Save cap',true)+'</div>'+
@@ -721,7 +721,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
           '<p>Uses equity from the verified daily reference, including open P&amp;L. The tighter firm limit applies. Reductions apply now. Increases and turning off wait for the next verified reset.</p>'+
           '<ul class="gpSummary"><li>One losing attempt pauses new entries for 30 minutes.</li><li>Two consecutive losses or the cap pause entries until reset. A win resets the streak, a scratch does not.</li><li>Positions opened together within five seconds count once. Cooldown starts after the last leg closes. A new entry after a close starts a new attempt.</li></ul>'+
           '<p class="protectionOff">Pair the extension to block recognized new-order buttons in every FundingPips web tab of this browser profile. Use a dedicated profile for this account. Other tabs, apps, shortcuts and existing pending orders may still trade. Exits and stop edits stay available. Delayed data, gaps and open trades can take losses past the cap.</p>'+
-          '<small>Pairing lasts 24 hours. Missing or stale data pauses recognized entries. Re-pair after expiry. The extension receives a status-only credential and the last four login digits. It checks the full visible demo login locally before allowing recognized entries. A missing or different login keeps entries paused. Pairing replaces the previous guard in this profile. Confirm its banner in FundingPips.</small>'+
+          '<small>Pairing lasts 24 hours. Fast monitoring must be running. Missing or stale data pauses recognized entries. If equity goes unread for 75 seconds with a position open, they stay paused until the next verified reset. Re-pair after expiry. The extension receives a status-only credential and the last four login digits. It checks the full visible demo login locally before allowing recognized entries. A missing or different login keeps entries paused. Pairing replaces the previous guard in this profile. Confirm its banner in FundingPips.</small>'+
           '<label class="gpConsent"><input type="checkbox" data-entry-consent><span>I understand this is a browser restriction and authorize the selected change.</span></label>'+
           '<div class="gpActions">'+button('entry-save',active?'Update cap':'Save cap',true)+
           (active?button('entry-pair','Pair this browser')+button('entry-off','Turn off at reset'):'')+
@@ -732,7 +732,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     }catch{
       if(!valid(p))return
       paint(p,'entry','<p role="alert">'+(pair?'Pairing unconfirmed. Check the TaliTrade '+(isE8?'E8 ':'')+'extension and refresh.':
-        'Could not confirm settings. Check the demo login, firm reset, loss rules and current sync.')+
+        'Could not confirm settings. Check the demo login, firm reset, loss rules and that fast monitoring is running.')+
         ' Verify your broker directly.</p>'+button('entry','Refresh')+button('reload','Back to Guardian'))
     }finally{p.busy=false}
   }

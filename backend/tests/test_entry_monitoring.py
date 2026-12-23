@@ -3,6 +3,7 @@
 Synthetic accounts, a scripted broker and disposable databases only.
 """
 import asyncio
+import functools
 
 import pytest
 from sqlalchemy import text
@@ -161,19 +162,53 @@ class Fleet:
         async with self.c.db.connect() as conn:
             return await entry_guard.monitored(conn, {"u": ALICE, "id": cid}, pips, exposed)
 
-    async def round(self, age=0):
+    async def leases(self):
+        return (await self.sql("SELECT count(*) FROM mtapi_connections WHERE lease_owner IS NOT NULL")).scalar()
+
+    async def round(self, age=0, factory=None):
         """Let `age` seconds pass for every stored reading and schedule, then run one worker round."""
         await self.sql("""UPDATE mtapi_sync_state SET last_attempt_at=last_attempt_at-make_interval(secs=>:n),
             last_success_at=last_success_at-make_interval(secs=>:n), snapshot_at=snapshot_at-make_interval(secs=>:n)""", n=age)
         await self.sql("""UPDATE mtapi_connections SET next_live_sync_at=next_live_sync_at-make_interval(secs=>:n),
             next_history_sync_at=next_history_sync_at-make_interval(secs=>:n)""", n=age)
         self.c.broker.requests.clear()
-        await worker.run_due_once(self.c.store, client_factory=self.c.factory)
+        await worker.run_due_once(self.c.store, client_factory=factory or self.c.factory)
         return [(path.rsplit("/", 1)[-1], token) for _, path, _, token in self.c.broker.requests]
+
+
+class Stuck:
+    """Clients that never get an answer, for every account or only one."""
+    timings = ()
+
+    def __init__(self, c, only=None):
+        self.c, self.only, self.count = c, only, 0
+
+    def factory(self, token, *args, **kw):
+        return self if self.only in (None, token) else self.c.factory(token, *args, **kw)
+
+    async def __aenter__(self):
+        self.count += 1
+        return self
+
+    async def __aexit__(self, *_):
+        pass
+
+    def __getattr__(self, name):
+        async def call(*_, **__):
+            await asyncio.Event().wait()
+        return call
+
+    async def reached(self, n):
+        for _ in range(100):
+            if self.count >= n:
+                return
+            await asyncio.sleep(.05)
+        raise AssertionError(f"only {self.count} passes started")
 
 
 @pytest.fixture
 def fleet(ctx, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(worker, "ROUND_SECONDS", 10)                # these rounds must finish before they are judged
     return Fleet(ctx, monkeypatch)
 
 
@@ -265,36 +300,83 @@ def test_worker_killed_mid_pass_stops_reporting_until_the_lease_expires(ctx, fle
 
 
 @sync_db
-def test_clean_shutdown_releases_the_lease_for_the_next_worker(ctx, fleet):  # noqa: F811
+def test_clean_shutdown_releases_the_lease_for_the_next_worker(ctx, fleet, monkeypatch):  # noqa: F811
     async def scenario():
         await fleet.start()
-        entered, hold = asyncio.Event(), asyncio.Event()
-
-        class Slow:
-            timings = ()
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *_):
-                pass
-
-            def __getattr__(self, name):
-                async def call(*_, **__):
-                    entered.set()
-                    await hold.wait()
-                return call
-
-        task = asyncio.create_task(worker.run_due_once(ctx.store, client_factory=lambda *_: Slow()))
-        await asyncio.wait_for(entered.wait(), 5)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, 10)
-        assert (await fleet.sql("SELECT count(*) FROM mtapi_connections WHERE lease_owner IS NOT NULL")).scalar() == 0
-        due = (await fleet.sql("SELECT extract(epoch FROM next_live_sync_at-now()) FROM mtapi_connections WHERE id=:id", id=fleet.ids[0])).scalar()
+        stuck = Stuck(ctx)
+        monkeypatch.setattr(worker, "ROUND_SECONDS", .1)
+        with monkeypatch.context() as patch:
+            patch.setattr(worker, "run_due_once", functools.partial(worker.run_due_once, client_factory=stuck.factory))
+            task = asyncio.create_task(worker.worker_loop(asyncio.Event(), ctx.store))
+            await stuck.reached(2)
+            assert await fleet.leases() == 2
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 10)
+        assert not worker._running and await fleet.leases() == 0
+        due = (await fleet.sql("SELECT max(extract(epoch FROM next_live_sync_at-now())) FROM mtapi_connections")).scalar()
         assert due <= config.FAST_FLAT_SECONDS
+        monkeypatch.setattr(worker, "ROUND_SECONDS", 10)
         await fleet.round(6)
-        assert await fleet.watched(fleet.ids[0])
+        assert await fleet.watched(fleet.ids[0]) and await fleet.watched(fleet.ids[1])
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_a_hung_account_does_not_age_the_others(ctx, fleet, monkeypatch):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        a, b = fleet.ids
+        await fleet.round()
+        stuck = Stuck(ctx, only=TOKEN_A)
+        monkeypatch.setattr(worker, "ROUND_SECONDS", .3)
+        try:
+            for _ in range(3):
+                ratelimit._budgets.clear()
+                assert ("positions", TOKEN_B) in await fleet.round(10, stuck.factory)
+                # A pass can outlive its lease. The next round must still not start a second one.
+                await fleet.sql("UPDATE mtapi_connections SET lease_expires_at=now()-interval '1 second' WHERE id=:id", id=a)
+            assert stuck.count == 1                                 # never a second pass for the same account
+            assert await fleet.watched(b) and not await fleet.watched(a)
+        finally:
+            await worker.stop_running()
+        assert await fleet.leases() == 0
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_a_hung_chart_does_not_hold_up_accounts(ctx, fleet, monkeypatch):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        owners, hold = [], asyncio.Event()
+
+        async def chart(store, *, client_factory, owner):
+            owners.append(owner)
+            await hold.wait()
+        monkeypatch.setattr(worker.config, "market_data_enabled", lambda: True)
+        monkeypatch.setattr(worker.market, "run_due_once", chart)
+        monkeypatch.setattr(worker, "ROUND_SECONDS", .3)
+        try:
+            for _ in range(3):
+                ratelimit._budgets.clear()
+                assert ("positions", TOKEN_A) in await fleet.round(10)
+            assert len(owners) == 1 and await fleet.watched(fleet.ids[0])
+        finally:
+            await worker.stop_running()
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_accounts_keep_their_original_turns_without_a_guard(ctx, fleet, monkeypatch):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        monkeypatch.delenv(pips.FLAG)
+
+        async def never(*_):
+            raise AssertionError("isolated")
+        monkeypatch.setattr(worker, "_isolated_round", never)
+        assert {token for _, token in await fleet.round()} == {TOKEN_A, TOKEN_B}
+        assert not worker._running
     run_db(ctx, scenario)
 
 
@@ -310,3 +392,43 @@ def test_paused_or_other_owners_accounts_are_not_monitored(ctx, fleet):  # noqa:
         ctx.broker.accounts[TOKEN_A]["positions"] = [position("1")]
         assert ("account-summary", TOKEN_A) in await fleet.round(31)  # back to the routine cadence
     run_db(ctx, scenario)
+
+
+def test_steady_monitoring_is_never_refused_beside_an_open_live_chart(settings):
+    """Ten simulated minutes against the real limiter, with every account request the plan counts."""
+    now = [0.0]
+    budget = ratelimit.AccountRateBudget(clock=lambda: now[0])
+    live = dict(low_priority=True, live=True)
+    due = {"positions": 0, "full": 0, "trades": 0, "routine": 0, "quotes": 3, "candles": 5, "symbols": 7}
+    refused, chart, peak = [], [0, 0], 0
+
+    def ask(paths, **kind):
+        for path in paths:
+            try:
+                budget.reserve("/v1/"+path, **kind)
+                chart[0] += bool(kind)
+            except ratelimit.BudgetExhausted:
+                chart[1] += bool(kind)
+                if not kind:
+                    refused.append((now[0], path))
+    while now[0] < 600:
+        if now[0] >= due["positions"]:
+            budget.set_fast_monitor(True)
+            ask(["positions"])
+            due["positions"] = now[0]+config.FAST_OPEN_SECONDS
+            for name, paths in (("full", ("account-summary", "pending-orders")), ("trades", ("closed-positions", "ledgers"))):
+                if now[0] >= due[name]:
+                    ask(paths)
+                    due[name] = now[0]+config.FAST_FULL_SECONDS
+        if now[0] >= due["routine"]:
+            ask(["closed-positions", "ledgers"])
+            due["routine"] = now[0]+config.history_interval_seconds()
+        for name, every in (("quotes", 15), ("candles", 60), ("symbols", 300)):
+            if now[0] >= due[name]:
+                ask([name], **live)
+                due[name] = now[0]+every
+        peak = max(peak, len(budget._trim("*", now[0])))
+        now[0] += 0.2
+    # The chart yields when the account is near its ceiling. Protection reads never do.
+    assert not refused and chart[0] and chart[1]
+    assert peak <= ratelimit.DEFAULT_GLOBAL_PER_MINUTE

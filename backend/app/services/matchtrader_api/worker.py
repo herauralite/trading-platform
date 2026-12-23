@@ -7,6 +7,9 @@ Order of work in one round:
    - and after each one, any live work that fell due in the meantime.
 So one account's import cannot hold up live balances, its own or anyone else's, for longer than
 one bounded history pass.
+
+While a Guardian entry guard is enabled, accounts run beside each other instead, so a provider that
+stops answering for one account cannot age the others past their protection limits.
 """
 from __future__ import annotations
 
@@ -64,11 +67,57 @@ async def _history_pass(store: SqlStore, owner: str, connection_id: int, client_
     await _pass(store, owner, connection_id, client_factory, live=False, history=True)
 
 
+# Used only while an entry guard is enabled. Passes still running from earlier rounds, by connection (0 is the chart round).
+_running: dict[int, asyncio.Task] = {}
+MAX_RUNNING, ROUND_SECONDS = 16, 1.0
+
+
+def _isolated() -> bool:
+    """One hung provider reply lasts 15 seconds. In turn, a few of those would age every guarded account past its limit."""
+    from app.services.guardian_pro import entry_guard
+    return entry_guard.enabled()
+
+
+async def _account(store: SqlStore, owner: str, d: dict, client_factory) -> None:
+    if d["live_due"] or d["sync_requested"]:
+        await _live_pass(store, owner, d["id"], client_factory)
+    if d["history_due"]:
+        await _history_pass(store, owner, d["id"], client_factory)
+
+
+async def _isolated_round(store: SqlStore, owner: str, due: list[dict], client_factory) -> None:
+    """Start every due account beside the others, never one account twice, and leave slow ones running."""
+    for d in due:
+        if d["id"] not in _running and len(_running) < MAX_RUNNING:
+            _running[d["id"]] = asyncio.create_task(_account(store, owner, d, client_factory))
+    if _running:
+        await asyncio.wait(_running.values(), timeout=ROUND_SECONDS)
+    if config.market_data_enabled() and 0 not in _running:
+        # Its own lease owner: sharing the round's would let a chart and an account pass hold one lease together.
+        _running[0] = asyncio.create_task(market.run_due_once(store, client_factory=client_factory, owner=engine.new_owner()))
+    for cid in [cid for cid, task in _running.items() if task.done()]:
+        task = _running.pop(cid)
+        if not task.cancelled() and task.exception():
+            logger.error("matchtrader account pass failed connection=%s error_type=%s", cid, type(task.exception()).__name__)
+
+
+async def stop_running() -> None:
+    """Cancel passes left running so each releases its lease before the process exits."""
+    tasks = list(_running.values())
+    _running.clear()
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
 async def run_due_once(store: SqlStore, *, client_factory=engine.default_client_factory) -> int:
     """Run one round for every connection that is due. One connection failing never blocks the others."""
     owner = engine.new_owner()
     due = await store.due_connections()
     handled = {d["id"] for d in due}
+    if _isolated():
+        await _isolated_round(store, owner, due, client_factory)
+        return len(handled)
     for d in due:
         if d["live_due"] or d["sync_requested"]:
             await _live_pass(store, owner, d["id"], client_factory)
@@ -129,3 +178,4 @@ async def worker_loop(stop_event: asyncio.Event, store: SqlStore | None = None) 
                 wake.cancel()
     finally:
         _wake = None
+        await stop_running()

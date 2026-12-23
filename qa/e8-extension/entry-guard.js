@@ -5,7 +5,7 @@
     daily_cap:'STOP · Loss limit reached. No more entries today.',
     two_losses:'STOP · Two losses in a row. Step away until reset.',
     cooldown:'PAUSE · Take 30 minutes after the loss. No re-entry.',
-    unverified:'Waiting for verified data. Check Guardian, renew pairing or remove it in the extension popup.',
+    unverified:'Entries paused while a position is open or data is unverified. Check Guardian, renew pairing or remove it in the extension popup.',
     account:'Cannot verify this demo. Switch to the paired login. Entries paused.',
     clear:'No entry pause reported. Broker limits still apply.'
   }
