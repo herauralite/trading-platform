@@ -207,3 +207,25 @@ test('E8 Pending ticket stays paused as quote movement changes Limit to Stop',as
   panel.innerHTML='<div role="dialog"><h2>Pending order</h2><button>Confirm</button><button>Cancel order</button></div>'
   for(const el of panel.querySelectorAll('button'))assert.equal(send(el),true)
 })
+
+test('explicit new-entry confirmations pause, ambiguous sides and protective edits remain usable',async t=>{
+  const {w,send}=await mount(t,{state:'daily_cap'})
+  const panel=w.document.createElement('section')
+  w.document.body.appendChild(panel)
+  for(const [allowed,headings] of [
+    [false,['Confirm new order','Confirm a new pending order','Confirm new market order','Confirm opening a new position','Confirm new order?']],
+    [true,['Confirm buy','Order confirmation','Confirm new stop loss','Confirm close position',
+      'Confirm new order cancellation','Confirm new position size','Confirm new limit order price',
+      'Confirm new position volume','Confirm new order changes','Modify pending order','Confirm partial close','Cancel pending order']]
+  ]){
+    for(const title of headings){
+      panel.innerHTML='<div role="dialog"><h2>'+title+'</h2><form><button type="button"><span>Confirm</span></button><button type="button">Cancel</button></form></div>'
+      const [confirm,cancel]=panel.querySelectorAll('button')
+      for(const event of ['pointerdown','keydown','click']){
+        assert.equal(send(confirm.firstChild,event),allowed,title)
+        assert.equal(send(cancel,event),true,title)
+      }
+      assert.equal(send(panel.querySelector('form'),'submit'),allowed,title)
+    }
+  }
+})
