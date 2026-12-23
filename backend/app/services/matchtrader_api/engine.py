@@ -38,6 +38,23 @@ logger = logging.getLogger("app.matchtrader_api")
 ClientFactory = Callable[[str, ratelimit.AccountRateBudget], Any]
 
 
+def _trial_sample(opened, connection_id):
+    # Retain an existing observation only for the one admitted demo. No new requests.
+    import os
+    if not os.getenv("TALITRADE_E8_TRIAL_GUARD"):
+        return False
+    from app.services.guardian_pro.entry_e8 import admission
+    day = admission(opened.get("user_id"), connection_id, now_utc())
+    return bool(day and opened.get("external_login") == day[0]
+                and opened.get("platform_host") == "mtr.e8markets.com" and opened.get("account_type") == "DEMO")
+
+
+def _guarded_ledgers(opened, connection_id):
+    """The FundingPips entry guard needs ledgers as fresh as trades. Every other account keeps the routine cadence."""
+    from app.services.guardian_pro import entry_fundingpips
+    return bool(entry_fundingpips.enabled() and entry_fundingpips.authorize(opened.get("user_id"), connection_id, opened, now_utc()))
+
+
 def default_client_factory(token: str, budget: ratelimit.AccountRateBudget):
     return api.MatchTraderApiClient(token, budget=budget)
 
@@ -259,7 +276,10 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 if catchup:
                     fast = None
                 budget.set_fast_monitor(bool(fast), catchup=catchup)
-            urgent = False
+                if fast:
+                    # A restart can cut this pass short. Resume at the fast cadence, not the routine one.
+                    live_interval = config.FAST_FLAT_SECONDS
+            urgent = ()             # history resources to read incrementally in this pass
 
             async def live_pass(into: dict, *, final: bool) -> None:
                 """Three broker reads side by side, then ONE statement that stores whatever succeeded."""
@@ -270,7 +290,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                     wanted.append(("pending_orders", client.pending_orders))
                 # Preserve complete manual, reset-window and periodic account reads.
                 if fast and live and final and not request and fast["summary_at"] and (
-                    0 <= (fast["observed"] - fast["summary_at"]).total_seconds() < min(29, config.live_interval_seconds()-1)
+                    0 <= (fast["observed"] - fast["summary_at"]).total_seconds() < config.fast_full_seconds()
                     and not needs_equity_sample(opened.get("daily_rules"), now_utc())
                 ):
                     wanted = [("positions", client.positions)]
@@ -295,7 +315,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 # reads retain the pilot cadence. Never postpone a reset sample.
                 interval = config.live_interval_seconds() + live_jitter
                 if fast:
-                    interval = 4.4 if values.get("positions") else 6.0
+                    interval = config.FAST_OPEN_SECONDS if values.get("positions") else config.FAST_FLAT_SECONDS
                 live_interval = next_equity_poll_delay(
                     opened.get("daily_rules"), fetched_at["positions"], interval)
                 if fast and live and final and "positions" in values:
@@ -303,17 +323,27 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                     reduced = any(k not in current or (v is not None and current[k] < v)
                                   for k,v in fast["sizes"].items())
                     # Catch round trips completed entirely between two snapshots.
-                    urgent = reduced or not fast["history_at"] or (
-                        fast["observed"]-fast["history_at"]).total_seconds() >= 29
+                    due = lambda at: not at or (fast["observed"]-at).total_seconds() >= config.FAST_FULL_SECONDS
+                    urgent = ("closed_positions",) if reduced or due(fast["history_at"]) else ()
+                    if due(fast["ledgers_at"]) and _guarded_ledgers(opened, connection_id):
+                        urgent += ("ledgers",)
                     if urgent:
                         final = False  # retain the same lease through the incremental history read
                 finishing = dict(request, **_request_verdict(into)) if request else None
+                if "positions" in values and _trial_sample(opened, connection_id):
+                    from app.services.guardian_pro.entry_e8 import observe
+                    try:
+                        await asyncio.wait_for(observe(opened, fetched_at["positions"], values["positions"]), timeout=0.75)
+                    except Exception:
+                        # This optional guard cannot interrupt the ordinary read-only sync.
+                        logger.warning("Trial observation unavailable")
                 try:
                     await store.save_live(connection_id, generation, owner, config.LEASE_SECONDS,
                                           summary=values.get("summary"), positions=values.get("positions"), pending=values.get("pending_orders"),
                                           results={name: into[name] for name, _ in wanted}, fetched_at=fetched_at, finish_request=finishing,
                                           release=final, live_in=next_live_in(),
                                           keep_sample=("summary" in values and (config.firm_reset_enabled(connection_id, opened.get("user_id"))
+                                                       or _trial_sample(opened, connection_id)
                                                        or needs_equity_sample(opened.get("daily_rules"), fetched_at.get("summary")))))
                 except StaleWriter:
                     for name, _ in wanted:
@@ -354,7 +384,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
     return outcome
 
 
-async def _history_pass(store, client, opened, generation, owner, capabilities, outcome, metrics, now_ms, live_pass, *, live_ran: bool, next_live_in, recent_only=False) -> None:
+async def _history_pass(store, client, opened, generation, owner, capabilities, outcome, metrics, now_ms, live_pass, *, live_ran: bool, next_live_in, recent_only=()) -> None:
     connection_id = opened["id"]
     t0 = time.monotonic()
     deadline = t0 + config.history_pass_seconds()            # covers planning, database work and nested live refreshes
@@ -395,7 +425,7 @@ async def _history_pass(store, client, opened, generation, owner, capabilities, 
             await store.save_account_created(connection_id, generation, owner, profile.createTime)
         except (api.MatchTraderApiError, ratelimit.BudgetExhausted, StaleWriter):
             pass
-    resources = ("closed_positions",) if recent_only else HISTORY_RESOURCES
+    resources = recent_only or HISTORY_RESOURCES
     permitted = [r for r in resources if capabilities.get(r) is not False]
     for resource in resources:
         if resource not in permitted:
@@ -417,13 +447,13 @@ async def _history_pass(store, client, opened, generation, owner, capabilities, 
     per_class = 1 + config.backfill_intervals_per_cycle()
     queued: dict[tuple[str, str], deque] = {}
     for row in await store.history_candidates(connection_id, per_class):
-        if recent_only and (row["resource"], row["kind"]) != ("closed_positions", "incremental"):
+        if recent_only and (row["resource"] not in recent_only or row["kind"] != "incremental"):
             continue
         queued.setdefault((row["resource"], row["kind"]), deque()).append(row)
     status = {resource: "ok" for resource in permitted}
     blocked: set[str] = set()                # resources that failed in this pass: no more units for them
     low_priority_paused = False              # backfill/reconcile ran out of rate budget
-    max_units = 1 if recent_only else len(permitted) * per_class
+    max_units = len(recent_only) if recent_only else len(permitted) * per_class
     done = 0
     turn = _turn.get(connection_id, 0)
     idle_turns = 0

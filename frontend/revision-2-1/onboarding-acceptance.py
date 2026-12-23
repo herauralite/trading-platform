@@ -72,6 +72,10 @@ with sync_playwright() as pw:
       state['added']=True
       return res(dict(ok=True,card=second))
      return res({'connections':[{'card':{'id':7,'account_key':'mtapi:7','masked_login':'…1234','broker_name':'Sample','currency':'USD','status':state['status']}}]+([dict(card=second)] if state.get('added') else []),'service':{'accepting_connections':True}})
+    if path.endswith('/8/rotate') and req.method=='POST':
+     assert state.get('added') and req.post_data_json=={'token':'synthetic-active-replacement'}
+     state['rotations']=state.get('rotations',0)+1
+     return res({'ok':True,'connection':{'id':8,'status':'active'}})
     if path.endswith('/7/rotate') and req.method=='POST':
      if not state.get('attempted'):
       state['attempted']=True
@@ -164,6 +168,20 @@ with sync_playwright() as pw:
    p.reload()
    check_trial_sync()
    p.locator('[data-page=accounts]:visible').first.click()
+   p.locator('[data-open=add]').first.click()
+   p.click('[data-existing-accounts]');check('Use a linked account')
+   assert p.locator('[data-existing-pro="mtapi:8"]').count()==1
+   assert p.locator('[data-existing-pro="mtapi:7"]').count()==0
+   p.click('[data-existing-key="mtapi:8"]')
+   p.locator('[name=confirmReplacement]').wait_for()
+   check('Replace API key')
+   assert '…5678' in p.inner_text('#dialog') and '…1234' not in p.inner_text('#dialog')
+   p.fill('#linkToken','synthetic-active-replacement')
+   assert not p.locator('#connectAccountForm').evaluate('form=>form.checkValidity()')
+   p.check('[name=confirmReplacement]')
+   p.click('#connectAccountForm [type=submit]');check('API key replaced')
+   assert state['rotations']==1 and 'synthetic-active-replacement' not in p.content()
+   p.locator('#dialog [data-close]').first.click()
    p.locator('.walletCard [data-profile-id="mtapi:8"]').first.click();check('E8 free trial')
    assert 'your saved terms' in p.inner_text('#trialPreview').casefold()
    assert p.locator('#trialPreview .trialFigures strong').all_inner_texts()==['6%','4%','6%']
@@ -193,7 +211,7 @@ with sync_playwright() as pw:
    p.locator('[data-link-id="mtapi:7"]').first.click();check('Reconnect')
    p.fill('[name=token]','synthetic-test-input-only')
    p.click('#connectAccountForm [type=submit]')
-   p.get_by_text('This key belongs to another login. Nothing changed.',exact=True).first.wait_for()
+   p.get_by_text('Account changed or key belongs to another login. Nothing changed.',exact=True).first.wait_for()
    assert state['status']=='needs_reauth' and not p.input_value('[name=token]')
    p.fill('[name=token]','synthetic-correct-replacement')
    p.click('#connectAccountForm [type=submit]');check('Where')
