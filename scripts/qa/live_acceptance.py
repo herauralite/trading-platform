@@ -1,15 +1,29 @@
 """Repeatable API acceptance against the LOCAL live QA stack (backend/scripts/qa_live_stack.py).
 
-    python scripts/qa/live_acceptance.py
+    QA_SESSIONS=<path reported by the launcher> python scripts/qa/live_acceptance.py [--mode full|core]
 
-Reads qa/.local/sessions.json (synthetic identities), talks only to the loopback API in that file, and prints
-PASS/FAIL lines. Run it on a freshly created QA database for the XP checks (each identity can answer today's
-daily question once). Never prints tokens.
+Reads the launcher run's sessions file named by QA_SESSIONS (qa/.local/run-*/sessions.json, synthetic identities),
+talks only to the loopback API in that file, and prints PASS/FAIL lines. Never prints tokens.
+
+Modes
+* Use full mode (default) on current main. It runs all 19 checks, including Discipline.
+  Investigate a failed Discipline check on main before claiming acceptance.
+* Use core only on backends known to lack Discipline. It runs six checks and reports
+  the 13 excluded Discipline checks as skipped.
+
+Run it on a freshly created QA database for the XP checks (each identity can answer today's daily question once).
+
+Safety: the sessions file must be a canonical regular file (no symlink anywhere in its path) inside a launcher run
+directory; the API must be a bare http origin on a numeric loopback address with an explicit port; requests never
+use a proxy and never follow redirects, so a bearer token cannot leave the loopback API.
 """
 from __future__ import annotations
 
+import argparse
 import concurrent.futures as cf
 import json
+import os
+import stat
 import sys
 import urllib.error
 import urllib.request
@@ -17,20 +31,165 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[2]
-S = json.loads((REPO / "qa" / ".local" / "sessions.json").read_text(encoding="utf-8"))
-API = S["api"]
-if urlsplit(API).hostname not in ("127.0.0.1", "localhost"):
-    sys.exit("refusing: the QA API must be loopback")
+LOOPBACK_HOSTS = {"127.0.0.1", "::1"}       # numeric only: a name could be re-pointed (hosts file)
+DISCIPLINE_CHECKS = [
+    "owner: 200, private no-store",
+    "ordinary: not in rollout -> 404 on GET and PUT",
+    "new: not in rollout -> 404 on GET and PUT",
+    "no session -> 401",
+    "extension ingest token cannot read Discipline -> 401",
+    "a body owner id is ignored (identity comes from the session)",
+    "late reflection offered for yesterday",
+    "late reflection saved to yesterday, not today",
+    "late check-in for yesterday refused (409 day_changed)",
+    "network retry (same request id) applied once",
+    "6 concurrent edits: all saved, unique revisions, one completion",
+    "account link to another user's account refused (422)",
+    "Discipline learn step mirrors the attempt and shows no XP",
+]
+XP_CHECKS = [
+    "8 concurrent answers -> exactly 1 accepted",
+    "10 concurrent CORRECT answers -> 1 accepted, reward paid once",
+    "retried correct answer -> 409, XP unchanged",
+]
+SYNC_CHECKS = [
+    "3 identical heartbeats -> 1 account",
+    "another user cannot claim the owner's account (403)",
+    "the owner's accounts are not visible to another user",
+]
+ALL_CHECKS = DISCIPLINE_CHECKS + XP_CHECKS + SYNC_CHECKS    # every check this script knows; each must be accounted for
+
+
+class Refused(SystemExit):
+    pass
+
+
+def _canonical(path: str) -> bool:
+    """Absolute, already normalised and free of symlinks: one spelling only (no '//', '/./', '..', trailing
+    separator, relative or aliased form)."""
+    return os.path.isabs(path) and os.path.normpath(path) == path and os.path.realpath(path) == path
+
+
+def _private_dir(path: str, *, owner_only: bool, what: str) -> os.stat_result:
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode) or getattr(os.path, "isjunction", lambda _: False)(path):
+        raise Refused(f"{what} must be a real directory")
+    if os.name == "posix":                         # Windows: the launcher sets an owner-only ACL on the run
+        if st.st_uid != os.getuid():
+            raise Refused(f"{what} must belong to the current user")
+        if st.st_mode & (0o077 if owner_only else 0o022):
+            raise Refused(f"{what} must not be {'accessible' if owner_only else 'writable'} by other users")
+    return st
+
+
+def runtime_root(repo: Path = REPO) -> str:
+    """qa/.local, only if it is canonical itself: neither 'qa' nor '.local' may be a symlink or alias."""
+    root = os.path.join(str(repo), "qa", ".local")
+    if not _canonical(root):
+        raise Refused("QA runtime root qa/.local must be canonical (no symlink in its path)")
+    _private_dir(root, owner_only=False, what="QA runtime root qa/.local")
+    return root
+
+
+MAX_SESSIONS_BYTES = 1 << 20
+
+
+def load_sessions(raw: str | None, runtime_root_dir: str | Path | None = None) -> dict:
+    """The launcher's sessions.json, only as an owner-only regular file directly inside an owner-only
+    qa/.local/run-*/ directory, named by its one canonical absolute spelling."""
+    if not raw:
+        raise Refused("set QA_SESSIONS to the sessions.json path reported by qa_live_stack.py")
+    if not isinstance(raw, str) or "\0" in raw:
+        raise Refused("QA_SESSIONS must be a path")
+    root = str(runtime_root_dir) if runtime_root_dir is not None else runtime_root()
+    if runtime_root_dir is not None:
+        if not _canonical(root):
+            raise Refused("QA runtime root qa/.local must be canonical (no symlink in its path)")
+        _private_dir(root, owner_only=False, what="QA runtime root qa/.local")
+    if not _canonical(raw):
+        raise Refused("QA_SESSIONS must be the canonical absolute path (no symlinks, aliases, '..', '.', '//' or trailing separator)")
+    run, name = os.path.split(raw)
+    parent, run_name = os.path.split(run)
+    if parent != root or not run_name.startswith("run-") or name != "sessions.json":
+        raise Refused("QA_SESSIONS must name sessions.json directly inside a launcher run under qa/.local")
+    root_st = _private_dir(root, owner_only=False, what="QA runtime root qa/.local")
+    run_st = _private_dir(run, owner_only=True, what="QA run directory")
+    if not stat.S_ISREG(os.lstat(raw).st_mode):
+        raise Refused("QA sessions artifact must be a regular file")
+    nofollow, nonblock = getattr(os, "O_NOFOLLOW", 0), getattr(os, "O_NONBLOCK", 0)
+    fds: list[int] = []
+    try:
+        if os.name == "posix" and os.open in os.supports_dir_fd:
+            # Walk root -> run -> file by descriptor, never by path again: a component swapped for a symlink, FIFO
+            # or other directory after the checks above is refused instead of followed.
+            fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY | nofollow))
+            if (os.fstat(fds[-1]).st_dev, os.fstat(fds[-1]).st_ino) != (root_st.st_dev, root_st.st_ino):
+                raise Refused("QA runtime root changed during the check")
+            fds.append(os.open(run_name, os.O_RDONLY | os.O_DIRECTORY | nofollow, dir_fd=fds[-1]))
+            if (os.fstat(fds[-1]).st_dev, os.fstat(fds[-1]).st_ino) != (run_st.st_dev, run_st.st_ino):
+                raise Refused("QA run directory changed during the check")
+            fds.append(os.open(name, os.O_RDONLY | nofollow | nonblock, dir_fd=fds[-1]))
+        else:
+            fds.append(os.open(raw, os.O_RDONLY | nofollow | nonblock))
+        st = os.fstat(fds[-1])
+        if not stat.S_ISREG(st.st_mode):
+            raise Refused("QA sessions artifact must be a regular file")
+        if os.name == "posix" and (st.st_uid != os.getuid() or st.st_mode & 0o077):
+            raise Refused("QA sessions artifact must be owner-only and belong to the current user")
+        if st.st_size > MAX_SESSIONS_BYTES:
+            raise Refused("QA sessions artifact is unexpectedly large")
+        data = os.read(fds[-1], MAX_SESSIONS_BYTES + 1)
+    except OSError as e:
+        raise Refused(f"QA sessions artifact could not be opened safely ({e.__class__.__name__})") from None
+    finally:
+        for fd in reversed(fds):
+            os.close(fd)
+    try:
+        sessions = json.loads(data.decode("utf-8"))
+    except ValueError:
+        raise Refused("QA sessions artifact is not valid JSON") from None
+    if not isinstance(sessions, dict):
+        raise Refused("QA sessions artifact must be a JSON object")
+    return sessions
+
+
+def loopback_origin(api: object) -> str:
+    """A bare http://<numeric loopback>:<explicit port> origin, normalised."""
+    if not isinstance(api, str):
+        raise Refused("the QA API must be a string origin")
+    u = urlsplit(api)
+    try:
+        port = u.port
+    except ValueError:
+        port = None
+    if (u.scheme != "http" or u.hostname not in LOOPBACK_HOSTS or port is None or not 0 < port < 65536
+            or u.username is not None or u.password is not None or u.path not in ("", "/") or u.query or u.fragment):
+        raise Refused("refusing: the QA API must be http://127.0.0.1:<port> (or [::1]) with no path, query or credentials")
+    host = "[::1]" if u.hostname == "::1" else u.hostname
+    return f"http://{host}:{port}"
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None                                # surfaces as HTTPError(3xx); the token is never re-sent
+
+
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())   # ignore *_PROXY env vars
+S: dict = {}
+API = ""
 results: list[bool] = []
+outcome: dict[str, str] = {}                     # check name -> PASS | FAIL | SKIP | NOT RUN
 
 
 def call(method, path, role=None, body=None, token=None):
+    if not path.startswith("/") or path.startswith("//"):
+        raise Refused("request paths must be absolute paths on the QA API")
     h = {"Content-Type": "application/json"}
     if role or token:
         h["Authorization"] = "Bearer " + (token or S[role]["token"])
     req = urllib.request.Request(API + path, data=json.dumps(body).encode() if body is not None else None, method=method, headers=h)
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with OPENER.open(req, timeout=20) as r:
             return r.status, json.loads(r.read() or b"null"), {k.lower(): v for k, v in r.headers.items()}
     except urllib.error.HTTPError as e:
         raw = e.read()
@@ -41,13 +200,64 @@ def call(method, path, role=None, body=None, token=None):
 
 
 def check(name, ok, detail=""):
+    if name not in ALL_CHECKS:
+        raise AssertionError(f"unregistered check: {name}")
     results.append(bool(ok))
+    outcome[name] = "PASS" if ok else "FAIL"
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"  [{str(detail)[:300]}]"), flush=True)
 
 
-def main():
+def skip(name, why):
+    outcome[name] = "SKIP"
+    print(f"SKIP {name}  ({why})", flush=True)
+
+
+def not_run(name, why):
+    outcome[name] = "NOT RUN"
+    print(f"NOT RUN {name}  ({why})", flush=True)
+
+
+def summary(mode: str) -> bool:
+    """Every registered check ends as PASS, FAIL, SKIP (excluded by mode) or NOT RUN; nothing disappears."""
+    for name in ALL_CHECKS:
+        if name not in outcome:
+            not_run(name, "never reached")
+    counts = {k: sum(v == k for v in outcome.values()) for k in ("PASS", "FAIL", "SKIP", "NOT RUN")}
+    allowed_skips = set(DISCIPLINE_CHECKS) if mode == "core" else set()
+    bad_skips = [n for n, v in outcome.items() if v == "SKIP" and n not in allowed_skips]
+    ok = counts["FAIL"] == 0 and counts["NOT RUN"] == 0 and not bad_skips and counts["PASS"] + counts["SKIP"] == len(ALL_CHECKS)
+    print(f"\n{counts['PASS']}/{counts['PASS'] + counts['FAIL'] + counts['NOT RUN']} applicable live acceptance checks passed "
+          f"(mode {mode}: {counts['PASS']} pass, {counts['FAIL']} fail, {counts['NOT RUN']} not run, "
+          f"{counts['SKIP']} skipped by mode; {len(ALL_CHECKS)} registered)")
+    if bad_skips:
+        print(f"FAIL skips outside the mode's exclusions: {bad_skips}")
+    return ok
+
+
+def main(argv=None):
+    global S, API
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--mode", choices=("full", "core"), default="full",
+                    help="Use full (default) on main. Use core only for backends known to lack Discipline.")
+    args = ap.parse_args(argv)
+    S = load_sessions(os.environ.get("QA_SESSIONS"))
+    API = loopback_origin(S.get("api"))
+    print(f"live acceptance: mode={args.mode}, API={API} (loopback), identities={sorted(k for k in S if not k.startswith('_') and isinstance(S[k], dict))}", flush=True)
+    if args.mode == "full":
+        discipline()
+    else:
+        for name in DISCIPLINE_CHECKS:
+            skip(name, "mode core: Discipline excluded")
+    core(args.mode)
+    sys.exit(0 if summary(args.mode) else 1)
+
+
+def discipline():
     # Access and rollout.
     s, today, h = call("GET", "/discipline/today?tz=America/Los_Angeles", role="owner")
+    if s == 404 or not isinstance(today, dict) or "date" not in today:
+        raise Refused(f"Full acceptance requires Discipline (owner GET /discipline/today returned {s}). "
+                      "Investigate on main. Use --mode core only on backends known to lack Discipline.")
     check("owner: 200, private no-store", s == 200 and h.get("cache-control") == "private, no-store", (s, h.get("cache-control")))
     for role in ("ordinary", "new"):
         g = call("GET", "/discipline/today", role=role)[0]
@@ -79,11 +289,15 @@ def main():
     check("account link to another user's account refused (422)",
           call("PUT", "/discipline/today/plan", role="owner", body={"date": today["date"], "request_id": "plan-foreign-01", "day_type": "trading", "account_ref": "mtapi:999999"})[0] == 422)
 
+
+
+def core(mode):
     # Learning XP: concurrency, retry, no XP from Discipline.
     prof = call("GET", "/challenges/companion?tz=America/Los_Angeles", role="returning")[1]
     q = prof["quizzes"]["daily"]
     if q.get("result"):
-        check("fresh daily question for XP checks (recreate the QA database first)", False, "already answered today")
+        for name in XP_CHECKS + (DISCIPLINE_CHECKS[-1:] if mode == "full" else []):
+            not_run(name, "today's daily question was already answered: recreate the QA database first")
     else:
         probe = {"kind": "daily", "revision": prof["revision"], "value": "0", "question": q["item"][0], "period": q["period"]}
         with cf.ThreadPoolExecutor(8) as ex:
@@ -98,8 +312,9 @@ def main():
         check("10 concurrent CORRECT answers -> 1 accepted, reward paid once", codes.count(200) == 1 and after["xp"] - newp["xp"] == q["reward"], (codes, newp["xp"], after["xp"]))
         retry = call("POST", "/challenges/companion", role="new", body={**good, "revision": after["revision"]})
         check("retried correct answer -> 409, XP unchanged", retry[0] == 409 and call("GET", "/challenges/companion", role="new")[1]["xp"] == after["xp"], retry[0])
-        d = call("GET", "/discipline/today", role="returning")[1]
-        check("Discipline learn step mirrors the attempt and shows no XP", bool(d["activities"]["learn"]) and '"xp"' not in json.dumps(d))
+        if mode == "full":
+            d = call("GET", "/discipline/today", role="returning")[1]
+            check("Discipline learn step mirrors the attempt and shows no XP", bool(d["activities"]["learn"]) and '"xp"' not in json.dumps(d))
 
     # Legacy sync: duplicate heartbeats and cross-user isolation.
     hb = {"accountId": "QA-LEGACY-0009", "accountType": "evaluation", "accountSize": 10000, "accountLabel": "QA dup test", "balance": 10000.0, "equity": 10000.0,
@@ -111,8 +326,6 @@ def main():
     ordinary_accts = [a["account_id"] for a in call("GET", "/auth/me", role="ordinary")[1]["accounts"]]
     check("the owner's accounts are not visible to another user", "QA-LEGACY-0009" not in ordinary_accts and "QA-LEGACY-0001" not in ordinary_accts, ordinary_accts)
 
-    print(f"\n{sum(results)}/{len(results)} live acceptance checks passed")
-    sys.exit(0 if all(results) else 1)
 
 
 if __name__ == "__main__":
