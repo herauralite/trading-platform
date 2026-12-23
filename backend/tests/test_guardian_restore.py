@@ -24,15 +24,15 @@ from tests.test_pro_service import enabled  # noqa: F401
 
 
 def tool(name, major):
-    """A client at least as new as the server, or the matching official image on a hosted runner."""
+    """The server's own major version. A newer pg_restore sends settings an older server refuses."""
     path = shutil.which(name)
     if path:
         version = subprocess.run([path, "--version"], capture_output=True, text=True, check=True).stdout
-        if int(version.split()[2].split(".")[0]) >= major:
+        if int(version.split()[2].split(".")[0]) == major:
             return [path]
     if os.getenv("GITHUB_ACTIONS") == "true":
         return ["docker", "run", "--rm", "-i", "--network=host", "-e", "PGPASSWORD", f"postgres:{major}", name]
-    pytest.skip(f"needs {name} {major} or newer")
+    pytest.skip(f"needs {name} {major}")
 
 
 async def fingerprint(db):
