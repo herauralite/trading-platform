@@ -116,6 +116,18 @@ def test_the_app_uses_no_http_client_that_ignores_proxy_variables():
         assert "trust_env=False" not in text.replace(" ", ""), path
 
 
+def test_no_http_client_overrides_the_proxy_environment():
+    # httpx also ignores HTTP(S)_PROXY when a client is given its own proxy, mounts or a transport it built.
+    # Tests may inject a mock transport (a parameter that defaults to None); app code must not construct one.
+    import re
+    for path in (Path(__file__).resolve().parents[1] / "app").rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"\b(proxy|proxies|mounts)\s*=", text), path
+        assert not re.search(r"httpx\.(Async)?HTTPTransport\s*\(", text), path
+    # Direct sockets (the database driver, core/db_tls_probe.py) are outside the proxy by design; the stack
+    # confines the database to loopback instead (see test_refuses_*).
+
+
 def test_api_reserves_an_exclusive_loopback_listener():
     with stack.reserve_listener(0) as server:
         host, port = server.getsockname()
