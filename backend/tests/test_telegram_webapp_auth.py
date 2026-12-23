@@ -307,3 +307,82 @@ def test_replay_store_is_single_use_under_concurrency(monkeypatch):
                 await conn.execute(text("DROP TABLE IF EXISTS telegram_webapp_auth_uses"))
             await db.dispose()
     asyncio.run(scenario())
+
+
+@pytest.mark.skipif(not DB_URL or "test" not in _db_name, reason="requires disposable PostgreSQL")
+@pytest.mark.asyncio
+async def test_signed_founder_and_website_sessions_across_grant_and_revocation(route, monkeypatch):
+    """Exercise the real app routes with synthetic identities and an isolated roster."""
+    from uuid import uuid4
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from app.core import database
+    from app.services.guardian_pro import community, live, membership, store
+
+    for flag in ("TALITRADE_MT_API_ENABLED", "TALITRADE_MT_API_WORKER_ENABLED",
+                 "TALITRADE_ACCOUNT_SETUP_ENABLED", "TALITRADE_GUARDIAN_PRO_PAPER_ENABLED", community.PILOT):
+        monkeypatch.setenv(flag, "true")
+    for flag in (community.PREFIX + "ENABLED", membership.PREFIX + "KEY",
+                 "TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED"):
+        monkeypatch.delenv(flag, raising=False)
+    assert store.enabled() and not live.enabled() and not membership.enabled()
+
+    schema = "test_signed_roster_" + uuid4().hex
+    db = create_async_engine(DB_URL, connect_args={"server_settings": {"search_path": schema}})
+    monkeypatch.setattr(database, "engine", db)
+    plan = "/guardian-pro/plan"
+
+    async def widget(client, uid):
+        fields = {"id": uid, "auth_date": int(time.time())}
+        check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+        fields["hash"] = hmac.new(hashlib.sha256(BOT_TOKEN.encode()).digest(),
+                                  check.encode(), hashlib.sha256).hexdigest()
+        result = await client.post("/auth/telegram", json=fields)
+        assert result.status_code == 200
+        assert (await client.post("/auth/telegram", json=fields)).status_code == 401
+        return {"Authorization": "Bearer " + result.json()["access_token"]}
+
+    async def status(client, headers):
+        result = await client.get(plan + "/status", headers=headers)
+        assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+        assert result.json()["action"] == "none" and result.json()["quote"] is None
+        return result.json()
+
+    try:
+        async with db.begin() as conn:
+            await conn.execute(text(f"CREATE SCHEMA {schema}"))
+            await conn.execute(text("CREATE TABLE mtapi_connections (id INTEGER PRIMARY KEY)"))
+        await twa.ensure_schema()
+        await store.ensure_schema()
+        await community.ensure_schema()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app),
+                                     base_url="https://testserver") as client:
+            login = await client.post("/auth/telegram/webapp", json={"init_data": make_init_data()})
+            assert login.status_code == 200
+            owner = {"Authorization": "Bearer " + login.json()["access_token"]}
+            member = await widget(client, USER_B)
+            control = await widget(client, USER_B + 1)
+            assert (await status(client, owner))["can_manage_founders"]
+            assert not (await status(client, member))["entitled"]
+            invite = {"action": "add", "id": str(USER_B)}
+            assert (await client.post(plan + "/founders", headers=owner, json=invite)).status_code == 200
+            active = await status(client, member)
+            assert active["entitled"] and active["lifetime_welcome"] and not active["can_manage_founders"]
+            assert not (await status(client, control))["entitled"]
+            assert (await client.post(plan + "/welcome/seen", headers=control)).status_code == 404
+            assert (await client.post(plan + "/founders", headers=member, json=invite)).status_code == 404
+            denied = await client.post("/auth/telegram/webapp", json={"init_data": make_init_data(user_id=USER_B)})
+            assert denied.status_code == 403 and "access_token" not in denied.json()
+            assert (await client.post(plan + "/welcome/seen", headers=member)).status_code == 200
+            assert "lifetime_welcome" not in await status(client, member)
+            remove = {**invite, "action": "remove"}
+            assert (await client.post(plan + "/founders", headers=owner, json=remove)).status_code == 200
+            assert not (await status(client, member))["entitled"]
+            assert (await client.post(plan + "/welcome/seen", headers=member)).status_code == 404
+            assert not live.enabled() and not membership.enabled()
+            async with db.connect() as conn:
+                assert await conn.scalar(text("SELECT COUNT(*) FROM guardian_pro_paper")) == 0
+    finally:
+        async with db.begin() as conn:
+            await conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        await db.dispose()
