@@ -164,11 +164,20 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-23 Pacific · Graduated telemetry protection
+
+- **Owner decision.** Keep the critical limits at 75 seconds for FundingPips and 45 for E8 through the initial private trial. They stay server constants. Measure before adjusting.
+- **[#330](https://github.com/herauralite/trading-platform/pull/330)** at `724f9d1b27c157a5c8ad7144ecc80168184fba9f` adds three levels. *Healthy* runs normal checks. *Degraded* pauses new entries until fresh equity is verified. *Critical*, a gap at the limit while a position was open, is saved and pauses entries until the next verified reset. Late readings, restarts and relinking cannot release it. Closing positions and tightening stops do not consult the guard.
+- **Hosted evidence.** All 13 checks passed on that head, with 1,446 tests on each of [PostgreSQL 16 and 18](https://github.com/herauralite/trading-platform/actions/runs/51380663100) and the same two environment skips. This replaces the `652cd2f6` evidence below.
+- **Review order.** #326, #328, then #330, all ready for independent review. None has been reviewed. No merge is approved.
+- **Demo acceptance.** `scripts.guardian_telemetry_report` prints redacted reliability counts for an authorized demo. It has run only on synthetic data. FundingPips needs account history under 60 seconds old while the default sync is 120, so use fast monitoring or expect long degraded periods. A server killed mid-sync can hold its 90-second lease past the critical limit and cause a real hold.
+- **HOLD unchanged.** Written FundingPips approval, real demo exercise, deployed Telegram sign-in, Railway restore rehearsal and independent review remain open.
+
 ### 2026-12-23 Pacific · One Guardian entry-protection engine
 
 - **Draft [#330](https://github.com/herauralite/trading-platform/pull/330)** at `652cd2f69e126433ece5abc7649a7e67a6528f5a`, on main `af1cadd72e82cbcffb552a26f17ad232b424120d`. It combines #312, #314–#320, #322–#325 and #326–#328 at their current heads and replaces the two competing guards with one engine and separate FundingPips and E8 adapters. No source branch was changed. This supersedes the "one provider-separated design is needed" and relinking notes in the December 22 entry.
 - **Caps and locks survive relinking.** Rules follow the owner and verified login. Browser pairing, pending increases and provider approval do not carry over.
-- **Telemetry gaps pause entries.** FundingPips now stays unverified until the next verified reset after 75 seconds without an equity reading while exposed. E8 keeps 45 seconds. The 75-second value needs owner confirmation.
+- **Telemetry gaps pause entries.** FundingPips now stays unverified until the next verified reset after 75 seconds without an equity reading while exposed. E8 keeps 45 seconds. The owner approved the 75-second value for the private trial.
 - **Hosted evidence on the exact head.** 1,426 backend tests passed on each of [PostgreSQL 16 and 18](https://github.com/herauralite/trading-platform/actions/runs/51374463200), with two skips: private bot database and Python 3.13 TLS default. The E8, signed-access and private Guardian harnesses passed. The [isolated browser check](https://github.com/herauralite/trading-platform/actions/runs/51374463182) failed once in test setup, when Chromium closed the extension worker before any guard step, and passed 4 of 4 on a rerun of the same commit.
 - **Proposed order, each step with owner approval.** Review and merge #326, then #328. Update #330 from main and review it as one change in place of #312, #314–#320, #322–#325 and #327. Sync #269 and #270 afterwards: both already conflict with main and touch the same alert code as #326. Keep the provider flags off throughout.
 - **Rollback.** Unset both provider flags and restart, then revert. The new tables can stay. Dropping `guardian_protection_rules` erases every saved cap and lock.
