@@ -181,10 +181,25 @@ async def _measure(conn, params, row):
             require(0 < row["cap_cents"] < facts[2] * 100)
         row.update(cap_cents=rollover_cap(row["cap_cents"], row["next_cap"], facts[2]),
                    next_cap=None, revision=row["revision"]+1)
-    rows = (await conn.execute(text("""SELECT position_id,symbol,open_time,close_time,net_profit
-        FROM mtapi_closed_positions WHERE connection_id=:id AND position_id IN (
-            SELECT position_id FROM mtapi_closed_positions WHERE connection_id=:id AND close_time>=:from_time)
-        ORDER BY close_time DESC LIMIT 1001"""), params)).mappings().all()
+    # attempts() can only net a group if it sees every leg. Load each recent close with the
+    # whole run of entries around it, open or closed, where no gap exceeds GROUP. A run
+    # always starts a new group, so older entries outside it cannot change the result.
+    rows = (await conn.execute(text("""WITH recent AS (
+            SELECT position_id FROM mtapi_closed_positions WHERE connection_id=:id AND close_time>=:from_time
+        ), entries AS (
+            SELECT position_id AS pid, open_time FROM mtapi_closed_positions WHERE connection_id=:id
+            UNION SELECT external_id, open_time FROM mtapi_positions WHERE connection_id=:id
+        ), gaps AS (
+            SELECT pid, open_time, CASE WHEN open_time - lag(open_time) OVER (ORDER BY open_time)
+                <= CAST(:gap AS interval) THEN 0 ELSE 1 END AS starts FROM entries
+        ), runs AS (
+            SELECT pid, sum(starts) OVER (ORDER BY open_time) AS run FROM gaps
+        )
+        SELECT position_id,symbol,open_time,close_time,net_profit
+        FROM mtapi_closed_positions WHERE connection_id=:id AND (position_id IN (SELECT position_id FROM recent)
+            OR position_id IN (SELECT pid FROM runs WHERE run IN (
+                SELECT run FROM runs WHERE pid IN (SELECT position_id FROM recent))))
+        ORDER BY close_time DESC LIMIT 1001"""), {**params, "gap": GROUP})).mappings().all()
     require(sum(r["close_time"] >= start for r in rows) == f.firm_day["entries"])
     lows = (await conn.execute(text("""SELECT MIN(equity),MIN(balance) FROM mtapi_balance_samples
         WHERE connection_id=:id AND observed_at>=:start AND observed_at<=:cut"""), params)).one()
