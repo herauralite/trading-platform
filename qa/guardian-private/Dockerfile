@@ -11,6 +11,7 @@ COPY backend/requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt pytest==8.4.2 pytest-asyncio==0.26.0 playwright==1.51.0
 COPY backend/app/ ./app/
 COPY backend/tests/ ./tests/
+COPY backend/scripts/__init__.py backend/scripts/guardian_telemetry_report.py ./scripts/
 COPY frontend/revision-2-1/ /check/frontend/revision-2-1/
 COPY frontend/qa/ /check/frontend/qa/
 COPY extension/ /check/extension/

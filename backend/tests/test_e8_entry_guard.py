@@ -186,12 +186,11 @@ async def test_dynamic_peak_caps_at_initial_and_disagreement_blocks(linked, monk
 def test_gaps_while_exposed_and_position_reductions():
     start = NOW-timedelta(hours=1)
     at = lambda n: NOW+timedelta(seconds=n)
-    samples = [(start,), (at(-90),), (at(-60),), (NOW,)]
-    entry_core.check_coverage(start, samples, [(at(-80), at(-65))], gate.MAX_GAP)
-    with pytest.raises(ValueError):
-        entry_core.check_coverage(start, samples, [(at(-80), at(-5))], gate.MAX_GAP)
-    with pytest.raises(ValueError):
-        entry_core.check_coverage(start, samples[1:], [(at(-91), at(-88))], gate.MAX_GAP)
+    samples = [start, at(-90), at(-60), NOW]
+    grade = lambda seen, *spans: entry_core.telemetry(start, NOW, seen, spans, fresh=gate.fresh(False), max_gap=gate.MAX_GAP).level
+    assert grade(samples, (at(-80), at(-65))) == "healthy"
+    assert grade(samples, (at(-80), at(-5))) == "critical"
+    assert grade(samples[1:], (at(-91), at(-88))) == "critical"
     sizes = {"a": ["1.0", at(-90).isoformat()]}
     partial = [dict(external_id="a", volume=Decimal(".25"))]
     for positions in ([], partial):

@@ -1,7 +1,7 @@
 """Provider-neutral decision rules for Guardian entry pauses. Pure, no database or provider.
 
 A provider adapter turns its own evidence into Facts. Everything about personal caps,
-cooldowns, loss streaks, latches and telemetry gaps is decided here, the same way for all.
+cooldowns, loss streaks, latches and telemetry levels is decided here, the same way for all.
 """
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -93,23 +93,36 @@ def losses(completed, start, pause=None):
     return pause, two
 
 
-def check_coverage(start, samples, spans, max_gap):
-    """Require an observation before each exposure and bound the gaps while exposed.
+@dataclass(frozen=True)
+class Telemetry:
+    """healthy: checks run normally. degraded: entries wait for a fresh reading.
+    critical: equity was unobserved for the provider's limit while exposed."""
+    level: str
+    critical_at: datetime | None = None
 
-    A dip in an unobserved interval cannot be excluded later, so this keeps failing for
-    the rest of the firm day.
+
+def intervals(start, now, readings):
+    """Stretches between readings. Order and repeats do not matter. A future reading proves nothing."""
+    seen = sorted({at for at in readings if start <= at <= now})
+    return list(zip([start, *seen], [*seen, now]))
+
+
+def exposed_from(left, right, spans):
+    """First opening among positions that were open at any time inside the stretch, or None."""
+    return min((opened for opened, closed in spans if opened < right and closed > left), default=None)
+
+
+def telemetry(start, now, readings, spans, *, fresh, max_gap):
+    """Grade equity readings for one firm day. `spans` are the times a position was open.
+
+    The verified reset counts as the first observation. A gap counts in full if any exposure
+    overlaps it, because a dip inside it cannot be excluded later.
     """
-    if not spans:
-        return
-    spans = sorted(spans)
-    require(samples and start <= samples[0][0] <= spans[0][0])
-    i = 0
-    for left, right in zip(samples, samples[1:]):
-        if right[0] - left[0] <= max_gap:
-            continue
-        while i < len(spans) and spans[i][1] <= left[0]:
-            i += 1
-        require(i == len(spans) or spans[i][0] >= right[0])
+    rows = intervals(start, now, readings)
+    for left, right in rows:
+        if right - left >= max_gap and (opened := exposed_from(left, right, spans)):
+            return Telemetry("critical", max(left + max_gap, opened))
+    return Telemetry("healthy" if now - rows[-1][0] < fresh else "degraded")
 
 
 def rollover_cap(current, proposed, base):

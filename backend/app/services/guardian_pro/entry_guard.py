@@ -5,7 +5,7 @@ authorization and evidence. Only server-owned observations affect a decision. No
 calls or account permission changes. A clear result is a short lease, never an order approval.
 
 Rules follow the verified account (owner, provider, platform host and login), so unlinking
-and relinking cannot clear a cap, cooldown or lock. Permission never follows: a new link needs
+and relinking cannot clear a cap, cooldown, lock or telemetry hold. Permission never follows: a new link needs
 its own provider authorization and a new browser pairing.
 """
 import hashlib
@@ -17,10 +17,12 @@ import secrets
 from sqlalchemy import text
 
 from app.services.guardian_pro import entry_e8, entry_fundingpips, store
-from app.services.guardian_pro.entry_core import decide, require, rollover_cap
+from app.services.guardian_pro.entry_core import decide, require, rollover_cap, telemetry
 from app.services.matchtrader_api import progress, read_models
 
 ADAPTERS = {a.NAME: a for a in (entry_fundingpips, entry_e8)}
+# What incomplete provider data can raise while it is being checked. Never a database error.
+UNREADABLE = (ValueError, KeyError, TypeError, ArithmeticError, OverflowError, AttributeError)
 _KEY = "user_id=:u AND provider=:provider AND platform_host=:host AND external_login=:login"
 
 
@@ -35,9 +37,10 @@ async def ensure_schema(conn):
         connection_id INTEGER REFERENCES mtapi_connections(id) ON DELETE SET NULL,
         revision BIGINT NOT NULL, cap_cents BIGINT NOT NULL CHECK (cap_cents>0), next_cap BIGINT,
         day_start TIMESTAMPTZ, day_end TIMESTAMPTZ, baseline NUMERIC, floor NUMERIC,
-        pause_until TIMESTAMPTZ, latched TEXT, inactive BOOLEAN NOT NULL DEFAULT FALSE,
+        pause_until TIMESTAMPTZ, latched TEXT, gap_at TIMESTAMPTZ, inactive BOOLEAN NOT NULL DEFAULT FALSE,
         browser_hash TEXT UNIQUE, browser_context TEXT, browser_until TIMESTAMPTZ,
         PRIMARY KEY(user_id,provider,platform_host,external_login))"""))
+    await conn.execute(text("ALTER TABLE guardian_protection_rules ADD COLUMN IF NOT EXISTS gap_at TIMESTAMPTZ"))
     for adapter in ADAPTERS.values():
         if adapter.enabled():
             await adapter.ensure_schema(conn)
@@ -64,31 +67,79 @@ async def provider(user, cid):
     return match[1].NAME if match else None
 
 
-async def _measure(conn, params, row, adapter, auth, proof):
-    f = await progress.gather(conn, read_models.ReadModels(store.engine), params["id"], params["u"],
-                              tz=progress.zone("UTC"), setup_enabled=True)
-    if not f:
-        raise read_models.NotFound()
+async def _telemetry(conn, params, f, adapter, start):
+    """Grade this firm day's equity readings across every link to the same account.
+
+    Unlinking keeps history, so a gap cannot be hidden by linking again. A position last seen
+    open on a link removed today counts as open until its close or the new link shows it.
+    """
+    params = {**params, "start": start, "now": f.now}
+    readings = [r[0] for r in (await conn.execute(text("""
+        WITH links AS (SELECT id FROM mtapi_connections WHERE user_id=:u AND platform_host=:host AND external_login=:login)
+        SELECT observed_at FROM mtapi_balance_samples WHERE connection_id IN (SELECT id FROM links)
+            AND observed_at>=:start AND observed_at<=:now AND equity IS NOT NULL AND balance IS NOT NULL
+        """), params)).all()]
+    if f.summary_at and f.equity is not None and f.balance is not None:
+        readings.append(f.summary_at)
+    spans = [(r[0] or start, r[1]) for r in (await conn.execute(text("""
+        WITH links AS (SELECT id FROM mtapi_connections WHERE user_id=:u AND platform_host=:host AND external_login=:login)
+        SELECT open_time,close_time FROM mtapi_closed_positions
+            WHERE connection_id IN (SELECT id FROM links) AND close_time>=:start"""), params)).all()]
+    spans.extend((p["open_time"] or start, f.now) for p in f.positions or [])
+    spans.extend((r[0] or start, f.now) for r in (await conn.execute(text("""
+        WITH links AS (SELECT id FROM mtapi_connections WHERE user_id=:u AND platform_host=:host AND external_login=:login)
+        SELECT p.open_time FROM mtapi_positions p JOIN mtapi_connections c ON c.id=p.connection_id
+        WHERE c.id IN (SELECT id FROM links) AND c.id<>:id AND c.disconnected_at>=:start AND NOT EXISTS (
+            SELECT 1 FROM mtapi_closed_positions x WHERE x.connection_id IN (SELECT id FROM links)
+                AND x.position_id=p.external_id)"""), params)).all())
+    return telemetry(start, f.now, readings, spans, fresh=adapter.fresh(bool(f.positions)), max_gap=adapter.MAX_GAP)
+
+
+async def _hold(conn, params, row, f, adapter):
+    """Persist a critical gap before anything else can fail, so later data cannot undo it."""
+    if row["gap_at"] or not row["day_start"] or not row["day_start"] <= f.now < row["day_end"]:
+        return
+    row["gap_at"] = (await _telemetry(conn, params, f, adapter, row["day_start"])).critical_at
+    if row["gap_at"]:
+        await conn.execute(text(f"UPDATE guardian_protection_rules SET gap_at=:gap_at WHERE {_KEY}"),
+                           {**params, "gap_at": row["gap_at"]})
+
+
+def _unverified(row):
+    held = dict(until=row["day_end"], reset=row["day_end"]) if row.get("gap_at") else {}
+    return dict(state="unverified", revision=row["revision"], cap_cents=row["cap_cents"], next_cap=row["next_cap"], **held)
+
+
+async def _measure(conn, params, row, f, adapter, auth, proof):
     start, end, base, measured = await adapter.open_day(conn, params, f, auth, proof)
-    if row.get("day_start") and row["day_start"] != start:
-        require(start >= row["day_end"])
+    if row.get("day_start") != start:
+        first = not row.get("day_start") or row.get("inactive")
+        require(first and not row.get("day_start") or start >= row["day_end"])
         if row["next_cap"] == 0:
             # Keep the status grant until expiry so a browser polling second also sees off.
-            await conn.execute(text(f"""UPDATE guardian_protection_rules SET inactive=TRUE, revision=revision+1
-                WHERE {_KEY}"""), params)
+            await conn.execute(text(f"""UPDATE guardian_protection_rules SET inactive=TRUE, gap_at=NULL,
+                revision=revision+1 WHERE {_KEY}"""), params)
             return dict(state="off", revision=row["revision"]+1)
-        if row.get("inactive"):
-            require(0 < row["cap_cents"] < base * 100)
-        row.update(cap_cents=rollover_cap(row["cap_cents"], row["next_cap"], base),
-                   next_cap=None, revision=row["revision"]+1)
+        gap = (await _telemetry(conn, params, f, adapter, start)).critical_at
+        # A guard cannot start on a day that already has a hole in it.
+        require(not (first and gap))
+        if row.get("day_start"):
+            if row.get("inactive"):
+                require(0 < row["cap_cents"] < base * 100)
+            row.update(cap_cents=rollover_cap(row["cap_cents"], row["next_cap"], base),
+                       next_cap=None, revision=row["revision"]+1)
+        # Only a verified new day releases yesterday's hold. An ongoing gap starts another.
+        row["gap_at"] = gap
     facts, rows = await adapter.observe_day(conn, params, f, measured)
     d = decide(f, facts, row, rows)
     await conn.execute(text(f"""UPDATE guardian_protection_rules SET day_start=:day_start,day_end=:day_end,
         baseline=:baseline,floor=:floor,pause_until=:pause_until,latched=:latched,cap_cents=:cap_cents,
-        next_cap=:next_cap,revision=:revision WHERE {_KEY} AND
-        (day_start,day_end,baseline,floor,pause_until,latched,cap_cents,next_cap,revision) IS DISTINCT FROM
-        (:day_start,:day_end,:baseline,:floor,:pause_until,:latched,:cap_cents,:next_cap,:revision)"""),
+        next_cap=:next_cap,revision=:revision,gap_at=:gap_at WHERE {_KEY} AND
+        (day_start,day_end,baseline,floor,pause_until,latched,cap_cents,next_cap,revision,gap_at) IS DISTINCT FROM
+        (:day_start,:day_end,:baseline,:floor,:pause_until,:latched,:cap_cents,:next_cap,:revision,:gap_at)"""),
         {**row, **d, **params})
+    if row["gap_at"] and not d["latched"]:
+        return _unverified({**row, **d})
     return dict(state=d["state"], until=d["until"], reset=end, remaining_cents=0 if d["latched"] else d["remaining_cents"],
                 revision=row["revision"], cap_cents=row["cap_cents"], next_cap=row["next_cap"],
                 expires=adapter.expires(f, end, measured))
@@ -130,66 +181,87 @@ async def access(user, cid, *, change=None, pairing=False, digest=None, proof=No
                 raise read_models.NotFound()
             if row and row["connection_id"] != cid:
                 await _relink(conn, params, row)
-            if row and row["inactive"]:
-                if not change:
-                    if pairing:
-                        raise store.Conflict()
-                    return dict(state="off", revision=row["revision"])
-                if change.revision != row["revision"] or not change.cap_cents:
-                    raise store.Conflict()
-                await conn.execute(text(f"""UPDATE guardian_protection_rules SET inactive=FALSE, browser_hash=NULL,
-                    browser_context=NULL, browser_until=NULL WHERE {_KEY}"""), params)
-                row.update(cap_cents=change.cap_cents, next_cap=None, revision=row["revision"]+1)
-            elif change:
-                cap = change.cap_cents
-                if row and now >= row["day_end"]:
-                    raise store.Conflict()
-                if change.revision != (row["revision"] if row else 0):
-                    raise store.Conflict()
-                if not row:
-                    require(cap > 0)
-                    await conn.execute(text("""INSERT INTO guardian_protection_rules
-                        (user_id,provider,platform_host,external_login,connection_id,revision,cap_cents)
-                        VALUES (:u,:provider,:host,:login,:id,1,:cap)"""), {**params, "cap": cap})
-                    row = dict(cap_cents=cap, revision=1, next_cap=None)
-                elif cap and cap <= row["cap_cents"]:
-                    row.update(cap_cents=cap, next_cap=None, revision=row["revision"]+1)
-                else:
-                    # Never loosen a cap during the current firm day.
-                    if not row["day_start"] or cap >= row["baseline"]*100:
-                        raise store.Conflict()
-                    row.update(next_cap=cap, revision=row["revision"]+1)
-            if not row:
-                if pairing:
-                    raise store.Conflict()
-                return dict(state="off", revision=0)
             try:
-                result = await _measure(conn, params, row, adapter, auth, proof)
-            except (ValueError, KeyError, TypeError, ArithmeticError, OverflowError, AttributeError):
-                # A saved rule can still be tightened, or changed from the next reset, while paused.
-                # Neither loosens today. A first cap, a restart or a pairing needs verified data.
-                if pairing or change and (row.get("inactive") or not row.get("day_start")):
-                    raise store.Conflict() from None
-                if change:
-                    await conn.execute(text(f"""UPDATE guardian_protection_rules SET cap_cents=:cap_cents,
-                        next_cap=:next_cap,revision=:revision WHERE {_KEY}"""), {**row, **params})
-                return dict(state="unverified", revision=row["revision"], cap_cents=row["cap_cents"],
-                            next_cap=row["next_cap"])
-            if pairing:
-                if result["state"] == "off":
-                    raise store.Conflict()
-                key = secrets.token_urlsafe(32)
-                await conn.execute(text(f"""UPDATE guardian_protection_rules SET browser_hash=:hash,
-                    browser_context=:identity,browser_until=:until WHERE {_KEY}"""),
-                    {**params, "identity": identity, "hash": fingerprint(key), "until": adapter.grant_until(auth, now)})
-                result["pairing_key"] = key
-                result["pairing_label"] = login[-4:]
-            if digest and result["state"] == "clear":
+                f = await progress.gather(conn, read_models.ReadModels(store.engine), cid, user,
+                                          tz=progress.zone("UTC"), setup_enabled=True)
+                if row and not row["inactive"] and f:
+                    await _hold(conn, params, row, f, adapter)
+            except UNREADABLE:
+                f = None
+            # A refused change must not undo the relink or hold above.
+            refused = None
+            try:
+                async with conn.begin_nested():
+                    result = await _apply(conn, params, row, f, adapter, auth, now, identity,
+                                          change=change, pairing=pairing, proof=proof)
+            except (store.Conflict, ValueError) as exc:
+                refused = exc
+            if not refused and digest and result["state"] == "clear":
                 stamp = await conn.scalar(text("SELECT clock_timestamp()"))
                 left = (min(result["expires"], row["browser_until"]) - stamp).total_seconds()
                 # Each provider's extension accepts only its own prefix.
                 result.update(ttl=max(0, min(adapter.LEASE, int(left))), message=adapter.BINDING + login)
-            return result
+    if refused:
+        raise refused
+    return result
+
+
+async def _apply(conn, params, row, f, adapter, auth, now, identity, *, change, pairing, proof):
+    if row and row["inactive"]:
+        if not change:
+            if pairing:
+                raise store.Conflict()
+            return dict(state="off", revision=row["revision"])
+        if change.revision != row["revision"] or not change.cap_cents:
+            raise store.Conflict()
+        await conn.execute(text(f"""UPDATE guardian_protection_rules SET inactive=FALSE, browser_hash=NULL,
+            browser_context=NULL, browser_until=NULL WHERE {_KEY}"""), params)
+        row.update(cap_cents=change.cap_cents, next_cap=None, revision=row["revision"]+1)
+    elif change:
+        cap = change.cap_cents
+        if row and now >= row["day_end"]:
+            raise store.Conflict()
+        if change.revision != (row["revision"] if row else 0):
+            raise store.Conflict()
+        if not row:
+            require(cap > 0)
+            await conn.execute(text("""INSERT INTO guardian_protection_rules
+                (user_id,provider,platform_host,external_login,connection_id,revision,cap_cents)
+                VALUES (:u,:provider,:host,:login,:id,1,:cap)"""), {**params, "cap": cap})
+            row = dict(cap_cents=cap, revision=1, next_cap=None, gap_at=None)
+        elif cap and cap <= row["cap_cents"]:
+            row.update(cap_cents=cap, next_cap=None, revision=row["revision"]+1)
+        else:
+            # Never loosen a cap during the current firm day.
+            if not row["day_start"] or cap >= row["baseline"]*100:
+                raise store.Conflict()
+            row.update(next_cap=cap, revision=row["revision"]+1)
+    if not row:
+        if pairing:
+            raise store.Conflict()
+        return dict(state="off", revision=0)
+    try:
+        require(f)
+        result = await _measure(conn, params, row, f, adapter, auth, proof)
+    except UNREADABLE:
+        # A saved rule can still be tightened, or changed from the next reset, while paused.
+        # Neither loosens today. A first cap, a restart or a pairing needs verified data.
+        if pairing or change and (row.get("inactive") or not row.get("day_start")):
+            raise store.Conflict() from None
+        if change:
+            await conn.execute(text(f"""UPDATE guardian_protection_rules SET cap_cents=:cap_cents,
+                next_cap=:next_cap,revision=:revision WHERE {_KEY}"""), {**row, **params})
+        return _unverified(row)
+    if pairing:
+        if result["state"] == "off" or row["gap_at"]:
+            raise store.Conflict()
+        key = secrets.token_urlsafe(32)
+        await conn.execute(text(f"""UPDATE guardian_protection_rules SET browser_hash=:hash,
+            browser_context=:identity,browser_until=:until WHERE {_KEY}"""),
+            {**params, "identity": identity, "hash": fingerprint(key), "until": adapter.grant_until(auth, now)})
+        result["pairing_key"] = key
+        result["pairing_label"] = params["login"][-4:]
+    return result
 
 
 def fingerprint(key):

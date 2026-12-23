@@ -90,7 +90,7 @@ root = ET.parse(sys.argv[2])
 cases = root.findall(".//testcase")
 if not cases or any(root.findall(".//"+kind) for kind in ("skipped", "error", "failure")):
     raise SystemExit("Incomplete suite")
-if len(cases) != {"identity": 34, "caps": 36, "browser": 4}[sys.argv[1]]:
+if len(cases) != {"identity": 34, "caps": 56, "browser": 4}[sys.argv[1]]:
     raise SystemExit("Unexpected test count")
 print("GUARDIAN_QA", sys.argv[1], "passed", len(cases))
 PY

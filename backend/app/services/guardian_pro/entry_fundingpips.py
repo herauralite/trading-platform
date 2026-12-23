@@ -12,7 +12,7 @@ from sqlalchemy import text
 
 from app.services import tris_guardian as tris
 from app.services.guardian_pro import store
-from app.services.guardian_pro.entry_core import Facts, GROUP, PAUSE, check_coverage, require
+from app.services.guardian_pro.entry_core import Facts, GROUP, PAUSE, require
 from app.services.matchtrader_api import config, progress
 
 NAME = "fundingpips"
@@ -20,7 +20,7 @@ FLAG = "TALITRADE_GUARDIAN_ENTRY_DEMO"
 BINDING = "guardian-demo-v1/"
 LEASE = 8
 MAX_AGE = timedelta(seconds=60)
-# Equity is read every 30 seconds. Allow one missed reading and a slow pass while exposed.
+# Critical limit without an equity reading while exposed, approved for the private trial. Server-owned.
 MAX_GAP = timedelta(seconds=75)
 MAX_SAMPLES = 50000
 
@@ -36,6 +36,11 @@ def authorize(user, cid, account, now):
             and re.fullmatch(r"[0-9]{5,16}", str(account["external_login"]))):
         return NAME
     return None
+
+
+def fresh(exposed):
+    """Age at which a reading stops clearing entries."""
+    return MAX_AGE
 
 
 def grant_until(auth, now):
@@ -147,11 +152,8 @@ async def observe_day(conn, params, f, measured):
             AND equity IS NOT NULL AND balance IS NOT NULL
         ORDER BY observed_at LIMIT 50001"""), params)).all()
     require(0 < len(samples) <= MAX_SAMPLES)
-    # evidence() verified equity at the reset, and the current reading is part of this snapshot.
-    seen = [(start,), *samples, (f.summary_at,)]
     spans = [(max(r["open_time"], start), r["close_time"]) for r in rows if r["close_time"] >= start]
     spans.extend((max(p["open_time"], start), f.now) for p in f.positions)
-    check_coverage(start, seen, spans, MAX_GAP)
     # A loss realized between two readings is proven by history, so it counts as well.
     low_equity, low_balance = realized_lows(f, start, rows, spans)
     return facts(f, measured, min(low_equity, *(s[1] for s in samples)), min(low_balance, *(s[2] for s in samples))), rows

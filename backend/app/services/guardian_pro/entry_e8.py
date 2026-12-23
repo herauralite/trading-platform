@@ -13,13 +13,14 @@ from sqlalchemy import text
 
 from app.services import tris_guardian as tris
 from app.services.guardian_pro import store
-from app.services.guardian_pro.entry_core import Facts, MAX_ROWS, check_coverage, require
+from app.services.guardian_pro.entry_core import Facts, MAX_ROWS, require
 from app.services.matchtrader_api import progress
 
 NAME = "e8"
 FLAG = "TALITRADE_E8_TRIAL_GUARD"
 BINDING = "guardian-e8-trial-v1/"
 LEASE = 5
+# Critical limit without an equity reading while exposed, approved for the private trial. Server-owned.
 MAX_GAP = timedelta(seconds=45)
 MAX_POSITION_AGE = timedelta(seconds=12)
 MAX_HISTORY_AGE = timedelta(seconds=40)
@@ -66,6 +67,11 @@ def authorize(user, cid, account, now):
             and re.fullmatch(r"e8[ -]?markets", (account["broker_name"] or "").strip(), re.I)):
         return window
     return None
+
+
+def fresh(exposed):
+    """Age at which a reading stops clearing entries."""
+    return OPEN_EQUITY_AGE if exposed else MAX_HISTORY_AGE
 
 
 def grant_until(window, now):
@@ -185,10 +191,9 @@ def evidence(f, window, rows, samples, *, trial_credit=None):
     # observation. Never apply a later peak retroactively to an earlier low.
     require(samples and len(samples) <= 50000 and samples[-1][0] == f.summary_at)
     # An uneventful flat interval can be reconstructed from complete history.
-    # Every interval with possible exposure needs actual observations.
-    spans = [(r["open_time"], r["close_time"]) for r in rows if r["close_time"] >= start]
-    spans.extend((r["open_time"], f.now) for r in f.positions)
-    check_coverage(start, samples, spans, MAX_GAP)
+    # The engine grades gaps while exposed. Exposure also needs a reading before it.
+    opened = [r["open_time"] for r in rows if r["close_time"] >= start] + [r["open_time"] for r in f.positions]
+    require(not opened or start <= samples[0][0] <= min(opened))
     balance = peak = opening = seen_peak = size
     drawdown = size * Decimal(".06")
     hit = False
