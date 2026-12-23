@@ -668,6 +668,7 @@ const TALI_TG_DONE_KEY = 'tali_tg_done';
 const TALI_AUTH_STATE_KEY = 'tali_tg_oidc_state';
 const TALI_AUTH_NONCE_KEY = 'tali_tg_oidc_nonce';
 const TALI_AUTH_FLOW_KEY = 'tali_tg_oidc_flow';
+const TALI_AUTH_ATTEMPT_KEY = 'tali_tg_oidc_attempt';   // server-issued; never sent to Telegram
 
 // Telegram Mini App launch, captured by tali-telegram-launch.js before any other script ran: launch
 // parameters are already out of the address bar and any stored session is already removed.
@@ -1257,12 +1258,45 @@ async function showTelegramStep() {
   await maybeCompleteTelegramOidcCallback();
 }
 
-function startTelegramOidcFlow() {
+let telegramOidcStarting = false;
+function clearOidcAttempt() {
+  for (const key of [TALI_AUTH_STATE_KEY, TALI_AUTH_NONCE_KEY, TALI_AUTH_ATTEMPT_KEY, TALI_AUTH_FLOW_KEY]) {
+    sessionStorage.removeItem(key);
+  }
+}
+
+async function startTelegramOidcFlow() {
+  if (telegramOidcStarting) return;
+  telegramOidcStarting = true;
+  try {
+    clearOidcAttempt();
+    await requestTelegramOidcAttempt();
+  } catch (_) {
+    setGateTelegramError('Telegram sign in could not start. Please retry.');
+  } finally {
+    telegramOidcStarting = false;
+  }
+}
+
+async function requestTelegramOidcAttempt() {
   clearGateTelegramError();
+  // The server issues the nonce and binds it to an attempt secret that only this tab keeps; the callback
+  // must present both, once, within ten minutes.
+  let issued = null;
+  try {
+    const res = await fetch(getBaseApiUrl() + '/auth/telegram/oidc/start', { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data && data.ok && data.nonce && data.attempt) issued = data;
+  } catch (_) {}
+  if (!issued) {
+    setGateTelegramError('Telegram sign in could not start. Please retry.');
+    return;
+  }
   const state = randomToken(16);
-  const nonce = randomToken(16);
+  const nonce = issued.nonce;
   sessionStorage.setItem(TALI_AUTH_STATE_KEY, state);
   sessionStorage.setItem(TALI_AUTH_NONCE_KEY, nonce);
+  sessionStorage.setItem(TALI_AUTH_ATTEMPT_KEY, issued.attempt);
   sessionStorage.setItem(TALI_AUTH_FLOW_KEY, 'started');
 
   const scopes = Array.isArray(TALI_LOGIN_CONFIG.oidcScopes) && TALI_LOGIN_CONFIG.oidcScopes.length
@@ -1288,7 +1322,8 @@ function parseTelegramOidcCallbackFromLocation() {
   const idToken = params.get('id_token');
   const state = params.get('state');
   const error = params.get('error');
-  if (!idToken && !error) return null;
+  if (!params.has('id_token') && !params.has('error')) return null;
+  if (params.has('error') || !idToken || params.getAll('id_token').length !== 1 || params.getAll('state').length !== 1) return {error:true};
   return {
     idToken,
     state,
@@ -1308,15 +1343,12 @@ async function maybeCompleteTelegramOidcCallback() {
   if (!cb) return;
   clearTelegramOidcCallbackFromUrl();
 
-  if (cb.error) {
-    setGateTelegramError('Telegram sign in was cancelled or failed: ' + cb.error);
-    return;
-  }
-
-  const expectedState = sessionStorage.getItem(TALI_AUTH_STATE_KEY) || '';
-  const expectedNonce = sessionStorage.getItem(TALI_AUTH_NONCE_KEY) || '';
-  if (!cb.state || cb.state !== expectedState) {
-    setGateTelegramError('Telegram sign in failed state validation. Please retry.');
+  const expectedState = sessionStorage.getItem(TALI_AUTH_STATE_KEY);
+  const expectedNonce = sessionStorage.getItem(TALI_AUTH_NONCE_KEY);
+  const attempt = sessionStorage.getItem(TALI_AUTH_ATTEMPT_KEY);
+  clearOidcAttempt();
+  if (cb.error || !attempt || !expectedNonce || !cb.state || cb.state !== expectedState) {
+    setGateTelegramError('Telegram sign in could not be verified. Please retry.');
     return;
   }
 
@@ -1329,6 +1361,7 @@ async function maybeCompleteTelegramOidcCallback() {
       body: JSON.stringify({
         id_token: cb.idToken,
         nonce: expectedNonce,
+        attempt,
         redirect_uri: getOidcRedirectUri(),
       }),
     });
@@ -1341,9 +1374,6 @@ async function maybeCompleteTelegramOidcCallback() {
       setGateTelegramError(msg);
       throw new Error(msg);
     }
-    sessionStorage.removeItem(TALI_AUTH_STATE_KEY);
-    sessionStorage.removeItem(TALI_AUTH_NONCE_KEY);
-    sessionStorage.removeItem(TALI_AUTH_FLOW_KEY);
     await finishTelegramLogin(data);
   } catch (e) {
     document.getElementById('gate-signing').style.display = 'none';
@@ -1696,6 +1726,7 @@ function applyUserToTopbar(user) {
       sessionStorage.removeItem(TALI_TG_DONE_KEY);
       sessionStorage.removeItem(TALI_AUTH_STATE_KEY);
       sessionStorage.removeItem(TALI_AUTH_NONCE_KEY);
+      sessionStorage.removeItem(TALI_AUTH_ATTEMPT_KEY);
       sessionStorage.removeItem(TALI_AUTH_FLOW_KEY);
       try {
         const TALI_EXTENSION_ID = 'aigdpcmfcnnjkbdikpnblooomhjlkcao';

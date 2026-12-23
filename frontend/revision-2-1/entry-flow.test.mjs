@@ -23,7 +23,8 @@ function api(){
   a.calls.push({path,method})
   const reply=(body,status=200)=>({ok:status<300,status,json:async()=>body})
   if(path==='/auth/telegram/config')return reply(config)
-  if(path==='/auth/telegram/oidc'){const b=JSON.parse(opts.body);assert.equal(b.nonce,'fixture-nonce');return reply({ok:true,access_token:session})}
+  if(path==='/auth/telegram/oidc/start'){assert.equal(method,'POST');return reply({ok:true,nonce:'fixture-nonce-00001',attempt:'A'.repeat(43)})}
+  if(path==='/auth/telegram/oidc'){const b=JSON.parse(opts.body);assert.equal(b.nonce,'fixture-nonce-00001');assert.equal(b.attempt,'A'.repeat(43));return reply({ok:true,access_token:session})}
   assert.equal(opts.headers.Authorization,'Bearer '+session)
   if(a.expired)return reply({},401)
   if(path==='/auth/me')return reply({user:{telegram_user_id:'900000001',first_name:'Synthetic'},accounts:[]})
@@ -45,7 +46,7 @@ async function boot(a,{token=null,url='https://www.talitrade.com/app',callback=f
   if(token)w.localStorage.setItem('tali_session_token_v1',token)
   if(sdk)w.Telegram={WebApp:{initData:sdk}}
   if(returnUntil)w.sessionStorage.setItem("tali_guardian_review_until",returnUntil)
-  if(callback){w.sessionStorage.setItem('tali_revision_oidc_state','fixture-state');w.sessionStorage.setItem('tali_revision_oidc_nonce','fixture-nonce')}
+  if(callback){w.sessionStorage.setItem('tali_revision_oidc_state','fixture-state');w.sessionStorage.setItem('tali_revision_oidc_nonce','fixture-nonce-00001');if(callback!== 'missing')w.sessionStorage.setItem('tali_revision_oidc_attempt','A'.repeat(43))}
  }})
  await new Promise(r=>dom.window.addEventListener('load',r))
  return dom.window
@@ -64,9 +65,27 @@ test('canonical entry loads configured Telegram button and no account calls befo
   assert.equal(q(w,'#dialog [data-close]'),null)
   assert.deepEqual(a.calls.map(c=>c.path),['/auth/telegram/config'])}finally{w.close()}
 })
+test('OIDC start binds one server attempt to this tab and sends only the nonce to Telegram',async()=>{
+ const a=api(),w=await boot(a,{fixture:html.replace('location.assign(url);','window.authorizeTarget=url;')})
+ try{
+  await until(()=>q(w,'[data-oidc-start]'))
+  click(w,'[data-oidc-start]');click(w,'[data-oidc-start]')
+  await until(()=>w.authorizeTarget)
+  const target=new URL(w.authorizeTarget)
+  assert.equal(target.origin,'https://oauth.telegram.org')
+  assert.equal(target.searchParams.get('nonce'),'fixture-nonce-00001')
+  assert.equal(w.sessionStorage.getItem('tali_revision_oidc_attempt'),'A'.repeat(43))
+  assert.ok(!target.href.includes('A'.repeat(43)))
+  assert.equal(a.calls.filter(c=>c.path.endsWith('/oidc/start')).length,1)
+ }finally{w.close()}
+})
+test('OIDC callback without a tab attempt never exchanges the token',async()=>{
+ const a=api(),w=await boot(a,{callback:'missing',url:'https://www.talitrade.com/app#id_token=fixture-id&state=fixture-state'})
+ try{await until(()=>q(w,'[data-sign-in]'));assert.equal(w.location.hash,'');assert.equal(a.calls.length,0);assert.equal(w.sessionStorage.length,0)}finally{w.close()}
+})
 test('OIDC callback exchanges once, removes fragment and validates issued session',async()=>{
  const a=api(),w=await boot(a,{callback:true,url:'https://www.talitrade.com/app#id_token=fixture-id&state=fixture-state'})
- try{await until(()=>w.eval('workspaceAccepted'));assert.equal(w.location.hash,'');assert.equal(w.sessionStorage.getItem('tali_revision_oidc_nonce'),null);assert.equal(w.localStorage.getItem('tali_session_token_v1'),session);assert.equal(a.calls.filter(c=>c.path==='/auth/telegram/oidc').length,1);assert.equal(a.calls[1].path,'/auth/me')}finally{w.close()}
+ try{await until(()=>w.eval('workspaceAccepted'));assert.equal(w.location.hash,'');assert.equal(w.sessionStorage.getItem('tali_revision_oidc_nonce'),null);assert.equal(w.sessionStorage.getItem('tali_revision_oidc_attempt'),null);assert.equal(w.localStorage.getItem('tali_session_token_v1'),session);assert.equal(a.calls.filter(c=>c.path==='/auth/telegram/oidc').length,1);assert.equal(a.calls[1].path,'/auth/me')}finally{w.close()}
 })
 test('OIDC mismatch clears fragment and never sends authentication request',async()=>{
  const a=api(),w=await boot(a,{callback:true,url:'https://www.talitrade.com/app#id_token=fixture-id&state=wrong'})

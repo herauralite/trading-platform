@@ -4153,10 +4153,26 @@ async function startSignIn(){
     frame.src=url.href;host.appendChild(frame);
   }catch(_){if(epoch===entryEpoch&&!storedToken()){widgetCleanup?.();showSignInRequired('Telegram sign-in is unavailable. Please retry.')}}
 }
-function beginOidc(){
-  if(privateEntry||!canonicalEntry()||storedToken()||entryConfig?.mode!=='oidc'||!$('#portalAction [data-oidc-start]'))return;
-  try{const state=entryRandom(),nonce=entryRandom();sessionStorage.setItem('tali_revision_oidc_state',state);sessionStorage.setItem('tali_revision_oidc_nonce',nonce);location.assign(TaliRevisionEntry.oidcUrl(entryConfig,state,nonce))}
-  catch(_){showSignInRequired('Telegram sign-in could not start. Please retry.')}
+const oidcKeys=['tali_revision_oidc_state','tali_revision_oidc_nonce','tali_revision_oidc_attempt'];
+function clearOidc(){for(const key of oidcKeys)sessionStorage.removeItem(key)}
+async function beginOidc(){
+  const button=$('#portalAction [data-oidc-start]'),epoch=entryEpoch;
+  if(privateEntry||!canonicalEntry()||storedToken()||entryConfig?.mode!=='oidc'||!button||button.disabled)return;
+  button.disabled=true;
+  try{
+    clearOidc();
+    const issued=await entryRequest('/auth/telegram/oidc/start',{method:'POST'});
+    if(epoch!==entryEpoch||storedToken()||!button.isConnected)return;
+    if(issued?.ok!==true||typeof issued.nonce!=='string'||!/^[A-Za-z0-9_-]{16,256}$/.test(issued.nonce)||
+       typeof issued.attempt!=='string'||!/^[A-Za-z0-9_-]{32,128}$/.test(issued.attempt))throw Error('Invalid sign-in response');
+    const state=entryRandom(),url=TaliRevisionEntry.oidcUrl(entryConfig,state,issued.nonce);
+    [state,issued.nonce,issued.attempt].forEach((value,i)=>sessionStorage.setItem(oidcKeys[i],value));
+    location.assign(url);
+  }catch(_){
+    if(epoch!==entryEpoch||storedToken())return;
+    try{clearOidc()}catch(_){}
+    showSignInRequired('Telegram sign-in could not start. Please retry.');
+  }finally{button.disabled=false}
 }
 async function completeLogin(path,payload,epoch){
   if(privateEntry||loginBusy||epoch!==entryEpoch||storedToken()||!canonicalEntry())return;
@@ -4211,9 +4227,13 @@ async function restoreEntry(){
   const params=new URLSearchParams(location.hash.slice(1));
   if(params.has('id_token')||params.has('error')){
     const hash=location.hash;history.replaceState(null,'',location.pathname+location.search);
-    let state,nonce;
-    try{state=sessionStorage.getItem('tali_revision_oidc_state');nonce=sessionStorage.getItem('tali_revision_oidc_nonce');sessionStorage.removeItem('tali_revision_oidc_state');sessionStorage.removeItem('tali_revision_oidc_nonce');
-      if(!storedToken()){const body=TaliRevisionEntry.callback(hash,state,nonce);const epoch=++entryEpoch;await completeLogin('/auth/telegram/oidc',()=>body,epoch);return;}
+    try{
+      const [state,nonce,attempt]=oidcKeys.map(key=>sessionStorage.getItem(key));
+      clearOidc();
+      if(!storedToken()){
+        if(!attempt)throw Error('Sign-in expired');
+        const body={...TaliRevisionEntry.callback(hash,state,nonce),attempt};
+        const epoch=++entryEpoch;await completeLogin('/auth/telegram/oidc',()=>body,epoch);return;}
     }catch(_){if(!storedToken()){showSignInRequired('Telegram sign-in did not complete. Please retry.');return;}}
   }
   await refreshWorkspace();
