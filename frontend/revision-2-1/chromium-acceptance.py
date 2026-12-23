@@ -65,6 +65,8 @@ def main():
             if path=="/connectors/matchtrader-api/connections":
                 return reply({"connections":[{"card":card(i)} for i in (7,8)],"service":{"accepting_connections":False}})
             if path.endswith("/snapshot"):
+                if state.get("delayed_id")==int(path.split("/")[-2]):
+                    return reply({},503)
                 state["snapshots"]+=1
                 return reply(snapshot(int(path.split("/")[-2])))
             if path.endswith("/trades"):
@@ -103,6 +105,23 @@ def main():
         evaluate("select('mtapi:8','accounts')")
         wait("selected==='mtapi:8' && current().balance===80000")
         evaluate("window.__qaNavigationMarker=1")
+        # Only the other login loses its snapshot. Keep the menu open across
+        # recovery and wait for the normal poll without sending an online event.
+        wait("!workspaceBusy")
+        page.locator('#main [data-wallet="mtapi:7"]').first.click()
+        menu=page.locator("#dialog .walletContext")
+        assert "Synced" in menu.inner_text()
+        action=page.locator('#dialog [data-guardian="mtapi:7"]')
+        action.focus()
+        state["delayed_id"]=7
+        evaluate("refreshWorkspace()")
+        assert "Delayed" in menu.inner_text() and "Synced" not in menu.inner_text()
+        assert evaluate("selected==='mtapi:8' && current().freshness==='fresh' && current().balance===80000")
+        state["delayed_id"]=None
+        wait("document.querySelector('#dialog .walletContext')?.textContent.includes('Synced')",timeout=20000)
+        assert evaluate("document.activeElement?.dataset.guardian==='mtapi:7' && window.__qaNavigationMarker===1")
+        page.locator('#dialog [data-close]').click()
+        print("PASS partial snapshot outage and silent recovery in the open account menu")
         state["offline"]=True
         wait("current()?.freshness==='delayed'",timeout=25000)
         for cid in (7, 8):

@@ -576,3 +576,46 @@ test('late removal never closes a newer dialog',async()=>{
   assert.ok(!visible(w).includes('mtapi:7'))
  }finally{w.close()}
 })
+
+for(const menu of ['Account actions','Manage account']){
+ test(menu+' follows the displayed login through partial outage and recovery without losing focus',async()=>{
+  const b=backend({risk:{9:'within'}}),fetch=b.fetch
+  let failed=false
+  b.fetch=async(url,opts)=>{
+   if(failed&&new URL(url).pathname.endsWith('/9/snapshot'))return {ok:false,status:503}
+   return fetch(url,opts)
+  }
+  const w=await boot(b,{path:'/app'})
+  try{
+   go(w,'accounts')
+   assert.equal(selected(w),'mtapi:7')
+   click(w,'#main [data-wallet="mtapi:9"]')
+   const managing=menu==='Manage account'
+   if(managing)click(w,'#dialog [data-manage="mtapi:9"]')
+   const action=q(w,managing?'#dialog [data-archive]':'#dialog [data-guardian]')
+   action.focus()
+   const check=label=>{
+    assert.equal(title(w),menu)
+    assert.equal(w.document.activeElement,action)
+    assert.match(q(w,'#dialog').textContent,/…5678/)
+    assert.match(q(w,'#dialog').textContent,label)
+    assert.equal(w.eval('current().freshness'),'fresh')
+    assert.equal(w.eval('current().balance'),70000)
+   }
+   check(/Synced/)
+   failed=true
+   await refresh(w)
+   check(/Delayed/)
+   assert.doesNotMatch(q(w,'#dialog').textContent,/Synced|Within monitored limits/)
+   failed=false
+   await refresh(w)
+   check(/Synced/)
+   assert.doesNotMatch(q(w,'#dialog').textContent,/Delayed/)
+   b.cards['900000001'][9].masked_login='…9998'
+   await refresh(w)
+   assert.ok(q(w,'#overlay').hidden,'dismiss actions when the displayed login changes')
+   assert.deepEqual(b.writes,[])
+   noDeleteOrKeyChange(b)
+  }finally{w.close()}
+ })
+}
