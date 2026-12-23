@@ -1,6 +1,7 @@
 """Explicit disposable integration run, never deployed. Only a temporary loopback status listener. No external requests."""
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import timedelta
 import json
 import socket
 import uvicorn
@@ -403,10 +404,17 @@ async def exercise_pairing(pw, scoped, client, db, session, handle):
     async def observe(event):
         async with db.begin() as conn:
             if event in ("first", "second"):
+                # Readings on both sides of the trade, as the worker keeps them. A slow browser
+                # run must not look like missing telemetry while a position was open.
+                reading = text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
+                    SELECT 1,now()-CAST(:before AS interval),50000-20*count(*),50000-20*count(*)
+                    FROM mtapi_closed_positions WHERE connection_id=1""")
+                await conn.execute(reading, {"before": timedelta(seconds=2)})
                 await conn.execute(text("""INSERT INTO mtapi_closed_positions
                     (connection_id,uid,position_id,symbol,open_time,close_time,net_profit,raw)
                     VALUES (1,:uid,:uid,'DJI30',now()-interval '1 second',now(),-20,'{}')"""),
                                    {"uid": event})
+                await conn.execute(reading, {"before": timedelta(0)})
                 return
             assert event == "cap"
             await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
