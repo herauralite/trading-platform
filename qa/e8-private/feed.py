@@ -21,7 +21,7 @@ from app.core.database import engine as db
 from app.services import guardian_alerts
 from app.services.account_setup.store import SetupStore
 from app.services.account_workspace_prefs.store import WorkspacePrefsStore
-from app.services.guardian_pro import entry_guard as gate
+from app.services.guardian_pro import entry_e8 as gate, entry_guard
 from app.services.matchtrader_api import client, crypto, engine, progress
 from app.services.matchtrader_api.store import SqlStore, plausible_creation_ms
 
@@ -185,8 +185,8 @@ class Observation:
         os.environ.pop(gate.FLAG, None)
         async with db.begin() as conn:
             await conn.execute(text("DELETE FROM mtapi_credentials"))
-            if await conn.scalar(text("SELECT to_regclass('guardian_e8_trial_rules') IS NOT NULL")):
-                await conn.execute(text("DELETE FROM guardian_e8_trial_rules"))
+            if await conn.scalar(text("SELECT to_regclass('guardian_protection_rules') IS NOT NULL")):
+                await conn.execute(text("DELETE FROM guardian_protection_rules"))
         print("GUARDIAN_QA ended", reason, self.samples, self.lookups, self.reason or "-", flush=True)
 
     async def close(self):
@@ -298,7 +298,7 @@ class Observation:
                 AND NOT EXISTS (SELECT 1 FROM mtapi_closed_positions)
                 FROM mtapi_account_summary WHERE connection_id=1"""), {"size": int(os.environ["QA_SIZE"])}))
         change = SimpleNamespace(cap_cents=cap, revision=0) if not self.samples else None
-        result = await gate.access(USER, 1, change=change, trial_credit=self.trial_credit)
+        result = await entry_guard.access(USER, 1, change=change, proof=self.trial_credit)
         check(result["state"] == "clear" and result["cap_cents"] == cap)
         self.samples += 1
         self.stage = "flat"

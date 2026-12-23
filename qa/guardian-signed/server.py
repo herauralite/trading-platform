@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 import jwt
 from starlette.concurrency import run_in_threadpool
 
-from app.services.guardian_pro import entry_guard as guard
+from app.services.guardian_pro import entry_core, entry_fundingpips
 from tests.test_firm_reset_reference_unit import account, NOW
 
 ISSUER = "https://oauth.telegram.org"
@@ -56,7 +56,8 @@ def decision(cap, event):
     f.firm_day.update(entries=count, positions=count)
     rows = [dict(position_id=str(i), symbol="TEST", open_time=NOW-timedelta(minutes=6-3*i),
                  close_time=NOW-timedelta(minutes=5-3*i), net_profit=Decimal(-20)) for i in range(count)]
-    result = guard.decide(f, guard.evidence(f), {"cap_cents": cap}, rows, equity, balance)
+    facts = entry_fundingpips.facts(f, entry_fundingpips.evidence(f), equity, balance)
+    result = entry_core.decide(f, facts, {"cap_cents": cap}, rows)
     return {"state": result["state"], "remaining": result["remaining_cents"], "sample": True}
 
 

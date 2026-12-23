@@ -124,7 +124,7 @@ test('isolated manifest, pinned app ID, exact trial and no legacy broker permiss
   const m=JSON.parse(asset('manifest.json'))
   const id=createHash('sha256').update(Buffer.from(m.key,'base64')).digest('hex').slice(0,32)
     .replace(/./g,c=>String.fromCharCode(97+parseInt(c,16)))
-  assert.ok(readFileSync(new URL('./protection.js',import.meta.url),'utf8').includes("const extensionId='"+id+"'"))
+  assert.ok(readFileSync(new URL('./protection.js',import.meta.url),'utf8').includes(",e8:'"+id+"'}"))
   assert.deepEqual(m.permissions,['storage'])
   assert.deepEqual(m.host_permissions,['https://api.talitrade.com/*'])
   assert.deepEqual(m.content_scripts,[{matches:['https://mtr.e8markets.com/*'],js:['entry-guard.js'],run_at:'document_start',all_frames:true,match_origin_as_fallback:true}])

@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 
 from tests.test_pro_live_postgres import linked, pytestmark as db_marks
-from app.services.guardian_pro import entry_guard as gate, store
+from app.services.guardian_pro import entry_core, entry_e8 as gate, entry_guard, store
 from app.services.matchtrader_api import engine, read_models
 
 
@@ -29,9 +29,10 @@ NOW = datetime(2026, 6, 1, 12, tzinfo=timezone.utc)
 
 def scenario(rows, equity=50000, low=50000, hit=False, cap=10000, positions=None, rule=None):
     f = SimpleNamespace(now=NOW, positions=positions or [], balance=Decimal(50000), equity=Decimal(equity))
-    facts = (NOW-timedelta(hours=1), NOW+timedelta(hours=23), Decimal(50000), Decimal(48000),
-             Decimal(47000), hit, Decimal(low))
-    return gate.decide(f, facts, rule or dict(cap_cents=cap), rows)
+    facts = entry_core.Facts(start=NOW-timedelta(hours=1), end=NOW+timedelta(hours=23), base=Decimal(50000),
+                             fixed_floor=Decimal(48000), floor=Decimal(48000), value=min(f.equity, f.balance),
+                             low_equity=Decimal(low), breached=hit, trailing=True)
+    return entry_core.decide(f, facts, rule or dict(cap_cents=cap), rows)
 
 
 def test_groups_and_partial_fills():
@@ -129,39 +130,39 @@ async def test_real_storage_pair_rotate_stale_latch_and_isolation(linked, monkey
     db, _, broker, _ = linked
     await seed(db, monkeypatch)
     async def access(**kw):
-        return await gate.access("1001", 1, **kw)
+        return await entry_guard.access("1001", 1, **kw)
     with pytest.raises(read_models.NotFound):
-        await gate.access("2002", 1)
+        await entry_guard.access("2002", 1)
     assert (await access())["state"] == "off"
     assert (await access(change=SimpleNamespace(cap_cents=10000, revision=0)))["state"] == "clear"
     old = (await access(pairing=True))["pairing_key"]
     key = (await access(pairing=True))["pairing_key"]
     with pytest.raises(read_models.NotFound):
-        await gate.browser(old)
-    d = await gate.browser(key)
+        await entry_guard.browser(old)
+    d = await entry_guard.browser(key)
     assert set(d) == {"binding", "ttl", "state"} and 0 < d["ttl"] <= 5
     assert (await access(change=SimpleNamespace(cap_cents=20000, revision=1)))["cap_cents"] == 10000
     with pytest.raises(store.Conflict):
         await access(change=SimpleNamespace(cap_cents=20000, revision=1))
     await close(db, "1", -25, 40)
-    assert (await gate.browser(key))["state"] == "clear"
+    assert (await entry_guard.browser(key))["state"] == "clear"
     await close(db, "2", -25, 1)
-    assert (await gate.browser(key))["state"] == "two_losses"
+    assert (await entry_guard.browser(key))["state"] == "two_losses"
     async with db.begin() as conn:
         await conn.execute(text("UPDATE mtapi_balance_samples SET equity=49900 WHERE observed_at=(SELECT max(observed_at) FROM mtapi_balance_samples)"))
         await conn.execute(text("UPDATE mtapi_account_summary SET equity=49900"))
-    assert (await gate.browser(key))["state"] == "daily_cap"
+    assert (await entry_guard.browser(key))["state"] == "daily_cap"
     async with db.begin() as conn:
         await conn.execute(text("UPDATE mtapi_balance_samples SET equity=49950 WHERE observed_at=(SELECT max(observed_at) FROM mtapi_balance_samples)"))
         await conn.execute(text("UPDATE mtapi_account_summary SET equity=49950"))
-    assert (await gate.browser(key))["state"] == "daily_cap"
+    assert (await entry_guard.browser(key))["state"] == "daily_cap"
     async with db.begin() as conn:
         await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=now()-interval '2 minutes' WHERE resource='positions'"))
-    assert (await gate.browser(key))["state"] == "unverified"
+    assert (await entry_guard.browser(key))["state"] == "unverified"
     async with db.begin() as conn:
         await conn.execute(text("UPDATE mtapi_connections SET generation=generation+1"))
     with pytest.raises(read_models.NotFound):
-        await gate.browser(key)
+        await entry_guard.browser(key)
     assert not broker.writes
 
 
@@ -172,13 +173,13 @@ async def test_dynamic_peak_caps_at_initial_and_disagreement_blocks(linked, monk
     await seed(db, monkeypatch)
     await close(db, "1", 4500, 10)
     rule = SimpleNamespace(cap_cents=400000, revision=0)
-    result = await gate.access("1001", 1, change=rule)
+    result = await entry_guard.access("1001", 1, change=rule)
     assert result["remaining_cents"] == 450000
     await close(db, "2", -4500, 1)
-    assert (await gate.access("1001", 1))["state"] == "daily_cap"
+    assert (await entry_guard.access("1001", 1))["state"] == "daily_cap"
     async with db.begin() as conn:
         await conn.execute(text("UPDATE mtapi_ledgers SET amount=49999"))
-    assert (await gate.access("1001", 1))["state"] == "unverified"
+    assert (await entry_guard.access("1001", 1))["state"] == "unverified"
     assert not broker.writes
 
 
@@ -186,11 +187,11 @@ def test_gaps_while_exposed_and_position_reductions():
     start = NOW-timedelta(hours=1)
     at = lambda n: NOW+timedelta(seconds=n)
     samples = [(start,), (at(-90),), (at(-60),), (NOW,)]
-    gate.check_coverage(start, samples, [(at(-80), at(-65))])
+    entry_core.check_coverage(start, samples, [(at(-80), at(-65))], gate.MAX_GAP)
     with pytest.raises(ValueError):
-        gate.check_coverage(start, samples, [(at(-80), at(-5))])
+        entry_core.check_coverage(start, samples, [(at(-80), at(-5))], gate.MAX_GAP)
     with pytest.raises(ValueError):
-        gate.check_coverage(start, samples[1:], [(at(-91), at(-88))])
+        entry_core.check_coverage(start, samples[1:], [(at(-91), at(-88))], gate.MAX_GAP)
     sizes = {"a": ["1.0", at(-90).isoformat()]}
     partial = [dict(external_id="a", volume=Decimal(".25"))]
     for positions in ([], partial):
@@ -206,17 +207,17 @@ def test_gaps_while_exposed_and_position_reductions():
 async def test_position_disappears_between_summary_polls(linked, monkeypatch):
     db, _, broker, _ = linked
     await seed(db, monkeypatch)
-    await gate.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
-    key = (await gate.access("1001", 1, pairing=True))["pairing_key"]
+    await entry_guard.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
+    key = (await entry_guard.access("1001", 1, pairing=True))["pairing_key"]
     opened = dict(id=1, user_id="1001", external_login="12345", generation=1)
     for positions in ([SimpleNamespace(id="A", volume=1)], []):
         async with db.begin() as conn:
             stamp = await conn.scalar(text("SELECT now()"))
         await gate.observe(opened, stamp, positions)
-        assert (await gate.browser(key))["state"] == "unverified"
+        assert (await entry_guard.browser(key))["state"] == "unverified"
         async with db.begin() as conn:
             await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=:at WHERE resource='positions'"), {"at": stamp})
-        assert (await gate.browser(key))["state"] == "unverified"
+        assert (await entry_guard.browser(key))["state"] == "unverified"
     assert not broker.writes
 
 
@@ -225,7 +226,7 @@ async def test_position_disappears_between_summary_polls(linked, monkeypatch):
 async def test_missed_fast_observation_requires_reconciliation(linked, monkeypatch):
     db, _, _, _ = linked
     await seed(db, monkeypatch)
-    await gate.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
+    await entry_guard.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
     async with db.begin() as conn:
         await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=now() WHERE resource='positions'"))
     opened = dict(id=1, user_id="1001", external_login="12345", generation=1)
@@ -234,7 +235,7 @@ async def test_missed_fast_observation_requires_reconciliation(linked, monkeypat
     await gate.observe(opened, stamp, [])
     async with db.begin() as conn:
         await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=:at WHERE resource='positions'"), {"at": stamp})
-    assert (await gate.access("1001", 1))["state"] == "unverified"
+    assert (await entry_guard.access("1001", 1))["state"] == "unverified"
 
 
 @pytest.mark.asyncio
@@ -242,8 +243,8 @@ async def test_missed_fast_observation_requires_reconciliation(linked, monkeypat
 async def test_fast_poll_to_history_to_cooldown(linked, monkeypatch):
     db, _, broker, _ = linked
     await seed(db, monkeypatch)
-    await gate.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
-    key = (await gate.access("1001", 1, pairing=True))["pairing_key"]
+    await entry_guard.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
+    key = (await entry_guard.access("1001", 1, pairing=True))["pairing_key"]
     opened = dict(id=1, user_id="1001", external_login="12345", generation=1)
     async with db.begin() as conn:
         start = await conn.scalar(text("SELECT now()"))
@@ -257,14 +258,14 @@ async def test_fast_poll_to_history_to_cooldown(linked, monkeypatch):
     async with db.begin() as conn:
         await conn.execute(text("DELETE FROM mtapi_positions"))
         await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=:at WHERE resource='positions'"), {"at": end})
-    assert (await gate.browser(key))["state"] == "unverified"
+    assert (await entry_guard.browser(key))["state"] == "unverified"
     async with db.begin() as conn:
         await conn.execute(text("""INSERT INTO mtapi_closed_positions(connection_id,uid,position_id,symbol,open_time,close_time,volume,net_profit,raw)
             VALUES (1,'abc','A','TEST',:start,:end,1,-25,'{}')"""), {"start": start, "end": end})
         await conn.execute(text("UPDATE mtapi_sync_state SET last_success_at=now()"))
         await conn.execute(text("UPDATE mtapi_account_summary SET balance=49975,equity=49975,fetched_at=now()"))
         await conn.execute(text("INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity) VALUES(1,now(),49975,49975)"))
-    assert (await gate.browser(key))["state"] == "cooldown"
+    assert (await entry_guard.browser(key))["state"] == "cooldown"
     assert not broker.writes
 
 
@@ -286,8 +287,8 @@ async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
         await guardian_alerts.setup(conn)
         await conn.execute(text("""INSERT INTO mtapi_credentials(connection_id,ciphertext,key_version,generation)
             VALUES (1,:blob,'v1',1)"""), {"blob": crypto.encrypt_token(TOKEN_A, aad)})
-    await gate.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
-    key = (await gate.access("1001", 1, pairing=True))["pairing_key"]
+    await entry_guard.access("1001", 1, change=SimpleNamespace(cap_cents=10000, revision=0))
+    key = (await entry_guard.access("1001", 1, pairing=True))["pairing_key"]
     sql = mt_store.SqlStore(lambda: db)
     async with db.begin() as conn:
         await conn.execute(text("UPDATE mtapi_balance_samples SET observed_at=now()-interval '30 seconds'"))
@@ -330,7 +331,7 @@ async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
         assert result["positions"] == result["summary"] == "ok"
 
     await poll()
-    assert (await gate.browser(key))["state"] == "clear"
+    assert (await entry_guard.browser(key))["state"] == "clear"
     # Only the equity age changes. Both readings postdate the open and
     # still match the latest retained sample and verified trade history.
     for age, expected in [(9, "unverified"), (2, "clear")]:
@@ -339,7 +340,7 @@ async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
             await conn.execute(text("""UPDATE mtapi_balance_samples SET observed_at=:at
                 WHERE observed_at=(SELECT fetched_at FROM mtapi_account_summary WHERE connection_id=1)"""), {"at": at})
             await conn.execute(text("UPDATE mtapi_account_summary SET fetched_at=:at"), {"at": at})
-        assert (await gate.browser(key))["state"] == expected
+        assert (await entry_guard.browser(key))["state"] == expected
     async with db.begin() as conn:
         await conn.execute(text("""INSERT INTO telegram_guardian_pilot(user_id,enabled_since,fast_since,last_command)
             VALUES ('1001',now(),now(),1)"""))
@@ -349,9 +350,9 @@ async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
     feed.end = int(datetime.now(timezone.utc).timestamp()*1000)
     result = await fast_poll()
     assert result["positions"] == result["closed_positions"] == "ok" and "summary" not in result
-    assert (await gate.browser(key))["state"] == "unverified"
+    assert (await entry_guard.browser(key))["state"] == "unverified"
     await poll()
-    assert (await gate.browser(key))["state"] == "cooldown"
+    assert (await entry_guard.browser(key))["state"] == "cooldown"
 
     async def stalled(*args):
         await asyncio.sleep(10)
@@ -359,9 +360,9 @@ async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(gate, "observe", stalled)
         await poll()
-    assert (await gate.browser(key))["state"] == "unverified"
+    assert (await entry_guard.browser(key))["state"] == "unverified"
     await poll()
-    assert (await gate.browser(key))["state"] == "unverified"
+    assert (await entry_guard.browser(key))["state"] == "unverified"
     await poll()
-    assert (await gate.browser(key))["state"] == "cooldown"
+    assert (await entry_guard.browser(key))["state"] == "cooldown"
     assert not broker.writes

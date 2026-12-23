@@ -599,13 +599,17 @@ test('demo key errors use fixed copy and Back restores a valid draft',async t=>{
   }
 })
 
-test('per-account daily cap, browser pairing consent and no trading credential',async t=>{
+for(const [provider,extension,heading] of [
+  ['fundingpips','aigdpcmfcnnjkbdikpnblooomhjlkcao','Web guard'],['e8','hphdoffoflpicfimmmjhogjjinmjlfln','E8 web guard']
+])test('per-account daily cap, browser pairing consent and no trading credential · '+provider,async t=>{
   const f=liveFixture(),{dom,data,pro,btn,q,intercept}=f
   t.after(()=>dom.window.close())
   data.entry_guard=true
+  data.entry_provider=provider
   const writes=[],messages=[]
   const credential='k'.repeat(43)
   dom.window.chrome={runtime:{sendMessage:(id,m,reply)=>{
+    assert.equal(id,extension)
     messages.push(m.type)
     reply(m.type==='TALI_GUARD_PRESENT'?{supported:true}:{paired:m.key===credential})
   }}}
@@ -629,6 +633,7 @@ test('per-account daily cap, browser pairing consent and no trading credential',
   await turn()
   assert.equal(JSON.parse(writes[0][2]).cap_cents,12345)
   assert.match(q('#gp').textContent,/30-minute cooldown/)
+  assert.equal(q('.gpIdentity b').textContent,heading)
   assert.equal(q('[data-broker-token]'),null)
   btn('entry-pair').click()
   assert.equal(messages.length,0)
@@ -639,4 +644,13 @@ test('per-account daily cap, browser pairing consent and no trading credential',
   assert.equal(writes[1][0],'/guardian-pro/entry/7/pair')
   assert.equal(q('#gp').innerHTML.includes(credential),false)
   assert.equal(q('[data-entry-consent]').checked,false)
+})
+
+for(const provider of [undefined,'other','constructor'])test('no guard panel without a known provider · '+provider,async t=>{
+  const f=liveFixture(),{dom,data,pro,btn}=f
+  t.after(()=>dom.window.close())
+  data.entry_guard=true
+  data.entry_provider=provider
+  await pro.open()
+  assert.equal(btn('entry'),null)
 })

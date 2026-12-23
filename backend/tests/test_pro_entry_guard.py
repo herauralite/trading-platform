@@ -6,7 +6,7 @@ import os
 import pytest
 from sqlalchemy import text
 
-from app.services.guardian_pro import entry_guard as gate, store
+from app.services.guardian_pro import entry_core, entry_fundingpips as gate, entry_guard, store
 from tests.test_firm_reset_reference_unit import account, NOW, RESET
 from tests.test_pro_service import auth, client, enabled, OWNER, OTHER
 from tests.test_pro_live_postgres import linked, pytestmark as db_marks
@@ -29,7 +29,7 @@ def fill(pid, age, net="-20", duration=60):
 
 def decision(*rows, rule=RULE, equity="50000", low="50000"):
     f = feed(equity)
-    return gate.decide(f, gate.evidence(f), rule, rows, D(low), f.balance)
+    return entry_core.decide(f, gate.facts(f, gate.evidence(f), D(low), f.balance), rule, rows)
 
 
 def test_personal_boundary_includes_open_loss_and_recovery_cannot_undo_it():
@@ -48,7 +48,7 @@ def test_grouped_entries_partial_fills_and_reentries():
     assert decision(fill("a", 6, duration=1), fill("b", 3, duration=1))["state"] == "two_losses"
     partial = [fill("a", 120), fill("a", 10, "21", 170)]
     assert decision(*partial)["state"] == "clear"
-    assert gate.attempts(partial, [dict(external_id="a", symbol="DJI30", open_time=partial[0]["open_time"])], NOW) == []
+    assert entry_core.attempts(partial, [dict(external_id="a", symbol="DJI30", open_time=partial[0]["open_time"])], NOW) == []
     assert decision(fill("a", 1800))["state"] == "clear"
     assert decision(fill("a", 1799))["state"] == "cooldown"
     assert decision(fill("a", 600), fill("b", 400, "1"), fill("c", 60))["state"] == "cooldown"
@@ -112,7 +112,7 @@ async def test_persistent_entry_latch_and_pairing(linked, monkeypatch):
 
     monkeypatch.setattr(gate.progress, "gather", gather)
     async with db.begin() as conn:
-        await gate.ensure_schema(conn)
+        await entry_guard.ensure_schema(conn)
         await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
             VALUES (1,:stamp,50000,49900)"""), {"stamp": f.summary_at})
     async with client() as http:
@@ -131,7 +131,7 @@ async def test_persistent_entry_latch_and_pairing(linked, monkeypatch):
         assert (await http.get(path, headers=headers)).json() == {"state":"daily_cap", "ttl":0}
         async with db.begin() as conn:
             await conn.execute(text("UPDATE mtapi_balance_samples SET equity=50000"))
-            assert key != await conn.scalar(text("SELECT browser_hash FROM guardian_entry_rules"))
+            assert key != await conn.scalar(text("SELECT browser_hash FROM guardian_protection_rules"))
         assert (await http.get(URL, headers=auth())).json()["state"] == "daily_cap"
         f.floor_inputs_fresh = False
         assert (await http.get(path, headers=headers)).json()["state"] == "unverified"
@@ -144,10 +144,10 @@ async def test_persistent_entry_latch_and_pairing(linked, monkeypatch):
 def test_unfinished_sibling_keeps_aggregate_open_and_lower_baseline_is_safe():
     loss = fill("a", 31)
     sibling = dict(external_id="b", symbol="OTHER", open_time=loss["open_time"]+timedelta(seconds=3))
-    assert gate.attempts([loss], [sibling], NOW) == []
-    assert gate.rollover_cap(5000, 8000, D("70")) == 5000
-    assert gate.rollover_cap(5000, 6500, D("70")) == 6500
-    assert gate.rollover_cap(5000, None, D("40")) == 3999
+    assert entry_core.attempts([loss], [sibling], NOW) == []
+    assert entry_core.rollover_cap(5000, 8000, D("70")) == 5000
+    assert entry_core.rollover_cap(5000, 6500, D("70")) == 6500
+    assert entry_core.rollover_cap(5000, None, D("40")) == 3999
 
 
 @pytest.mark.asyncio
@@ -169,7 +169,7 @@ async def test_web_reads_first_after_turnoff_and_oversized_increase_refused(link
 
     monkeypatch.setattr(gate.progress, "gather", gather)
     async with db.begin() as conn:
-        await gate.ensure_schema(conn)
+        await entry_guard.ensure_schema(conn)
         await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
             VALUES (1,:stamp,50000,50000)"""), {"stamp": f.summary_at})
     async with client() as http:
@@ -183,14 +183,14 @@ async def test_web_reads_first_after_turnoff_and_oversized_increase_refused(link
         assert change.status_code == 200 and change.json()["next_cap"] == 4999999
         async with db.begin() as conn:
             # Synthetic fall in opening value makes the scheduled cap invalid at reset.
-            await conn.execute(text("""UPDATE guardian_entry_rules SET next_cap=5000000,
+            await conn.execute(text("""UPDATE guardian_protection_rules SET next_cap=5000000,
                 day_start=:previous,day_end=:current"""), {"previous": start-timedelta(days=1), "current": start})
         reset = (await http.get(URL, headers=auth())).json()
         assert reset["cap_cents"] == RULE["cap_cents"] and reset["next_cap"] is None
         off = {**body, "revision": reset["revision"], "cap_cents": 0}
         assert (await http.put(URL, json=off, headers=auth())).json()["next_cap"] == 0
         async with db.begin() as conn:
-            await conn.execute(text("""UPDATE guardian_entry_rules SET day_start=:previous,day_end=:current"""),
+            await conn.execute(text("""UPDATE guardian_protection_rules SET day_start=:previous,day_end=:current"""),
                                {"previous": start-timedelta(days=1), "current": start})
         assert (await http.get(URL, headers=auth())).json()["state"] == "off"
         stopped = (await http.get(URL, headers=auth())).json()
@@ -200,7 +200,7 @@ async def test_web_reads_first_after_turnoff_and_oversized_increase_refused(link
         path = "/guardian-pro/entry/browser/state"
         assert (await http.get(path, headers=headers)).json() == {"state":"off","ttl":0}
         async with db.begin() as conn:
-            await conn.execute(text("UPDATE guardian_entry_rules SET browser_until=now()-interval '1 second'"))
+            await conn.execute(text("UPDATE guardian_protection_rules SET browser_until=now()-interval '1 second'"))
         assert (await http.get(path, headers=headers)).status_code == 404
 
 
@@ -245,13 +245,16 @@ async def test_simultaneous_entries_are_judged_together_when_one_closed_before_t
     monkeypatch.setattr(gate, "evidence", lambda _: (
         reset, reset+timedelta(days=1), D(50000), D(47500), D(45000), False))
     async with db.begin() as conn:
-        await gate.ensure_schema(conn)
+        await entry_guard.ensure_schema(conn)
         await conn.execute(text("DELETE FROM mtapi_positions"))
         for p in f.positions:
             await conn.execute(text("""INSERT INTO mtapi_positions(connection_id,external_id,symbol,side,volume,open_time,fetched_at)
                 VALUES (1,:external_id,:symbol,'BUY',1,:open_time,now())"""), p)
+        # A reading every 30 seconds since the reset, as the worker keeps them. An open position
+        # without them is an unverified gap, covered in test_entry_engine.py.
         await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
-            VALUES (1,:stamp,50000,50000)"""), {"stamp": now})
+            SELECT 1,at,50000,50000 FROM generate_series(CAST(:reset AS timestamptz),:stamp,interval '30 seconds') at"""),
+            {"reset": reset, "stamp": now})
         for pid, start, end, net in legs:
             await conn.execute(text("""INSERT INTO mtapi_closed_positions(connection_id,uid,position_id,symbol,side,volume,
                 open_time,close_time,net_profit,raw) VALUES (1,:pid,:pid,'INDEX','BUY',1,:start,:end,:net,'{}')"""),

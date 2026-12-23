@@ -111,7 +111,7 @@ async def cleanup_check(app):
     await asyncio.wait_for(asyncio.shield(app.state.observation.task), timeout=5)
     assert app.state.observation.trial_credit is None
     assert feed.crypto.KEYS_ENV not in os.environ and feed.gate.FLAG not in os.environ
-    for table in ("mtapi_credentials", "guardian_e8_trial_rules"):
+    for table in ("mtapi_credentials", "guardian_protection_rules"):
         assert await app.state.pool.fetchval("SELECT count(*) FROM " + table) == 0
 
 
@@ -307,7 +307,7 @@ def run():
         if assigned_case:
             # No private evidence travels with the browser key. Ordinary
             # (non-QA) reads of this very same grant must still fail closed.
-            assert c.portal.call(feed.gate.browser, pair["key"])["state"] == "unverified"
+            assert c.portal.call(feed.entry_guard.browser, pair["key"])["state"] == "unverified"
             assert c.get(path,headers=auth).json()["state"] == "clear"
         if case.endswith("-expiry"):
             app.state.observation.until = time.monotonic()

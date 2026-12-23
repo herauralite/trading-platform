@@ -43,7 +43,7 @@ def _trial_sample(opened, connection_id):
     import os
     if not os.getenv("TALITRADE_E8_TRIAL_GUARD"):
         return False
-    from app.services.guardian_pro.entry_guard import admission
+    from app.services.guardian_pro.entry_e8 import admission
     day = admission(opened.get("user_id"), connection_id, now_utc())
     return bool(day and opened.get("external_login") == day[0]
                 and opened.get("platform_host") == "mtr.e8markets.com" and opened.get("account_type") == "DEMO")
@@ -320,7 +320,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                         final = False  # retain the same lease through the incremental history read
                 finishing = dict(request, **_request_verdict(into)) if request else None
                 if "positions" in values and _trial_sample(opened, connection_id):
-                    from app.services.guardian_pro.entry_guard import observe
+                    from app.services.guardian_pro.entry_e8 import observe
                     try:
                         await asyncio.wait_for(observe(opened, fetched_at["positions"], values["positions"]), timeout=0.75)
                     except Exception:

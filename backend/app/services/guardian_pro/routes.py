@@ -7,8 +7,6 @@ from sqlalchemy.exc import DBAPIError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
-from sqlalchemy.exc import DBAPIError
-
 from app.core import auth_rate_limit, ingest_auth
 from app.services.guardian_pro import entry_guard, live, membership, policy, store
 from app.services.matchtrader_api.read_models import NotFound
@@ -37,8 +35,9 @@ async def _account(response, principal, connection_id, **operation):
         if not 0 < connection_id <= 2**31-1:
             raise NotFound()
         data = await store.account(principal.user_id, connection_id, **operation)
-        if entry_guard.enabled() and entry_guard.config.firm_reset_enabled(connection_id, principal.user_id):
-            data["entry_guard"] = True
+        provider = await entry_guard.provider(principal.user_id, connection_id)
+        if provider:
+            data.update(entry_guard=True, entry_provider=provider)
         if live.enabled():
             data["live"] = await live.read(principal.user_id, connection_id)
         return data

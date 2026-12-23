@@ -3,7 +3,7 @@ on:
   pull_request:
     paths:
       - 'qa/e8-private/**'
-      - 'backend/app/services/guardian_pro/entry_guard.py'
+      - 'backend/app/services/guardian_pro/entry_*.py'
       - 'backend/app/services/matchtrader_api/**'
       - 'qa/e8-extension/**'
       - 'qa/e8-private-test.py'

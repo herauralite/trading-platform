@@ -383,7 +383,7 @@ async def exercise_entry_controls(browser, width):
 
 async def exercise_pairing(pw, scoped, client, db, session, handle):
     """Load MV3 only into a disposable test profile, with reserved hosts and DNS disabled."""
-    from tests.test_pro_entry_guard import feed, gate
+    from tests.test_pro_entry_guard import entry_guard, feed, gate
     scoped.setenv(gate.FLAG, "true")
     scoped.setenv("TALITRADE_FIRM_RESET_PILOT", "1:1001")
     async def observations(conn, *args, **kwargs):
@@ -414,7 +414,7 @@ async def exercise_pairing(pw, scoped, client, db, session, handle):
 
     scoped.setattr(gate.progress, "gather", observations)
     async with db.begin() as conn:
-        await gate.ensure_schema(conn)
+        await entry_guard.ensure_schema(conn)
         await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
             VALUES (1,clock_timestamp(),50000,50000)"""))
     source = APP.parents[1] / "extension"

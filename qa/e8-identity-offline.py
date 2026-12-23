@@ -249,7 +249,7 @@ class Identity(unittest.IsolatedAsyncioTestCase):
             return feed.gate.evidence(facts, window, [], history, trial_credit=p)
         with self.assertRaises(ValueError):
             evidence(None)
-        self.assertEqual(evidence()[2], size)
+        self.assertEqual(evidence().base, size)
         self.assertEqual(feed.progress.build(f, "UTC")["reconciliation"]["gaps"], ["opening_credit_unverified"])
         self.assertEqual(f.account_created_at, old)
         for fields in (dict(login="98765"), dict(ledger_id="changed"), dict(created=START),
