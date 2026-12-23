@@ -164,13 +164,26 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-23 Pacific · Guardian feature freeze and release readiness
+
+- **Owner decision.** Guardian features are frozen. Only release-readiness fixes, review and acceptance work continue.
+- **Correction.** The entry below said fast monitoring would keep FundingPips history fresh. It did not. Fast mode left ledgers on the 120 second routine against a 60 second limit. Fixed in #330 for guarded accounts only.
+- **[#330](https://github.com/herauralite/trading-platform/pull/330)** at `604f292185af81d42eae403910f0d721197ec44d`. The guard now activates, pairs and reports clear only while fast monitoring is running and its planned cadence and request budget meet the provider's limits. No limit changed. A clean restart resumes fast reads within 6 seconds instead of 30.
+- **Isolation fix.** One provider connection that stopped answering aged every other protected account past its limits. With a guard enabled, accounts now sync beside each other.
+- **Temporary E8 pilot limitation.** Entries stay paused while a position is open, because equity cannot be read within 8 seconds inside the account request budget. The panel, extension and pilot guide now say this. Lifting it needs a confirmed higher request allowance or another approved equity feed, not a looser limit.
+- **Verified.** Nine sustained load runs with 1 to 20 protected accounts, including accounts whose provider never answers. Every healthy account stayed operational 100% of the time, with equity, trades and ledgers at most 35.5 seconds old. Requests peaked at 26 a minute per account, and no published endpoint limit was reached. The provider does not publish its account-wide limit, so that part is unverified. The full table and failure behavior are in the runbook.
+- **Hosted evidence.** All 13 checks passed at that head: 1,474 tests with 2 skipped on both PostgreSQL 16 and 18, the private Guardian harness and the isolated browser run.
+- **Ready for people.** [Reviewer packages](docs/GUARDIAN_REVIEW_PACKAGES.md) for #326, #328 and #330, and a [private acceptance runbook](docs/GUARDIAN_PRIVATE_ACCEPTANCE.md). No review is recorded and the runbook is not approved to run.
+- **Blocked on the owner.** Original FundingPips evidence, an isolated private service, extension builds for it, and an independent reviewer. The Discipline owner setting also controls fast monitoring, so production use needs that gate resolved first.
+- **Integration sequence, each step with its own owner approval.** Review and merge #326, then #328, then #330 at the reviewed head. #330 already contains the first two. Merge #329 at any point, since it is documents only. Then close the source pull requests that #330 contains. Guard flags stay unset through every merge.
+
 ### 2026-12-23 Pacific · Graduated telemetry protection
 
 - **Owner decision.** Keep the critical limits at 75 seconds for FundingPips and 45 for E8 through the initial private trial. They stay server constants. Measure before adjusting.
 - **[#330](https://github.com/herauralite/trading-platform/pull/330)** at `724f9d1b27c157a5c8ad7144ecc80168184fba9f` adds three levels. *Healthy* runs normal checks. *Degraded* pauses new entries until fresh equity is verified. *Critical*, a gap at the limit while a position was open, is saved and pauses entries until the next verified reset. Late readings, restarts and relinking cannot release it. Closing positions and tightening stops do not consult the guard.
 - **Hosted evidence.** All 13 checks passed on that head, with 1,446 tests on each of [PostgreSQL 16 and 18](https://github.com/herauralite/trading-platform/actions/runs/51380663100) and the same two environment skips. This replaces the `652cd2f6` evidence below.
 - **Review order.** #326, #328, then #330, all ready for independent review. None has been reviewed. No merge is approved.
-- **Demo acceptance.** `scripts.guardian_telemetry_report` prints redacted reliability counts for an authorized demo. It has run only on synthetic data. FundingPips needs account history under 60 seconds old while the default sync is 120, so use fast monitoring or expect long degraded periods. A server killed mid-sync can hold its 90-second lease past the critical limit and cause a real hold.
+- **Demo acceptance.** `scripts.guardian_telemetry_report` prints redacted reliability counts for an authorized demo. It has run only on synthetic data. FundingPips needs account history under 60 seconds old while the default sync is 120, so it needs fast monitoring with the ledger fix in the entry above. A server killed mid-sync can hold its 90-second lease past the critical limit and cause a real hold.
 - **HOLD unchanged.** Written FundingPips approval, real demo exercise, deployed Telegram sign-in, Railway restore rehearsal and independent review remain open.
 
 ### 2026-12-23 Pacific · One Guardian entry-protection engine
