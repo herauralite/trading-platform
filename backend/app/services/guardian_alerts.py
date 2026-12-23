@@ -48,8 +48,18 @@ def gap_summary():
 
 
 
+OWNER_FLAG = "TALITRADE_GUARDIAN_OWNER"
+
+
 def owner():
-    value = os.getenv(discipline.ENV_FLAG, "").strip()
+    """The one person Guardian monitoring runs for, or None.
+
+    Guardian has its own setting so its monitoring never needs a Discipline release. Once set, it
+    alone decides, and anything but one numeric ID turns monitoring off. Until then the original
+    founder setting still applies, so an existing pilot is unchanged.
+    """
+    value = os.getenv(OWNER_FLAG)
+    value = (os.getenv(discipline.ENV_FLAG, "") if value is None else value).strip()
     return value if re.fullmatch(r"[1-9][0-9]+", value) else None
 
 

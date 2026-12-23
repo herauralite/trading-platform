@@ -2946,7 +2946,7 @@ async def telegram_webhook(request: Request):
         return reply("No change. Open Alerts to choose your preference.")
     from app.services import guardian_alerts
     pilot_command = "/stop" if telegram_command_matches(command, "/stop") else cmd
-    if founder:
+    if founder or tg_uid == guardian_alerts.owner():
         # Match qualified opt-outs, even with extra whitespace or trailing text.
         actions = ("/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test",
                    "/guardian_fast", "/guardian_slow", "/guardian_probe", "/guardian_review_test", "/stop")
