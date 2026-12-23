@@ -706,18 +706,32 @@ class SqlStore(FastOps):
                 await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "connection_changed"})
         return bool(result.rowcount)
 
-    async def rotate_credential(self, connection_id: int, *, encrypt: Callable[[int], str], key_version: Callable[[str], str], token_hint: str, capabilities: dict,
+    async def rotate_credential(self, connection_id: int, *, expected_owner: str, expected_generation: int,
+                                encrypt: Callable[[int], str], key_version: Callable[[str], str], token_hint: str, capabilities: dict,
                                 account_created_ms: int | None = None) -> dict:
+        created_ms = plausible_creation_ms(account_created_ms)
         async with self.engine.begin() as conn:
+            # A sync can populate the birth timestamp after the route's ownership
+            # read. Check under the row lock before touching credentials or leases.
+            current = (await conn.execute(text("""
+                SELECT CAST(EXTRACT(EPOCH FROM account_created_at)*1000 AS BIGINT) AS created_ms
+                FROM mtapi_connections WHERE id=:id AND user_id=:owner AND generation=:generation
+                  AND status <> 'disconnected' FOR UPDATE
+            """), {"id": connection_id, "owner": expected_owner, "generation": expected_generation})).first()
+            if current is None:
+                raise StaleWriter()
+            if current.created_ms is not None and current.created_ms != created_ms:
+                raise IdentityConflict()
             row = (await conn.execute(text("""
                 UPDATE mtapi_connections
                 SET generation = generation + 1, status = 'active', status_detail = NULL, token_hint = :hint,
-                    account_created_at = COALESCE(CASE WHEN CAST(:created AS bigint) IS NULL THEN NULL ELSE to_timestamp(CAST(:created AS bigint) / 1000.0) END,
-                                                  account_created_at),
+                    account_created_at = COALESCE(account_created_at, to_timestamp(CAST(:created AS bigint) / 1000.0)),
                     capabilities = CAST(:caps AS jsonb), lease_owner = NULL, lease_expires_at = NULL,
                     next_live_sync_at = NOW(), next_history_sync_at = NOW(), updated_at = NOW()
-                WHERE id = :id AND status <> 'disconnected' RETURNING *
-            """), {"id": connection_id, "hint": token_hint, "caps": json.dumps(capabilities), "created": plausible_creation_ms(account_created_ms)})).mappings().first()
+                WHERE id = :id AND user_id = :owner AND generation = :generation
+                    AND status <> 'disconnected' RETURNING *
+            """), {"id": connection_id, "owner": expected_owner, "generation": expected_generation,
+                   "hint": token_hint, "caps": json.dumps(capabilities), "created": created_ms})).mappings().first()
             if not row:
                 raise StaleWriter()
             blob = encrypt(connection_id)
