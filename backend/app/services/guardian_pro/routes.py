@@ -7,6 +7,8 @@ from sqlalchemy.exc import DBAPIError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
+from sqlalchemy.exc import DBAPIError
+
 from app.core import auth_rate_limit, ingest_auth
 from app.services.guardian_pro import entry_guard, live, membership, policy, store
 from app.services.matchtrader_api.read_models import NotFound
