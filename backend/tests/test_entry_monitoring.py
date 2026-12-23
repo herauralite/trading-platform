@@ -381,6 +381,43 @@ def test_accounts_keep_their_original_turns_without_a_guard(ctx, fleet, monkeypa
 
 
 @sync_db
+@pytest.mark.parametrize("guarded", [True, False])
+def test_a_closed_position_brings_a_new_balance_even_before_its_trade_is_listed(ctx, fleet, guarded):  # noqa: F811
+    async def scenario():
+        await fleet.start(guarded=int(guarded))
+        cid, broker = fleet.ids[0], ctx.broker.accounts[TOKEN_A]
+        broker["positions"] = [position("1"), position("2")]
+        await fleet.round()
+        await fleet.sql("UPDATE mtapi_connections SET next_history_sync_at=now()+interval '1 day'")
+        ratelimit._budgets.clear()
+        broker["positions"] = [position("1")]                       # closed at a loss, trade not listed yet
+        broker["summary"].update(balance=9950.12, equity=9950.62)
+        assert (("account-summary", TOKEN_A) in await fleet.round(5)) is guarded
+        saved = (await fleet.sql("SELECT balance FROM mtapi_account_summary WHERE connection_id=:id", id=cid)).scalar()
+        assert float(saved) == (9950.12 if guarded else 10000.12)
+        if guarded:
+            ratelimit._budgets.clear()
+            assert ("account-summary", TOKEN_A) not in await fleet.round(5)     # once per close, not on every read
+            # A balance that cannot be read leaves an error, which also keeps the guard waiting.
+            broker["positions"] = []
+            ctx.broker.fail["/v1/account-summary"] = (503, {})
+            ratelimit._budgets.clear()
+            await fleet.round(5)
+            assert (await fleet.sql("SELECT last_error_code FROM mtapi_sync_state WHERE connection_id=:id AND resource='summary'", id=cid)).scalar()
+    run_db(ctx, scenario)
+
+
+def test_a_balance_without_its_closed_trade_is_never_clear():
+    from tests.test_pro_entry_guard import feed
+    at_risk = feed("49950")                                         # floating loss, balance not changed yet
+    assert pips.evidence(at_risk)
+    closed = feed("49950")
+    closed.balance = closed.equity
+    with pytest.raises(entry_guard.UNREADABLE):
+        pips.evidence(closed)
+
+
+@sync_db
 def test_paused_or_other_owners_accounts_are_not_monitored(ctx, fleet):  # noqa: F811
     async def scenario():
         await fleet.start()
