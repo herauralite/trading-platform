@@ -6,6 +6,7 @@ import os
 import pytest
 from sqlalchemy import text
 
+from app.services import guardian_alerts
 from app.services.guardian_pro import entry_core, entry_fundingpips as gate, entry_guard, store
 from tests.test_firm_reset_reference_unit import account, NOW, RESET
 from tests.test_pro_service import auth, client, enabled, OWNER, OTHER
@@ -20,6 +21,16 @@ def feed(equity="50000", **clock):
     f.floor_inputs_fresh = True
     f.all_trades.update(net=D(0), entries=0, positions=0)
     return f
+
+
+async def monitor(db, monkeypatch, user=OWNER):
+    """Fast monitoring opted in by the owner, with positions just read. Guards need it to report clear."""
+    monkeypatch.setenv("TALITRADE_DISCIPLINE", user)
+    async with db.begin() as conn:
+        await guardian_alerts.setup(conn)
+        await conn.execute(text("""INSERT INTO telegram_guardian_pilot(user_id,enabled_since,fast_since,last_command)
+            VALUES (:u,now(),now(),1) ON CONFLICT(user_id) DO UPDATE SET enabled_since=now(),fast_since=now()"""), {"u": user})
+        await conn.execute(text("""UPDATE mtapi_sync_state SET last_success_at=now() WHERE resource='positions'"""))
 
 
 def fill(pid, age, net="-20", duration=60):
@@ -111,6 +122,7 @@ async def test_persistent_entry_latch_and_pairing(linked, monkeypatch):
         return f
 
     monkeypatch.setattr(gate.progress, "gather", gather)
+    await monitor(db, monkeypatch)
     async with db.begin() as conn:
         await entry_guard.ensure_schema(conn)
         await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
@@ -168,6 +180,7 @@ async def test_web_reads_first_after_turnoff_and_oversized_increase_refused(link
         return f
 
     monkeypatch.setattr(gate.progress, "gather", gather)
+    await monitor(db, monkeypatch)
     async with db.begin() as conn:
         await entry_guard.ensure_schema(conn)
         await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
@@ -244,6 +257,7 @@ async def test_simultaneous_entries_are_judged_together_when_one_closed_before_t
     monkeypatch.setattr(gate.progress, "gather", gather)
     monkeypatch.setattr(gate, "evidence", lambda _: (
         reset, reset+timedelta(days=1), D(50000), D(47500), D(45000), False))
+    await monitor(db, monkeypatch)
     async with db.begin() as conn:
         await entry_guard.ensure_schema(conn)
         await conn.execute(text("DELETE FROM mtapi_positions"))

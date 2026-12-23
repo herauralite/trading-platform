@@ -18,7 +18,8 @@ from sqlalchemy import text
 
 from app.services.guardian_pro import entry_e8, entry_fundingpips, store
 from app.services.guardian_pro.entry_core import decide, require, rollover_cap, telemetry
-from app.services.matchtrader_api import progress, read_models
+from app.services import guardian_alerts
+from app.services.matchtrader_api import config, progress, ratelimit, read_models
 
 ADAPTERS = {a.NAME: a for a in (entry_fundingpips, entry_e8)}
 # What incomplete provider data can raise while it is being checked. Never a database error.
@@ -95,6 +96,31 @@ async def _telemetry(conn, params, f, adapter, start):
     return telemetry(start, f.now, readings, spans, fresh=adapter.fresh(bool(f.positions)), max_gap=adapter.MAX_GAP)
 
 
+def sustainable(adapter, exposed):
+    """Whether fast monitoring, as configured, can keep this guard's evidence fresh within its request budget."""
+    plan = config.fast_plan(exposed)
+    return config.worker_enabled() and plan["calls"] <= ratelimit.global_limit_per_minute() and adapter.sustained(plan, exposed)
+
+
+async def monitored(conn, params, adapter, exposed):
+    """Whether fast monitoring is opted in, planned often enough and running now for this account.
+
+    A single fresh reading is not enough. Between slow passes the evidence would expire, so the
+    guard would report clear for moments it cannot sustain. A history import also suspends fast mode.
+    """
+    if params["u"] != guardian_alerts.owner() or not sustainable(adapter, exposed):
+        return False
+    if not await conn.scalar(text("SELECT to_regclass('telegram_guardian_pilot') IS NOT NULL")):
+        return False
+    return bool(await conn.scalar(text("""SELECT 1 FROM telegram_guardian_pilot p
+        JOIN mtapi_sync_state s ON s.connection_id=:id AND s.resource='positions'
+        WHERE p.user_id=:u AND p.enabled_since IS NOT NULL AND p.fast_since IS NOT NULL
+            AND s.last_success_at > clock_timestamp()-CAST(:limit AS interval)
+            AND NOT EXISTS (SELECT 1 FROM mtapi_history_intervals h WHERE h.connection_id=:id
+                AND h.status='queued' AND h.kind IN ('backfill','reconcile'))"""),
+        {**params, "limit": adapter.MONITOR_AGE}))
+
+
 async def _hold(conn, params, row, f, adapter):
     """Persist a critical gap before anything else can fail, so later data cannot undo it."""
     if row["gap_at"] or not row["day_start"] or not row["day_start"] <= f.now < row["day_end"]:
@@ -112,6 +138,7 @@ def _unverified(row):
 
 async def _measure(conn, params, row, f, adapter, auth, proof):
     start, end, base, measured = await adapter.open_day(conn, params, f, auth, proof)
+    watched = await monitored(conn, params, adapter, bool(f.positions))
     if row.get("day_start") != start:
         first = not row.get("day_start") or row.get("inactive")
         require(first and not row.get("day_start") or start >= row["day_end"])
@@ -121,8 +148,8 @@ async def _measure(conn, params, row, f, adapter, auth, proof):
                 revision=revision+1 WHERE {_KEY}"""), params)
             return dict(state="off", revision=row["revision"]+1)
         gap = (await _telemetry(conn, params, f, adapter, start)).critical_at
-        # A guard cannot start on a day that already has a hole in it.
-        require(not (first and gap))
+        # A guard cannot start on a day with a hole in it, or without monitoring that can sustain it.
+        require(not first or not gap and watched)
         if row.get("day_start"):
             if row.get("inactive"):
                 require(0 < row["cap_cents"] < base * 100)
@@ -138,7 +165,8 @@ async def _measure(conn, params, row, f, adapter, auth, proof):
         (day_start,day_end,baseline,floor,pause_until,latched,cap_cents,next_cap,revision,gap_at) IS DISTINCT FROM
         (:day_start,:day_end,:baseline,:floor,:pause_until,:latched,:cap_cents,:next_cap,:revision,:gap_at)"""),
         {**row, **d, **params})
-    if row["gap_at"] and not d["latched"]:
+    # Everything above is saved either way. Only a loss lock may be reported without monitoring.
+    if (row["gap_at"] or not watched) and not d["latched"]:
         return _unverified({**row, **d})
     return dict(state=d["state"], until=d["until"], reset=end, remaining_cents=0 if d["latched"] else d["remaining_cents"],
                 revision=row["revision"], cap_cents=row["cap_cents"], next_cap=row["next_cap"],
@@ -253,7 +281,7 @@ async def _apply(conn, params, row, f, adapter, auth, now, identity, *, change, 
                 next_cap=:next_cap,revision=:revision WHERE {_KEY}"""), {**row, **params})
         return _unverified(row)
     if pairing:
-        if result["state"] == "off" or row["gap_at"]:
+        if result["state"] in ("off", "unverified") or row["gap_at"]:
             raise store.Conflict()
         key = secrets.token_urlsafe(32)
         await conn.execute(text(f"""UPDATE guardian_protection_rules SET browser_hash=:hash,

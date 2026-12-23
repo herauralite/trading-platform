@@ -1244,13 +1244,14 @@ async def guardian_state(store, opened):
         return None
     rows = await store._one("""
         SELECT now() AS observed, p.fast_since, a.snapshot_at AS summary_at,
-               t.last_attempt_at AS history_at, s.snapshot_at AS positions_at,
+               t.last_attempt_at AS history_at, l.last_attempt_at AS ledgers_at, s.snapshot_at AS positions_at,
                EXISTS (SELECT 1 FROM mtapi_history_intervals h WHERE h.connection_id=c.id
                        AND h.status='queued' AND h.kind IN ('backfill','reconcile')) AS catchup,
                x.external_id, x.volume
         FROM telegram_guardian_pilot p JOIN mtapi_connections c ON c.user_id=p.user_id
         LEFT JOIN mtapi_sync_state a ON a.connection_id=c.id AND a.resource='summary'
         LEFT JOIN mtapi_sync_state t ON t.connection_id=c.id AND t.resource='closed_positions'
+        LEFT JOIN mtapi_sync_state l ON l.connection_id=c.id AND l.resource='ledgers'
         LEFT JOIN mtapi_sync_state s ON s.connection_id=c.id AND s.resource='positions'
         LEFT JOIN mtapi_positions x ON x.connection_id=c.id
         WHERE p.user_id=:u AND p.enabled_since IS NOT NULL AND p.fast_since IS NOT NULL

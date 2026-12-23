@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
+from tests.test_pro_entry_guard import monitor
 from tests.test_pro_live_postgres import linked, pytestmark as db_marks
 from app.services.guardian_pro import entry_core, entry_e8 as gate, entry_guard, store
 from app.services.matchtrader_api import engine, read_models
@@ -103,6 +104,7 @@ async def seed(db, monkeypatch):
             await conn.execute(text("INSERT INTO mtapi_sync_state(connection_id,resource,last_success_at) VALUES (1,:res,now())"), {"res": res})
             await conn.execute(text("""INSERT INTO mtapi_history_intervals(connection_id,resource,range_from,range_to,status)
                 VALUES (1,:res,0,CAST(EXTRACT(EPOCH FROM now())*1000 AS bigint),'done')"""), {"res": res})
+    await monitor(db, monkeypatch)
     await gate.observe(dict(id=1, user_id="1001", external_login="12345", generation=1), stamp, [])
 
 
@@ -330,6 +332,10 @@ async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
         assert result["positions"] == result["summary"] == "ok"
 
     await poll()
+    # At the real fast cadence equity cannot stay under 8 seconds old while exposed, so this never clears.
+    assert (await entry_guard.browser(key))["state"] == "unverified"
+    # The evidence rule itself, as if the cadence could sustain it.
+    monkeypatch.setattr(entry_guard, "sustainable", lambda *_: True)
     assert (await entry_guard.browser(key))["state"] == "clear"
     # Only the equity age changes. Both readings postdate the open and
     # still match the latest retained sample and verified trade history.
@@ -340,9 +346,6 @@ async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
                 WHERE observed_at=(SELECT fetched_at FROM mtapi_account_summary WHERE connection_id=1)"""), {"at": at})
             await conn.execute(text("UPDATE mtapi_account_summary SET fetched_at=:at"), {"at": at})
         assert (await entry_guard.browser(key))["state"] == expected
-    async with db.begin() as conn:
-        await conn.execute(text("""INSERT INTO telegram_guardian_pilot(user_id,enabled_since,fast_since,last_command)
-            VALUES ('1001',now(),now(),1)"""))
     async def fast_poll():
         return await engine.sync_connection(sql, 1, history=False, schedule=True, client_factory=lambda *_: feed)
     assert await fast_poll() == {"positions": "ok"}

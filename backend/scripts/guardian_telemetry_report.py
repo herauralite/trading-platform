@@ -45,6 +45,8 @@ async def measure(user, cid, hours=24):
             params.update(provider=adapter.NAME, host=account["platform_host"], login=str(account["external_login"]))
             now, since = (await conn.execute(text("SELECT now(), now()-make_interval(hours=>:hours)"), params)).one()
             params["since"] = since
+            exposed = bool(await conn.scalar(text("SELECT count(*) FROM mtapi_positions WHERE connection_id=:id"), params))
+            running = await entry_guard.monitored(conn, params, adapter, exposed)
             readings = [r[0] for r in (await conn.execute(text("""SELECT observed_at FROM mtapi_balance_samples
                 WHERE connection_id=:id AND observed_at BETWEEN :since AND now()
                     AND equity IS NOT NULL AND balance IS NOT NULL"""), params)).all()]
@@ -67,7 +69,9 @@ async def measure(user, cid, hours=24):
         "gaps_over_critical": sum(gap >= limit for gap in gaps),
         "critical_while_exposed": sum(right - left >= limit and exposed_from(left, right, spans) is not None
                                       for left, right in rows),
-        "hold_active": bool(hold),
+        "hold_active": bool(hold), "monitoring_operational": running,
+        "cadence_sustainable_flat": entry_guard.sustainable(adapter, False),
+        "cadence_sustainable_exposed": entry_guard.sustainable(adapter, True),
     }
 
 

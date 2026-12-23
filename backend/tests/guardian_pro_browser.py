@@ -384,9 +384,13 @@ async def exercise_entry_controls(browser, width):
 
 async def exercise_pairing(pw, scoped, client, db, session, handle):
     """Load MV3 only into a disposable test profile, with reserved hosts and DNS disabled."""
-    from tests.test_pro_entry_guard import entry_guard, feed, gate
+    from tests.test_pro_entry_guard import entry_guard, feed, gate, monitor
     scoped.setenv(gate.FLAG, "true")
     scoped.setenv("TALITRADE_FIRM_RESET_PILOT", "1:1001")
+    await monitor(db, scoped)
+    # No worker runs here, so the browser steps would outlast one synthetic positions read.
+    scoped.setattr(gate, "MONITOR_AGE", timedelta(minutes=10))
+
     async def observations(conn, *args, **kwargs):
         stamp = await conn.scalar(text("SELECT clock_timestamp()"))
         start, _ = gate.progress.last_reset(stamp, gate.progress.zone("UTC"), "20:00")

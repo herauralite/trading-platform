@@ -1,0 +1,312 @@
+"""A guard may report clear only while fast monitoring runs often enough to sustain it.
+
+Synthetic accounts, a scripted broker and disposable databases only.
+"""
+import asyncio
+
+import pytest
+from sqlalchemy import text
+
+from app.services.guardian_pro import entry_e8 as e8, entry_fundingpips as pips, entry_guard, store as pro_store
+from app.services.matchtrader_api import config, engine as sync_engine, ratelimit, worker
+from tests.mt_fakes import TOKEN_A, TOKEN_B, position
+from tests.test_entry_engine import clock, db_only, demo, expose, next_day, put, read, reading  # noqa: F401
+from tests.test_matchtrader_api_db import ALICE, BOB, connect, ctx, pytestmark as sync_db, q, run_db  # noqa: F401
+from tests.test_pro_entry_guard import monitor
+from tests.test_pro_live_postgres import OWNER, linked  # noqa: F401
+from tests.test_pro_service import auth, client, enabled  # noqa: F401
+
+
+# ───────── configuration ─────────
+@pytest.fixture
+def settings(monkeypatch):
+    for name in ("LIVE_INTERVAL_SECONDS", "HISTORY_INTERVAL_SECONDS", "GLOBAL_PER_MINUTE", "HISTORY_PASS_SECONDS"):
+        monkeypatch.delenv("TALITRADE_MT_API_"+name, raising=False)
+    monkeypatch.setenv("TALITRADE_MT_API_ENABLED", "true")
+    monkeypatch.setenv("TALITRADE_MT_API_WORKER_ENABLED", "true")
+    return lambda name, value: monkeypatch.setenv("TALITRADE_MT_API_"+name, str(value))
+
+
+def test_default_cadence_sustains_only_what_it_can_deliver(settings):
+    assert entry_guard.sustainable(pips, False) and entry_guard.sustainable(pips, True)
+    assert entry_guard.sustainable(e8, False)
+    assert not entry_guard.sustainable(e8, True)                    # 8 second equity while exposed is out of reach
+
+
+@pytest.mark.parametrize("name,value", [("WORKER_ENABLED", "false"), ("GLOBAL_PER_MINUTE", 20)])
+def test_settings_that_cannot_keep_up_are_refused(settings, name, value):
+    settings(name, value)
+    assert not entry_guard.sustainable(pips, True)
+
+
+def test_routine_history_too_slow_for_e8_ledgers_is_refused(settings):
+    settings("HISTORY_INTERVAL_SECONDS", 140)
+    assert not entry_guard.sustainable(e8, False)
+    assert entry_guard.sustainable(pips, False)                     # its ledgers follow the fast pass instead
+
+
+def test_plan_fits_every_published_endpoint_limit(settings):
+    for exposed in (False, True):
+        plan = config.fast_plan(exposed)
+        step = plan["positions"]-config.FAST_ALLOWANCE_SECONDS
+        assert 60/step <= int(ratelimit.ENDPOINT_LIMITS_PER_MINUTE["/v1/positions"]*ratelimit.HEADROOM)
+        assert plan["calls"] <= ratelimit.DEFAULT_GLOBAL_PER_MINUTE*ratelimit.LIVE_SHARE
+        for adapter in (pips, e8):
+            assert plan["equity"] < adapter.MAX_GAP.total_seconds()
+
+
+# ───────── the decision ─────────
+async def pilot(demo, change):
+    await demo.sql("UPDATE telegram_guardian_pilot SET "+change)
+
+
+@pytest.mark.asyncio
+@db_only
+@pytest.mark.parametrize("off", [
+    "UPDATE telegram_guardian_pilot SET fast_since=NULL",
+    "UPDATE telegram_guardian_pilot SET enabled_since=NULL",
+    "DELETE FROM telegram_guardian_pilot",
+    "DROP TABLE telegram_guardian_pilot",
+    "DELETE FROM mtapi_sync_state WHERE resource='positions'",
+    "UPDATE mtapi_sync_state SET last_success_at=now()-interval '20 seconds' WHERE resource='positions'",
+    "INSERT INTO mtapi_history_intervals(connection_id,resource,range_from,range_to,kind,status) VALUES (1,'ledgers',1,2,'backfill','queued')",
+])
+async def test_fresh_data_without_running_fast_monitoring_never_clears(demo, off):
+    await read(change=put())
+    key = (await read(pairing=True))["pairing_key"]
+    assert (await entry_guard.browser(key))["state"] == "clear"
+    await demo.sql(off)
+    assert (await read())["state"] == "unverified"
+    assert await entry_guard.browser(key) == {"state": "unverified", "ttl": 0}
+    with pytest.raises(pro_store.Conflict):
+        await read(pairing=True)
+    assert (await read(change=put(5000, 1)))["cap_cents"] == 5000     # tightening still works
+
+
+@pytest.mark.asyncio
+@db_only
+async def test_activation_requires_monitoring_and_recovers_with_it(demo, monkeypatch):
+    await pilot(demo, "fast_since=NULL")
+    async with client() as http:
+        body = dict(cap_cents=10000, revision=0, consent=True)
+        assert (await http.put("/guardian-pro/entry/1", headers=auth(), json=body)).status_code == 409
+    assert (await demo.sql("SELECT count(*) FROM guardian_protection_rules")).scalar() == 0
+    await monitor(demo.db, monkeypatch)
+    assert (await read(change=put()))["state"] == "clear"
+    # Another user's opt-in is not this owner's.
+    monkeypatch.setenv("TALITRADE_DISCIPLINE", "2002")
+    assert (await read())["state"] == "unverified"
+    monkeypatch.setenv("TALITRADE_DISCIPLINE", OWNER)
+    monkeypatch.setenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE", "15")
+    assert (await read())["state"] == "unverified"
+
+
+@pytest.mark.asyncio
+@db_only
+async def test_locks_are_still_found_and_kept_while_monitoring_is_off(demo, monkeypatch):
+    await read(change=put())
+    await pilot(demo, "fast_since=NULL")
+    expose(demo)
+    clock(demo, 75)
+    await read()
+    assert (await demo.rule())["gap_at"]
+    await reading(demo)
+    await demo.sql("UPDATE mtapi_balance_samples SET equity=49900 WHERE observed_at=(SELECT max(observed_at) FROM mtapi_balance_samples)")
+    assert (await read())["state"] == "daily_cap"
+    await monitor(demo.db, monkeypatch)
+    row = await demo.rule()
+    assert (await read())["state"] == "daily_cap" and row["gap_at"] and row["latched"] == "daily_cap"
+
+
+@pytest.mark.asyncio
+@db_only
+async def test_a_scheduled_turn_off_does_not_need_monitoring(demo):
+    await read(change=put())
+    await read(change=put(0, 1))
+    await pilot(demo, "fast_since=NULL")
+    await next_day(demo)
+    await reading(demo)
+    assert (await read())["state"] == "off"
+
+
+# ───────── the real worker, store and rate limiter ─────────
+class Fleet:
+    """Two verified accounts of one owner, synced by the real worker against a scripted broker."""
+    def __init__(self, c, monkeypatch):
+        self.c, self.env = c, monkeypatch
+
+    async def start(self, guarded=2):
+        from app.services import community_bot, guardian_alerts
+        c = self.c
+        self.env.setenv("TALITRADE_DISCIPLINE", ALICE)
+        self.env.setenv(pips.FLAG, "true")
+        self.env.setattr(pro_store, "enabled", lambda: True)
+        self.env.setattr(community_bot, "engine", c.db)
+        self.env.delenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE")
+        await community_bot.setup()
+        c.broker.accounts[TOKEN_A]["details"]["brokerName"] = "FundingPips"
+        c.broker.add_account(TOKEN_B, login="800002", platform_url="https://mtr.broker-one.example", broker_name="FundingPips")
+        self.ids = [(await connect(c, token=t)).json()["connection"]["id"] for t in (TOKEN_A, TOKEN_B)]
+        self.env.setenv("TALITRADE_FIRM_RESET_PILOT", ",".join(f"{n}:{ALICE}" for n in self.ids[:guarded]))
+        async with c.db.begin() as conn:
+            await conn.execute(text("""INSERT INTO telegram_guardian_pilot(user_id,enabled_since,fast_since,last_command)
+                VALUES (:u,now(),now(),1) ON CONFLICT(user_id) DO UPDATE SET enabled_since=now(),fast_since=now()"""), {"u": ALICE})
+        ratelimit._budgets.clear()
+
+    async def sql(self, query, **params):
+        async with self.c.db.begin() as conn:
+            return await conn.execute(text(query), params)
+
+    async def watched(self, cid, exposed=False):
+        async with self.c.db.connect() as conn:
+            return await entry_guard.monitored(conn, {"u": ALICE, "id": cid}, pips, exposed)
+
+    async def round(self, age=0):
+        """Let `age` seconds pass for every stored reading and schedule, then run one worker round."""
+        await self.sql("""UPDATE mtapi_sync_state SET last_attempt_at=last_attempt_at-make_interval(secs=>:n),
+            last_success_at=last_success_at-make_interval(secs=>:n), snapshot_at=snapshot_at-make_interval(secs=>:n)""", n=age)
+        await self.sql("""UPDATE mtapi_connections SET next_live_sync_at=next_live_sync_at-make_interval(secs=>:n),
+            next_history_sync_at=next_history_sync_at-make_interval(secs=>:n)""", n=age)
+        self.c.broker.requests.clear()
+        await worker.run_due_once(self.c.store, client_factory=self.c.factory)
+        return [(path.rsplit("/", 1)[-1], token) for _, path, _, token in self.c.broker.requests]
+
+
+@pytest.fixture
+def fleet(ctx, monkeypatch):  # noqa: F811
+    return Fleet(ctx, monkeypatch)
+
+
+@sync_db
+def test_startup_reports_nothing_until_the_first_sync(ctx, fleet):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        a, b = fleet.ids
+        assert not await fleet.watched(a) and not await fleet.watched(b)
+        await fleet.round()
+        assert await fleet.watched(a) and await fleet.watched(b)
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_fast_pass_keeps_ledgers_current_only_for_guarded_accounts(ctx, fleet, monkeypatch):  # noqa: F811
+    async def scenario():
+        await fleet.start(guarded=1)
+        await fleet.round()
+        # Routine history is due every two minutes. Hold it off to see the fast pass alone.
+        await fleet.sql("UPDATE mtapi_connections SET next_history_sync_at=now()+interval '1 day'")
+        ratelimit._budgets.clear()
+        early = await fleet.round(10)
+        assert {p for p, _ in early} == {"positions"}
+        ratelimit._budgets.clear()
+        later = await fleet.round(20)
+        assert ("ledgers", TOKEN_A) in later and ("closed-positions", TOKEN_A) in later
+        assert ("closed-positions", TOKEN_B) in later and ("ledgers", TOKEN_B) not in later
+        ages = dict((await fleet.sql("""SELECT resource, extract(epoch FROM now()-last_success_at) FROM mtapi_sync_state
+            WHERE connection_id=:id AND resource IN ('summary','closed_positions','ledgers')""", id=fleet.ids[0])).all())
+        assert len(ages) == 3 and all(age < 5 for age in ages.values())
+        monkeypatch.delenv(pips.FLAG)
+        ratelimit._budgets.clear()
+        assert "ledgers" not in {p for p, _ in await fleet.round(30)}
+    run_db(ctx, scenario)
+
+
+@sync_db
+@pytest.mark.parametrize("failure", [(429, {"Retry-After": "40"}), (503, {}), (403, {})])
+def test_failed_or_rate_limited_monitoring_stops_reporting_and_recovers(ctx, fleet, failure):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        cid = fleet.ids[0]
+        await fleet.round()
+        assert await fleet.watched(cid)
+        ctx.broker.fail["/v1/positions"] = failure
+        await fleet.round(10)
+        assert await fleet.watched(cid)                             # one missed read is within the limit
+        await fleet.round(10)
+        assert not await fleet.watched(cid)
+        ctx.broker.fail.clear()
+        ratelimit._budgets.clear()                                  # the provider's wait has passed
+        await fleet.round(10)
+        assert await fleet.watched(cid)
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_one_accounts_exhausted_budget_does_not_stop_another(ctx, fleet):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        a, b = fleet.ids
+        await fleet.round()
+        budgets = {key.rsplit("|", 1)[-1]: budget for key, budget in ratelimit._budgets.items()}
+        budgets["700001"].penalize("*", 60, global_scope=True)
+        for _ in range(3):
+            await fleet.round(10)
+        assert not await fleet.watched(a) and await fleet.watched(b)
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_worker_killed_mid_pass_stops_reporting_until_the_lease_expires(ctx, fleet):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        cid = fleet.ids[0]
+        await fleet.round()
+        # A killed worker leaves its lease behind. A new process must not steal or trust it.
+        assert await ctx.store.acquire_lease(cid, "w-killed", config.LEASE_SECONDS)
+        calls = await fleet.round(20)
+        assert (("positions", TOKEN_A) not in calls) and not await fleet.watched(cid)
+        assert await fleet.watched(fleet.ids[1])
+        await fleet.sql("UPDATE mtapi_connections SET lease_expires_at=now()-interval '1 second' WHERE id=:id", id=cid)
+        sync_engine._turn.clear()
+        ratelimit._budgets.clear()
+        assert ("positions", TOKEN_A) in await fleet.round(1)
+        assert await fleet.watched(cid)
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_clean_shutdown_releases_the_lease_for_the_next_worker(ctx, fleet):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        entered, hold = asyncio.Event(), asyncio.Event()
+
+        class Slow:
+            timings = ()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_):
+                pass
+
+            def __getattr__(self, name):
+                async def call(*_, **__):
+                    entered.set()
+                    await hold.wait()
+                return call
+
+        task = asyncio.create_task(worker.run_due_once(ctx.store, client_factory=lambda *_: Slow()))
+        await asyncio.wait_for(entered.wait(), 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 10)
+        assert (await fleet.sql("SELECT count(*) FROM mtapi_connections WHERE lease_owner IS NOT NULL")).scalar() == 0
+        due = (await fleet.sql("SELECT extract(epoch FROM next_live_sync_at-now()) FROM mtapi_connections WHERE id=:id", id=fleet.ids[0])).scalar()
+        assert due <= config.FAST_FLAT_SECONDS
+        await fleet.round(6)
+        assert await fleet.watched(fleet.ids[0])
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_paused_or_other_owners_accounts_are_not_monitored(ctx, fleet):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        await fleet.round()
+        async with ctx.db.connect() as conn:
+            assert not await entry_guard.monitored(conn, {"u": BOB, "id": fleet.ids[0]}, pips, False)
+        await fleet.sql("UPDATE telegram_guardian_pilot SET fast_since=NULL")
+        assert not await fleet.watched(fleet.ids[0])
+        ctx.broker.accounts[TOKEN_A]["positions"] = [position("1")]
+        assert ("account-summary", TOKEN_A) in await fleet.round(31)  # back to the routine cadence
+    run_db(ctx, scenario)

@@ -23,6 +23,8 @@ MAX_AGE = timedelta(seconds=60)
 # Critical limit without an equity reading while exposed, approved for the private trial. Server-owned.
 MAX_GAP = timedelta(seconds=75)
 MAX_SAMPLES = 50000
+# Positions are read every few seconds while fast monitoring runs. Older means it has stopped.
+MONITOR_AGE = timedelta(seconds=20)
 
 
 def enabled():
@@ -41,6 +43,11 @@ def authorize(user, cid, account, now):
 def fresh(exposed):
     """Age at which a reading stops clearing entries."""
     return MAX_AGE
+
+
+def sustained(plan, exposed):
+    """Whether the planned cadence keeps every reading this guard needs under its limit."""
+    return max(plan["equity"], plan["trades"]) < MAX_AGE.total_seconds() and plan["positions"] < MONITOR_AGE.total_seconds()
 
 
 def grant_until(auth, now):

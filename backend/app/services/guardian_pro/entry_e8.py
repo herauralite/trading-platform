@@ -26,6 +26,7 @@ MAX_POSITION_AGE = timedelta(seconds=12)
 MAX_HISTORY_AGE = timedelta(seconds=40)
 MAX_LEDGER_AGE = timedelta(seconds=150)
 OPEN_EQUITY_AGE = timedelta(seconds=8)
+MONITOR_AGE = MAX_POSITION_AGE
 
 
 def enabled():
@@ -72,6 +73,16 @@ def authorize(user, cid, account, now):
 def fresh(exposed):
     """Age at which a reading stops clearing entries."""
     return OPEN_EQUITY_AGE if exposed else MAX_HISTORY_AGE
+
+
+def sustained(plan, exposed):
+    """Whether the planned cadence keeps every reading this guard needs under its limit.
+
+    With a position open the 8 second equity limit is tighter than the account request budget
+    allows, so entries stay paused until the trial is flat again.
+    """
+    return (plan["equity"] < fresh(exposed).total_seconds() and plan["trades"] < MAX_HISTORY_AGE.total_seconds()
+            and plan["routine_history"] < MAX_LEDGER_AGE.total_seconds() and plan["positions"] < MONITOR_AGE.total_seconds())
 
 
 def grant_until(window, now):

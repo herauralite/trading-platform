@@ -18,7 +18,7 @@ from app.services.matchtrader_api.read_models import NotFound
 from app.services.matchtrader_api.store import SqlStore
 from tests.test_e8_entry_guard import config as e8_config, seed as seed_e8
 from tests.test_firm_reset_reference_unit import NOW
-from tests.test_pro_entry_guard import feed, fill
+from tests.test_pro_entry_guard import feed, fill, monitor
 from tests.test_pro_live_postgres import OTHER, OWNER, linked, pytestmark as db_marks
 from tests.test_pro_service import auth, client, enabled
 
@@ -146,6 +146,8 @@ class Account:
             encrypt=lambda _: "synthetic", key_version=lambda _: "v1")
         await self.sql("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
             VALUES (:id,:at,50000,50000)""", id=row["id"], at=self.f.summary_at)
+        # The new link's first sync. Until then monitoring is not running for it.
+        await self.sql("INSERT INTO mtapi_sync_state(connection_id,resource,last_success_at) VALUES (:id,'positions',now())", id=row["id"])
         return row["id"]
 
 
@@ -174,6 +176,7 @@ async def demo(linked, monkeypatch):
     monkeypatch.setattr(pips, "evidence", evidence)
     account = Account(db, f, broker)
     account.day = measured
+    await monitor(db, monkeypatch)
     async with db.begin() as conn:
         await entry_guard.ensure_schema(conn)
         await conn.execute(text("DELETE FROM mtapi_positions"))
