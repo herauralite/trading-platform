@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-23 Pacific · Guardian independent review and verification
+
+- **Decision: HOLD.** [Readiness report](docs/GUARDIAN_READINESS_2026-12-23.md) with findings, production checks, recovery, blockers and a decision for each stage. Nothing was merged, deployed or enabled.
+- **Review of the Codex parts of #330** at `604f292185af81d42eae403910f0d721197ec44d`: no critical or high finding. Two medium defects reproduced and fixed in separate drafts: [#332](https://github.com/herauralite/trading-platform/pull/332) for a closed position that is not in trade history yet, and [#331](https://github.com/herauralite/trading-platform/pull/331), which gives Guardian monitoring its own owner setting, independent of Discipline.
+- **Recovery.** [#333](https://github.com/herauralite/trading-platform/pull/333) shows a saved lock surviving a restore on synthetic data. No Railway backup has been restored.
+- **Production.** The live web app matches `main`, and the API and database are ready. Railway flags, errors, worker health and backups need an owner sign-in and are unverified.
+- **Still missing.** Independent review of Claude Code's work, a private service, and the original FundingPips approval.
+
 ### 2026-12-23 Pacific · Guardian feature freeze and release readiness
 
 - **Owner decision.** Guardian features are frozen. Only release-readiness fixes, review and acceptance work continue.

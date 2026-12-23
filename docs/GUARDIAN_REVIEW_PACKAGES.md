@@ -57,6 +57,14 @@ Start with the commits written for this PR: `623c550` (engine), `724f9d1` (telem
 
 Reproduce on a disposable PostgreSQL database: `pytest tests/test_entry_monitoring.py tests/test_entry_engine.py tests/test_pro_entry_guard.py tests/test_e8_entry_guard.py`. For load, `python ../qa/guardian-monitoring-load.py 3 200 open 1` runs three healthy accounts beside one that never answers.
 
+**Fixes to review with it.** All are drafts on top of `604f2921`, by Claude Code.
+
+- [#331](https://github.com/herauralite/trading-platform/pull/331): can the new owner setting grant Discipline access, or change today's pilot while unset?
+- [#332](https://github.com/herauralite/trading-platform/pull/332): is the extra balance read limited to guarded accounts, and can a lagging trade still look clear?
+- [#333](https://github.com/herauralite/trading-platform/pull/333): could the rehearsal pass on a partial restore?
+
+Merging any of them changes the #330 head, which then needs new CI and review.
+
 Known limits: the guard pauses recognized buttons in one paired browser and enforces nothing at the broker. E8 entries stay paused while a position is open, as a temporary pilot limitation. No real provider, Telegram sign-in or deployed service has been exercised.
 
 Rollback: see the [acceptance runbook](GUARDIAN_PRIVATE_ACCEPTANCE.md#rollback).

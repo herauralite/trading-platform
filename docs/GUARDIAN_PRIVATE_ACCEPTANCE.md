@@ -14,7 +14,7 @@ Stop if any line is missing.
 - [ ] Extension builds that point to that private service. The FundingPips and E8 builds in the repository point to production.
 - [ ] FundingPips: written approval recorded in section 2. E8: the trial's own permission recorded separately. One never covers the other.
 - [ ] The account-wide request limit confirmed with Match-Trader or the provider, or the owner accepts that it is unpublished.
-- [ ] Database backup taken and a restore tested.
+- [ ] Database backup taken and a restore tested. [#333](https://github.com/herauralite/trading-platform/pull/333) rehearses it on synthetic data only.
 - [ ] Previous deployment noted for rollback. `TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED` unset.
 
 ## 2. FundingPips approval record
@@ -47,7 +47,9 @@ Set on the private service only, one provider at a time.
 | `TALITRADE_GUARDIAN_ENTRY_DEMO` | FundingPips only: `true` |
 | `TALITRADE_E8_TRIAL_GUARD` | E8 only: the one-day trial record |
 
-`TALITRADE_DISCIPLINE` also gates the Discipline feature. Set it here only on the private service. Production Discipline stays disabled under its own release gate, so this runbook cannot be repeated on production without that separate decision.
+[#331](https://github.com/herauralite/trading-platform/pull/331) adds `TALITRADE_GUARDIAN_OWNER`. If the head being tested contains it, set that to the founder's numeric ID and leave `TALITRADE_DISCIPLINE` unset.
+
+Otherwise, `TALITRADE_DISCIPLINE` also gates the Discipline feature. Set it here only on the private service. Production Discipline stays disabled under its own release gate, so this runbook cannot be repeated on production without that separate decision.
 
 Leave the sync intervals and request budget at their defaults. Never change a freshness limit to make a step pass.
 
@@ -88,6 +90,8 @@ The guard cannot be activated or report clear without it.
 - **Cost.** At most 3.9% of one CPU core and 115 MB.
 - **Capacity.** Tested to 20 healthy accounts, or 12 beside 3 hung ones, in one worker process. At most 16 passes run at once, so 16 hung accounts would stop the rest. Keep the private trial to the accounts the owner names.
 - **One process only.** Request counts live in memory. Running two service replicas would double the requests sent.
+
+**Reaction time.** Positions are read about every 5 seconds, and a paired browser can keep a clear answer for up to 8. A new entry within about 10 seconds of a losing close may not be paused. A trade opened and closed between two reads can take about 35 seconds to appear.
 
 **What happens when monitoring fails**
 
