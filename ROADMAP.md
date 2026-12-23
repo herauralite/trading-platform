@@ -31,7 +31,11 @@ Success means users can understand account status and limitations, complete a us
 - Match-Trader dashboard uses polling. No SSE implementation was found in the inspected app. Replace the obsolete SSE-only gate with live transport recovery; apply SSE-specific tests only if an actual event stream is introduced.
 - Earlier `TALITRADE_CONTEXT.md` and original blueprint documents include historical architecture, routes and assumptions. They are not current release authorization. Inspect source and current provider configuration; do not reuse obsolete auth paths, credentials, or insecure compatibility behavior.
 
-### Current release baseline · December 21 Pacific
+### Current release baseline · December 22 Pacific
+
+GitHub main is `af1cadd72e82cbcffb552a26f17ad232b424120d` after #321, with all four main workflows passing. Deployed revisions were not rechecked in this update.
+
+### Previous release baseline · December 21 Pacific
 
 GitHub main, Vercel production and Railway backend matched [7f3b6cfc](https://github.com/herauralite/trading-platform/commit/7f3b6cfc0ebcff128e01e6dc69f69f518b9e2a05) after #304. All four main workflows passed. Revision 2.1 serves /app. Founding access and broker authorization remain separate. The public login configuration reported legacy widget with OIDC off. Startup and database readiness passed at the observation time. No new freeze or rollout was authorized.
 
@@ -159,6 +163,15 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
+
+### 2026-12-22 Pacific · Guardian backend defect review
+
+- Claude Code reviewed the Guardian backend at main `af1cadd72e82cbcffb552a26f17ad232b424120d` and the open stack through #323 and #325. #321 is merged. #312, #314–#320 and #322–#325 remain drafts and were not changed.
+- **Fixed in drafts, reproduced first on disposable PostgreSQL.** [#326](https://github.com/herauralite/trading-platform/pull/326) at `b90e0fa64a4a9890d075ab15131be5ec2f6450ec`: the private three-loss check-in on main went silent after 100 fills in 30 days or any two simultaneous closes, and a Telegram 429 lost the alert for good. [#327](https://github.com/herauralite/trading-platform/pull/327) at `7a684621b474a54fee562d9a273c6503ef9cabc8`, based on #319: the FundingPips cap guard misjudged a basket when one leg closed before the reset lookback, so a net loss could read as clear. #324 is not affected.
+- **PostgreSQL 18.** Production runs 18 while the integration suite ran only on 16. [#328](https://github.com/herauralite/trading-platform/pull/328) at `0a4b9ea3cec0e764c919115d61d759c7e055ee6a` runs both and removes one test-order dependency. All hosted checks passed on the three exact heads. [#326](https://github.com/herauralite/trading-platform/actions/runs/51222333464) passed 1,297 tests, [#327](https://github.com/herauralite/trading-platform/actions/runs/51222347637) passed 1,353, and [#328](https://github.com/herauralite/trading-platform/actions/runs/51222357696) passed 1,289 on each version. Each run skipped the private bot database and the Python 3.13 TLS default. This does not exercise the Railway instance or a provider restore.
+- **Integration.** The #312 to #323 stack now conflicts with main in one test file, `entry-flow.test.mjs`. Keeping both blocks resolves it. A local, unpushed combination of #323, main and #327 passed 1,386 backend tests with six environment skips and 245 JavaScript tests. #324 and #317 each add a different `entry_guard.py` with the same routes and cannot both merge. One provider-separated design is needed, keeping E8 and FundingPips permissions apart.
+- **Open before wider use.** Unlinking and relinking a login creates a new connection ID, so a cap or lock does not follow the account. The pilot allowlist currently makes the guard unavailable in that case. The FundingPips guard does not detect gaps in equity sampling while exposed, which #324 does. Main has no branch protection, so required checks are policy only.
+- **HOLD unchanged.** The written FundingPips approval was not available to this review and is not verified here. No broker calls, real messages, deployment, merge, flag, payment or Discipline change.
 
 ### 2026-12-22 Pacific · E8 trial assignment and opening credit
 
