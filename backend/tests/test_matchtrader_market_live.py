@@ -86,22 +86,45 @@ def test_live_chart_budget_sits_between_background_work_and_account_sync(monkeyp
 
 
 # ── against PostgreSQL ───────────────────────────────────────────────────────
+class MinuteClock:
+    """One wall clock per test, shared by the seeded broker data and the market worker.
+
+    The seeded 'forming' candle belongs to the current minute, and the broker's candle history is keyed by
+    opening time. If the real minute turned between two passes of one test, the stored history legitimately
+    gained a sixth candle (CI run 49059779599: ``6 == 5``), and a per-seed "wait for a fresh minute" guard made
+    that more likely, not less. So each test starts at :20 of a minute and advances with real elapsed time:
+    it cannot cross a minute unless the test itself runs for 40 s, which ``check`` reports instead of hiding.
+    Crossing a minute on purpose is ``advance``; the worker's behaviour then is tested below."""
+
+    START_SECOND, LIMIT = 20.0, 40.0
+
+    def __init__(self):
+        real = time.time()
+        self._offset = (real // 60 * 60 + self.START_SECOND) - real
+        self._started = time.monotonic()
+
+    def time(self) -> float:
+        return time.time() + self._offset
+
+    def monotonic(self) -> float:
+        return time.monotonic()
+
+    def advance(self, seconds: float) -> None:
+        self._offset += seconds
+
+    def check(self) -> None:
+        elapsed = time.monotonic() - self._started
+        assert elapsed < self.LIMIT, f"test ran {elapsed:.1f}s; its pinned minute may have rolled over, so its candle counts are not meaningful"
+
+
+_clock: MinuteClock | None = None
+
+
 def now_minute_ms() -> int:
-    return int(time.time()) // 60 * 60 * 1000
-
-
-def clear_of_minute_rollover(margin: float = 15.0) -> None:
-    """The seeded 'forming' candle belongs to the current wall-clock minute, and the worker only treats a
-    candle as forming while its minute lasts. If the minute rolled over between seeding and the poll pass
-    (likely on a loaded machine near :59), the sample was dropped and the test failed for a reason that has
-    nothing to do with the code under test. Start each seed with at least ``margin`` seconds left."""
-    left = 60 - time.time() % 60
-    if left < margin:
-        time.sleep(left + 0.05)
+    return int((_clock or time).time()) // 60 * 60 * 1000
 
 
 def seed_us30(account, *, bid=44100.5, ask=44102.5, close=None, provider_ms=None, session_open=True, name="DJI30"):
-    clear_of_minute_rollover()
     minute = now_minute_ms()
     account["symbols"] = [market_symbol("EURUSD", session_open=session_open),
                           market_symbol(name, type_="CFD", base="USD", quote="USD", precision=1, session_open=session_open)]
@@ -115,9 +138,14 @@ def seed_us30(account, *, bid=44100.5, ask=44102.5, close=None, provider_ms=None
 def live(ctx, monkeypatch):
     monkeypatch.setenv("TALITRADE_MT_API_MARKET_DATA_ENABLED", "true")
     monkeypatch.setenv("TALITRADE_MT_API_MARKET_LIVE_ENABLED", "true")
+    global _clock
+    _clock = MinuteClock()
+    monkeypatch.setattr(market, "time", _clock)                                           # the worker's "now" is the test's "now"
     seed_us30(ctx.broker.accounts[TOKEN_A])
     ratelimit._budgets.clear()
-    return ctx
+    yield ctx
+    clock, _clock = _clock, None
+    clock.check()
 
 
 @needs_database
@@ -191,6 +219,34 @@ def test_candle_price_side_is_verified_from_same_pass_samples_before_quotes_may_
             await market_round(live)
         body = (await live.http.get(f"{P}/{cid}/market/live", headers=auth(ALICE))).json()
         assert body["price_basis"]["side"] == "unverified" and body["price_basis"]["samples"]["ask"] >= 3
+
+    run_db(live, scenario)
+
+
+@needs_database
+def test_a_new_minute_appends_one_candle_and_the_finished_one_takes_the_brokers_final_values(live):
+    async def scenario():
+        cid = (await connect(live)).json()["connection"]["id"]
+        await live.http.get(f"{P}/{cid}/market/live", headers=auth(ALICE))
+        await market_round(live)
+        await live.http.get(f"{P}/{cid}/market/candles?symbol=DJI30&interval=M1", headers=auth(ALICE))
+        seed_us30(live.broker.accounts[TOKEN_A], close=44101.0)
+        await make_due(live)
+        await market_round(live)
+        first = (await live.http.get(f"{P}/{cid}/market/candles?symbol=DJI30&interval=M1", headers=auth(ALICE))).json()["candles"]
+        assert len(first) == 5
+
+        _clock.advance(60)                                                               # the minute turns between two passes
+        seed_us30(live.broker.accounts[TOKEN_A])
+        await make_due(live)
+        await market_round(live)
+        second = (await live.http.get(f"{P}/{cid}/market/candles?symbol=DJI30&interval=M1", headers=auth(ALICE))).json()["candles"]
+        assert len(second) == 6                                                          # one new forming candle, nothing duplicated
+        assert len({c["t"] for c in second}) == 6 and [c["t"] for c in second] == sorted(c["t"] for c in second)
+        assert second[-1]["t"] - first[-1]["t"] == 60_000
+        finished = {c["timestamp"]: c for c in live.broker.accounts[TOKEN_A]["candles"][("DJI30", "M1")]}[first[-1]["t"]]
+        assert second[-2]["t"] == first[-1]["t"]                                         # the old forming candle is now the finished one,
+        assert D(second[-2]["c"]) == D(str(finished["close"])) != D("44101.0")          # overwritten with the broker's final values
 
     run_db(live, scenario)
 
