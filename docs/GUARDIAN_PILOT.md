@@ -27,6 +27,8 @@ During catch-up, market calls temporarily yield above 40% of the account budget 
 
 The FundingPips and E8 browser guards activate, pair and report no pause only while fast monitoring is running. /guardian_slow, a history import, a stopped worker or an exhausted request budget pauses recognized entries in paired browsers. Exits, cancellations and stop edits are never paused. For guarded FundingPips accounts, fast passes also read ledgers about every 30 seconds.
 
+**Who it runs for.** Set `TALITRADE_GUARDIAN_OWNER` to one numeric Telegram ID. It controls check-ins, fast monitoring, the entry guards and E8 trial setup, and gives no access to Discipline. Any other value turns Guardian monitoring off. While it is unset, the original founder setting `TALITRADE_DISCIPLINE` still applies. Opting in with /guardian_on and /guardian_fast is still required.
+
 **Temporary E8 pilot limitation.** Entries stay paused while any E8 position is open. The guard needs equity under 8 seconds old while exposed. Fast monitoring reads it about every 33 seconds, and the 30 requests a minute allowed per account cannot support the higher rate. The limit stays at 8 seconds. Lift this only when the provider confirms a higher request allowance, or another equity feed is approved, and the faster cadence is measured.
 
 ## Optional Telegram pause and trade review

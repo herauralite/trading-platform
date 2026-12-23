@@ -380,6 +380,55 @@ def test_accounts_keep_their_original_turns_without_a_guard(ctx, fleet, monkeypa
     run_db(ctx, scenario)
 
 
+OWNER_FLAG = "TALITRADE_GUARDIAN_OWNER"
+
+
+@pytest.mark.parametrize("own,founder,expected", [
+    (None, "1001", "1001"), (None, None, None), (None, "all", None),         # unset: the original founder setting
+    ("2002", None, "2002"), ("2002", "1001", "2002"), ("2002", "all", "2002"),
+    ("", "1001", None), ("off", "1001", None), ("all", "1001", None), ("true", "1001", None), ("1001,2002", "1001", None),
+])
+def test_guardian_owner_is_independent_and_accepts_one_person_only(monkeypatch, own, founder, expected):
+    from app.services import guardian_alerts
+    for name, value in ((OWNER_FLAG, own), ("TALITRADE_DISCIPLINE", founder)):
+        monkeypatch.delenv(name, raising=False) if value is None else monkeypatch.setenv(name, value)
+    assert guardian_alerts.owner() == expected
+
+
+def test_guardian_owner_gets_e8_admission_but_nothing_from_discipline(monkeypatch):
+    import json
+    from datetime import datetime, timezone
+    from app.routers.discipline import is_single_founder
+    from app.services import discipline
+    from tests.test_e8_entry_guard import config as trial
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(pro_store, "enabled", lambda: True)
+    monkeypatch.setenv(e8.FLAG, json.dumps(trial(now)))
+    monkeypatch.delenv("TALITRADE_DISCIPLINE", raising=False)
+    monkeypatch.delenv(OWNER_FLAG, raising=False)
+    assert e8.admission(OWNER, 1, now) is None
+    monkeypatch.setenv(OWNER_FLAG, OWNER)
+    assert e8.admission(OWNER, 1, now) and not e8.admission("2002", 1, now) and not e8.admission("", 1, now)
+    assert not discipline.enabled_for(OWNER) and not is_single_founder(OWNER)
+
+
+@sync_db
+def test_fast_monitoring_runs_for_the_guardian_owner_without_discipline(ctx, fleet, monkeypatch):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        monkeypatch.delenv("TALITRADE_DISCIPLINE")
+        monkeypatch.setenv(OWNER_FLAG, ALICE)
+        await fleet.round()
+        ratelimit._budgets.clear()
+        assert {p for p, t in await fleet.round(10) if t == TOKEN_A} == {"positions"}
+        assert await fleet.watched(fleet.ids[0])
+        monkeypatch.setenv(OWNER_FLAG, "off")
+        assert not await fleet.watched(fleet.ids[0])
+        ratelimit._budgets.clear()
+        assert ("account-summary", TOKEN_A) in await fleet.round(31)
+    run_db(ctx, scenario)
+
+
 @sync_db
 def test_paused_or_other_owners_accounts_are_not_monitored(ctx, fleet):  # noqa: F811
     async def scenario():

@@ -11,7 +11,7 @@ import re
 
 from sqlalchemy import text
 
-from app.services import tris_guardian as tris
+from app.services import guardian_alerts, tris_guardian as tris
 from app.services.guardian_pro import store
 from app.services.guardian_pro.entry_core import Facts, MAX_ROWS, require
 from app.services.matchtrader_api import progress
@@ -35,8 +35,7 @@ def enabled():
 
 def admission(user, cid, now):
     """One operator-verified E8X Classic trial day. No inferred timezone or automatic renewal."""
-    from app.routers.discipline import is_single_founder
-    if not enabled() or not is_single_founder(user):
+    if not enabled() or not user or user != guardian_alerts.owner():
         return None
     try:
         cfg = json.loads(os.environ[FLAG])
