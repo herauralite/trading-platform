@@ -202,3 +202,61 @@ async def test_web_reads_first_after_turnoff_and_oversized_increase_refused(link
         async with db.begin() as conn:
             await conn.execute(text("UPDATE guardian_entry_rules SET browser_until=now()-interval '1 second'"))
         assert (await http.get(path, headers=headers)).status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(db_marks[1].args[0], reason="loopback test DB only")
+@pytest.mark.parametrize("case", ["net_loss", "net_gain", "separate", "chained", "open_link"])
+async def test_simultaneous_entries_are_judged_together_when_one_closed_before_the_lookback(linked, monkeypatch, case):
+    """Everything opened together is one attempt, even if a leg closed long before the reset.
+
+    The database query, not only attempts(), has to supply every leg. Times are relative to
+    a reset five minutes ago. Closes are 65 and 5 minutes before it unless stated.
+    """
+    db, _, _, _ = linked
+    monkeypatch.setenv(gate.FLAG, "true")
+    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", "1:1001")
+    async with db.connect() as conn:
+        now = await conn.scalar(text("SELECT clock_timestamp()"))
+    reset = (now-timedelta(minutes=5)).replace(second=0, microsecond=0)
+    f = feed(now=now, reset=reset)
+    # The saved firm clock has to match this synthetic reset.
+    f.profile["firmRules"].update(dailyReset=reset.strftime("%H:%M"), dailyResetZone="UTC")
+    f.closed.synced_at = f.ledgers.synced_at = f.summary_at = f.firm_day["cut"] = now
+    entry, early, late = (reset-timedelta(minutes=m) for m in (120, 65, 5))
+    second = timedelta(seconds=1)
+    legs = {
+        "net_loss": [("a", entry, early, -500), ("b", entry+2*second, late, 100)],
+        "net_gain": [("a", entry, early, 500), ("b", entry+2*second, late, -100)],
+        # Six seconds apart. Two attempts, and only the profitable one is recent.
+        "separate": [("a", entry, early, -500), ("b", entry+6*second, late, 100)],
+        # The window is anchored at the first entry. c is its own losing attempt.
+        "chained": [("a", entry, early, 10), ("b", entry+4*second, late-second, 500), ("c", entry+8*second, late, -100)],
+        # As above, but the middle entry is still open and must not absorb c.
+        "open_link": [("a", entry, early, 10), ("c", entry+8*second, late, -100)],
+    }[case]
+    if case == "open_link":
+        f.positions = [dict(external_id="b", symbol="INDEX", open_time=entry+4*second)]
+
+    async def gather(*args, **kwargs):
+        return f
+
+    monkeypatch.setattr(gate.progress, "gather", gather)
+    monkeypatch.setattr(gate, "evidence", lambda _: (
+        reset, reset+timedelta(days=1), D(50000), D(47500), D(45000), False))
+    async with db.begin() as conn:
+        await gate.ensure_schema(conn)
+        await conn.execute(text("DELETE FROM mtapi_positions"))
+        for p in f.positions:
+            await conn.execute(text("""INSERT INTO mtapi_positions(connection_id,external_id,symbol,side,volume,open_time,fetched_at)
+                VALUES (1,:external_id,:symbol,'BUY',1,:open_time,now())"""), p)
+        await conn.execute(text("""INSERT INTO mtapi_balance_samples(connection_id,observed_at,balance,equity)
+            VALUES (1,:stamp,50000,50000)"""), {"stamp": now})
+        for pid, start, end, net in legs:
+            await conn.execute(text("""INSERT INTO mtapi_closed_positions(connection_id,uid,position_id,symbol,side,volume,
+                open_time,close_time,net_profit,raw) VALUES (1,:pid,:pid,'INDEX','BUY',1,:start,:end,:net,'{}')"""),
+                dict(pid=pid, start=start, end=end, net=net))
+    async with client() as http:
+        result = await http.put(URL, json=dict(**RULE, revision=0, consent=True), headers=auth())
+    assert result.status_code == 200
+    assert result.json()["state"] == ("cooldown" if case in ("net_loss", "chained", "open_link") else "clear")
