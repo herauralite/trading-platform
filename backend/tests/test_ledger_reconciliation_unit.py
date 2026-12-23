@@ -456,3 +456,22 @@ def test_unmatched_open_cost_keeps_floor_unconfirmed(change):
     change(f)
     dd = row(pg.build(f, "UTC"), "overall_drawdown")
     assert "open_swap_in_balance" not in dd and not dd["alert_eligible"] and dd["status"] == "unconfirmed"
+
+
+def test_general_fee_totals_never_replace_exact_static_floor_evidence():
+    f = live_debit()
+    f.floor_charges, f.cash = f.cash[1:], f.cash[:1]
+    f.fees = dict(rows=4, ledger=D("-3.75"), trades=D("-3"), unproven=0,
+                  ledger_debits=D("-4.75"), ledger_credits=D("1"),
+                  trade_debits=D("-4"), trade_credits=D("1"),
+                  first=f.floor_charges[0]["at"], last=f.floor_charges[-1]["at"])
+    result = pg.build(f, "UTC")
+    assert result["reconciliation"]["fee_entries"]["status"] == "unmatched"
+    floor = row(result, "overall_drawdown")
+    assert floor["remaining"] == "8899.50" and not floor["alert_eligible"]
+    # Same aggregate, different per-charge values. The fixed floor must be withheld.
+    f.floor_charges[0]["amount"] -= D("0.01")
+    f.floor_charges[1]["amount"] += D("0.01")
+    assert row(pg.build(f, "UTC"), "overall_drawdown")["status"] == "unconfirmed"
+    f.floor_charges.clear()
+    assert row(pg.build(f, "UTC"), "overall_drawdown")["status"] == "unconfirmed"
