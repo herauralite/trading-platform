@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Guardian Pro · TaliTrade paper trading</title>
+<style>/* STYLE */</style></head>
+<body>
+<header><div class="shell bar"><div class="brand"><svg viewBox="0 0 36 36" width="33" aria-hidden="true"><path d="M3 7h21v6h-7v18h-6V13H3z" fill="currentColor"/><path d="M16 7h17v6h-5v18h-6V13h-6z" fill="currentColor" opacity=".42"/></svg><span>Tali<b>Trade</b></span></div>
+<span class="tag">Paper trading</span><span class="spacer"></span>
+<button id="plan" class="outline">View plans</button><button id="kill" class="kill">Pause all</button></div></header>
+<main class="shell">
+<section class="hero"><div id="art"></div><div class="heroText"><div class="overline"><i></i> PAPER MODE &nbsp; / &nbsp; AUTOMATIONS</div>
+<h1>Guardian <em>Pro</em></h1><p>Trail a winning trade. Set an early exit near your loss limit. See how both work on the same price moves.</p>
+<button id="start" class="primary">Set up protection <span>→</span></button></div></section>
+<div class="workspace"><div class="row"><h2>Trade replay</h2><span class="badge" role="status" id="mode"></span></div>
+<select id="account" aria-label="Paper account"><option value="alpine">Alpine · $10,000</option><option value="summit">Summit · $50,000</option></select></div>
+<div class="grid"><section class="panel trade"><div class="between">
+<div class="row"><strong>US30</strong><div class="seg"><button id="long">Long</button><button id="short">Short</button></div></div>
+<select id="scenario" aria-label="Scenario"></select></div>
+<div class="readout"><div><small id="pnlLabel">Net P&amp;L</small><strong id="pnl"></strong></div>
+<div><small>Last stop</small><strong id="stop"></strong></div><div><small>Room to limit</small><strong id="room"></strong></div></div>
+<div id="chart"></div>
+<div class="between legend"><span>Price</span><span id="stopLegend">Venue stop</span><span id="lineLegend">Exit buffer</span><span class="spacer"></span><span id="side"></span></div>
+<div class="controls"><button class="primary" id="play">Play</button><button class="square" id="step" aria-label="Next quote" title="Next quote">▷|</button><button class="square" id="restart" aria-label="Restart replay" title="Restart replay">↺</button><input aria-label="Replay position" type="range" min="0" value="0" id="scrub"><button id="speed" class="square">1×</button></div>
+<div id="caption"></div><div id="compare"></div>
+</section>
+<aside class="panel" id="settings"><div class="between"><h3>Protection rules</h3><button id="edit" class="link">Edit</button></div>
+<div id="rules"></div>
+<div class="limit"><div class="between"><span id="bound"></span><strong id="equity"></strong></div>
+<div class="meter"><div id="fill"></div><b id="threshold"></b></div>
+<div class="between fine"><span id="floor"></span><span id="trigger"></span></div>
+</div>
+<div class="actions"><button class="secondary" id="toggle"></button><button class="link" id="access">Permissions</button></div></aside></div>
+<section class="panel journal"><div class="between"><div class="row"><h3>Activity</h3><span id="count" class="tag"></span></div><button class="link" id="export">Export replay ↓</button></div><div id="events"></div><button class="link" id="more">Show all events</button></section>
+<footer>Simulated US30 · One position · $10 per point · $4 fee · 2-point spread. Includes 1 point of slippage, or 3 in the gap scenario. All limits are examples. Stops can fill beyond the requested price and losses can exceed the limit.</footer>
+</main>
+<dialog id="dialog" aria-labelledby="title"></dialog>
+<script>/* ENGINE */</script><script>/* SCENARIOS */</script><script>/* APP */</script></body></html>
