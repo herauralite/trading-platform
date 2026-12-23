@@ -19,6 +19,12 @@ from app.services.matchtrader_api import config
 log = logging.getLogger(__name__)
 _wake = None
 MAX_AGE = timedelta(minutes=3)
+# A sequence spans ten minutes. Two hours gives it context without letting a busy month,
+# or one unusual fill weeks ago, withhold every later check-in.
+LOOKBACK = timedelta(hours=2)
+MAX_FILLS = 1000
+_clock = time.monotonic
+_quiet_until = 0.0
 # Bounded, process-local telemetry. No account or position identifiers in chat.
 _samples = {}
 _gaps = deque(maxlen=40)
@@ -64,19 +70,21 @@ def detect(rows, now, since):
     """Mirror #253 per symbol. Require the latest completed interval to be the trigger."""
     groups = defaultdict(list)
     identities, exits = {}, set()
-    if len(rows) > 100:
+    if len(rows) > MAX_FILLS:
         return []
     with localcontext() as ctx:
         ctx.prec = 140
         for row in rows:
             start, end, net = row["open_time"], row["close_time"], row["net_profit"]
             pid, sym, size = row["position_id"], row["symbol"], row["volume"]
-            if (not start or not end or start >= end or end > now or end in exits or not pid or not sym
+            # Separate positions closed together overlap, so they merge into one interval below.
+            # Two fills of one position at the same instant could be a duplicate import.
+            if (not start or not end or start >= end or end > now or (pid, end) in exits or not pid or not sym
                     or not size or not size.is_finite() or size <= 0 or net is None or not net.is_finite()
                     or net.adjusted() > 63 or net.as_tuple().exponent < -64
                     or (row["side"] or "").upper() not in ("BUY", "SELL")):
                 return []
-            exits.add(end)
+            exits.add((pid, end))
             signature = (sym, start, row["side"])
             if identities.setdefault(pid, signature) != signature:
                 return []
@@ -124,12 +132,23 @@ async def _send(uid, message, *, markup=None):
     return round(1000 * (time.monotonic() - start))
 
 
-async def _deliver(uid, message, **options):
+async def _deliver(uid, message, *, receipt=None, **options):
     """A failed Telegram delivery must not skip other already eligible checks.
-    Receipts are claimed before sending. Never retry an ambiguous delivery."""
+    Receipts are claimed before sending. Never retry an ambiguous delivery.
+    A 429 is an explicit refusal, so release the receipt and let a later check start over."""
+    global _quiet_until
     try:
         return await _send(uid, message, **options)
-    except (httpx.HTTPError, bot.TelegramApiError, asyncio.TimeoutError, ValueError, KeyError, PermissionError) as exc:
+    except bot.TelegramApiError as exc:
+        log.warning("Guardian notification unavailable (%s)", type(exc).__name__)
+        if exc.error_code == 429:
+            _quiet_until = max(_quiet_until, _clock() + max(1, exc.retry_after or 10))
+            if receipt:
+                async with bot.engine.begin() as conn:
+                    await conn.execute(text("""DELETE FROM telegram_alert_receipts
+                        WHERE user_id=:u AND event_key=:key"""), {"u": uid, "key": receipt})
+        return None
+    except (httpx.HTTPError, asyncio.TimeoutError, ValueError, KeyError, PermissionError) as exc:
         log.warning("Guardian notification unavailable (%s)", type(exc).__name__)
         return None
 
@@ -249,8 +268,8 @@ async def _signals(conn, scope):
     rows = (await conn.execute(text("""
         SELECT position_id,symbol,side,volume,open_time,close_time,net_profit
         FROM mtapi_closed_positions WHERE connection_id=:id
-        AND close_time>=now()-interval '30 days' LIMIT 101
-    """), {"id": scope["id"]})).mappings().all()
+        AND close_time>=now()-CAST(:lookback AS interval) LIMIT :cap
+    """), {"id": scope["id"], "lookback": LOOKBACK, "cap": MAX_FILLS+1})).mappings().all()
     return detect(rows, scope["observed"], scope["since"])
 
 
@@ -277,6 +296,8 @@ async def check():
 
 
 async def notify(uid, scope, symbol, end):
+    if _clock() < _quiet_until:
+        return  # Telegram asked for a wait. Nothing is claimed, and MAX_AGE still bounds the retry.
     digest = hashlib.sha256(f"{scope['id']}:{symbol}:{end.isoformat()}".encode()).hexdigest()
     params = dict(u=uid, key="guardian:"+digest, id=scope["id"], gen=scope["generation"],
                   enabled=scope["enabled_since"], sym=symbol, end=end)
@@ -311,7 +332,7 @@ async def notify(uid, scope, symbol, end):
             log.warning("Guardian buttons unavailable (%s)", type(exc).__name__)
     message = cards.Notice("stop", "3 losses in 10 min", f"{label} · …{suffix}",
                            f"Step away. Both re-entries took 90s or less.\n{end:%H:%M:%S UTC} · No orders blocked. /guardian_off to mute.")
-    ms = await _deliver(uid, message, **({"markup": markup} if markup else {}))
+    ms = await _deliver(uid, message, receipt=params["key"], **({"markup": markup} if markup else {}))
     if ms is None:
         return
     if token:
@@ -395,6 +416,8 @@ async def _probe(uid, row):
 
 
 async def _profit(uid, row):
+    if _clock() < _quiet_until:
+        return
     params = dict(u=uid,id=row["id"],gen=row["generation"],armed=row["fast_since"])
     query = """SELECT x.external_id,x.open_time,x.symbol,x.net_profit,x.trailing_distance,x.sl_price,s.snapshot_at
         """ + _FRESH.replace("WHERE p.user_id", """JOIN mtapi_positions x ON x.connection_id=c.id
@@ -429,8 +452,10 @@ async def _profit(uid, row):
         detail = ("Trailing stop reported" if trail and trail.is_finite() and trail > 0 else
                   "Stop price reported" if stop and stop.is_finite() and stop > 0 else "Stop unconfirmed")
         ms = await _deliver(uid, cards.Notice("profit", detail, f"{label} · …{suffix}",
-                        f"Open profit at {claimed['snapshot_at']:%H:%M UTC}. /guardian_slow to mute."))
+                        f"Open profit at {claimed['snapshot_at']:%H:%M UTC}. /guardian_slow to mute."), receipt=key)
         if ms is None:
+            if _clock() < _quiet_until:
+                return
             continue
         async with bot.engine.begin() as conn:
             await conn.execute(text("""UPDATE telegram_guardian_pilot SET
