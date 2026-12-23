@@ -175,7 +175,7 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 - **Hosted evidence.** All 13 checks passed at that head: 1,474 tests with 2 skipped on both PostgreSQL 16 and 18, the private Guardian harness and the isolated browser run.
 - **Ready for people.** [Reviewer packages](docs/GUARDIAN_REVIEW_PACKAGES.md) for #326, #328 and #330, and a [private acceptance runbook](docs/GUARDIAN_PRIVATE_ACCEPTANCE.md). No review is recorded and the runbook is not approved to run.
 - **Blocked on the owner.** Original FundingPips evidence, an isolated private service, extension builds for it, and an independent reviewer. The Discipline owner setting also controls fast monitoring, so production use needs that gate resolved first.
-- **Integration sequence, each step with its own owner approval.** Review and merge #326, then #328, then #330 at the reviewed head. #330 already contains the first two. Merge #329 at any point, since it is documents only. Then close the source pull requests that #330 contains. Guard flags stay unset through every merge.
+- **Integration sequence, each step with its own owner approval.** Review and merge #326, then #328, then #330 at the reviewed head. #330 already contains the first two. #329 is documents only and stacked on #307, #311 and #313, so it lands with that roadmap chain, independently of the code. Then close the source pull requests that #330 contains. Guard flags stay unset through every merge.
 
 ### 2026-12-23 Pacific · Graduated telemetry protection
 
