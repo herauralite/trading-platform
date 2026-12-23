@@ -83,7 +83,47 @@ def test_security_headers_on_every_response():
                 assert res.headers["x-frame-options"] == "DENY"
                 assert "max-age=" in res.headers["strict-transport-security"]
                 assert "frame-ancestors 'none'" in res.headers["content-security-policy"]
+                # Never cacheable, including 401s and 404s, whatever the CDN in front is configured to do.
+                assert res.headers["cache-control"] == "no-store, private"
     run(go())
+
+
+def test_handler_cache_control_is_kept_and_not_duplicated():
+    async def go():
+        async with client() as http:
+            res = await http.get("/demo/leaderboard")
+            return res
+    from app.core import database
+
+    class _Result:
+        def mappings(self):
+            return self
+
+        def all(self):
+            return []
+
+    class _Conn:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def execute(self, *a, **k):
+            return _Result()
+
+    class _Engine:
+        def connect(self):
+            return _Conn()
+
+    original = database.engine
+    database.engine = _Engine()
+    try:
+        res = run(go())
+    finally:
+        database.engine = original
+    assert res.status_code == 200
+    assert res.headers.get_list("cache-control") == ["no-store, private"]
 
 
 def test_api_documentation_stays_unpublished():
