@@ -1,5 +1,26 @@
 # Guardian reviewer packages
 
+## Current: #334 · Audit remediation candidate
+
+[Pull request](https://github.com/herauralite/trading-platform/pull/334), draft, exact head `4d1ed00879862565add0a7956d9c3b09cf776263`, base `main` `af1cadd7`. It replaces separate reviews of #330 to #333. Claude Code wrote the fixes, so another reviewer must clear them.
+
+`git diff 3fc1bea..4d1ed008` shows only the remediation. `3fc1bea` is the plain combination of the audited branches.
+
+| Finding | Read | Question |
+|---|---|---|
+| F-01 | `entry_core.py` `attempts` | Can any open position still hide a realized loss? |
+| F-02 | `extension/entry-guard.js`, `background.js`, `manifest.json` | Can a frame get clearance the main page does not have? Can another site ask? |
+| F-04 | Both `entry-guard.js` files, `isExit` and `hold` | Can an exit be blocked, or an entry pass as an exit? |
+| F-05, F-06 | `entry_e8.py` `closes_before`, `reconcile_positions`, `evidence` | Can a missing or stale trade be accepted inside the 5 second window? |
+| F-07 | `worker.py`, `engine.py` `_keep_lease`, `store.py` `session` | Can one account run twice, or silent accounts still delay others? |
+| F-09 | `test_guardian_restore.py` | Does the older-backup test match the written procedure? |
+| F-10 | `routes.py` `_browser_read` | Can the limit be avoided, or lock out a real user? It counts inside one API process |
+| F-11 | `guardian_alerts.py` `_quiet_until` | Is one refused send per person acceptable if the whole bot is limited? |
+
+Reproduce on a disposable PostgreSQL database: `pytest tests/test_audit_remediation.py tests/test_entry_monitoring.py tests/test_guardian_restore.py tests/test_e8_entry_guard.py tests/test_pro_entry_guard.py`. For load: `python ../qa/guardian-monitoring-load.py 5 200 open 60 rough`.
+
+## Earlier packages
+
 For the independent reviewer of #326, #328 and #330, in that order. A review covers only the head named here. If the head changes, review the new commits before approving.
 
 **Who can review.** Claude Code wrote #326, #328 and the engine in #330, so another person or agent should review those. Codex wrote most of the merged history in #330, including the original FundingPips and E8 guards and the browser extensions. Codex should not be the only reviewer of those parts.

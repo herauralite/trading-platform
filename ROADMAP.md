@@ -164,6 +164,15 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-24 Pacific · Audit remediation candidate
+
+- **Decision: HOLD.** Grokbot's December 23 audit found 12 issues, 3 of them high. Public release stays NO-GO.
+- **One candidate.** Draft [#334](https://github.com/herauralite/trading-platform/pull/334) at `4d1ed00879862565add0a7956d9c3b09cf776263` combines #330 to #333 and the audit fixes. It already contains #326, #328 and `main` at `af1cadd7`. Its description lists every finding, the evidence, the limits and the rollback.
+- **Fixed in code:** F-01, F-05, F-06, F-07, F-10 and F-11. **Improved, with limits that remain:** F-02 (no live provider page tested) and F-04 (about 7 seconds). **Included:** F-08. **Synthetic only:** F-09.
+- **Waiting on the founder:** F-03 branch protection, the [proposal](docs/BRANCH_PROTECTION_PROPOSAL.md) is ready and not applied, and F-12, the older security items.
+- **Next.** Grokbot reviews the exact head again. Then the founder decides on branch protection and merges. Private acceptance still needs a private service, original FundingPips approval, separate E8 permission and a tested managed restore.
+- **Ownership.** Claude Code is the only engineering lead while Codex is unavailable. Grokbot is the independent auditor.
+
 ### 2026-12-23 Pacific · Guardian independent review and verification
 
 - **Decision: HOLD.** [Readiness report](docs/GUARDIAN_READINESS_2026-12-23.md) with findings, production checks, recovery, blockers and a decision for each stage. Nothing was merged, deployed or enabled.

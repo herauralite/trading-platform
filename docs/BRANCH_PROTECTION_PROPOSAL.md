@@ -23,6 +23,8 @@ Apply to `main`:
 | Approvals | 1, after step 2 below | Independent review |
 | Dismiss stale approvals, and require approval of the latest push | On, with approvals | The approval covers the exact head |
 
+The December 23 audit rates this high (F-03) and asks for it before any merge.
+
 Add `pytest-postgres-18` once [#328](https://github.com/herauralite/trading-platform/pull/328) is on `main`. Required earlier, it would block every branch that lacks it.
 
 Do **not** require `contracts`, `isolated-browser` or the `disposable` checks yet. They run only when certain paths change, so a pull request that does not touch those paths would wait forever. Three of the draft Guardian workflows in [#330](https://github.com/herauralite/trading-platform/pull/330) also share the name `disposable`, so GitHub cannot tell them apart. Until each has a unique name and reports on every pull request, the reviewer confirms them by hand.
@@ -34,6 +36,39 @@ Do **not** require `contracts`, `isolated-browser` or the `disposable` checks ye
 3. **Then:** turn on the approval rules.
 
 Until step 3, the reviewer posts a comment with the exact SHA reviewed, the checks seen, and any findings. That is a record, not enforcement.
+
+## Step 1 as a file
+
+For the owner to run or paste into Settings → Rules. **Not applied.** App `15368` is GitHub Actions, so no other app can report these checks. Check names verified on `main` on December 24.
+
+```json
+{
+  "name": "Protect main",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [],
+  "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"},
+    {"type": "pull_request", "parameters": {
+      "required_approving_review_count": 0,
+      "dismiss_stale_reviews_on_push": true,
+      "require_code_owner_review": false,
+      "require_last_push_approval": false,
+      "required_review_thread_resolution": true}},
+    {"type": "required_status_checks", "parameters": {
+      "strict_required_status_checks_policy": true,
+      "required_status_checks": [
+        {"context": "pytest", "integration_id": 15368},
+        {"context": "pytest-postgres", "integration_id": 15368},
+        {"context": "node-test", "integration_id": 15368},
+        {"context": "gitleaks", "integration_id": 15368}]}}
+  ]
+}
+```
+
+At step 3, set `required_approving_review_count` to `1` and `require_last_push_approval` to `true`.
 
 ## Check it works
 

@@ -1,5 +1,7 @@
 # Guardian readiness, December 23, 2026
 
+> **Superseded for code findings on December 24.** An independent audit found high-severity issues that this report missed. See [#334](https://github.com/herauralite/trading-platform/pull/334) for each finding and its fix. The production, recovery and access sections below still apply. The overall decision is still HOLD.
+
 Recorded by Claude Code. Heads checked: `main` `af1cadd72e82cbcffb552a26f17ad232b424120d`, #326 `b90e0fa6`, #328 `0a4b9ea3`, #330 `604f292185af81d42eae403910f0d721197ec44d`.
 
 **Overall: HOLD.** The code passes synthetic tests. No independent review, private service, live provider run or current backup check exists. Nothing was merged, deployed or enabled.

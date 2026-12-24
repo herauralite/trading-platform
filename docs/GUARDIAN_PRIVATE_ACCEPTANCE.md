@@ -1,6 +1,6 @@
 # Guardian private acceptance runbook
 
-**Not approved to run.** This prepares a founder-only exercise of #330 on demo or trial accounts. It authorizes no merge, deployment, flag, spending or trade.
+**Not approved to run.** This prepares a founder-only exercise of [#334](https://github.com/herauralite/trading-platform/pull/334) on demo or trial accounts. It authorizes no merge, deployment, flag, spending or trade.
 
 Roles: the **owner** approves, holds credentials and performs every action at a provider. The **operator** configures the private service and records results. No agent places, closes or edits an order, or enters a token.
 
@@ -14,7 +14,7 @@ Stop if any line is missing.
 - [ ] Extension builds that point to that private service. The FundingPips and E8 builds in the repository point to production.
 - [ ] FundingPips: written approval recorded in section 2. E8: the trial's own permission recorded separately. One never covers the other.
 - [ ] The account-wide request limit confirmed with Match-Trader or the provider, or the owner accepts that it is unpublished.
-- [ ] Database backup taken and a restore tested. [#333](https://github.com/herauralite/trading-platform/pull/333) rehearses it on synthetic data only.
+- [ ] Database backup taken and a restore tested. The candidate rehearses it on synthetic data only. **A restore loses any lock saved after the backup**, so keep both guard flags unset after a restore until the next verified daily reset.
 - [ ] Previous deployment noted for rollback. `TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED` unset.
 
 ## 2. FundingPips approval record
@@ -32,6 +32,8 @@ Complete this from the original message. Keep the message itself in the private 
 | Expiry or revocation terms | |
 | Verified by, and when | |
 
+The audit also notes that public FundingPips terms restrict sharing account access. The written approval must cover that point.
+
 Provider permission, trader consent, technical readiness and production authorization are four separate decisions. This table records only the first.
 
 ## 3. Configure
@@ -42,14 +44,12 @@ Set on the private service only, one provider at a time.
 |---|---|
 | `TALITRADE_MT_API_ENABLED`, `TALITRADE_MT_API_WORKER_ENABLED` | `true` |
 | `TALITRADE_ACCOUNT_SETUP_ENABLED`, `TALITRADE_GUARDIAN_PRO_PAPER_ENABLED` | `true` |
-| `TALITRADE_DISCIPLINE` | The founder's numeric user ID, never `true` |
+| `TALITRADE_GUARDIAN_OWNER` | The founder's numeric user ID, never `true` |
 | `TALITRADE_FIRM_RESET_PILOT` | FundingPips only: `connection:user` |
 | `TALITRADE_GUARDIAN_ENTRY_DEMO` | FundingPips only: `true` |
 | `TALITRADE_E8_TRIAL_GUARD` | E8 only: the one-day trial record |
 
-[#331](https://github.com/herauralite/trading-platform/pull/331) adds `TALITRADE_GUARDIAN_OWNER`. If the head being tested contains it, set that to the founder's numeric ID and leave `TALITRADE_DISCIPLINE` unset.
-
-Otherwise, `TALITRADE_DISCIPLINE` also gates the Discipline feature. Set it here only on the private service. Production Discipline stays disabled under its own release gate, so this runbook cannot be repeated on production without that separate decision.
+Leave `TALITRADE_DISCIPLINE` unset. The guard does not need it, and production Discipline has its own release gate.
 
 Leave the sync intervals and request budget at their defaults. Never change a freshness limit to make a step pass.
 
@@ -66,32 +66,32 @@ The guard cannot be activated or report clear without it.
 
 | Reading | Limit | Measured |
 |---|---|---|
-| FundingPips equity, trades, ledgers | 60 s | At most 35.5 s |
-| FundingPips positions | 20 s | At most 6.6 s |
-| E8 equity and trades while flat | 40 s | At most 35.3 s on the same cadence, using FundingPips test accounts |
+| FundingPips equity, trades, ledgers | 60 s | At most 35.1 s steady |
+| FundingPips positions | 20 s | At most 6.3 s steady |
+| E8 equity and trades while flat | 40 s | At most 31.0 s on the same cadence, using FundingPips test accounts |
 | E8 equity with a position open | 8 s | Cannot be met, so entries stay paused |
 
-**Requests, capacity and data age.** Each run is 200 seconds with the real worker, limiter and PostgreSQL, synthetic FundingPips accounts and a 0.35 second broker delay. Hung accounts never answer. Results cover the healthy accounts after a 20 second start.
+**Requests, capacity and data age.** Measured December 24 on `4d1ed008` with the real worker, limiter and PostgreSQL, synthetic FundingPips accounts and a 0.35 second broker delay. Silent accounts never answer. *Rough* means replies of 0.1 to 3 seconds, some 429 and 503 answers, changing positions and a busy database. Results cover the healthy accounts after a 20 second start.
 
-| Accounts (healthy + hung) | Position | Oldest equity | Oldest trades | Oldest ledgers | Oldest positions read | Operational | Requests per account per minute, average / peak |
-|---|---|---|---|---|---|---|---|
-| 1 | Open | 32.6 s | 32.9 s | 32.7 s | 4.9 s | 100% | 21.0 / 22 |
-| 3 | Open | 32.6 s | 32.2 s | 32.4 s | 4.7 s | 100% | 21.0 / 23 |
-| 6 | Open | 32.7 s | 32.4 s | 33.6 s | 4.8 s | 100% | 21.0 / 23 |
-| 6 | Flat | 31.5 s | 35.3 s | 35.5 s | 6.6 s | 100% | 17.3 / 20 |
-| 12 | Open | 32.6 s | 32.5 s | 32.7 s | 5.0 s | 100% | 20.6 / 23 |
-| 20 | Open | 33.5 s | 34.0 s | 33.8 s | 5.7 s | 100% | 20.7 / 26 |
-| 3 + 1 | Open | 32.3 s | 32.4 s | 32.6 s | 5.7 s | 100% | 19.3 / 22 |
-| 3 + 3 | Open | 32.3 s | 32.2 s | 32.3 s | 5.5 s | 100% | 19.3 / 22 |
-| 12 + 3 | Open | 32.8 s | 32.4 s | 33.1 s | 5.7 s | 100% | 19.3 / 22 |
+| Accounts | Position | Conditions | Oldest equity | Oldest trades | Oldest ledgers | Oldest positions read | Operational | Requests per account per minute, average / peak |
+|---|---|---|---|---|---|---|---|---|
+| 20 | Open | Steady, 200 s | 32.4 s | 27.4 s | 34.2 s | 4.7 s | 100% | 22.4 / 27 |
+| 10 | Flat | Steady, 201 s | 31.0 s | 24.7 s | 35.1 s | 6.3 s | 100% | 18.9 / 21 |
+| 5 + 60 silent | Open | Rough, 202 s | 38.3 s | 35.6 s | 99.0 s | 30.3 s | 91.5% | 18.0 / 26 |
 
-- **Provider limits.** Positions peaked at 14 requests a minute against a published limit of 20. Every other endpoint peaked at 3, against 20. The limiter refused nothing.
+In the rough run, ledgers and positions passed their limits for a time after refused requests. Entries pause during that time and resume after fresh data.
+
+- **Provider limits.** Positions peaked at 14 requests a minute against a published limit of 20. Every other endpoint peaked at 5 or less, against 20. The steady runs were never refused by our own limiter. The rough run was refused 9 times.
 - **Not verified.** The provider does not publish its account-wide limit. Our ceiling is 30 a minute, and other apps on the same account share the real one.
-- **Cost.** At most 3.9% of one CPU core and 115 MB.
-- **Capacity.** Tested to 20 healthy accounts, or 12 beside 3 hung ones, in one worker process. At most 16 passes run at once, so 16 hung accounts would stop the rest. Keep the private trial to the accounts the owner names.
+- **Cost.** At most 8.2% of one CPU core and 113 MB.
+- **Capacity.** Tested to 20 healthy accounts in one worker process. Accounts that never answer give up their slot after 3 seconds. Healthy accounts stayed within limits beside 60 of them. Keep the private trial to the accounts the owner names.
 - **One process only.** Request counts live in memory. Running two service replicas would double the requests sent.
 
-**Reaction time.** Positions are read about every 5 seconds, and a paired browser can keep a clear answer for up to 8. A new entry within about 10 seconds of a losing close may not be paused. A trade opened and closed between two reads can take about 35 seconds to appear.
+**Reaction time.** Positions are read about every 5 seconds, and a paired browser asks every 2 seconds.
+
+- A close started in the paired browser ends clearance at once.
+- A stop-loss, take-profit or close from another device is found by the next read. A new entry in about the first 7 seconds may not be paused.
+- A trade opened and closed between two position reads can take about 30 seconds to appear.
 
 **What happens when monitoring fails**
 
@@ -103,7 +103,7 @@ The guard cannot be activated or report clear without it.
 | Provider stops answering for one account | That account pauses. Others are unaffected |
 | Request budget used up | Same as above for that account only. Live charts give way first |
 | Service restarts cleanly | Fast reads resume within 6 s |
-| Service is killed mid-read | That account waits up to 90 s for its lease to expire |
+| Service is killed mid-read | That account waits up to 20 s for its lease to expire. In a test, monitoring was back 17 s after the kill, including 5 s with no worker |
 | Equity unread for 75 s with a position open (E8 45 s) | Entries pause until the next verified reset |
 | Any of the above | Close, reduce, cancel and stop edits are never blocked |
 
@@ -115,7 +115,7 @@ Record each as Pass, Fail, Blocked or Not applicable, with the time and a redact
 |---|---|---|---|---|
 | 1 | Save a cap, then pair a dedicated browser profile | ☐ | ☐ | The banner names the right account. A different login stays paused |
 | 2 | Lower the cap, then ask to raise it | ☐ | ☐ | Lower applies now. Raise waits for the reset |
-| 3 | Losing trade closes | ☐ | ☐ | Entries pause 30 minutes from the last close |
+| 3 | Losing trade closes | ☐ | ☐ | Entries pause 30 minutes from the losing close, even with another position open |
 | 4 | Second loss in a row, or the cap is reached | ☐ | ☐ | Entries pause until the reset, even if equity recovers |
 | 5 | **Exits.** During a pause, open the close, cancel and stop-edit dialogs | ☐ | ☐ | None is blocked. Only the owner decides whether to submit |
 | 6 | With a position open, look at entries | n/a | ☐ | E8 stays paused until flat and freshly read |
@@ -125,6 +125,8 @@ Record each as Pass, Fail, Blocked or Not applicable, with the time and a redact
 | 10 | Unlink and relink the same login while locked | ☐ | ☐ | The new link is refused until the operator approves it. Then the same lock is still there and the old pairing is dead |
 | 11 | Verified daily reset | ☐ | ☐ | The lock clears only once the new day is verified. E8 needs a new trial record and pairing |
 | 12 | Switch the other provider's flag off and on | ☐ | ☐ | This provider does not change |
+| 13 | Find every order surface on the live platform page: ticket, chart, watchlist, quick trade, and any frame | ☐ | ☐ | During a pause, each is paused or listed as not covered. Look only. Do not submit |
+| 14 | Start a close in the paired browser | ☐ | ☐ | The close goes through. The banner then waits for a fresh read before clearing |
 
 Equity can already be about 33 seconds old when a restart begins. With a position open, a FundingPips deploy has roughly 40 seconds before it causes a real lock, and E8 roughly 10. Deploy only while flat.
 
@@ -133,6 +135,7 @@ Equity can already be about 33 seconds old when a restart begins. With a positio
 - [ ] `/guardian_test` arrives. `/guardian_probe` arrives after the next positions read.
 - [ ] A real demo three-loss sequence, if one occurs, sends one alert and no duplicate after a restart.
 - [ ] `/guardian_off` stops alerts and also stops the guard reporting clear.
+- [ ] A Telegram wait for one person does not silence another. Synthetic test only. Do not provoke a real limit.
 - [ ] Record Telegram acceptance time and phone arrival separately. The service cannot see arrival.
 
 **Reliability.** Run the telemetry report daily for the whole trial and keep the output. It contains no account details. Review it before proposing any change to a limit.
