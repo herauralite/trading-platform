@@ -20,7 +20,7 @@ December 24, 2026. Only the founder can do these. **Never put a password, token,
 
 ## 2. Railway access
 
-**Done on December 24.** See the [results](GUARDIAN_PRODUCTION_CHECK_2026-12-24.md). One decision came out of it: raise the database volume limit before it fills. The steps below are kept for the next check.
+**Done on December 24.** See the [results](GUARDIAN_PRODUCTION_CHECK_2026-12-24.md). The one decision from it, a larger database volume, was approved and done the same day. The steps below are kept for the next check.
 
 Sign in to `railway.com` in the Claude app's browser pane and say when it is done. Claude Code then only reads. Or check it yourself, on service `scintillating-connection`:
 
@@ -52,7 +52,7 @@ Record each result in the [revocation template](GUARDIAN_EVIDENCE_TEMPLATES.md#o
 See the [environment proposal](GUARDIAN_ACCEPTANCE_ENVIRONMENT.md). The first two options are expected to add $0.
 
 - A private environment for acceptance.
-- One restore of a Railway backup into a new service. Never in place, because that replaces the production volume.
+- One point-in-time restore into a new, temporary service beside production. Never in place, because that replaces the production volume.
 
 ## 5. Independent review
 

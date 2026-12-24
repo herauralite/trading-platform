@@ -28,35 +28,79 @@ Start with option A. Use option B only for the steps A cannot cover, and only af
 
 Railway already holds a separate project for private Guardian tests, `Guardian private QA 1222`. It has one stopped service and no database. Production is in another project, so their services, variables and databases are separate.
 
-| Item | Per month |
-|---|---|
-| Included use on the current Pro plan | $20.00 |
-| All use this period, Railway's estimate | $5.53 |
-| A second API and database at production's measured size | About $6 |
-| **Total use, inside the included amount** | **About $12** |
+**What would be created, after approval**
 
-- Measured on production over 7 days: API about 0.14 GB and database about 0.3 GB of memory, with under 0.05 of a core together. The API briefly reached about 0.5 GB. Earlier estimates assumed 0.7 to 1 GB.
-- **Do not set a workspace spending limit for the test.** It takes *every* service in the workspace offline, production included. Set low CPU and memory limits on the test services, and a usage email alert.
-- Agree on an end date, then delete the test services and database.
-- A separate workspace removes the shared plan, at about $5 to $8 a month. It is only worth it if full billing separation is required.
+| Service | Limits | Notes |
+|---|---|---|
+| API and sync worker, one replica, at the reviewed commit | 1 vCPU, 1 GB memory | New secrets, a private Telegram bot and the guard settings from the [runbook](GUARDIAN_PRIVATE_ACCEPTANCE.md). `TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED` stays unset |
+| PostgreSQL 18 with its own volume | 1 vCPU, 1 GB memory | Starts empty. Never holds production data. No point-in-time recovery, so no extra bucket |
+
+**Cost ceiling: $8 of Railway use, for at most 14 days. Expected added bill: $0.**
+
+| Item | Amount |
+|---|---|
+| Expected test use for 14 days, at production's measured size | About $3 |
+| Everything else in the workspace, a full month | About $5.53 |
+| Included in the current Pro plan each month | $20.00 |
+
+- Measured on production over 7 days: API about 0.14 GB and database about 0.3 GB of memory, with under 0.05 of a core together. The API briefly reached about 0.5 GB.
+- Railway has no spending cap for one project, so the ceiling is enforced by hand: read the project's cost on Railway's Usage page every test day, and stop the services at $8 or on day 14, whichever comes first.
+- Add a workspace email alert at $12. It only sends an email.
+- **Do not set a workspace hard limit.** It takes *every* service in the workspace offline, production included.
+- If both services ran at their limits without pause they would use about $2 a day, so a daily check catches a runaway in time.
+
+**Cleanup, the same day the test ends**
+
+1. While flat, unpair the extension and send `/guardian_slow` and `/guardian_off` in the private bot.
+2. Save the redacted evidence. No tokens, account numbers or user IDs.
+3. Revoke the demo Match-Trader token at the provider, and the private bot token in BotFather.
+4. Delete the test API service, then the test database and its volume. Confirm the project name is `Guardian private QA 1222` before each deletion.
+5. Check that the project's cost no longer rises, and record the final amount.
 
 ## Managed restore test
 
-Railway restores a backup **only into the same project and environment**, either in place or as a new service. A separate project is not possible.
+**It cannot run in the QA project.** Railway restores backups [only into the same project and environment](https://docs.railway.com/volumes/backups), and a point-in-time restore creates its service in the source project. Copying a dump into the QA project would move real customer data there, so this proposal does not do it.
 
-- **Never choose the in-place option.** It replaces the production database's volume.
-- *New service* copies the volume and leaves the original unchanged. The copy has no public address, but it holds real customer data and sits beside production.
-- Railway stages the change and asks for a deploy. Check that nothing else is staged before confirming.
-- Expected cost: under $1 for a few hours.
-- Compare table counts and the PostgreSQL version, record the time taken, then delete the copy the same day.
+**Proposed: a point-in-time restore to a new, temporary service beside production.** Production is not touched and keeps running.
 
-This needs its own approval naming the backup, the time and who confirms the deletion.
+| | Point-in-time restore | Volume backup into a new service |
+|---|---|---|
+| Changes production | No | No |
+| Tests | Base backup and log replay, the path used after a mistake | One daily snapshot |
+| Archive risk | Railway states the copy reads the archive and never writes to it | The copy starts with the original's variables. Railway does not say whether that includes archiving, so it could write to production's archive |
+
+**Cost ceiling: $1 of Railway use, for at most 4 hours. Expected: under $0.05**, inside the included amount.
+
+**Before**
+
+1. The founder approves in writing: the target time, the person who confirms the deletion, and the end time.
+2. No deployment or other staged change is waiting in the project.
+3. The API and database are ready, and a daily backup from the last 24 hours exists.
+
+**Steps**
+
+1. Choose a target about one hour in the past. Select *Restore to this moment*. Never use *Restore* on a backup row without *into new service*: that replaces the production volume.
+2. Name the copy `restore-test-<date>`. Give it no public address. Do not connect any app to it.
+3. Record how long it takes to become ready.
+4. On the copy, run read-only counts: PostgreSQL version, number of tables, rows per table, and the newest timestamp in the trade and Guardian tables. Record counts only, never rows.
+5. Compare with the same counts on production. Rows written after the target time explain small differences.
+6. Confirm production readiness, worker activity and archiving did not change.
+
+**Cleanup, the same day**
+
+1. Check the name twice: delete only `restore-test-<date>` and its own volume. Never delete `Postgres`, `postgres-volume` or `Postgres-PITR`.
+2. Confirm production still shows its volume, schedules and recovery window.
+3. Record the time taken, counts, cost and deletion.
+
+**Stop and ask** if Railway shows any change to `Postgres`, asks for a production restart, or the copy is not ready within one hour.
+
+**Rollback.** Nothing in production changes, so the rollback is deleting the copy.
 
 ## Decisions needed
 
 1. Approve option A at $0 cost, with a private bot and FundingPips demo or E8 trial accounts.
-2. After A passes: approve option B in the existing test project, with service limits and an end date, or decline it.
-3. Approve or decline one managed restore as described.
+2. After A passes: approve option B in the existing test project, with a ceiling of $8 and 14 days, or decline it.
+3. Approve or decline one point-in-time restore test beside production, with a ceiling of $1 and 4 hours.
 
 Provider approval must be recorded before a real demo or trial account is connected. Independent review must clear the exact head first.
 

@@ -1,6 +1,6 @@
 # Production check, December 24, 2026
 
-Read-only, 16:25 to 16:45 UTC, in Railway with the founder signed in. Nothing was restarted, deployed or changed. For 16 on/off and rollout settings, the value was shown briefly in the page and only its type or on/off state was recorded. No secret was opened. User IDs are not recorded.
+Read-only, 16:25 to 16:45 UTC, in Railway with the founder signed in. Nothing was restarted, deployed or changed during the check. The approved volume resize came afterwards. For 16 on/off and rollout settings, the value was shown briefly in the page and only its type or on/off state was recorded. No secret was opened. User IDs are not recorded.
 
 | Check | Result |
 |---|---|
@@ -14,7 +14,7 @@ Read-only, 16:25 to 16:45 UTC, in Railway with the founder signed in. Nothing wa
 | Point-in-time recovery | On. Covers December 16, 01:25 UTC to the time of the check |
 | API memory and CPU | About 140 MB, with short peaks near 500 MB. About 0.03 of a core |
 | Database memory and CPU | About 300 MB and 0.01 of a core |
-| **Database disk** | **266 MB of 477 MB** |
+| **Database disk** | **266 MB of 477 MB** at the check. Raised to 5 GB later that day, see below |
 | Cost this period | $4.35 used, $5.53 estimated, $20 included in the plan |
 
 ## Settings
@@ -31,11 +31,32 @@ Read-only, 16:25 to 16:45 UTC, in Railway with the founder signed in. Nothing wa
 
 ## Findings
 
-1. **The database disk will fill.** Backups grew from 227 MB on December 19 to 258 MB on December 24. Growth is 3 to 4 MB on most days, with one step of 18 MB on December 22 that is not explained. At 4 to 6 MB a day the volume fills in about 5 to 8 weeks, sooner with more accounts. A full disk stops writes, including Guardian records. Railway charges only for stored data and offers a live resize. Railway alerts are on at 80, 95 and 100%.
-2. **Python versions differ.** Production runs 3.13.18. Hosted tests run 3.12. Nothing has failed because of it, but the candidate has no test evidence on the production version. Test it on 3.13 before release.
+1. **The database disk would have filled. Resolved the same day.** Backups grew from 227 MB on December 19 to 258 MB on December 24. Growth is 3 to 4 MB on most days, with one step of 18 MB on December 22 that is not explained. At 4 to 6 MB a day the volume fills in about 5 to 8 weeks, sooner with more accounts. A full disk stops writes, including Guardian records. Railway charges only for stored data and offers a live resize. Railway alerts are on at 80, 95 and 100%.
+2. **Python versions differ.** Production runs 3.13.18. Hosted tests run 3.12. The frozen candidate has since [passed on 3.13.18](GUARDIAN_PYTHON313_2026-12-24.md).
 3. **Railway labels ordinary log lines as errors.** The app writes information lines to the error stream. Search for the text `ERROR:` instead of the level.
 4. **Database log noise.** Each start logs "already exists" lines for `trades`, and each deployment logs dropped connections. Two `pg_stat_statements` errors at 16:31 UTC came from opening Railway's own database page during this check.
 5. **The red alert in Railway is not production.** It is the stopped test service in `Guardian private QA 1222`.
+
+## Volume resize, 16:43 to 16:46 UTC
+
+Approved by the founder: raise the production PostgreSQL volume from 500 MB to 5 GB. Done with Railway's live resize.
+
+| | Before | After |
+|---|---|---|
+| Limit | 500 MB | **5 GB** (shown as 4.7 GB usable) |
+| Used | 265.9 MB | 271.0 MB. A larger file system needs a little more space for its own records |
+| Database | Online, 6 connections | Online, 6 connections, same deployment, no restart logged |
+| Recovery window | December 16, 01:25 UTC to now | Same start, still advancing. Archiving succeeded after the resize |
+| Backups | Daily and weekly | Same schedules and every earlier backup, plus two Railway made before each step |
+| Estimated bill | $5.53 of the $20 included | $5.53 |
+
+- **Terms checked first.** Railway [charges only for storage used](https://docs.railway.com/reference/volumes) and [resizes live without downtime](https://docs.railway.com/volumes#live-resizing-the-volume). A volume **cannot be made smaller** afterwards.
+- **Availability.** All 358 readiness probes over 9 minutes answered 200. The slowest took 2.7 seconds.
+- **Worker.** Account passes continued through both steps. The longest pause between passes was 5 seconds.
+- **Logs.** No application warning or error. The only database errors were `pg_stat_statements` lookups caused by opening Railway's database page.
+- **Deviation.** It took two steps. The first selection was applied as 1 GB instead of 5 GB, because the operator's click landed on the wrong list entry. The second step was checked before confirming and set 5 GB.
+- **Data.** Checked by size, live reads and backups. No table was counted or read.
+- **Room left.** About 4.4 GB, or roughly two years at 6 MB a day. Alerts stay on at 80, 95 and 100%.
 
 ## Not covered
 
