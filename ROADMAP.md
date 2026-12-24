@@ -31,7 +31,11 @@ Success means users can understand account status and limitations, complete a us
 - Match-Trader dashboard uses polling. No SSE implementation was found in the inspected app. Replace the obsolete SSE-only gate with live transport recovery; apply SSE-specific tests only if an actual event stream is introduced.
 - Earlier `TALITRADE_CONTEXT.md` and original blueprint documents include historical architecture, routes and assumptions. They are not current release authorization. Inspect source and current provider configuration; do not reuse obsolete auth paths, credentials, or insecure compatibility behavior.
 
-### Current release baseline · December 21 Pacific
+### Current release baseline · December 22 Pacific
+
+GitHub main is `af1cadd72e82cbcffb552a26f17ad232b424120d` after #321, with all four main workflows passing. Deployed revisions were not rechecked in this update.
+
+### Previous release baseline · December 21 Pacific
 
 GitHub main, Vercel production and Railway backend matched [7f3b6cfc](https://github.com/herauralite/trading-platform/commit/7f3b6cfc0ebcff128e01e6dc69f69f518b9e2a05) after #304. All four main workflows passed. Revision 2.1 serves /app. Founding access and broker authorization remain separate. The public login configuration reported legacy widget with OIDC off. Startup and database readiness passed at the observation time. No new freeze or rollout was authorized.
 
@@ -110,8 +114,8 @@ All items remain open unless new, attributable evidence closes them. Use exact c
 | P0 | Historical Neon credentials | **INCONCLUSIVE**. Owner reported project deletion on Dec 21. Preserve private dated provider evidence covering both exposures and retained branches. Never try the historical credentials. | Owner + Work / Neon |
 | P0 | QA isolation (#192) | Merged. Preserve disposable local data and per-run identity checks. Recheck isolation before each rehearsal. | Codex |
 | P0 | FundingPips and fee integrity | #308 adapts #173 to #304 and addresses duplicate fees on incomplete fills. Choose one integration path. #202 → #203, demo comparisons, payout and firm-day evidence remain open. | Engineering + owner |
-| P0 | Live Guardian Pro only | Owner reported execution approval Dec 21. #296 → #297 → #298 → #305 remain drafts. Verify written scope, expiry, account consent and isolated demo behavior before activation. | Engineering + owner |
-| P1 | Recovery | Logical F7 PASS, export allowance consumed. Prior pair listed as candidates. Local code reversal loses open-swap verification. See #309 for isolated rehearsal. Managed restore and operator rollback remain open. | Operations + owner |
+| P0 | Live Guardian Pro only | Written FundingPips approval supplied Dec 24 for Evaluation and Master accounts, competition excluded. First pilot is stop tightening on one account. Open: owner check of the original, pilot agreement, account consent, independent review, isolated acceptance. Browser entry pauses and E8 are not covered. | Engineering + owner |
+| P1 | Recovery | Logical F7 PASS, export allowance consumed. Prior pair listed as candidates. Local code reversal loses open-swap verification. See #309 for isolated rehearsal. Managed restore PASS on December 24. Switching the app to a restored database and operator rollback remain open. | Operations + owner |
 | P1 | Telegram and OIDC | #306 scoped review passed. #309 covers synthetic founder access. Verify real sign-in, opt-outs and scoped test delivery. Keep OIDC disabled. | Engineering + Work |
 | P1 | API TLS hardening | Last public report: apex A+, www A+/A, API B for TLS 1.0/1.1 support; chains passed. Verify current settings and overrides, propose minimum TLS 1.2 with TLS 1.3 retained, obtain approval for changes and retest protocols/readiness. Do not weaken TLS. | Work + owner Cloudflare access |
 | P1 | Safari certificate warning / reputation | Cause unconfirmed; do not infer categorization is the cause. Capture affected hostname, issuer, dates, error and network without bypassing warning. Check authoritative reputation/category and request accurate SaaS/IT categorization only if warranted and authorized. | Owner device + Work / provider |
@@ -159,6 +163,93 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
+
+### 2026-12-24 Pacific · Founder-assisted release verification
+
+- **Decision: HOLD.** #334 stays frozen at `bfa68da390222fbf38b87bb2a4818179ac642bd1`, with all 12 hosted checks passing. #326 and #328 are not merged separately. No independent review is recorded yet.
+- **Verified without a sign-in, around 16:05 UTC.** API and database ready. Web app responds. The new entry guard is not deployed. `main` is `af1cadd7` and its protection is active with no bypass.
+- **Railway: verified read-only, 16:25 to 16:45 UTC.** [Full results](docs/GUARDIAN_PRODUCTION_CHECK_2026-12-24.md). Production runs `af1cadd7` on one replica with PostgreSQL 18.7. The sync worker ran without a gap for 24 hours. No application error was logged in 7 days. Daily backups and point-in-time recovery are running.
+- **Flags.** Live execution is off and halted. Stripe live and sandbox are off. Discipline and account alerts are each limited to one user ID. None of the candidate's three new settings exists, so a merge alone would not switch on the new guard.
+- **Database disk: resolved.** With the founder's approval the production volume was raised from 500 MB to 5 GB, live, between 16:43 and 16:46 UTC. No failed readiness probe, no worker gap over 5 seconds, no restart, no change to the estimated bill. [Record](docs/GUARDIAN_PRODUCTION_CHECK_2026-12-24.md#volume-resize-1643-to-1646-utc).
+- **Python 3.13: passed.** Production runs 3.13.18 while the normal tests run 3.12. The frozen candidate passed both full database suites and a start-up check on 3.13.18, [unchanged](docs/GUARDIAN_PYTHON313_2026-12-24.md). Python is not pinned in the repository, which is a follow-up after the freeze.
+- **Managed restore: PASS.** With the founder's approval, one [point-in-time restore](docs/GUARDIAN_RESTORE_REHEARSAL_2026-12-24.md) ran beside production. Ready in 9 min 34 s, accurate to 0.27 s, and matching production in every check. Production stayed healthy and unchanged. The copy and its volume were deleted the same day. A saved Guardian lock survived a synthetic restore inside the copy. Switching the app to a restored database is still untested.
+- **FundingPips approval: scope recorded.** It covers hosted protective actions on Evaluation and Master accounts, and excludes Monthly Competition accounts. The message is kept privately. [Scope and pilot plan](docs/GUARDIAN_PRIVATE_ACCEPTANCE.md#2-fundingpips-approval-record).
+  - **Frozen code compared with every condition: no defect that needs a change for the stop-tightening pilot.** Related tests passed 225 of 225. Extra checks refused seven kinds of prohibited or unbuilt request before they reached a mock broker.
+  - **Not covered:** pausing entries in the browser, trial accounts and E8. These stay off.
+- **Both candidates frozen.** #334 at `bfa68da390222fbf38b87bb2a4818179ac642bd1` and #335 at `31a29e09859c044ec85503f2ea43679bf963441d`. One [review package](docs/GUARDIAN_REVIEW_PACKAGES.md) covers both, and the [integration sequence](docs/GUARDIAN_INTEGRATION_SEQUENCE.md) starts only after it clears.
+- **Audit retention approved by the founder.** The entire pilot plus at least 24 months, subject to privacy and regulatory requirements. No existing record is deleted.
+- **Eligibility gate corrected.** The acceptance plan asked for two checks of the account type, but not for the provider's confirmation. It now stops protective execution until FundingPips confirms the exact login in writing.
+- **Compliance hardening: draft [#335](https://github.com/herauralite/trading-platform/pull/335)** at `31a29e09859c044ec85503f2ea43679bf963441d`, on top of the unchanged frozen candidate. All 10 hosted checks passed, with 1,658 tests on PostgreSQL 16 and 18. Not reviewed, merged or deployed.
+  - Live protection needs the approval and the saved account setup to name the same program. Trial, unfinished, unknown and competition accounts are refused.
+  - The browser entry guard needs its own record of the provider's written answer. Its flag alone no longer enables it.
+  - Every stop records its cause. Changes to approvals, halts, consent and revocation are logged. A read-only export checks for gaps.
+  - Local suite: 1,654 passed, 6 skipped. 13 deliberate breaks of the new controls were all caught. [Evidence matrix](https://github.com/herauralite/trading-platform/blob/claude/guardian-compliance-hardening/docs/GUARDIAN_COMPLIANCE_MATRIX.md).
+  - **Still open:** Match-Trader does not report the program, so the provider must confirm each login. The control log does not say who made a change. Program rules are not checked. Read-only sync can include competition accounts, which waits for the provider's answer.
+- **Approved but not built, after the first pilot:** take-profit changes, partial closes, cancelling the trader's own pending orders, and daily cutoffs. Each needs its own design, tests, independent review and founder approval.
+- **Proposal waiting for approval.** [Private testing](docs/GUARDIAN_ACCEPTANCE_ENVIRONMENT.md) in the existing Guardian QA project, at most $8 of use and 14 days, inside the $20 the plan includes.
+- **Prepared for the founder.** [Evidence templates](docs/GUARDIAN_EVIDENCE_TEMPLATES.md) for provider approval and old credentials, and an [environment proposal](docs/GUARDIAN_ACCEPTANCE_ENVIRONMENT.md) that starts at $0. Nothing is approved or created.
+- **Correction to the restore plan.** Railway restores a backup only into the same project and environment. A test restore must use *new service*, never in place.
+
+### 2026-12-24 Pacific · Audit remediation candidate
+
+- **Decision: HOLD.** Grokbot's December 23 audit found 12 issues, 3 of them high. Public release stays NO-GO.
+- **One candidate.** Draft [#334](https://github.com/herauralite/trading-platform/pull/334) at `bfa68da390222fbf38b87bb2a4818179ac642bd1` combines #330 to #333 and the audit fixes. It already contains #326, #328 and `main` at `af1cadd7`. Its description lists every finding, the evidence, the limits and the rollback.
+- **Fixed in code:** F-01, F-05, F-06, F-07, F-10 and F-11. **Improved, with limits that remain:** F-02 (no live provider page tested) and F-04 (about 7 seconds). **Included:** F-08. **Synthetic only:** F-09.
+- **F-03 is closed for one collaborator.** The founder approved the rules, and they are [active on `main`](docs/BRANCH_PROTECTION_PROPOSAL.md) without a bypass list. Approvals wait for a separate reviewer identity.
+- **Frozen for review.** #334 stays at that head. Only a reproducible defect found by the independent reviewer reopens it.
+- **Waiting on the founder:** the [exact actions](docs/GUARDIAN_FOUNDER_ACTIONS.md) for provider approval, Railway access and F-12, the older security items.
+- **Next.** Grokbot reviews the exact head again. Then the founder decides on merges. Private acceptance still needs a private service, original FundingPips approval and separate E8 permission.
+- **Ownership.** Claude Code is the only engineering lead while Codex is unavailable. Grokbot is the independent auditor.
+
+### 2026-12-23 Pacific · Guardian independent review and verification
+
+- **Decision: HOLD.** [Readiness report](docs/GUARDIAN_READINESS_2026-12-23.md) with findings, production checks, recovery, blockers and a decision for each stage. Nothing was merged, deployed or enabled.
+- **Review of the Codex parts of #330** at `604f292185af81d42eae403910f0d721197ec44d`: no critical or high finding. Two medium defects reproduced and fixed in separate drafts: [#332](https://github.com/herauralite/trading-platform/pull/332) for a closed position that is not in trade history yet, and [#331](https://github.com/herauralite/trading-platform/pull/331), which gives Guardian monitoring its own owner setting, independent of Discipline.
+- **Recovery.** [#333](https://github.com/herauralite/trading-platform/pull/333) shows a saved lock surviving a restore on synthetic data. No Railway backup has been restored.
+- **Production.** The live web app matches `main`, and the API and database are ready. Railway flags, errors, worker health and backups need an owner sign-in and are unverified.
+- **Still missing.** Independent review of Claude Code's work, a private service, and the original FundingPips approval.
+
+### 2026-12-23 Pacific · Guardian feature freeze and release readiness
+
+- **Owner decision.** Guardian features are frozen. Only release-readiness fixes, review and acceptance work continue.
+- **Correction.** The entry below said fast monitoring would keep FundingPips history fresh. It did not. Fast mode left ledgers on the 120 second routine against a 60 second limit. Fixed in #330 for guarded accounts only.
+- **[#330](https://github.com/herauralite/trading-platform/pull/330)** at `604f292185af81d42eae403910f0d721197ec44d`. The guard now activates, pairs and reports clear only while fast monitoring is running and its planned cadence and request budget meet the provider's limits. No limit changed. A clean restart resumes fast reads within 6 seconds instead of 30.
+- **Isolation fix.** One provider connection that stopped answering aged every other protected account past its limits. With a guard enabled, accounts now sync beside each other.
+- **Temporary E8 pilot limitation.** Entries stay paused while a position is open, because equity cannot be read within 8 seconds inside the account request budget. The panel, extension and pilot guide now say this. Lifting it needs a confirmed higher request allowance or another approved equity feed, not a looser limit.
+- **Verified.** Nine sustained load runs with 1 to 20 protected accounts, including accounts whose provider never answers. Every healthy account stayed operational 100% of the time, with equity, trades and ledgers at most 35.5 seconds old. Requests peaked at 26 a minute per account, and no published endpoint limit was reached. The provider does not publish its account-wide limit, so that part is unverified. The full table and failure behavior are in the runbook.
+- **Hosted evidence.** All 13 checks passed at that head: 1,474 tests with 2 skipped on both PostgreSQL 16 and 18, the private Guardian harness and the isolated browser run.
+- **Ready for people.** [Reviewer packages](docs/GUARDIAN_REVIEW_PACKAGES.md) for #326, #328 and #330, and a [private acceptance runbook](docs/GUARDIAN_PRIVATE_ACCEPTANCE.md). No review is recorded and the runbook is not approved to run.
+- **Blocked on the owner.** Original FundingPips evidence, an isolated private service, extension builds for it, and an independent reviewer. The Discipline owner setting also controls fast monitoring, so production use needs that gate resolved first.
+- **Integration sequence, each step with its own owner approval.** Review and merge #326, then #328, then #330 at the reviewed head. #330 already contains the first two. #329 is documents only and stacked on #307, #311 and #313, so it lands with that roadmap chain, independently of the code. Then close the source pull requests that #330 contains. Guard flags stay unset through every merge.
+
+### 2026-12-23 Pacific · Graduated telemetry protection
+
+- **Owner decision.** Keep the critical limits at 75 seconds for FundingPips and 45 for E8 through the initial private trial. They stay server constants. Measure before adjusting.
+- **[#330](https://github.com/herauralite/trading-platform/pull/330)** at `724f9d1b27c157a5c8ad7144ecc80168184fba9f` adds three levels. *Healthy* runs normal checks. *Degraded* pauses new entries until fresh equity is verified. *Critical*, a gap at the limit while a position was open, is saved and pauses entries until the next verified reset. Late readings, restarts and relinking cannot release it. Closing positions and tightening stops do not consult the guard.
+- **Hosted evidence.** All 13 checks passed on that head, with 1,446 tests on each of [PostgreSQL 16 and 18](https://github.com/herauralite/trading-platform/actions/runs/51380663100) and the same two environment skips. This replaces the `652cd2f6` evidence below.
+- **Review order.** #326, #328, then #330, all ready for independent review. None has been reviewed. No merge is approved.
+- **Demo acceptance.** `scripts.guardian_telemetry_report` prints redacted reliability counts for an authorized demo. It has run only on synthetic data. FundingPips needs account history under 60 seconds old while the default sync is 120, so it needs fast monitoring with the ledger fix in the entry above. A server killed mid-sync can hold its 90-second lease past the critical limit and cause a real hold.
+- **HOLD unchanged.** Written FundingPips approval, real demo exercise, deployed Telegram sign-in, Railway restore rehearsal and independent review remain open.
+
+### 2026-12-23 Pacific · One Guardian entry-protection engine
+
+- **Draft [#330](https://github.com/herauralite/trading-platform/pull/330)** at `652cd2f69e126433ece5abc7649a7e67a6528f5a`, on main `af1cadd72e82cbcffb552a26f17ad232b424120d`. It combines #312, #314–#320, #322–#325 and #326–#328 at their current heads and replaces the two competing guards with one engine and separate FundingPips and E8 adapters. No source branch was changed. This supersedes the "one provider-separated design is needed" and relinking notes in the December 22 entry.
+- **Caps and locks survive relinking.** Rules follow the owner and verified login. Browser pairing, pending increases and provider approval do not carry over.
+- **Telemetry gaps pause entries.** FundingPips now stays unverified until the next verified reset after 75 seconds without an equity reading while exposed. E8 keeps 45 seconds. The owner approved the 75-second value for the private trial.
+- **Hosted evidence on the exact head.** 1,426 backend tests passed on each of [PostgreSQL 16 and 18](https://github.com/herauralite/trading-platform/actions/runs/51374463200), with two skips: private bot database and Python 3.13 TLS default. The E8, signed-access and private Guardian harnesses passed. The [isolated browser check](https://github.com/herauralite/trading-platform/actions/runs/51374463182) failed once in test setup, when Chromium closed the extension worker before any guard step, and passed 4 of 4 on a rerun of the same commit.
+- **Proposed order, each step with owner approval.** Review and merge #326, then #328. Update #330 from main and review it as one change in place of #312, #314–#320, #322–#325 and #327. Sync #269 and #270 afterwards: both already conflict with main and touch the same alert code as #326. Keep the provider flags off throughout.
+- **Rollback.** Unset both provider flags and restart, then revert. The new tables can stay. Dropping `guardian_protection_rules` erases every saved cap and lock.
+- **Branch protection.** [Proposal](docs/BRANCH_PROTECTION_PROPOSAL.md), not applied. Required approvals need a second GitHub identity first, because every agent works through the owner's account.
+- **Still blocking live acceptance.** Written FundingPips approval, a real FundingPips and E8 demo exercise, real Telegram sign-in on the deployed service, a Railway restore rehearsal, and independent review. No broker calls, deployment, merge, flag, payment or Discipline change was made.
+
+### 2026-12-22 Pacific · Guardian backend defect review
+
+- Claude Code reviewed the Guardian backend at main `af1cadd72e82cbcffb552a26f17ad232b424120d` and the open stack through #323 and #325. #321 is merged. #312, #314–#320 and #322–#325 remain drafts and were not changed.
+- **Fixed in drafts, reproduced first on disposable PostgreSQL.** [#326](https://github.com/herauralite/trading-platform/pull/326) at `b90e0fa64a4a9890d075ab15131be5ec2f6450ec`: the private three-loss check-in on main went silent after 100 fills in 30 days or any two simultaneous closes, and a Telegram 429 lost the alert for good. [#327](https://github.com/herauralite/trading-platform/pull/327) at `7a684621b474a54fee562d9a273c6503ef9cabc8`, based on #319: the FundingPips cap guard misjudged a basket when one leg closed before the reset lookback, so a net loss could read as clear. #324 is not affected.
+- **PostgreSQL 18.** Production runs 18 while the integration suite ran only on 16. [#328](https://github.com/herauralite/trading-platform/pull/328) at `0a4b9ea3cec0e764c919115d61d759c7e055ee6a` runs both and removes one test-order dependency. All hosted checks passed on the three exact heads. [#326](https://github.com/herauralite/trading-platform/actions/runs/51222333464) passed 1,297 tests, [#327](https://github.com/herauralite/trading-platform/actions/runs/51222347637) passed 1,353, and [#328](https://github.com/herauralite/trading-platform/actions/runs/51222357696) passed 1,289 on each version. Each run skipped the private bot database and the Python 3.13 TLS default. This does not exercise the Railway instance or a provider restore.
+- **Integration.** The #312 to #323 stack now conflicts with main in one test file, `entry-flow.test.mjs`. Keeping both blocks resolves it. A local, unpushed combination of #323, main and #327 passed 1,386 backend tests with six environment skips and 245 JavaScript tests. #324 and #317 each add a different `entry_guard.py` with the same routes and cannot both merge. One provider-separated design is needed, keeping E8 and FundingPips permissions apart.
+- **Open before wider use.** Unlinking and relinking a login creates a new connection ID, so a cap or lock does not follow the account. The pilot allowlist currently makes the guard unavailable in that case. The FundingPips guard does not detect gaps in equity sampling while exposed, which #324 does. Main has no branch protection, so required checks are policy only.
+- **HOLD unchanged.** The written FundingPips approval was not available to this review and is not verified here. No broker calls, real messages, deployment, merge, flag, payment or Discipline change.
 
 ### 2026-12-22 Pacific · E8 trial assignment and opening credit
 
