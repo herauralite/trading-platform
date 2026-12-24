@@ -168,7 +168,10 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 - **Decision: HOLD.** #334 stays frozen at `bfa68da390222fbf38b87bb2a4818179ac642bd1`, with all 12 hosted checks passing. #326 and #328 are not merged separately. No independent review is recorded yet.
 - **Verified without a sign-in, around 16:05 UTC.** API and database ready. Web app responds. The new entry guard is not deployed. `main` is `af1cadd7` and its protection is active with no bypass.
-- **Railway: blocked on the founder's sign-in.** Deployed SHA, worker health, PostgreSQL version, flags, backups, errors and resource use are unverified.
+- **Railway: verified read-only, 16:25 to 16:45 UTC.** [Full results](docs/GUARDIAN_PRODUCTION_CHECK_2026-12-24.md). Production runs `af1cadd7` on one replica with PostgreSQL 18.7. The sync worker ran without a gap for 24 hours. No application error was logged in 7 days. Daily backups and point-in-time recovery work.
+- **Flags.** Live execution is off and halted. Stripe live and sandbox are off. Discipline and account alerts are each limited to one user ID. None of the candidate's three new settings exists, so a merge alone would not switch on the new guard.
+- **New item: database disk.** 266 MB of 477 MB is used and it grows 3 to 6 MB a day, so it could fill in about 5 to 8 weeks. Raising the limit needs the founder's approval. Alerts are on from 80%.
+- **Cheaper hosted test.** The Railway workspace already has a Pro plan with $20 of included use, about $5.50 of it needed this month. A hosted test fits inside that with no added cost expected.
 - **Prepared for the founder.** [Evidence templates](docs/GUARDIAN_EVIDENCE_TEMPLATES.md) for provider approval and old credentials, and an [environment proposal](docs/GUARDIAN_ACCEPTANCE_ENVIRONMENT.md) that starts at $0. Nothing is approved or created.
 - **Correction to the restore plan.** Railway restores a backup only into the same project and environment. A test restore must use *new service*, never in place.
 

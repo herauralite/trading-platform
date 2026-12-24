@@ -20,12 +20,14 @@ December 24, 2026. Only the founder can do these. **Never put a password, token,
 
 ## 2. Railway access
 
+**Done on December 24.** See the [results](GUARDIAN_PRODUCTION_CHECK_2026-12-24.md). One decision came out of it: raise the database volume limit before it fills. The steps below are kept for the next check.
+
 Sign in to `railway.com` in the Claude app's browser pane and say when it is done. Claude Code then only reads. Or check it yourself, on service `scintillating-connection`:
 
 | Check | Record |
 |---|---|
 | Active deployment | Commit, status and time. Expected `af1cadd7` |
-| Variables, **names only** | Whether each of these exists: `TALITRADE_DISCIPLINE`, `TALITRADE_GUARDIAN_OWNER`, `TALITRADE_GUARDIAN_ENTRY_DEMO`, `TALITRADE_E8_TRIAL_GUARD`, `TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED`. Expected: all absent, except `TALITRADE_DISCIPLINE` if the private pilot uses it |
+| Variables, **names only** | Whether each of these exists: `TALITRADE_DISCIPLINE`, `TALITRADE_GUARDIAN_OWNER`, `TALITRADE_GUARDIAN_ENTRY_DEMO`, `TALITRADE_E8_TRIAL_GUARD`, `TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED`. Expected: the guard settings absent, `TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED` absent or `false`, and `TALITRADE_DISCIPLINE` holding one ID |
 | Logs, last 24 hours | Repeated errors, restarts, and whether the sync worker is running |
 | Metrics | CPU, memory and number of replicas. Expected one replica |
 | PostgreSQL service | Major version, newest backup time, schedule and how long backups are kept |
@@ -47,7 +49,7 @@ Record each result in the [revocation template](GUARDIAN_EVIDENCE_TEMPLATES.md#o
 
 ## 4. Decisions that may cost money
 
-See the [environment proposal](GUARDIAN_ACCEPTANCE_ENVIRONMENT.md). The first option costs $0.
+See the [environment proposal](GUARDIAN_ACCEPTANCE_ENVIRONMENT.md). The first two options are expected to add $0.
 
 - A private environment for acceptance.
 - One restore of a Railway backup into a new service. Never in place, because that replaces the production volume.
