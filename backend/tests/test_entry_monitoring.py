@@ -165,14 +165,18 @@ class Fleet:
     async def leases(self):
         return (await self.sql("SELECT count(*) FROM mtapi_connections WHERE lease_owner IS NOT NULL")).scalar()
 
-    async def round(self, age=0, factory=None):
-        """Let `age` seconds pass for every stored reading and schedule, then run one worker round."""
+    async def round(self, age=0, factory=None, finish=()):
+        """Let `age` seconds pass for every stored reading and schedule, then run one worker round.
+        `finish` names accounts whose pass, if this round started it, may end after the round does."""
         await self.sql("""UPDATE mtapi_sync_state SET last_attempt_at=last_attempt_at-make_interval(secs=>:n),
             last_success_at=last_success_at-make_interval(secs=>:n), snapshot_at=snapshot_at-make_interval(secs=>:n)""", n=age)
         await self.sql("""UPDATE mtapi_connections SET next_live_sync_at=next_live_sync_at-make_interval(secs=>:n),
             next_history_sync_at=next_history_sync_at-make_interval(secs=>:n)""", n=age)
         self.c.broker.requests.clear()
         await worker.run_due_once(self.c.store, client_factory=factory or self.c.factory)
+        passes = [worker._running[cid] for cid in finish if cid in worker._running]
+        if passes:
+            assert not (await asyncio.wait(passes, timeout=10))[1], "a healthy account was held up"
         return [(path.rsplit("/", 1)[-1], token) for _, path, _, token in self.c.broker.requests]
 
 
@@ -333,7 +337,7 @@ def test_a_hung_account_does_not_age_the_others(ctx, fleet, monkeypatch):  # noq
         try:
             for _ in range(3):
                 ratelimit._budgets.clear()
-                assert ("positions", TOKEN_B) in await fleet.round(10, stuck.factory)
+                assert ("positions", TOKEN_B) in await fleet.round(10, stuck.factory, finish=[b])
                 # A pass can outlive its lease. The next round must still not start a second one.
                 await fleet.sql("UPDATE mtapi_connections SET lease_expires_at=now()-interval '1 second' WHERE id=:id", id=a)
             assert stuck.count == 1                                 # never a second pass for the same account
@@ -359,7 +363,7 @@ def test_a_hung_chart_does_not_hold_up_accounts(ctx, fleet, monkeypatch):  # noq
         try:
             for _ in range(3):
                 ratelimit._budgets.clear()
-                assert ("positions", TOKEN_A) in await fleet.round(10)
+                assert ("positions", TOKEN_A) in await fleet.round(10, finish=fleet.ids)
             assert len(owners) == 1 and await fleet.watched(fleet.ids[0])
         finally:
             await worker.stop_running()
@@ -546,10 +550,30 @@ def test_many_hung_accounts_do_not_take_every_slot(ctx, fleet, monkeypatch, hung
         try:
             for _ in range(4):
                 ratelimit._budgets.clear()
-                assert ("positions", TOKEN_A) in await fleet.round(10)          # the guarded account is always first
+                assert ("positions", TOKEN_A) in await fleet.round(10, finish=fleet.ids)      # the guarded account is always first
             assert await fleet.watched(fleet.ids[0])
-            assert ("positions", TOKEN_B) in await fleet.round(10)              # and an ordinary one is not starved
+            assert ("positions", TOKEN_B) in await fleet.round(10, finish=fleet.ids)          # and an ordinary one is not starved
             assert len(started) == hung
+        finally:
+            await worker.stop_running()
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_a_pass_that_ends_between_rounds_does_not_cost_the_next_one(ctx, fleet, monkeypatch):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        real = worker._account
+
+        async def slower(*args):
+            await asyncio.sleep(.2)
+            await real(*args)
+        monkeypatch.setattr(worker, "_account", slower)
+        monkeypatch.setattr(worker, "ROUND_SECONDS", .1)
+        try:
+            for _ in range(3):
+                ratelimit._budgets.clear()
+                assert ("positions", TOKEN_A) in await fleet.round(10, finish=fleet.ids)
         finally:
             await worker.stop_running()
     run_db(ctx, scenario)

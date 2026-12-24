@@ -97,12 +97,22 @@ async def _timed(cid: int, work) -> None:
         (_slow.add if time.monotonic() - started > SLOW_SECONDS else _slow.discard)(cid)
 
 
+def _reap() -> None:
+    """Forget finished passes, so those accounts can start again."""
+    for cid in [cid for cid, task in _running.items() if task.done()]:
+        task = _running.pop(cid)
+        _since.pop(cid, None)
+        if not task.cancelled() and task.exception():
+            logger.error("matchtrader account pass failed connection=%s error_type=%s", cid, type(task.exception()).__name__)
+
+
 async def _isolated_round(store: SqlStore, owner: str, due: list[dict], client_factory) -> None:
     """Start every due account beside the others, never one account twice, and leave slow ones running.
 
     The guarded owner's accounts come first, then accounts that answered promptly last time."""
     from app.services import guardian_alerts
     protected = guardian_alerts.owner()
+    _reap()                             # a pass that ended between rounds must not cost its account this one
     now = time.monotonic()
     for cid, task in _running.items():
         if now - _since.get(cid, now) > PASS_SECONDS:
@@ -123,11 +133,7 @@ async def _isolated_round(store: SqlStore, owner: str, due: list[dict], client_f
     if config.market_data_enabled() and 0 not in _running:
         # Its own lease owner: sharing the round's would let a chart and an account pass hold one lease together.
         _running[0] = asyncio.create_task(market.run_due_once(store, client_factory=client_factory, owner=engine.new_owner()))
-    for cid in [cid for cid, task in _running.items() if task.done()]:
-        task = _running.pop(cid)
-        _since.pop(cid, None)
-        if not task.cancelled() and task.exception():
-            logger.error("matchtrader account pass failed connection=%s error_type=%s", cid, type(task.exception()).__name__)
+    _reap()
 
 
 async def stop_running() -> None:
