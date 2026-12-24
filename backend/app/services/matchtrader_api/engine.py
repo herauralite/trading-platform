@@ -297,7 +297,8 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 fetched_at = {name: now_utc() for name, _ in wanted}
                 answers = await asyncio.gather(*(call() for _, call in wanted), return_exceptions=True)
                 values: dict[str, Any] = {}
-                for (name, _), answer in zip(wanted, answers):
+
+                def record(name, answer) -> None:
                     if isinstance(answer, BaseException):
                         if not isinstance(answer, Exception):
                             raise answer
@@ -306,6 +307,20 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                             logger.error("matchtrader sync step failed connection=%s resource=%s error_type=%s", connection_id, name, type(answer).__name__)
                     else:
                         into[name], values[name] = "ok", answer
+
+                for (name, _), answer in zip(wanted, answers):
+                    record(name, answer)
+                reduced = False
+                if fast and live and final and "positions" in values:
+                    current = {str(p.id): p.volume for p in values["positions"]}
+                    reduced = any(k not in current or (v is not None and current[k] < v)
+                                  for k, v in fast["sizes"].items())
+                    if reduced and len(wanted) == 1 and _guarded_ledgers(opened, connection_id):
+                        # The provider can drop a position before listing its closed trade. The new balance
+                        # then disagrees with history, so the guard waits instead of missing the loss.
+                        wanted.append(("summary", client.account_summary))
+                        fetched_at["summary"] = now_utc()
+                        record("summary", *await asyncio.gather(client.account_summary(), return_exceptions=True))
                 if "unauthorized" in into.values():
                     await store.set_status(connection_id, "needs_reauth", "unauthorized", only_from=("active",), cancel_requests=False)
                     verdict = _request_verdict(into)
@@ -319,9 +334,6 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 live_interval = next_equity_poll_delay(
                     opened.get("daily_rules"), fetched_at["positions"], interval)
                 if fast and live and final and "positions" in values:
-                    current = {str(p.id):p.volume for p in values["positions"]}
-                    reduced = any(k not in current or (v is not None and current[k] < v)
-                                  for k,v in fast["sizes"].items())
                     # Catch round trips completed entirely between two snapshots.
                     due = lambda at: not at or (fast["observed"]-at).total_seconds() >= config.FAST_FULL_SECONDS
                     urgent = ("closed_positions",) if reduced or due(fast["history_at"]) else ()
