@@ -49,10 +49,10 @@ Record each result in the [revocation template](GUARDIAN_EVIDENCE_TEMPLATES.md#o
 
 ## 4. Decisions that may cost money
 
-See the [environment proposal](GUARDIAN_ACCEPTANCE_ENVIRONMENT.md). The first two options are expected to add $0.
+See the [environment proposal](GUARDIAN_ACCEPTANCE_ENVIRONMENT.md). It is expected to add $0.
 
-- A private environment for acceptance.
-- One point-in-time restore into a new, temporary service beside production. Never in place, because that replaces the production volume.
+- **Open:** a private environment for acceptance.
+- **Done:** the [restore rehearsal](GUARDIAN_RESTORE_REHEARSAL_2026-12-24.md) on December 24. Railway may email a link to restore the deleted test volume. Do not use it. It expires within 48 hours.
 
 ## 5. Independent review
 

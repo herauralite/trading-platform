@@ -59,6 +59,8 @@ Railway already holds a separate project for private Guardian tests, `Guardian p
 
 ## Managed restore test
 
+**Done on December 24: PASS.** See the [results](GUARDIAN_RESTORE_REHEARSAL_2026-12-24.md). The approval covered that one restore. The plan below is kept for the next one, which needs a new approval.
+
 **It cannot run in the QA project.** Railway restores backups [only into the same project and environment](https://docs.railway.com/volumes/backups), and a point-in-time restore creates its service in the source project. Copying a dump into the QA project would move real customer data there, so this proposal does not do it.
 
 **Proposed: a point-in-time restore to a new, temporary service beside production.** Production is not touched and keeps running.
@@ -80,7 +82,7 @@ Railway already holds a separate project for private Guardian tests, `Guardian p
 **Steps**
 
 1. Choose a target about one hour in the past. Select *Restore to this moment*. Never use *Restore* on a backup row without *into new service*: that replaces the production volume.
-2. Name the copy `restore-test-<date>`. Give it no public address. Do not connect any app to it.
+2. Railway names the copy `Postgres-restored-<date>-<time>` and its volume `postgres-restored`. Give it no public address. Do not connect any app to it.
 3. Record how long it takes to become ready.
 4. On the copy, run read-only counts: PostgreSQL version, number of tables, rows per table, and the newest timestamp in the trade and Guardian tables. Record counts only, never rows.
 5. Compare with the same counts on production. Rows written after the target time explain small differences.
@@ -88,7 +90,7 @@ Railway already holds a separate project for private Guardian tests, `Guardian p
 
 **Cleanup, the same day**
 
-1. Check the name twice: delete only `restore-test-<date>` and its own volume. Never delete `Postgres`, `postgres-volume` or `Postgres-PITR`.
+1. Check the name twice: delete only `Postgres-restored-<date>-<time>` and then its own volume, `postgres-restored`. Never delete `Postgres`, `postgres-volume` or `Postgres-PITR`.
 2. Confirm production still shows its volume, schedules and recovery window.
 3. Record the time taken, counts, cost and deletion.
 
@@ -100,7 +102,7 @@ Railway already holds a separate project for private Guardian tests, `Guardian p
 
 1. Approve option A at $0 cost, with a private bot and FundingPips demo or E8 trial accounts.
 2. After A passes: approve option B in the existing test project, with a ceiling of $8 and 14 days, or decline it.
-3. Approve or decline one point-in-time restore test beside production, with a ceiling of $1 and 4 hours.
+3. Restore test: approved and done on December 24.
 
 Provider approval must be recorded before a real demo or trial account is connected. Independent review must clear the exact head first.
 

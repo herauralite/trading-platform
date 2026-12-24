@@ -61,4 +61,4 @@ Approved by the founder: raise the production PostgreSQL volume from 500 MB to 5
 
 ## Not covered
 
-No backup was restored, so recovery is still unproven. Vercel, Neon and BotFather were not opened.
+This check restored no backup. A [separate rehearsal](GUARDIAN_RESTORE_REHEARSAL_2026-12-24.md) later that day did, and passed. Vercel, Neon and BotFather were not opened.
