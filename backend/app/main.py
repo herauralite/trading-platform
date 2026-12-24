@@ -99,7 +99,7 @@ from app.services.account_setup import config as setup_config, routes as setup_r
 from app.services.account_setup.store import SetupStore
 from app.services.account_workspace_prefs import routes as workspace_prefs_routes
 from app.services.account_workspace_prefs.store import WorkspacePrefsStore
-from app.services.guardian_pro import community as pro_community, live as pro_live, membership as pro_membership, routes as pro_routes, store as pro_store
+from app.services.guardian_pro import audit as pro_audit, community as pro_community, live as pro_live, membership as pro_membership, routes as pro_routes, store as pro_store
 from app.core.ingest_auth import Principal
 from app.core import execution_gate
 from app.core import http_security
@@ -1480,6 +1480,7 @@ async def _run_schema_steps(step):
     if setup_config.enabled():
         await step("account_setup_schema", SetupStore().ensure_schema)
     await step("account_workspace_prefs_schema", WorkspacePrefsStore().ensure_schema)
+    await step("guardian_pro_control_audit", pro_audit.startup)
     if pro_store.enabled():
         await step("guardian_pro_paper_schema", pro_store.ensure_schema)
         if pro_community.pilot_enabled():

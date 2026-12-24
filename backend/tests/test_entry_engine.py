@@ -16,6 +16,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from app.services.guardian_pro import entry_core as core, entry_e8 as e8, entry_fundingpips as pips, entry_guard, store
 from app.services.matchtrader_api.read_models import NotFound
 from app.services.matchtrader_api.store import SqlStore
+from tests.entry_clearance import allow_entries
 from tests.test_e8_entry_guard import config as e8_config, seed as seed_e8
 from tests.test_firm_reset_reference_unit import NOW
 from tests.test_pro_entry_guard import feed, fill, monitor
@@ -96,7 +97,7 @@ def test_adapters_authorize_only_their_own_provider(monkeypatch):
     monkeypatch.setattr(store, "enabled", lambda: True)
     now = datetime.now(timezone.utc)
     monkeypatch.setenv("TALITRADE_DISCIPLINE", OWNER)
-    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", "1:"+OWNER)
+    allow_entries(monkeypatch, "1:"+OWNER)
     monkeypatch.setenv(pips.FLAG, "true")
     monkeypatch.setenv(e8.FLAG, json.dumps(e8_config(now)))
     fp = dict(account_type="DEMO", broker_name="Funding-Pips", external_login="12345",
@@ -155,7 +156,7 @@ class Account:
 async def demo(linked, monkeypatch):
     db, _, broker, _ = linked
     monkeypatch.setenv(pips.FLAG, "true")
-    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", "1:"+OWNER)
+    allow_entries(monkeypatch, "1:"+OWNER)
     async with db.connect() as conn:
         now = await conn.scalar(text("SELECT clock_timestamp()"))
     # A firm day with an hour behind it, whatever the wall clock says.
@@ -276,7 +277,7 @@ async def test_relinking_keeps_the_lock_but_no_permission(demo, monkeypatch):
             await read(n)
     with pytest.raises(NotFound):
         await entry_guard.browser(key)
-    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", f"1:{OWNER},{cid}:{OWNER}")
+    allow_entries(monkeypatch, f"1:{OWNER},{cid}:{OWNER}")
     assert await entry_guard.provider(OWNER, cid) == "fundingpips"
     # New samples show no breach at all. Only the stored rule knows about it.
     d = await read(cid)
@@ -307,7 +308,7 @@ async def test_relinking_keeps_a_cooldown_that_has_no_imported_history(demo, mon
     first = await read()
     assert first["state"] == "cooldown" and first["until"] == closed+core.PAUSE
     cid = await demo.relink()
-    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", f"{cid}:{OWNER}")
+    allow_entries(monkeypatch, f"{cid}:{OWNER}")
     demo.f.firm_day["entries"] = 0
     again = await read(cid)
     assert again["state"] == "cooldown" and again["until"] == first["until"]
@@ -339,7 +340,7 @@ async def test_relinking_a_guard_that_was_turned_off_keeps_it_off(demo, monkeypa
     await read(change=put())
     await demo.sql("UPDATE guardian_protection_rules SET inactive=TRUE")
     cid = await demo.relink()
-    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", f"{cid}:{OWNER}")
+    allow_entries(monkeypatch, f"{cid}:{OWNER}")
     off = await read(cid)
     assert off == {"state": "off", "revision": 2} == await read(cid)
     on = await read(cid, change=put(20000, 2))
@@ -352,7 +353,7 @@ async def test_another_owner_of_the_same_login_inherits_nothing(demo, monkeypatc
     await read(change=put())
     key = (await read(pairing=True))["pairing_key"]
     cid = await demo.relink(user=OTHER)
-    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", f"1:{OWNER},{cid}:{OTHER}")
+    allow_entries(monkeypatch, f"1:{OWNER},{cid}:{OTHER}")
     assert await read(cid, user=OTHER) == {"state": "off", "revision": 0}
     for n in (1, cid):
         with pytest.raises(NotFound):
@@ -471,7 +472,7 @@ async def test_account_route_names_the_provider_only_when_authorized(demo, monke
         data = (await account()).json()
         assert data["entry_guard"] is True and data["entry_provider"] == "fundingpips"
         assert (await account(OTHER)).status_code == 404
-        monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", "2:"+OWNER)
+        allow_entries(monkeypatch, "2:"+OWNER)
         assert not {"entry_guard", "entry_provider"} & (await account()).json().keys()
 
 
@@ -636,7 +637,7 @@ async def test_relinking_and_restarting_keep_a_critical_hold(demo, monkeypatch):
     demo.f.positions = []
     demo.f.summary_at = demo.f.now
     cid = await demo.relink()
-    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", f"{cid}:{OWNER}")
+    allow_entries(monkeypatch, f"{cid}:{OWNER}")
     await demo.db.dispose()
     fresh = importlib.util.module_from_spec(importlib.util.find_spec(entry_guard.__name__))
     fresh.__spec__.loader.exec_module(fresh)
@@ -658,7 +659,7 @@ async def test_unlinking_with_an_open_position_cannot_hide_a_gap(demo, monkeypat
     clock(demo, away)
     demo.f.summary_at = demo.f.now
     cid = await demo.relink()                                       # flat again by the time it is linked
-    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", f"{cid}:{OWNER}")
+    allow_entries(monkeypatch, f"{cid}:{OWNER}")
     result = await read(cid)
     assert (result["state"], bool((await demo.rule())["gap_at"])) == (("unverified", True) if held else ("clear", False))
 

@@ -21,6 +21,7 @@ import pytest
 from app.core.auth_session import create_session_token
 from app.services.guardian_pro import live, routes
 from fastapi import FastAPI, Request, Response
+from tests.entry_clearance import allow_entries
 from tests.test_pro_live_postgres import (
     pytestmark as db_marks,
     OWNER, OTHER, TOKEN, _history, _move, _secret, linked,
@@ -421,7 +422,7 @@ async def exercise_pairing(pw, scoped, client, db, session, handle):
     """Load MV3 only into a disposable test profile, with reserved hosts and DNS disabled."""
     from tests.test_pro_entry_guard import entry_guard, feed, gate, monitor
     scoped.setenv(gate.FLAG, "true")
-    scoped.setenv("TALITRADE_FIRM_RESET_PILOT", "1:1001")
+    allow_entries(scoped, "1:1001")
     await monitor(db, scoped)
     # No worker runs here, so the browser steps would outlast one synthetic positions read.
     scoped.setattr(gate, "MONITOR_AGE", timedelta(minutes=10))

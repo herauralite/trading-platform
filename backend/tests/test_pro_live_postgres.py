@@ -50,7 +50,7 @@ async def linked(monkeypatch):
     config = dict(owner=OWNER, host="example.invalid", broker="Funding-Pips", account_type="DEMO",
                   generation=1, expires_at=expires, hosted_automation_approved=True,
                   instruments={"INDEX": dict(tick="1", min_distance="1")})
-    config["firm_clearance"] = dict(id=1, setup_version=0, generation=1, broker_name=config["broker"],
+    config["firm_clearance"] = dict(id=1, setup_version=1, generation=1, broker_name=config["broker"],
         account_type="DEMO", platform_host=config["host"], hosted_matchtrader=True,
         firm="fundingpips", program="evaluation", monthly_competition=False,
         reference="test-only", expires_at=expires, actions="tighten_stops_and_close")
@@ -110,6 +110,8 @@ async def linked(monkeypatch):
             await conn.execute(text("""INSERT INTO mtapi_connections
                 (user_id,platform_host,external_login,account_currency,account_type,broker_name)
                 VALUES ('1001','example.invalid','12345','USD','DEMO','Funding-Pips')"""))
+            await conn.execute(text("""INSERT INTO account_setup_profiles(user_id,provider,platform_host,external_login,version,data)
+                VALUES ('1001','matchtrader_api','example.invalid','12345',1,'{"status":"saved","type":"evaluation"}')"""))
             await conn.execute(text("""INSERT INTO mtapi_sync_state(connection_id,resource,last_success_at)
                 VALUES (1,'summary',now()), (1,'positions',now())"""))
             await conn.execute(text("""INSERT INTO mtapi_account_summary(connection_id,balance,equity,fetched_at)
@@ -245,7 +247,7 @@ async def test_restart_stops_once_and_history_outlives_ui_window(linked):
         await live.change(OWNER, 1, "stop", 0)
     rows = await _history(db)
     assert [r.event_kind for r in rows] == ["owner_consent", "restart"] + ["owner_stop"] * 40
-    assert rows[1].details == {"status": "stopped"}
+    assert rows[1].details == {"status": "stopped", "unresolved": False, "reason": "Server restarted."}
     async with db.connect() as conn:
         assert len(await conn.scalar(text("SELECT events FROM guardian_pro_live"))) == 40
 
@@ -537,7 +539,7 @@ async def test_scoped_firm_review_revoked_before_dispatch(linked, monkeypatch, w
     del config["firm_clearance"]
     monkeypatch.setenv(key, json.dumps(approvals))
     assert not (await live.read(OWNER, 1))["eligible"]
-    config["firm_clearance"] = dict(id=1, setup_version=0, generation=1, broker_name=config["broker"],
+    config["firm_clearance"] = dict(id=1, setup_version=1, generation=1, broker_name=config["broker"],
         account_type="DEMO", platform_host=config["host"], hosted_matchtrader=True,
         firm="fundingpips", program="evaluation", monthly_competition=False,
         reference="test-only", expires_at=expires, actions="tighten_stops")
@@ -559,8 +561,17 @@ async def test_scoped_firm_review_revoked_before_dispatch(linked, monkeypatch, w
     await live.sweep()
     state = await live.read(OWNER, 1)
     assert state["status"] == "stopped"
-    # A different allowed program can be reviewed afresh, never silently resumed.
-    assert state["eligible"] is (withdrawal == "program_changed")
+    assert not state["eligible"]
+    if withdrawal == "program_changed":
+        # The record alone cannot move the account to another program. Once the saved setup agrees,
+        # it can be reviewed afresh, never silently resumed.
+        async with db.begin() as conn:
+            await conn.execute(text("""UPDATE account_setup_profiles SET version=2,
+                data=jsonb_set(data,'{type}','"master"')"""))
+        config["firm_clearance"]["setup_version"] = 2
+        monkeypatch.setenv(key, json.dumps(approvals))
+        state = await live.read(OWNER, 1)
+        assert state["eligible"] and state["status"] == "stopped"
     assert not broker.writes and not await _secret(db)
 
 

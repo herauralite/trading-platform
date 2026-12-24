@@ -1,22 +1,25 @@
 """FundingPips adapter: verified demo accounts on the approved firm-reset allowlist.
 
-Permission comes only from this provider's own flag and allowlist. It says nothing about E8,
-hosted automation or order management.
+Permission comes only from this provider's own flag, allowlist and browser clearance record. It says
+nothing about E8, hosted automation or order management, and approval for those never counts here.
 """
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
+import json
 import os
 import re
 
 from sqlalchemy import text
 
 from app.services import tris_guardian as tris
-from app.services.guardian_pro import store
+from app.services.guardian_pro import eligibility, store
 from app.services.guardian_pro.entry_core import Facts, GROUP, PAUSE, require
 from app.services.matchtrader_api import config, progress
 
 NAME = "fundingpips"
 FLAG = "TALITRADE_GUARDIAN_ENTRY_DEMO"
+CLEARANCE = "TALITRADE_GUARDIAN_ENTRY_CLEARANCE"
 BINDING = "guardian-demo-v1/"
 LEASE = 5
 MAX_AGE = timedelta(seconds=60)
@@ -31,12 +34,27 @@ def enabled():
     return store.enabled() and os.getenv(FLAG) == "true"
 
 
+@dataclass(frozen=True)
+class Clearance:
+    program: str
+    until: datetime
+
+
+def clearance(cid, account, now):
+    """The provider's written answer on browser entry pauses, as recorded by the operator, or None."""
+    try:
+        record = json.loads(os.environ[CLEARANCE])[str(cid)]
+        until = eligibility.reviewed({**account, "id": cid}, record, now)
+        return Clearance(record["program"], until) if record.get("browser_entry_pauses") is True else None
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+        return None
+
+
 def authorize(user, cid, account, now):
     """Return a private authorization for this exact connection, or None."""
     if (enabled() and config.firm_reset_enabled(cid, user) and account["account_type"] == "DEMO"
-            and re.sub(r"[ ._-]", "", (account["broker_name"] or "").casefold()) == "fundingpips"
             and re.fullmatch(r"[0-9]{5,16}", str(account["external_login"]))):
-        return NAME
+        return clearance(cid, account, now)
     return None
 
 
@@ -51,7 +69,7 @@ def sustained(plan, exposed):
 
 
 def grant_until(auth, now):
-    return now + timedelta(hours=24)
+    return min(auth.until, now + timedelta(hours=24))
 
 
 async def ensure_schema(conn):
@@ -60,6 +78,7 @@ async def ensure_schema(conn):
 
 def evidence(f):
     """Use the same approved firm clock and measurements as Guardian."""
+    require(eligibility.program(f.profile))
     require(f.currency == "USD" and f.firm_reset_enabled and f.floor_inputs_fresh and not f.summary_stale)
     require(f.positions is not None and f.closed.synced_at and f.ledgers.synced_at and f.summary_at)
     for stamp in (f.closed.synced_at, f.ledgers.synced_at, f.summary_at):
@@ -126,7 +145,8 @@ def realized_lows(f, start, rows, spans):
 
 
 async def open_day(conn, params, f, auth, proof):
-    require(proof is None)
+    # A setup that no longer matches the cleared program cannot clear entries.
+    require(proof is None and eligibility.program(f.profile) == auth.program)
     measured = evidence(f)
     return measured[0], measured[1], measured[2], measured
 

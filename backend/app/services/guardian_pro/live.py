@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import text
 
-from app.services.guardian_pro import policy, store
+from app.services.guardian_pro import eligibility, policy, store
 from app.services.guardian_pro.broker import Broker, BrokerError
 from app.services.guardian_pro.execution import (
     PREFIX, Halt, check_actions, deadline, evaluate, inventory, permission, require, verify_exit, verify_positions,
@@ -38,9 +38,14 @@ def enabled():
     return store.enabled() and os.getenv(PREFIX + "EXECUTION_ENABLED") == "true"
 
 
+def halted():
+    """Any value other than an explicit false is a halt."""
+    return os.getenv(PREFIX + "HALT", "false") != "false"
+
+
 def _approval(account, now):
-    require(enabled() and os.getenv(PREFIX + "HALT", "false") == "false",
-            "Live protection is unavailable. Check your broker directly.")
+    require(enabled() and not halted(), "Live protection is unavailable. Check your broker directly.",
+            "Emergency halt is on." if halted() else "Execution switch is off.")
     return permission(account, now)
 
 
@@ -72,7 +77,8 @@ async def ensure_schema():
               status=CASE WHEN status='dispatching' THEN 'review' ELSE 'stopped' END
             WHERE status IN ('active','dispatching') RETURNING connection_id, revision, status
         ) INSERT INTO guardian_pro_execution_audit(connection_id,revision,event_kind,details)
-            SELECT connection_id,revision,'restart',jsonb_build_object('status',status)
+            SELECT connection_id,revision,'restart',jsonb_build_object('status',status,
+                'unresolved',status='review','reason','Server restarted.')
             FROM interrupted"""), {"unknown": _UNKNOWN})
 
 
@@ -106,7 +112,12 @@ async def _current(conn, params):
         WHERE user_id=:u AND id=:id AND status='active'"""), params)).mappings().first()
     if not identity or identity["generation"] != ctx[0]:
         raise store.Conflict()
-    return dict(identity, setup_version=ctx[1])
+    setup = (await conn.execute(text("""SELECT version, data FROM account_setup_profiles
+        WHERE user_id=:u AND provider='matchtrader_api' AND platform_host=:host AND external_login=:login"""),
+        {"u": params["u"], "host": identity["platform_host"], "login": identity["external_login"]})).first()
+    if (setup.version if setup else 0) != ctx[1]:
+        raise store.Conflict()
+    return dict(identity, setup_version=ctx[1], program=eligibility.program(setup.data) if setup else None)
 
 
 async def _lock(conn, params):
@@ -128,6 +139,9 @@ async def _save(conn, params, row, now, status, reason, *, event=None, evidence=
                     await _audit(conn, params, row["revision"], event, status=status, **(evidence or {}))
             except Exception:
                 log.error("Guardian stop audit unavailable. Manual reconciliation required.")
+                # Keep the lost cause beside the watch, so the review that follows can record it.
+                lost = (evidence or {}).get("reason", reason)
+                row["events"] = [{"at": now.isoformat(), "message": lost}] + row["events"]
                 status = "review"
                 reason = _AUDIT_GAP
                 row.update(status=status, reason=reason)
@@ -153,16 +167,33 @@ async def _save(conn, params, row, now, status, reason, *, event=None, evidence=
             "revision", "status", "checked_at", "expires_at", "reason", "secret")}})).scalar_one()
 
 
-async def _interrupt(conn, params, row, now, reason, *, event="interrupted"):
+def _cause(exc):
+    """Why a check failed, from a fixed list. Exception text from elsewhere is never stored."""
+    if isinstance(exc, Halt):
+        return exc.cause
+    if isinstance(exc, BrokerError):
+        return str(exc)
+    for kind, text_ in ((read_models.NotFound, "Account is disconnected, archived or no longer active."),
+                        (store.Conflict, "The linked connection or its setup changed during the check."),
+                        (TimeoutError, "The check took too long.")):
+        if isinstance(exc, kind):
+            return text_
+    return "Unexpected error during the check."
+
+
+async def _interrupt(conn, params, row, now, reason, *, event="interrupted", cause=None):
     pending = row["status"] == "dispatching"
+    # An unresolved request replaces the reason on screen. The journal keeps the real cause either way.
     await _save(conn, params, row, now, "review" if pending else "stopped", _UNKNOWN if pending else reason,
-                event=event, evidence={"unresolved": pending})
+                event=event, evidence={"unresolved": pending, "reason": cause or reason})
 
 
 def _validate(row, account, now):
     approval = _approval(account, now)
     check_actions(approval, row["rules"])
-    require(row["context"] == {**account, "approval": approval.fingerprint})
+    current = {**account, "approval": approval.fingerprint}
+    require(row["context"] == current, cause="Changed since consent: " + ", ".join(
+        sorted(k for k in current if (row["context"] or {}).get(k) != current[k])) + ".")
     require(now < row["expires_at"] and timedelta(0) <= now-row["checked_at"] < _IDLE,
             "Consent expired or checks were interrupted. Review positions before restarting.")
     return approval
@@ -190,7 +221,7 @@ async def _public(conn, params, row, account, now):
         eligible, reason = True, row["reason"]
     except Halt as exc:
         if row["status"] in ("active", "dispatching"):
-            await _interrupt(conn, params, row, now, str(exc))
+            await _interrupt(conn, params, row, now, str(exc), cause=_cause(exc))
         eligible, reason = False, row["reason"] if row["status"] == "review" else str(exc)
     return _status(row, eligible, reason)
 
@@ -329,7 +360,9 @@ async def change(user, cid, action, revision, *, rules=None, token=None, scope=N
             require(now-row["checked_at"] >= _IDLE, "Allow any in-flight request to settle, then check the broker.")
             await _save(conn, params, row, now, "stopped", "You confirmed reviewing the account in Match-Trader.",
                         event="owner_review", evidence={"reviewed_revision": revision,
-                            "audit_incomplete": row["reason"] == _AUDIT_GAP})
+                            "audit_incomplete": row["reason"] == _AUDIT_GAP,
+                            **({"unrecorded_reason": row["events"][1]["message"]}
+                               if row["reason"] == _AUDIT_GAP and len(row["events"]) > 1 else {})})
             return await _public(conn, params, row, account, now)
         if action != "arm" or row["status"] in _BUSY:
             raise store.Conflict()
@@ -376,7 +409,7 @@ async def change(user, cid, action, revision, *, rules=None, token=None, scope=N
         await _save(conn, params, row, now, "active", "Live watch started. Token write rights are unconfirmed until use.",
                     event="owner_consent", evidence={
                         "generation": account["generation"], "setup_version": account["setup_version"],
-                        "review_scope": scope, "approval": approval.fingerprint, "rules": rules,
+                        "program": account["program"], "review_scope": scope, "approval": approval.fingerprint, "rules": rules,
                         "positions": [_position_ref(params, r["id"]) for r in snapshot["positions"]],
                         "until": expires.isoformat(),
                     })
@@ -490,30 +523,30 @@ async def _tick(params, revision, checked):
     if actions:
         try:
             await _dispatch(params, row, account, approval, snapshot, result)
-        except Exception:
-            await _fail(params, row["revision"], _UNKNOWN)
+        except Exception as exc:
+            await _fail(params, row["revision"], _UNKNOWN, _cause(exc))
     elif advanced:
         worker.nudge()
 
 
-async def _fail(params, revision, reason):
+async def _fail(params, revision, reason, cause=None):
     async with store.engine().begin() as conn:
         now = await _lock(conn, params)
         row = await _load(conn, params)
         if row["revision"] == revision and row["status"] in ("active", "dispatching"):
-            await _interrupt(conn, params, row, now, reason)
+            await _interrupt(conn, params, row, now, reason, cause=cause)
 
 
 async def _check(user, cid, revision, checked, status):
     params = {"u": user, "id": cid}
     if status == "dispatching":
-        return await _fail(params, revision, _UNKNOWN)
+        return await _fail(params, revision, _UNKNOWN, "No broker confirmation within the watchdog limit.")
     try:
         async with asyncio.timeout(35):
             await _tick(params, revision, checked)
     except Exception as exc:
         reason = str(exc) if isinstance(exc, Halt) else "Checks interrupted. Verify your broker positions."
-        await _fail(params, revision, reason)
+        await _fail(params, revision, reason, _cause(exc))
         # A timeout after committing a reservation leaves a dispatching row.
         # The watchdog will mark it for manual review. It can never be redispatched.
 
