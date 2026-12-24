@@ -18,7 +18,7 @@ For the founder to complete **privately**. Do not commit a completed copy: this 
 | Expiry and how it is withdrawn | | |
 | Checked by and when | | |
 
-*Not stated* counts as no. An E8 answer never fills a FundingPips gap, or the reverse.
+*Not stated* counts as no. Permission for hosted stop changes does not include pausing entries in the browser. An E8 answer never fills a FundingPips gap, or the reverse.
 
 ### Message to send if anything is missing
 

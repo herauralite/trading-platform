@@ -4,19 +4,18 @@ December 24, 2026. Only the founder can do these. **Never put a password, token,
 
 ## 1. Provider approval evidence
 
-**FundingPips**
+**FundingPips.** The founder supplied the approval on December 24. It covers protective execution on Evaluation and Master accounts, and excludes Monthly Competition accounts. [Recorded scope](GUARDIAN_PRIVATE_ACCEPTANCE.md#2-fundingpips-approval-record).
 
-1. Find the original written approval. The repository holds only a note that guidance was received on December 21.
-2. Save the full message privately, with sender, date and headers. Do not upload it here.
-3. Check that it answers each question below. If any answer is missing, ask FundingPips in writing.
-   - Which programs and account types are covered? Are demo and funded accounts both included?
-   - Which actions are allowed: read-only monitoring, pausing entries in the browser, tightening a stop?
-   - Is a third-party tool allowed to use the trader's API token, given the public terms on sharing account access?
-   - Does it expire, and how is it withdrawn?
-   - Is there a request limit for the whole account?
-4. Fill in the [template](GUARDIAN_EVIDENCE_TEMPLATES.md), which also has a message ready to send. Then complete section 2 of the [acceptance runbook](GUARDIAN_PRIVATE_ACCEPTANCE.md) with a private reference and the answers, not the message.
+1. Save the full original privately, with headers. Check the sender's address, then compare it line by line with the recorded scope.
+2. Review and send the reply prepared privately. It proposes the first pilot and asks about:
+   - pausing entry buttons in the browser, which the approval does not mention
+   - the request limit for the whole account
+   - trial accounts, and read-only monitoring
+3. In Match-Trader, open *API Access* and note the overall and per-endpoint limits shown there. They appear once a token exists.
 
-**E8.** Ask separately. FundingPips approval never covers E8. Ask the same questions, naming the trial program, plus whether a higher request limit is available. Without one, E8 entries stay paused while a position is open.
+Until FundingPips answers, treat browser entry pauses and trial accounts as not allowed.
+
+**E8.** Ask separately. FundingPips approval never covers E8. Use the message in the [template](GUARDIAN_EVIDENCE_TEMPLATES.md), naming the trial program, and ask whether a higher request limit is available. Without one, E8 entries stay paused while a position is open.
 
 ## 2. Railway access
 

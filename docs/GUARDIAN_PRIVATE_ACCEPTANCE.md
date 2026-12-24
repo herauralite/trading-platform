@@ -1,6 +1,6 @@
 # Guardian private acceptance runbook
 
-**Not approved to run.** This prepares a founder-only exercise of [#334](https://github.com/herauralite/trading-platform/pull/334) on demo or trial accounts. It authorizes no merge, deployment, flag, spending or trade.
+**Not approved to run.** This prepares a founder-only exercise of [#334](https://github.com/herauralite/trading-platform/pull/334) on accounts the owner names. It authorizes no merge, deployment, flag, spending or trade.
 
 Roles: the **owner** approves, holds credentials and performs every action at a provider. The **operator** configures the private service and records results. No agent places, closes or edits an order, or enters a token.
 
@@ -12,27 +12,26 @@ Stop if any line is missing.
 - [ ] Owner approval naming the head, the environment, the accounts and the end time.
 - [ ] A private service with its own database, Telegram bot and secrets. No production database, bot or keys. **None exists yet.** Creating one may cost money and needs separate approval.
 - [ ] Extension builds that point to that private service. The FundingPips and E8 builds in the repository point to production.
-- [ ] FundingPips: written approval recorded in section 2. E8: the trial's own permission recorded separately. One never covers the other.
-- [ ] The account-wide request limit confirmed with Match-Trader or the provider, or the owner accepts that it is unpublished.
-- [ ] Database backup taken and a restore tested. The candidate rehearses it on synthetic data only. **A restore loses any lock saved after the backup**, so keep both guard flags unset after a restore until the next verified daily reset.
+- [ ] Permission for the feature being tested. FundingPips protective execution: recorded in section 2, original still to be checked by the owner. FundingPips browser entry guard: **not covered, ask first**. E8: its own permission, none recorded.
+- [ ] The account-wide request limit recorded. Match-Trader shows it in *API Access* once a token exists, so the owner can read it there. Also ask FundingPips whether it sets its own.
+- [ ] Fresh database backup taken. The [restore rehearsal](GUARDIAN_RESTORE_REHEARSAL_2026-12-24.md) passed on December 24. **A restore loses any lock saved after the backup**, so keep both guard flags unset after a restore until the next verified daily reset.
 - [ ] Previous deployment noted for rollback. `TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED` unset.
 
 ## 2. FundingPips approval record
 
-**Status: original evidence not supplied to this record.** [GUARDIAN_PRO_EXECUTION.md](GUARDIAN_PRO_EXECUTION.md) notes that the owner supplied written guidance on December 21. That note is not the evidence.
+The founder supplied the written approval on December 24. The message and its reference are kept privately. The founder still has to compare the original with the scope below, which was recorded from the founder's summary.
 
-Complete this from the original message. Keep the message itself in the private release record, never in this public repository.
-
-| Field | Value |
+| Item | Recorded scope |
 |---|---|
-| Private evidence reference | |
-| Sender role and date received | |
-| Programs covered and excluded | |
-| Actions permitted | |
-| Expiry or revocation terms | |
-| Verified by, and when | |
+| Covered | Match-Trader Evaluation and Master accounts |
+| Excluded | Monthly Competition accounts |
+| Setup | Hosted service, using a token the trader creates for one account |
+| Allowed | Tightening stops, take-profit changes, full and partial closes, cancelling the trader's own pending orders, account exits the trader configures |
+| Prohibited | Opening positions or entry orders, discretionary decisions, signals, copy trading, coordinating several accounts |
+| Conditions | Opt-in per account, trader can pause or revoke, log of automated actions, all program rules still apply |
+| **Not addressed** | **Pausing entry buttons in the browser**, free trial or practice accounts, account-wide request limit |
 
-The audit also notes that public FundingPips terms restrict sharing account access. The written approval must cover that point.
+*Not addressed* counts as no. This approval covers **protective execution** (section 6). It does not cover the **browser entry guard** (section 5), and it never covers E8.
 
 Provider permission, trader consent, technical readiness and production authorization are four separate decisions. This table records only the first.
 
@@ -82,7 +81,7 @@ The guard cannot be activated or report clear without it.
 In the rough run, ledgers and positions passed their limits for a time after refused requests. Entries pause during that time and resume after fresh data. The errors are random: an earlier run with twice as many refusals was operational 91.5% of the time, with ledgers up to 99 s old.
 
 - **Provider limits.** Positions peaked at 14 requests a minute against a published limit of 20. Every other endpoint peaked at 5 or less, against 20. The steady runs were never refused by our own limiter. The rough run was refused once.
-- **Not verified.** The provider does not publish its account-wide limit. Our ceiling is 30 a minute, and other apps on the same account share the real one.
+- **Not verified.** The public documentation does not give the account-wide limit. Match-Trader shows it in *API Access* after a token is created. Our ceiling is 30 a minute, and other apps on the same account share the real one.
 - **Cost.** At most 8.3% of one CPU core and 121 MB.
 - **Capacity.** Tested to 20 healthy accounts in one worker process. Accounts that never answer give up their slot after 3 seconds. Healthy accounts stayed within limits beside 60 of them. Keep the private trial to the accounts the owner names.
 - **One process only.** Request counts live in memory. Running two service replicas would double the requests sent.
@@ -107,9 +106,11 @@ In the rough run, ledgers and positions passed their limits for a time after ref
 | Equity unread for 75 s with a position open (E8 45 s) | Entries pause until the next verified reset |
 | Any of the above | Close, reduce, cancel and stop edits are never blocked |
 
-## 5. Acceptance steps
+## 5. Browser entry guard: acceptance steps
 
-Record each as Pass, Fail, Blocked or Not applicable, with the time and a redacted screenshot. Use demo and trial accounts only. If a step needs a trade that has not happened, mark it Blocked. Do not trade to complete a checklist.
+**FundingPips column blocked** until FundingPips allows browser entry pauses in writing. **E8 column blocked** until E8 gives its own permission. The guard pauses buttons in one paired browser. It is not a broker-wide limit. It does not reject competition accounts itself, so name only Evaluation or Master accounts.
+
+Record each as Pass, Fail, Blocked or Not applicable, with the time and a redacted screenshot. Use only accounts the provider's permission covers. If a step needs a trade that has not happened, mark it Blocked. Do not trade to complete a checklist.
 
 | # | Step | FundingPips | E8 | Pass when |
 |---|---|---|---|---|
@@ -140,7 +141,44 @@ Equity can already be about 33 seconds old when a restart begins. With a positio
 
 **Reliability.** Run the telemetry report daily for the whole trial and keep the output. It contains no account details. Review it before proposing any change to a limit.
 
-## 6. Stop immediately if
+## 6. Protective execution pilot
+
+**Blocked. Not approved to run.** This is a separate feature from the entry guard. It runs on the server and changes stops through the Match-Trader API. `TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED` stays unset until every line below is done.
+
+**Scope.** One Evaluation account that the owner names, one owner, stop tightening only.
+
+| Approved by FundingPips | In the frozen candidate | In the first pilot |
+|---|---|---|
+| Break-even, trailing, tightening stops | Built | **Yes** |
+| Full close, daily-loss buffer, profit giveback | Built, needs a separate permission value | No |
+| Take-profit changes, partial closes, cancelling pending orders, daily cutoff | Not built | No |
+
+**Before starting**
+
+- [ ] Owner has checked the original approval against section 2.
+- [ ] FundingPips has agreed the pilot and answered the request-limit question.
+- [ ] Independent review of the exact head, and a separate owner approval naming the account and end time.
+- [ ] Two checks that the account is Evaluation or Master, not competition or trial. The software relies on the operator for this. Match-Trader does not report the program.
+- [ ] Written check of current FundingPips rules, including news, holding time and consistency. The software does not check them.
+- [ ] Permission set to `tighten_stops`, ending within 24 hours. Review the approval at least every 30 days.
+- [ ] Token created for that one account, with the read access and trading right shown on screen, and a short expiry.
+- [ ] A private place to record every change to the approval or emergency halt, and a retention period for the action log.
+
+**Steps.** The owner enters the token, gives consent and manages any position. Use only a position the owner already chose to open.
+
+| # | Step | Result | Pass when |
+|---|---|---|---|
+| 1 | Before consent, review the screen | ☐ | It lists the right account and positions, and offers stop rules only |
+| 2 | A tightening rule triggers | ☐ | The stop at the broker moves closer, never further. The log shows request and confirmation |
+| 3 | Edit a stop by hand | ☐ | Guardian stops and asks for a new review |
+| 4 | Press stop | ☐ | It stops at once. The saved token is erased |
+| 5 | Operator sets the emergency halt and restarts | ☐ | Nothing more is sent |
+| 6 | Revoke the token in Match-Trader | ☐ | Guardian reports the failure and does not retry the change |
+| 7 | Compare the log with Match-Trader's history | ☐ | Every automated change matches. No other order exists |
+
+Save the reason shown on screen whenever Guardian stops. The permanent log records that it stopped, but not why.
+
+## 7. Stop immediately if
 
 - An exit, cancel or stop edit is blocked.
 - Entries show clear during a lock, with sync stopped, or on the wrong account.
@@ -157,7 +195,7 @@ Equity can already be about 33 seconds old when a restart begins. With a positio
 5. Keep the tables. Dropping `guardian_protection_rules` erases every cap and lock.
 6. Check positions and pending orders at the provider. The guard never changes them.
 
-## 7. Sign-off
+## 8. Sign-off
 
 | Item | Value |
 |---|---|
