@@ -43,12 +43,28 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -q -r requirements.txt && python -VV && git rev-parse HEAD
+      - name: Turn on TLS with a private CA that has no keyUsage, like Railway's image
+        run: |
+          mkdir /tmp/c && cd /tmp/c
+          printf '[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=v3\n[dn]\nCN=root-ca\n[v3]\nbasicConstraints=critical,CA:TRUE\nsubjectKeyIdentifier=hash\n' > ca.cnf
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.crt -config ca.cnf
+          openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj /CN=localhost
+          printf 'subjectAltName=DNS:localhost\nauthorityKeyIdentifier=keyid\n' > leaf.ext
+          openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -out server.crt -extfile leaf.ext
+          D=${{ job.services.postgres.id }}
+          docker cp server.crt $D:/tmp/server.crt; docker cp server.key $D:/tmp/server.key
+          docker exec $D sh -c 'chown postgres:postgres /tmp/server.*; chmod 600 /tmp/server.key'
+          docker exec -u postgres $D psql -c "alter system set ssl_cert_file='/tmp/server.crt'" -c "alter system set ssl_key_file='/tmp/server.key'" -c "alter system set ssl=on" -c "select pg_reload_conf()"
       - name: Start the app with the production command, twice, and stop it cleanly
         env:
           DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/smoke
           SECRET_KEY: ci-only-not-a-secret
+          TALITRADE_DB_SSL_X509_STRICT: "off"
+          TALITRADE_MT_API_ENABLED: "true"
+          TALITRADE_MT_API_WORKER_ENABLED: "true"
         run: |
           set +e
+          export TALITRADE_DB_SSL_ROOT_CERT_PEM="$(cat /tmp/c/ca.crt)"
           for round in 1 2; do
             python -W default -m uvicorn app.main:app --host 127.0.0.1 --port 8099 > /tmp/app.log 2>&1 &
             P=$!; ok=1
@@ -59,7 +75,7 @@ jobs:
             done
             kill -TERM $P 2>/dev/null; wait $P; code=$?
             echo; echo "round $round ready=$([ $ok = 0 ] && echo yes || echo no) exit=$code"
-            tail -60 /tmp/app.log
+            grep -vE '^  ' /tmp/app.log | cut -c1-220 | sort | uniq -c | sort -rn | head -40
             [ $ok = 0 ] || exit 1
             ! grep -q Traceback /tmp/app.log || exit 1
           done
