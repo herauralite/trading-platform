@@ -93,6 +93,10 @@ class AccountRateBudget:
         calls.append(now)
         everything.append(now)
 
+    def has_room(self) -> bool:
+        """Whether an optional account read still leaves the last fifth for the required ones."""
+        return len(self._trim("*", self._clock())) < int(global_limit_per_minute() * LIVE_SHARE)
+
     def observe_headers(self, path: str, remaining_endpoint: int | None, remaining_global: int | None) -> None:
         now = self._clock()
         if remaining_endpoint is not None and remaining_endpoint <= 0:

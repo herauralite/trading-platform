@@ -362,7 +362,14 @@ def check(browser, width, founder):
                 assert welcome.evaluate("d=>d.scrollWidth<=d.clientWidth+1")
                 if empty:
                     expect(page.locator("#linkWelcome h2")).to_have_text("Choose your firm")
-                    welcome.get_by_role("button", name="Continue").click()
+                    # The greeting dismisses itself after 1.6s. Keyboard activation
+                    # avoids racing the animated hit target on desktop WebKit.
+                    # The untimed lifetime greeting below still checks pointer input.
+                    proceed = welcome.get_by_role("button", name="Continue")
+                    expect(proceed).to_be_visible()
+                    expect(proceed).to_be_enabled()
+                    proceed.press("Enter")
+                    expect(welcome).to_have_count(0)
                     page.get_by_role("button", name="Set up later").click()
                     expect(page.locator("#main .welcome")).to_be_visible()
                 else:
