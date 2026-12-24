@@ -90,7 +90,7 @@ In the rough run, ledgers and positions passed their limits for a time after ref
 **Reaction time.** Positions are read about every 5 seconds, and a paired browser asks every 2 seconds.
 
 - A close started in the paired browser ends clearance at once.
-- A stop-loss, take-profit or close from another device is found by the next read. A new entry in about the first 7 seconds may not be paused.
+- A stop-loss, take-profit or close from another device is found by the next read. A new entry in about the first 7 seconds may not be paused, or longer (up to about 20 seconds) if the provider answers slowly.
 - A trade opened and closed between two position reads can take about 30 seconds to appear.
 
 **What happens when monitoring fails**
