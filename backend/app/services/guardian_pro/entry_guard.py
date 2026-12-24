@@ -11,6 +11,7 @@ its own provider authorization and a new browser pairing.
 import hashlib
 import hmac
 import json
+import math
 import re
 import secrets
 
@@ -227,6 +228,16 @@ async def access(user, cid, *, change=None, pairing=False, digest=None, proof=No
             if not refused and digest and result["state"] == "clear":
                 stamp = await conn.scalar(text("SELECT clock_timestamp()"))
                 left = (min(result["expires"], row["browser_until"]) - stamp).total_seconds()
+                # When the older of the position and trade history requests was made. A browser that saw an
+                # exit accepts nothing older. Positions also bound the lease: a close shows there first.
+                positions, trades = (await conn.execute(text("""SELECT
+                    (SELECT snapshot_at FROM mtapi_sync_state WHERE connection_id=:id AND resource='positions'),
+                    (SELECT to_timestamp(max(range_to)/1000.0) FROM mtapi_history_intervals
+                        WHERE connection_id=:id AND resource='closed_positions' AND status='done')"""), params)).one()
+                if positions:
+                    left = min(left, (positions + adapter.MONITOR_AGE - stamp).total_seconds())
+                    if trades:
+                        result["age"] = max(0, math.ceil((stamp - min(positions, trades)).total_seconds()))
                 # Each provider's extension accepts only its own prefix.
                 result.update(ttl=max(0, min(adapter.LEASE, int(left))), message=adapter.BINDING + login)
     if refused:
@@ -309,5 +320,7 @@ async def browser(key, *, proof=None):
     decision = {"state": result["state"], "ttl": result.get("ttl", 0)}
     if result["state"] == "clear" and decision["ttl"] > 0:
         # No raw broker login in the status response, URL or extension storage.
+        if "age" in result:
+            decision["age"] = result["age"]
         decision["binding"] = hmac.digest(key.encode("ascii"), result["message"].encode("ascii"), "sha256").hex()
     return decision

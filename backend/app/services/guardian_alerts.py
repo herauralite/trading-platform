@@ -24,7 +24,10 @@ MAX_AGE = timedelta(minutes=3)
 LOOKBACK = timedelta(hours=2)
 MAX_FILLS = 1000
 _clock = time.monotonic
-_quiet_until = 0.0
+# Until when Telegram asked us to wait, per recipient. Its answer does not say whether the limit is for one
+# chat or the whole bot, and one person's limit must not silence another. A bot-wide limit then costs each
+# recipient one refused send, which releases its receipt and is retried within MAX_AGE.
+_quiet_until = {}
 # Bounded, process-local telemetry. No account or position identifiers in chat.
 _samples = {}
 _gaps = deque(maxlen=40)
@@ -146,13 +149,15 @@ async def _deliver(uid, message, *, receipt=None, **options):
     """A failed Telegram delivery must not skip other already eligible checks.
     Receipts are claimed before sending. Never retry an ambiguous delivery.
     A 429 is an explicit refusal, so release the receipt and let a later check start over."""
-    global _quiet_until
     try:
         return await _send(uid, message, **options)
     except bot.TelegramApiError as exc:
         log.warning("Guardian notification unavailable (%s)", type(exc).__name__)
         if exc.error_code == 429:
-            _quiet_until = max(_quiet_until, _clock() + max(1, exc.retry_after or 10))
+            now = _clock()
+            for other in [u for u, until in _quiet_until.items() if until <= now]:
+                del _quiet_until[other]
+            _quiet_until[uid] = max(_quiet_until.get(uid, 0.0), now + max(1, exc.retry_after or 10))
             if receipt:
                 async with bot.engine.begin() as conn:
                     await conn.execute(text("""DELETE FROM telegram_alert_receipts
@@ -161,6 +166,10 @@ async def _deliver(uid, message, *, receipt=None, **options):
     except (httpx.HTTPError, asyncio.TimeoutError, ValueError, KeyError, PermissionError) as exc:
         log.warning("Guardian notification unavailable (%s)", type(exc).__name__)
         return None
+
+
+def _quiet(uid):
+    return _clock() < _quiet_until.get(uid, 0.0)
 
 
 async def command(uid, name, number):
@@ -306,7 +315,7 @@ async def check():
 
 
 async def notify(uid, scope, symbol, end):
-    if _clock() < _quiet_until:
+    if _quiet(uid):
         return  # Telegram asked for a wait. Nothing is claimed, and MAX_AGE still bounds the retry.
     digest = hashlib.sha256(f"{scope['id']}:{symbol}:{end.isoformat()}".encode()).hexdigest()
     params = dict(u=uid, key="guardian:"+digest, id=scope["id"], gen=scope["generation"],
@@ -426,7 +435,7 @@ async def _probe(uid, row):
 
 
 async def _profit(uid, row):
-    if _clock() < _quiet_until:
+    if _quiet(uid):
         return
     params = dict(u=uid,id=row["id"],gen=row["generation"],armed=row["fast_since"])
     query = """SELECT x.external_id,x.open_time,x.symbol,x.net_profit,x.trailing_distance,x.sl_price,s.snapshot_at
@@ -464,7 +473,7 @@ async def _profit(uid, row):
         ms = await _deliver(uid, cards.Notice("profit", detail, f"{label} · …{suffix}",
                         f"Open profit at {claimed['snapshot_at']:%H:%M UTC}. /guardian_slow to mute."), receipt=key)
         if ms is None:
-            if _clock() < _quiet_until:
+            if _quiet(uid):
                 return
             continue
         async with bot.engine.begin() as conn:

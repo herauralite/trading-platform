@@ -209,8 +209,26 @@ async function taliRelay(message) {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'TALI_GUARD_READ') {
-    if (!taliSenderAllowed(sender)) return false
+    // A frame cannot show which account is selected.
+    if (!taliSenderAllowed(sender) || sender.frameId) return false
     guardRead(message.login).then(sendResponse, () => sendResponse({state:'unverified'}))
+    return true
+  }
+  if (message?.type === 'TALI_GUARD_EXIT') {
+    if (sender?.id === chrome.runtime.id && sender.tab) {
+      guardExitAt = Date.now()
+      // Every open page of this profile drops its clearance now, not at its next read.
+      chrome.tabs.query({}).then(tabs => tabs.forEach(tab =>
+        chrome.tabs.sendMessage(tab.id, {type:'TALI_GUARD_HOLD'}).catch(() => {}))).catch(() => {})
+    }
+    return false
+  }
+  if (message?.type === 'TALI_GUARD_FRAME') {
+    // Only our own script can ask, and only from inside a page. The answer comes from that page's top
+    // document, which exists only on the FundingPips platform, and holds no key or account number.
+    if (sender?.id !== chrome.runtime.id || !sender.tab || !sender.frameId) return false
+    chrome.tabs.sendMessage(sender.tab.id, {type:'TALI_GUARD_STATE', blocked: message.blocked === true}, {frameId: 0})
+      .then(r => sendResponse({state: r?.state, left: r?.left}), () => sendResponse({state:'unverified'}))
     return true
   }
   if (!message || message.type !== 'TALI_API') return false;
@@ -223,6 +241,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 // The browser has no trading permissions. This grant reads a short decision only.
+// When this browser last saw the user close or reduce a trade. A clearance counts only if the positions
+// and trades behind it were read after that. The margin covers the order reaching the broker.
+let guardExitAt=0
+const GUARD_SETTLE_MS=1500
+const guardSettled=(age,asked)=>!guardExitAt||Number.isInteger(age)&&asked-age*1000>guardExitAt+GUARD_SETTLE_MS
 let guardInFlight, pairingQueue=Promise.resolve()
 function mutatePairing(fn){
   pairingQueue=pairingQueue.then(fn,fn)
@@ -240,17 +263,18 @@ async function guardMatches(key,login,binding){
 async function guardRead(login) {
   const {tali_guard_lease:key}=await chrome.storage.local.get('tali_guard_lease')
   if (!key) return {state:'unpaired'}
-  const restrict=async result=>{
+  const restrict=async (result,asked)=>{
     if(result.state!=='clear')return result
     if(!await guardMatches(key,login,result.binding))return {state:'account'}
     if((await chrome.storage.local.get('tali_guard_lease')).tali_guard_lease!==key)return {state:'unverified'}
+    if(!guardSettled(result.age,asked))return {state:'settling'}
     return {state:'clear',ttl:result.ttl}
   }
   // Share only the raw lookup. Each tab must independently match the full login.
   if (guardInFlight?.key===key){
     const active=guardInFlight
     const age=Math.ceil(Math.max(0,Date.now()-active.started)/1000)
-    const result=await restrict(await active.promise)
+    const result=await restrict(await active.promise,active.started)
     if(result.state!=='clear')return result
     return result.ttl>age?{state:'clear',ttl:result.ttl-age}:{state:'unverified'}
   }
@@ -262,7 +286,7 @@ async function guardRead(login) {
         method:'GET',headers:{Authorization:'Guardian '+key},signal:controller.signal,
         redirect:'error',cache:'no-store',credentials:'omit'})
       if(!res.ok) return {state:'unverified'}
-      const {state,ttl,binding}=await res.json()
+      const {state,ttl,binding,age}=await res.json()
       if((await chrome.storage.local.get('tali_guard_lease')).tali_guard_lease!==key)return {state:'unverified'}
       if(state==='off'){
         return mutatePairing(async()=>{
@@ -271,10 +295,10 @@ async function guardRead(login) {
           return {state:'off'}
         })
       }
-      if(state==='clear' && Number.isInteger(ttl) && ttl>0 && ttl<=8)return {state,ttl,binding}
+      if(state==='clear' && Number.isInteger(ttl) && ttl>0 && ttl<=5)return {state,ttl,binding,age}
       return {state:['daily_cap','cooldown','two_losses'].includes(state)?state:'unverified'}
     } finally {clearTimeout(timer)}
   }
   const task=guardInFlight={key,started:Date.now(),promise:check()}
-  try{return await restrict(await task.promise)}finally{if(guardInFlight===task)guardInFlight=null}
+  try{return await restrict(await task.promise,task.started)}finally{if(guardInFlight===task)guardInFlight=null}
 }

@@ -69,7 +69,7 @@ test('expired or unavailable pairing can be removed without contacting any servi
 
 for(const change of ['same suffix','badge','duplicate','hidden','expanded','missing','ambiguous']){
   test('no prior clearance survives a changed header · '+change,async t=>{
-    const {w,buttons,send}=await mount(t,{state:'clear',ttl:8})
+    const {w,buttons,send}=await mount(t,{state:'clear',ttl:5})
     const root=w.document.querySelector('[data-testid=active-account-button]')
     const name=root.querySelector('[data-testid=trading-account-name]')
     assert.equal(send(buttons[0]),true)
@@ -96,5 +96,84 @@ test('observed Market Watch controls pause with nested prices and protective con
   for(const ev of ['click','pointerdown','keydown','touchstart']){
     for(const el of panel.querySelectorAll('span, [data-testid=advanced-order-button]'))assert.equal(send(el,ev),false)
     assert.equal(send(panel.querySelector('[role=dialog] button'),ev),true)
+  }
+})
+
+// ── audit F-02: order tickets inside a frame of the platform ──
+async function frame(t,top){
+  const dom=new JSDOM('<body><iframe title="Order ticket"></iframe></body>',{runScripts:'outside-only'})
+  t.after(()=>dom.window.close())
+  const w=dom.window.document.querySelector('iframe').contentWindow, sent=[]
+  w.document.body.innerHTML='<button>Buy market</button><button>Buy</button><button>Close position</button>'
+  w.chrome={storage:{local:{get:async()=>({tali_guard_lease:'stub'})},onChanged:{addListener(){}}},
+    runtime:{id:'self',onMessage:{addListener(){}},sendMessage:async m=>{sent.push(m);return top}}}
+  w.eval(script)
+  await new Promise(r=>setTimeout(r,0))
+  return {w,sent,buttons:[...w.document.querySelectorAll('button')],
+    click:el=>el.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true}))}
+}
+test('the manifest runs the entry guard, and nothing else, in every frame of the platform only',()=>{
+  const m=JSON.parse(readFileSync(new URL('../../extension/manifest.json',import.meta.url),'utf8'))
+  const [guard,content]=m.content_scripts
+  assert.deepEqual([guard.js,guard.all_frames,guard.match_origin_as_fallback,guard.run_at],[['entry-guard.js'],true,true,'document_start'])
+  assert.deepEqual(guard.matches,['https://mtr-platform.fundingpips.com/*'])
+  assert.deepEqual([content.js,content.all_frames],[['content.js'],undefined])
+  assert.deepEqual(m.host_permissions,['https://mtr-platform.fundingpips.com/*','https://api.talitrade.com/*'])
+})
+for(const state of ['cooldown','account','unverified','settling',undefined]){
+  test('a framed ticket is paused when the page reports '+state,async t=>{
+    const {buttons,click,sent}=await frame(t,state&&{state})
+    assert.equal(click(buttons[0]),false)
+    assert.equal(click(buttons[1]),false)                 // the frame itself says it is an order ticket
+    assert.equal(click(buttons[2]),true)
+    assert.ok(sent.every(m=>!('login' in m)))
+    assert.ok(sent.some(m=>m.blocked))
+  })
+}
+test('a framed ticket follows a clear page only briefly',async t=>{
+  const {w,buttons,click}=await frame(t,{state:'clear',left:60000})
+  assert.equal(click(buttons[0]),true)
+  const at=w.performance.now()
+  w.performance.now=()=>at+1600
+  assert.equal(click(buttons[0]),false)
+})
+test('the page answers its frames and refuses anyone else',async t=>{
+  const {w}=await mount(t,{state:'clear',ttl:5})
+  let listener
+  w.chrome.runtime.id='self'
+  w.chrome.runtime.onMessage={addListener(fn){listener=fn}}
+  w.eval(script)
+  await new Promise(r=>setTimeout(r,0))
+  const ask=id=>{let out;listener({type:'TALI_GUARD_STATE'},{id},r=>{out=r});return out}
+  const reply=ask('self')
+  assert.deepEqual(Object.keys(reply).sort(),['left','state'])
+  assert.equal(reply.state,'clear');assert.ok(reply.left>0&&reply.left<=5000)
+  assert.equal(ask('other'),undefined)
+  w.document.querySelector('[data-testid=trading-account-name]').textContent='2002345'
+  assert.deepEqual({...ask('self')},{state:'account',left:0})
+})
+
+// ── audit F-04: the moment the user closes a trade ends any earlier clearance ──
+for(const [name,html] of [['a close button','<button id="x">Close position</button>'],['close all','<button id="x">Close All</button>'],
+  ['a confirmed close','<div role="dialog"><h2>Close position</h2><button id="x">Confirm</button></div>'],
+  ['a reduction','<button id="x" data-testid="reduce-position-button">50%</button>']]){
+  test('entries wait after '+name+', which itself always goes through',async t=>{
+    const {w,buttons,send}=await mount(t,{state:'clear',ttl:5})
+    w.document.body.insertAdjacentHTML('beforeend',html)
+    const sent=[];w.chrome.runtime.sendMessage=async m=>{sent.push(m.type);return {state:'clear',ttl:5}}
+    assert.equal(send(buttons[0]),true)
+    assert.equal(send(w.document.querySelector('#x')),true)
+    assert.equal(send(buttons[0]),false)
+    assert.match(w.document.querySelector('[role=status]').textContent,/trade you just closed/)
+    assert.equal(send(buttons[2]),true)
+    assert.ok(sent.includes('TALI_GUARD_EXIT'))
+  })
+}
+test('cancelling, stop edits and closing a panel are not exits',async t=>{
+  const {w,buttons,send}=await mount(t,{state:'clear',ttl:5})
+  w.document.body.insertAdjacentHTML('beforeend','<div role="dialog"><h2>Close position</h2><button id="a">Cancel</button></div><div role="dialog"><h2>Settings</h2><button id="b">Close</button></div>')
+  for(const el of [buttons[3],buttons[4],w.document.querySelector('#a'),w.document.querySelector('#b')]){
+    assert.equal(send(el),true)
+    assert.equal(send(buttons[0]),true)
   }
 })

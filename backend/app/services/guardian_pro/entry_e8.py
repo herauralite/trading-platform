@@ -5,6 +5,7 @@ Permission comes only from this provider's own flag. FundingPips approval never 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from itertools import groupby
 import json
 import os
 import re
@@ -27,6 +28,9 @@ MAX_HISTORY_AGE = timedelta(seconds=40)
 MAX_LEDGER_AGE = timedelta(seconds=150)
 OPEN_EQUITY_AGE = timedelta(seconds=8)
 MONITOR_AGE = MAX_POSITION_AGE
+# How far the provider's trade times may differ from our clock. Inside it, order is proven by exact
+# balances and volumes, never assumed. A larger difference stays unverified.
+CLOCK_SKEW = timedelta(seconds=5)
 
 
 def enabled():
@@ -171,6 +175,27 @@ class TrialCredit:
                                                   funding_basis="e8_assignment", opened=self.deposited))
 
 
+def closes_before(closes, i, balance, at, reading, *, final):
+    """How many closes a balance reading already contains.
+
+    The two clocks can differ, so a close within CLOCK_SKEW of the reading may fall on either side.
+    The reading decides: it must equal the closed balance to the cent. The last one must contain all.
+    """
+    found = None
+    while True:
+        rest = closes[i:]
+        if balance == reading and (not rest or rest[0][0] > at - CLOCK_SKEW):
+            found = i
+            if not final:
+                break
+        if not rest or rest[0][0] > at + CLOCK_SKEW:
+            break
+        balance += sum(rest[0][1])
+        i += 1
+    require(found is not None)
+    return found
+
+
 def evidence(f, window, rows, samples, *, trial_credit=None):
     _, start, observed, end, size, base, daily, dashboard_peak = window
     p = f.profile
@@ -208,32 +233,38 @@ def evidence(f, window, rows, samples, *, trial_credit=None):
     drawdown = size * Decimal(".06")
     hit = False
     equity_low = f.equity
-    previous = None
+    closes = []
+    for closed, tied in groupby(rows, key=lambda r: r["close_time"]):
+        tied = list(tied)
+        for r in tied:
+            require(f.cash[0]["at"] <= r["open_time"] < closed and (closed < start or r["open_time"] >= start))
+        closes.append((closed, [r["net_profit"] for r in tied]))
     i = 0
-    for at, equity, sampled_balance in samples:
+    for n, (at, equity, sampled_balance) in enumerate(samples):
         require(start <= at <= f.summary_at and equity is not None and sampled_balance is not None)
-        while i < len(rows) and rows[i]["close_time"] <= at:
-            r = rows[i]
-            closed = r["close_time"]
-            require(f.cash[0]["at"] <= r["open_time"] < closed and (not previous or previous < closed))
-            require(closed < start or r["open_time"] >= start)
-            balance += r["net_profit"]
-            peak = max(peak, balance)
+        end_of = closes_before(closes, i, balance, at, sampled_balance, final=n == len(samples)-1)
+        for closed, nets in closes[i:end_of]:
+            # A close-all has one timestamp and no known order. Take the order that is worst for
+            # the trader: gains first raises the floor, losses first dips lower.
+            gains, lost = sum(x for x in nets if x > 0), sum(x for x in nets if x < 0)
+            hit |= balance + lost <= min(size, peak - drawdown)
+            exact = max(peak, balance + gains + lost)
+            peak = max(peak, balance + gains)
+            if closed <= observed and exact <= dashboard_peak <= peak:
+                peak = dashboard_peak       # the operator read which order it was
+            balance += gains + lost
             if closed < start:
                 opening = balance
             if closed <= observed:
                 seen_peak = peak
-            if balance <= min(size, peak - drawdown):
-                hit = True
+            hit |= balance <= min(size, peak - drawdown)
             if closed >= start:
                 equity_low = min(equity_low, balance)
-            previous = closed
-            i += 1
-        require(sampled_balance == balance)
+        i = end_of
         hit |= min(sampled_balance, equity) <= min(size, peak - drawdown)
         equity_low = min(equity_low, equity)
     require(samples[-1][1] == f.equity)
-    require(i == len(rows) and opening == base and seen_peak == dashboard_peak and balance == f.balance)
+    require(i == len(closes) and opening == base and seen_peak == dashboard_peak and balance == f.balance)
     dynamic = min(size, peak - drawdown)
     # The dynamic floor may have risen after an earlier low, so only `hit` compares the two.
     return Facts(start=start, end=end, base=base, fixed_floor=daily, floor=max(daily, dynamic),
@@ -264,11 +295,21 @@ async def observe(opened, stamp, positions):
             params["after"] = stamp
         elif not same and previous and day[2] < previous < stamp:
             params["after"] = stamp
+        # Largest volume and when it was read, then when the volume last changed and what it is now.
+        now_open = {}
         for pos in positions:
             pid, volume = str(pos.id), Decimal(str(pos.volume))
-            require(pid and volume.is_finite() and volume > 0)
-            if pid not in sizes or volume > Decimal(sizes[pid][0]):
-                sizes[pid] = [str(volume), stamp.isoformat()]
+            require(pid and pid not in now_open and volume.is_finite() and volume > 0)
+            now_open[pid] = volume
+        for pid in sizes.keys() | now_open.keys():
+            volume, saved = now_open.get(pid, Decimal(0)), sizes.get(pid)
+            high, high_at, changed, last = (saved if saved and len(saved) == 4 else
+                                            [*saved, stamp.isoformat(), "-1"] if saved else ["0", None, None, "-1"])
+            if volume != Decimal(last):
+                changed = stamp.isoformat()
+            if volume > Decimal(high):
+                high, high_at = str(volume), stamp.isoformat()
+            sizes[pid] = [high, high_at, changed, str(volume)]
         require(len(sizes) <= MAX_ROWS)
         await conn.execute(text("""INSERT INTO guardian_e8_observations(connection_id,day_start,generation,stamp,sizes,recheck_after)
             VALUES (:id,:start,:g,:at,CAST(:sizes AS jsonb),:after) ON CONFLICT(connection_id) DO UPDATE SET
@@ -277,16 +318,40 @@ async def observe(opened, stamp, positions):
             WHERE guardian_e8_observations.stamp<excluded.stamp"""), {**params, "sizes": json.dumps(sizes)})
 
 
-def reconcile_positions(sizes, positions, rows):
+def reconcile_positions(sizes, positions, rows, summary_at):
+    """Every observed volume is either still open or in trade history.
+
+    A close is dated by the provider and an observation by us. Away from the observation the order is
+    certain. Within CLOCK_SKEW of it, volumes alone could match the wrong close and hide a missing one.
+    Then the account summary must have been read after the last change, because evidence() only accepts
+    a balance that equals the listed trades to the cent.
+    """
     remaining = {r["external_id"]: r["volume"] for r in positions}
     require(remaining.keys() <= sizes.keys())
+    fills = {}
     for r in rows:
-        pid = r["position_id"]
-        if pid in sizes and r["close_time"] >= datetime.fromisoformat(sizes[pid][1]):
-            require(r["volume"] and r["volume"] > 0)
-            remaining[pid] = remaining.get(pid, 0) + r["volume"]
-    for pid, (expected, _) in sizes.items():
-        require(Decimal(expected) == remaining.get(pid, 0))
+        if r["position_id"] in sizes:
+            fills.setdefault(r["position_id"], []).append((r["close_time"], r["volume"]))
+    for pid, saved in sizes.items():
+        high_at = datetime.fromisoformat(saved[1])
+        missing = Decimal(saved[0]) - remaining.get(pid, 0)
+        near = []
+        for closed, volume in fills.get(pid, ()):
+            if closed < high_at - CLOCK_SKEW:
+                continue
+            require(volume and volume > 0)
+            if closed <= high_at + CLOCK_SKEW:
+                near.append((closed, volume))
+            else:
+                missing -= volume
+        if near:
+            require(len(saved) == 4 and summary_at > datetime.fromisoformat(saved[2]))
+            # Only the latest of them can have followed the observation.
+            for _, volume in sorted(near, reverse=True):
+                if missing <= 0:
+                    break
+                missing -= volume
+        require(missing == 0)
 
 
 async def open_day(conn, params, f, window, proof):
@@ -305,7 +370,7 @@ async def open_day(conn, params, f, window, proof):
     samples = list((await conn.execute(text("""SELECT observed_at,equity,balance FROM mtapi_balance_samples
         WHERE connection_id=:id AND observed_at>=:start AND observed_at<=:cut
         ORDER BY observed_at LIMIT 50001"""), params)).all())
-    reconcile_positions(observed["sizes"], f.positions, rows)
+    reconcile_positions(observed["sizes"], f.positions, rows, f.summary_at)
     if proof is not None:
         require(not observed["sizes"] and not observed["recheck_after"])
         await proof.verify_snapshot(conn, params)

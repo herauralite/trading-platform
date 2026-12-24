@@ -55,6 +55,11 @@ def _guarded_ledgers(opened, connection_id):
     return bool(entry_fundingpips.enabled() and entry_fundingpips.authorize(opened.get("user_id"), connection_id, opened, now_utc()))
 
 
+def _guarded(opened, connection_id):
+    """An account whose entry decisions depend on these readings, for either provider."""
+    return _guarded_ledgers(opened, connection_id) or _trial_sample(opened, connection_id)
+
+
 def default_client_factory(token: str, budget: ratelimit.AccountRateBudget):
     return api.MatchTraderApiClient(token, budget=budget)
 
@@ -126,6 +131,7 @@ HISTORY_TURNS = (
     ("closed_positions", "incremental"), ("closed_positions", "reconcile"),
     ("ledgers", "incremental"), ("ledgers", "reconcile"),
 )
+_resumed: set[int] = set()            # connections whose equity this process has read at least once
 _creation_checked: set[int] = set()   # connections whose creation time was looked up in this process
 _turn: dict[int, int] = {}   # connection id -> next position in HISTORY_TURNS (in-process; losing it only resets the rotation)
 
@@ -163,7 +169,7 @@ async def process_interval(store: SqlStore, client, connection_id: int, generati
         # ask again in two halves. Nothing is recorded as "no trades" for this range.
         if interval["kind"] == "backfill" and interval["range_to"] - interval["range_from"] > backfill.WINDOW_SPLIT_MIN_MS:
             children = backfill.split(interval["range_from"], interval["range_to"])
-            await store.complete_interval(connection_id, generation, owner, interval, [], backfill.WINDOW, children, ttl_seconds=config.LEASE_SECONDS)
+            await store.complete_interval(connection_id, generation, owner, interval, [], backfill.WINDOW, children, ttl_seconds=config.lease_seconds())
             return backfill.WINDOW
         raise
     verdict = backfill.evaluate(interval["range_from"], interval["range_to"], len(entries))
@@ -179,7 +185,7 @@ async def process_interval(store: SqlStore, client, connection_id: int, generati
             children, verdict = backfill.points(interval["range_from"], interval["range_to"]), backfill.SPLIT
         else:
             verdict = backfill.GAP
-    await store.complete_interval(connection_id, generation, owner, interval, entries, verdict, children, ttl_seconds=config.LEASE_SECONDS)
+    await store.complete_interval(connection_id, generation, owner, interval, entries, verdict, children, ttl_seconds=config.lease_seconds())
     return verdict
 
 
@@ -189,6 +195,17 @@ def _request_verdict(outcome: dict) -> dict:
     verdict = read_models.interpret_sync_outcome(live_only or {"skipped": "not_run"})
     state = _REQUEST_STATES.get(verdict["state"], "failed")
     return {"state": state, "detail": None if state != "failed" else (verdict["detail"] or verdict["state"]), "resources": verdict["resources"]}
+
+
+async def _keep_lease(store: SqlStore, connection_id: int, owner: str) -> None:
+    """Renew this pass's short lease while it runs. If the process dies, another one can take over
+    in seconds. An expired or released lease is never revived."""
+    while True:
+        await asyncio.sleep(config.GUARDED_LEASE_SECONDS / 4)
+        try:
+            await store.renew_lease(connection_id, owner, config.GUARDED_LEASE_SECONDS)
+        except Exception as exc:
+            logger.warning("matchtrader lease not renewed connection=%s error_type=%s", connection_id, type(exc).__name__)
 
 
 async def sync_connection(store: SqlStore, connection_id: int, *, owner: str | None = None, client_factory: ClientFactory = default_client_factory,
@@ -202,10 +219,17 @@ async def sync_connection(store: SqlStore, connection_id: int, *, owner: str | N
     owner = owner or new_owner()
     metrics = metrics if metrics is not None else {}
     started = time.monotonic()
-    async with store.session() as session:
+    guarded = config.guard_enabled()
+    # A guarded round runs many accounts side by side. Holding a pooled connection through every broker
+    # reply would let a few silent accounts take the whole pool, from the API as well.
+    async with store.session(pinned=not guarded) as session:
+        beat = asyncio.create_task(_keep_lease(store, connection_id, owner)) if guarded else None
         try:
             return await _run_pass(store, session, connection_id, owner, client_factory, live, history, now_ms, metrics, schedule)
         finally:
+            if beat:
+                beat.cancel()
+                await asyncio.gather(beat, return_exceptions=True)
             metrics["pass_seconds"] = round(time.monotonic() - started, 3)
             metrics["db_calls"], metrics["db_seconds"] = session.db_calls, round(session.db_seconds, 3)
             # Timings only (no payloads, no identifiers beyond the connection id).
@@ -218,7 +242,7 @@ async def sync_connection(store: SqlStore, connection_id: int, *, owner: str | N
 
 async def _run_pass(store, session, connection_id, owner, client_factory, live, history, now_ms, metrics, schedule) -> dict:
     pass_started = time.monotonic()
-    opened = await store.open_pass(connection_id, owner, config.LEASE_SECONDS, claim_request=live)
+    opened = await store.open_pass(connection_id, owner, config.lease_seconds(), claim_request=live)
     if opened is None:
         connection = await store.get_connection(connection_id)
         if not connection or connection["status"] != "active":
@@ -289,7 +313,8 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 if capabilities.get("pending_orders", True):
                     wanted.append(("pending_orders", client.pending_orders))
                 # Preserve complete manual, reset-window and periodic account reads.
-                if fast and live and final and not request and fast["summary_at"] and (
+                # The first pass in a process reads everything: a restart has already aged the equity reading.
+                if fast and live and final and not request and connection_id in _resumed and fast["summary_at"] and (
                     0 <= (fast["observed"] - fast["summary_at"]).total_seconds() < config.fast_full_seconds()
                     and not needs_equity_sample(opened.get("daily_rules"), now_utc())
                 ):
@@ -311,14 +336,19 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 for (name, _), answer in zip(wanted, answers):
                     record(name, answer)
                 reduced = False
-                if fast and live and final and "positions" in values:
+                if fast and "positions" in values:
+                    # Also while history runs: that read is the only one that sees this change.
                     current = {str(p.id): p.volume for p in values["positions"]}
                     reduced = any(k not in current or (v is not None and current[k] < v)
                                   for k, v in fast["sizes"].items())
-                    if reduced and len(wanted) == 1 and _guarded_ledgers(opened, connection_id):
-                        # The provider can drop a position before listing its closed trade. The new balance
-                        # then disagrees with history, so the guard waits instead of missing the loss.
-                        wanted.append(("summary", client.account_summary))
+                    fast["sizes"] = current
+                    if reduced and _guarded(opened, connection_id):
+                        # The provider can drop a position before listing its closed trade. A balance read
+                        # after that disagrees with history, so the guard waits instead of missing the loss.
+                        # One read beside the positions is no proof: it may predate the close.
+                        if len(wanted) == 1:
+                            wanted.append(("summary", client.account_summary))
+                        values.pop("summary", None)
                         fetched_at["summary"] = now_utc()
                         record("summary", *await asyncio.gather(client.account_summary(), return_exceptions=True))
                 if "unauthorized" in into.values():
@@ -335,8 +365,11 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                     opened.get("daily_rules"), fetched_at["positions"], interval)
                 if fast and live and final and "positions" in values:
                     # Catch round trips completed entirely between two snapshots.
-                    due = lambda at: not at or (fast["observed"]-at).total_seconds() >= config.FAST_FULL_SECONDS
-                    urgent = ("closed_positions",) if reduced or due(fast["history_at"]) else ()
+                    due = lambda at, limit=config.FAST_FULL_SECONDS: not at or (fast["observed"]-at).total_seconds() >= limit
+                    # The earlier read is an extra. It gives way when a chart or an import uses the budget.
+                    extra = _guarded(opened, connection_id) and budget.has_room()
+                    trades = config.FAST_TRADES_SECONDS if extra else config.FAST_FULL_SECONDS
+                    urgent = ("closed_positions",) if reduced or due(fast["history_at"], trades) else ()
                     if due(fast["ledgers_at"]) and _guarded_ledgers(opened, connection_id):
                         urgent += ("ledgers",)
                     if urgent:
@@ -350,7 +383,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                         # This optional guard cannot interrupt the ordinary read-only sync.
                         logger.warning("Trial observation unavailable")
                 try:
-                    await store.save_live(connection_id, generation, owner, config.LEASE_SECONDS,
+                    await store.save_live(connection_id, generation, owner, config.lease_seconds(),
                                           summary=values.get("summary"), positions=values.get("positions"), pending=values.get("pending_orders"),
                                           results={name: into[name] for name, _ in wanted}, fetched_at=fetched_at, finish_request=finishing,
                                           release=final, live_in=next_live_in(),
@@ -362,6 +395,8 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                         into[name] = "fenced"
                     raise _Stop() from None
                 request = None            # reported together with the data it describes
+                if "summary" in values:
+                    _resumed.add(connection_id)
                 released = released or final
 
             try:

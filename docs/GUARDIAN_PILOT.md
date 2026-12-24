@@ -29,6 +29,12 @@ The FundingPips and E8 browser guards activate, pair and report no pause only wh
 
 **Who it runs for.** Set `TALITRADE_GUARDIAN_OWNER` to one numeric Telegram ID. It controls check-ins, fast monitoring, the entry guards and E8 trial setup, and gives no access to Discipline. Any other value turns Guardian monitoring off. While it is unset, the original founder setting `TALITRADE_DISCIPLINE` still applies. Opting in with /guardian_on and /guardian_fast is still required.
 
+**What the browser guard cannot do.** It pauses recognized entry buttons in one paired browser profile. It enforces nothing at the broker. Removing the pairing, turning off the extension, private windows, other browsers, apps, API access, keyboard shortcuts, external charts and pending orders all bypass it. Order tickets in frames of the FundingPips platform page follow the main page's decision. Embedded E8 frames stay paused.
+
+**After a close.** A close, reduction or exit started in the paired browser is never blocked. It ends the current clearance in every tab, and entries wait until positions and trades have been read again. A stop-loss, take-profit or close from another device is found only by the next read, so a new entry in the first seconds after it may not be paused.
+
+**A loss beside an open position.** A realized loss counts when it closes, even if a position opened with it is still open. A gain counts only when the whole group is closed.
+
 **Temporary E8 pilot limitation.** Entries stay paused while any E8 position is open. The guard needs equity under 8 seconds old while exposed. Fast monitoring reads it about every 33 seconds, and the 30 requests a minute allowed per account cannot support the higher rate. The limit stays at 8 seconds. Lift this only when the provider confirms a higher request allowance, or another equity feed is approved, and the faster cadence is measured.
 
 ## Optional Telegram pause and trade review

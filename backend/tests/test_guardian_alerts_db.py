@@ -19,7 +19,7 @@ def account(env, monkeypatch):
     for key, value in ((g.discipline.ENV_FLAG, uid), ("TALITRADE_MT_API_ENABLED", "true"),
                        ("TALITRADE_MT_API_WORKER_ENABLED", "true")):
         monkeypatch.setenv(key, value)
-    monkeypatch.setattr(g, "_quiet_until", 0.0, raising=False)
+    monkeypatch.setattr(g, "_quiet_until", {}, raising=False)
     outcomes, attempts = [], []
 
     async def api(client, method, *, data, **kwargs):

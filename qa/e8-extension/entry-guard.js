@@ -7,6 +7,7 @@
     cooldown:'PAUSE · Take 30 minutes after the loss. No re-entry.',
     unverified:'Entries paused while a position is open or data is unverified. Check Guardian, renew pairing or remove it in the extension popup.',
     account:'Cannot verify this demo. Switch to the paired login. Entries paused.',
+    settling:'Checking the trade you just closed. Entries wait for a fresh account read.',
     clear:'No entry pause reported. Broker limits still apply.'
   }
   let label='', state='unpaired', expires=0, seq=0, banner, enabled=false
@@ -106,7 +107,32 @@
     if(/^(buy|sell)\b/i.test(caption)&&(/order.ticket|trade.order.form/i.test(names)||order.test(names)))return true
     return !!ownForm && /^(confirm|submit|place|open)\b/i.test(caption)
   }
+  // A close, reduction or exit the user starts here. It is never stopped. It only ends any earlier
+  // clearance, because the result of that trade is not known yet.
+  function isExit(ev){
+    if(!['pointerup','click','keydown','submit'].includes(ev.type))return false
+    if(ev.type==='keydown'&&!['Enter',' '].includes(ev.key))return false
+    const path=ev.composedPath().filter(node=>node?.matches)
+    const control=ev.submitter||path.find(el=>el.matches('button,[role="button"],input[type="submit"]'))
+    if(!control)return false
+    const surface=path.find(el=>el.matches('dialog,[role="dialog"],[role="alertdialog"]'))
+    const caption=[control.getAttribute('data-testid'),control.getAttribute('aria-label'),control.value,control.textContent].join(' ')
+    const heading=surface?.querySelector('h1,h2,h3,[role="heading"]')?.textContent||''
+    if(caption.length>200)return false
+    const exit=/close (?:all|position|trade|order|now|\d)|close[-_](?:all|position|trade)|reduce|liquidate|flatten|\bexit\b/i
+    if(/^(?:cancel|no|back|keep|dismiss)\b/i.test(control.textContent.trim()))return false
+    return exit.test(caption)||/^\s*close\s*$/i.test(control.textContent)&&!surface||exit.test(heading)
+  }
+  function hold(){
+    ++seq                         // results already on their way were decided before this exit
+    if(state==='clear'){state='settling';matched=null;show()}
+  }
   function intercept(ev){
+    if(enabled&&isExit(ev)){
+      hold()
+      void Promise.resolve(chrome.runtime.sendMessage({type:'TALI_GUARD_EXIT'})).catch(()=>{})
+      return
+    }
     if(ready&&(!enabled||['off','unpaired','clear'].includes(current())))return
     if(ev.type.startsWith('key')&&!['Enter',' '].includes(ev.key))return
     if(!isEntry(ev))return
@@ -124,7 +150,7 @@
     }catch{}
     if(n!==seq)return
     matched=null
-    state=['daily_cap','two_losses','cooldown','account'].includes(d?.state)?d.state:'unverified'
+    state=['daily_cap','two_losses','cooldown','account','settling'].includes(d?.state)?d.state:'unverified'
     if(d?.state==='clear'&&Number.isInteger(d.ttl)&&d.ttl>0&&d.ttl<=5){
       expires=started+d.ttl*1000
       wallExpiry=wallStart+d.ttl*1000
@@ -146,6 +172,9 @@
   }
   for(const event of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','click','dblclick','keydown','keyup','submit'])
     window.addEventListener(event,intercept,{capture:true,passive:false})
+  chrome.runtime.onMessage?.addListener((message,sender)=>{
+    if(sender.id===chrome.runtime.id&&message?.type==='TALI_GUARD_HOLD')hold()
+  })
   chrome.storage.onChanged.addListener((changes,area)=>{
     if(area!=='local'||!changes.tali_guard_lease)return
     const value=changes.tali_guard_lease.newValue
@@ -165,6 +194,6 @@
   }).catch(()=>{if(seq===initial)bind(true)})
   document.addEventListener('visibilitychange',()=>{if(enabled){state='unverified';++seq;show();if(!document.hidden)void read()}})
   window.addEventListener('pageshow',()=>{if(enabled){state='unverified';void read()}})
-  setInterval(()=>{if(enabled&&!document.hidden)void read()},3000)
+  setInterval(()=>{if(enabled&&!document.hidden)void read()},2000)
   setInterval(()=>{if(enabled&&state==='clear'&&current()!=='clear'){if(state==='clear')state='unverified';show()}},500)
 })()

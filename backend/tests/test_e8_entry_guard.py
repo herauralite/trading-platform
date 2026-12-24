@@ -41,7 +41,8 @@ def test_groups_and_partial_fills():
     assert scenario(legs)["state"] == "cooldown"
     assert scenario(legs)["until"] == NOW+timedelta(seconds=1760)
     pending = dict(external_id="B", open_time=NOW-timedelta(seconds=56), symbol="TEST")
-    assert scenario(legs, positions=[pending])["state"] == "clear"
+    assert scenario(legs, positions=[pending])["state"] == "cooldown"        # audit F-01: a realized loss counts now
+    assert scenario([fill("A", -60, -50, 10)], positions=[pending])["state"] == "clear"
     assert scenario(legs+[fill("C", -39, -30, -1)])["state"] == "two_losses"
     assert scenario([fill("A", -10, -9, -1), fill("B", -8, -7, -1)])["state"] == "two_losses"
     assert scenario([fill("A", -2200, -1800, -10)])["state"] == "clear"
@@ -142,7 +143,7 @@ async def test_real_storage_pair_rotate_stale_latch_and_isolation(linked, monkey
     with pytest.raises(read_models.NotFound):
         await entry_guard.browser(old)
     d = await entry_guard.browser(key)
-    assert set(d) == {"binding", "ttl", "state"} and 0 < d["ttl"] <= 5
+    assert set(d) == {"binding", "ttl", "state", "age"} and 0 < d["ttl"] <= 5 and d["age"] >= 0
     assert (await access(change=SimpleNamespace(cap_cents=20000, revision=1)))["cap_cents"] == 10000
     with pytest.raises(store.Conflict):
         await access(change=SimpleNamespace(cap_cents=20000, revision=1))
@@ -197,10 +198,10 @@ def test_gaps_while_exposed_and_position_reductions():
     partial = [dict(external_id="a", volume=Decimal(".25"))]
     for positions in ([], partial):
         with pytest.raises(ValueError):
-            gate.reconcile_positions(sizes, positions, [])
-    gate.reconcile_positions(sizes, partial, [dict(position_id="a", close_time=at(-20), volume=Decimal(".75"))])
+            gate.reconcile_positions(sizes, positions, [], NOW)
+    gate.reconcile_positions(sizes, partial, [dict(position_id="a", close_time=at(-20), volume=Decimal(".75"))], NOW)
     with pytest.raises(ValueError):
-        gate.reconcile_positions(sizes, [], [dict(position_id="a", close_time=at(-100), volume=Decimal("1"))])
+        gate.reconcile_positions(sizes, [], [dict(position_id="a", close_time=at(-100), volume=Decimal("1"))], NOW)
 
 
 @pytest.mark.asyncio
@@ -351,9 +352,8 @@ async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
     assert await fast_poll() == {"positions": "ok"}
     feed.end = int(datetime.now(timezone.utc).timestamp()*1000)
     result = await fast_poll()
-    assert result["positions"] == result["closed_positions"] == "ok" and "summary" not in result
-    assert (await entry_guard.browser(key))["state"] == "unverified"
-    await poll()
+    # The balance is read after the close as well, so this one pass already proves the loss.
+    assert result["positions"] == result["closed_positions"] == result["summary"] == "ok"
     assert (await entry_guard.browser(key))["state"] == "cooldown"
 
     async def stalled(*args):

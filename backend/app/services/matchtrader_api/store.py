@@ -344,12 +344,21 @@ class FastOps:
     """Mixed into SqlStore."""
 
     @asynccontextmanager
-    async def session(self):
+    async def session(self, *, pinned: bool = True):
         """Hold one connection for a pass. Statements issued through ``_one`` reuse it; they must
-        be awaited one at a time (a connection runs one statement at a time)."""
+        be awaited one at a time (a connection runs one statement at a time). Unpinned, each
+        statement borrows a connection, so none is held while the broker is slow."""
         current = _SESSION.get()
         if current is not None:
             yield current
+            return
+        if not pinned:
+            session = PassSession(None)
+            token = _SESSION.set(session)
+            try:
+                yield session
+            finally:
+                _SESSION.reset(token)
             return
         async with self.engine.connect() as raw:
             conn = await raw.execution_options(isolation_level="AUTOCOMMIT")
@@ -370,6 +379,10 @@ class FastOps:
                 return [dict(r) for r in (await conn.execute(text(sql), params)).mappings().all()]
         started = time.monotonic()
         try:
+            if session.conn is None:
+                async with self.engine.connect() as raw:
+                    conn = await raw.execution_options(isolation_level="AUTOCOMMIT")
+                    return [dict(r) for r in (await conn.execute(text(sql), params)).mappings().all()]
             return [dict(r) for r in (await session.conn.execute(text(sql), params)).mappings().all()]
         finally:
             session.db_calls += 1
@@ -769,6 +782,13 @@ class SqlStore(FastOps):
             """), {"id": connection_id, "o": owner, "ttl": ttl_seconds})).first()
         return int(row[0]) if row else None
 
+    async def renew_lease(self, connection_id: int, owner: str, ttl_seconds: int) -> None:
+        """Extend a lease this owner still holds. Never revives one that expired or was released."""
+        await self._one("""
+            UPDATE mtapi_connections SET lease_expires_at = GREATEST(lease_expires_at, NOW() + make_interval(secs => CAST(:ttl AS double precision)))
+            WHERE id = :id AND lease_owner = :o AND lease_expires_at > NOW() RETURNING 1
+        """, {"id": connection_id, "o": owner, "ttl": ttl_seconds})
+
     async def release_lease(self, connection_id: int, owner: str) -> None:
         async with self.engine.begin() as conn:
             await conn.execute(text("UPDATE mtapi_connections SET lease_owner = NULL, lease_expires_at = NULL WHERE id = :id AND lease_owner = :o"),
@@ -816,7 +836,7 @@ class SqlStore(FastOps):
     async def due_connections(self, limit: int = 20) -> list[dict]:
         """Connections with work to do and no live lease. Requested refreshes come first."""
         return await self._one("""
-            SELECT c.id, c.next_live_sync_at <= NOW() AS live_due, c.next_history_sync_at <= NOW() AS history_due,
+            SELECT c.id, c.user_id, c.next_live_sync_at <= NOW() AS live_due, c.next_history_sync_at <= NOW() AS history_due,
                    COALESCE(r.state IN ('queued', 'running'), FALSE) AS sync_requested
             FROM mtapi_connections c LEFT JOIN mtapi_sync_requests r ON r.connection_id = c.id
             WHERE c.status = 'active'

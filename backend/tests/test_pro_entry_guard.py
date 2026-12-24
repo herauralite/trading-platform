@@ -153,10 +153,11 @@ async def test_persistent_entry_latch_and_pairing(linked, monkeypatch):
         assert not broker.writes
 
 
-def test_unfinished_sibling_keeps_aggregate_open_and_lower_baseline_is_safe():
-    loss = fill("a", 31)
+def test_unfinished_sibling_counts_only_a_realized_loss_and_lower_baseline_is_safe():
+    loss, gain = fill("a", 31), fill("a", 31, "20")
     sibling = dict(external_id="b", symbol="OTHER", open_time=loss["open_time"]+timedelta(seconds=3))
-    assert entry_core.attempts([loss], [sibling], NOW) == []
+    assert entry_core.attempts([loss], [sibling], NOW) == [(loss["close_time"], D("-20"))]     # audit F-01
+    assert entry_core.attempts([gain], [sibling], NOW) == []
     assert entry_core.rollover_cap(5000, 8000, D("70")) == 5000
     assert entry_core.rollover_cap(5000, 6500, D("70")) == 6500
     assert entry_core.rollover_cap(5000, None, D("40")) == 3999

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TaliTrade Monitor",
-  "version": "1.3",
+  "version": "1.4",
   "description": "Monitors FundingPips account data",
   "permissions": ["activeTab", "scripting", "alarms", "storage"],
   "host_permissions": [
@@ -18,7 +18,9 @@
     {
       "matches": ["https://mtr-platform.fundingpips.com/*"],
       "js": ["entry-guard.js"],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true
     },
     {
       "matches": ["https://mtr-platform.fundingpips.com/*"],

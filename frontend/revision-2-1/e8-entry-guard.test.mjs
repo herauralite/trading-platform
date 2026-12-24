@@ -240,3 +240,28 @@ test('wording never claims more protection than the pilot has',()=>{
   assert.match(script,/unverified:'Entries paused while a position is open or data is unverified\./)
   assert.match(read('../../extension/entry-guard.js'),/unverified:'Entries paused\. Waiting for verified data\./)
 })
+
+// ── audit F-04: the moment the user closes a trade ends any earlier clearance ──
+for(const [name,html] of [['a close button','<button id="x">Close position</button>'],['close all','<button id="x">Close All</button>'],
+  ['a confirmed close','<div role="dialog"><h2>Close position</h2><button id="x">Confirm</button></div>'],
+  ['a reduction','<button id="x" data-testid="reduce-position-button">50%</button>']]){
+  test('entries wait after '+name+', which itself always goes through',async t=>{
+    const {w,buttons,send}=await mount(t,{state:'clear',ttl:5})
+    w.document.body.insertAdjacentHTML('beforeend',html)
+    const sent=[];w.chrome.runtime.sendMessage=async m=>{sent.push(m.type);return {state:'clear',ttl:5}}
+    assert.equal(send(buttons[0]),true)
+    assert.equal(send(w.document.querySelector('#x')),true)
+    assert.equal(send(buttons[0]),false)
+    assert.match(w.document.querySelector('[role=status]').textContent,/trade you just closed/)
+    assert.equal(send(buttons[2]),true)
+    assert.ok(sent.includes('TALI_GUARD_EXIT'))
+  })
+}
+test('cancelling, stop edits and closing a panel are not exits',async t=>{
+  const {w,buttons,send}=await mount(t,{state:'clear',ttl:5})
+  w.document.body.insertAdjacentHTML('beforeend','<div role="dialog"><h2>Close position</h2><button id="a">Cancel</button></div><div role="dialog"><h2>Settings</h2><button id="b">Close</button></div>')
+  for(const el of [buttons[3],buttons[4],w.document.querySelector('#a'),w.document.querySelector('#b')]){
+    assert.equal(send(el),true)
+    assert.equal(send(buttons[0]),true)
+  }
+})

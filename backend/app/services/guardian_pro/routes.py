@@ -1,6 +1,8 @@
 """The browser supplies rules and consent only. All facts and grants are server-owned."""
 import json
 import re
+from collections import Counter
+from dataclasses import replace
 from typing import Literal
 
 from sqlalchemy.exc import DBAPIError
@@ -190,10 +192,46 @@ async def entry_pair(connection_id: int, body: PairConsent, response: Response,
     return await _entry(response, entry_guard.access(principal.user_id, connection_id, pairing=True))
 
 
+# In this process only: the API runs as one process, and a count in PostgreSQL would cost more than the
+# read it limits. A paired tab asks 30 times a minute. Over the limit the extension keeps entries paused.
+BROWSER_KEY = auth_rate_limit.Policy("entry_browser", 180, 60)
+BROWSER_ADDRESS = auth_rate_limit.Policy("entry_browser_address", 600, 60)
+BROWSER_AT_ONCE = 2             # each read locks the rule row, so more would only queue on the connection pool
+
+
+class _LastMinute(auth_rate_limit.MemoryBackend):
+    """Forgets every finished window at once, so invented keys cannot pile up for a day."""
+
+    async def hit(self, bucket, window_start):
+        if len(self._hits) > 5000:
+            self._hits = {b: v for b, v in self._hits.items() if v[0] >= window_start}
+        return await super().hit(bucket, window_start)
+
+
+_browser_limiter = auth_rate_limit.Limiter(primary=_LastMinute())
+_browser_reads: Counter = Counter()
+
+
+async def _browser_read(request, key):
+    client = auth_rate_limit.resolve_client(request)
+    scale = auth_rate_limit.SHARED_EDGE_FACTOR if client.shared else 1
+    await _browser_limiter.check(replace(BROWSER_ADDRESS, limit=BROWSER_ADDRESS.limit*scale), client.key)
+    await _browser_limiter.check(BROWSER_KEY, key)
+    if _browser_reads[key] >= BROWSER_AT_ONCE:
+        raise auth_rate_limit.RateLimited(BROWSER_KEY, 1)
+    _browser_reads[key] += 1
+    try:
+        return await entry_guard.browser(key)
+    finally:
+        _browser_reads[key] -= 1
+        if not _browser_reads[key]:
+            del _browser_reads[key]
+
+
 @router.get("/entry/browser/state")
 async def entry_browser(request: Request, response: Response):
     # No session privileges. A random, expiring grant can only read the entry decision.
     scheme, _, key = request.headers.get("authorization", "").partition(" ")
     if scheme != "Guardian":
         raise HTTPException(401, "Browser pairing required.")
-    return await _entry(response, entry_guard.browser(key))
+    return await _entry(response, _browser_read(request, key))

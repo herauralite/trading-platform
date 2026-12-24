@@ -44,9 +44,13 @@ def attempts(rows, positions, now):
 
     The window is anchored at the first entry, never extended. An entry after
     the first completed leg is a new attempt even inside the five-second window.
+
+    An attempt with a position still open is not finished, so a gain in it settles nothing.
+    A loss already realized in it counts at once, dated from its last losing fill. Otherwise
+    one small open leg would hide every loss closed beside it.
     """
     require(len(rows) + len(positions) <= MAX_ROWS)
-    tickets = {}
+    tickets, lost_at = {}, {}
     with localcontext() as ctx:
         ctx.prec = 100
         for r in rows:
@@ -57,6 +61,8 @@ def attempts(rows, positions, now):
             require(leg[0] == start and leg[3] == r["symbol"])
             leg[1] = max(end, leg[1])
             leg[2] += net
+            if net < 0:
+                lost_at[pid] = max(end, lost_at.get(pid, end))
         open_ids = set()
         for p in positions:
             pid, start = p["external_id"], p["open_time"]
@@ -68,11 +74,13 @@ def attempts(rows, positions, now):
         groups = []
         for pid, (start, end, net, _) in sorted(tickets.items(), key=lambda pair: pair[1][0]):
             if not groups or start - groups[-1][0] > GROUP or start >= groups[-1][1]:
-                groups.append([start, end, end, Decimal(0), False])
+                groups.append([start, end, end, Decimal(0), False, None])
             g = groups[-1]
             g[1], g[2], g[3], g[4] = min(g[1], end), max(g[2], end), g[3]+net, g[4] or pid in open_ids
-        # Do not count a partial close as a completed attempt.
-        return sorted((end, net) for _, _, end, net, partial in groups if not partial)
+            if pid in lost_at:
+                g[5] = max(lost_at[pid], g[5] or lost_at[pid])
+        return sorted((lost if partial else end, net) for _, _, end, net, partial, lost in groups
+                      if not partial or net < 0)
 
 
 def losses(completed, start, pause=None):

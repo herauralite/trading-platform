@@ -18,7 +18,7 @@ from app.services.matchtrader_api import config, progress
 NAME = "fundingpips"
 FLAG = "TALITRADE_GUARDIAN_ENTRY_DEMO"
 BINDING = "guardian-demo-v1/"
-LEASE = 8
+LEASE = 5
 MAX_AGE = timedelta(seconds=60)
 # Critical limit without an equity reading while exposed, approved for the private trial. Server-owned.
 MAX_GAP = timedelta(seconds=75)

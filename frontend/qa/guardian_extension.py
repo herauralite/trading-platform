@@ -27,8 +27,9 @@ def assemble(source: Path, endpoint=API):
         "manifest_version": 3, "name": "Guardian QA · Synthetic only", "version": "1.0",
         "permissions": ["storage"], "host_permissions": [permission],
         "externally_connectable": {"matches": [PAIR_SITE + "/app"]},
-        "content_scripts": [{"matches": [TICKET + "/orders"], "js": ["entry-guard.js"],
-                             "run_at": "document_start"}],
+        # The same frame coverage as the shipped manifest.
+        "content_scripts": [{**json.loads((source / "manifest.json").read_text(encoding="utf8"))["content_scripts"][0],
+                             "matches": [TICKET + "/*"]}],
         "background": {"service_worker": "background.js"},
         "action": {"default_popup": "popup.html"},
         "content_security_policy": {"extension_pages":

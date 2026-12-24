@@ -485,7 +485,7 @@ def test_steady_monitoring_is_never_refused_beside_an_open_live_chart(settings):
     now = [0.0]
     budget = ratelimit.AccountRateBudget(clock=lambda: now[0])
     live = dict(low_priority=True, live=True)
-    due = {"positions": 0, "full": 0, "trades": 0, "routine": 0, "quotes": 3, "candles": 5, "symbols": 7}
+    due = {"positions": 0, "full": 0, "trades": 0, "ledgers": 0, "routine": 0, "quotes": 3, "candles": 5, "symbols": 7}
     refused, chart, peak = [], [0, 0], 0
 
     def ask(paths, **kind):
@@ -502,10 +502,12 @@ def test_steady_monitoring_is_never_refused_beside_an_open_live_chart(settings):
             budget.set_fast_monitor(True)
             ask(["positions"])
             due["positions"] = now[0]+config.FAST_OPEN_SECONDS
-            for name, paths in (("full", ("account-summary", "pending-orders")), ("trades", ("closed-positions", "ledgers"))):
-                if now[0] >= due[name]:
+            for name, paths, every in (("full", ("account-summary", "pending-orders"), config.FAST_FULL_SECONDS),
+                                       ("trades", ("closed-positions",), config.FAST_TRADES_SECONDS),
+                                       ("ledgers", ("ledgers",), config.FAST_FULL_SECONDS)):
+                if now[0] >= due[name]+(config.FAST_FULL_SECONDS-every if name == "trades" and not budget.has_room() else 0):
                     ask(paths)
-                    due[name] = now[0]+config.FAST_FULL_SECONDS
+                    due[name] = now[0]+every
         if now[0] >= due["routine"]:
             ask(["closed-positions", "ledgers"])
             due["routine"] = now[0]+config.history_interval_seconds()
@@ -518,3 +520,145 @@ def test_steady_monitoring_is_never_refused_beside_an_open_live_chart(settings):
     # The chart yields when the account is near its ceiling. Protection reads never do.
     assert not refused and chart[0] and chart[1]
     assert peak <= ratelimit.DEFAULT_GLOBAL_PER_MINUTE
+
+
+# ───────── audit F-07: accounts that never answer, and a worker that dies ─────────
+@sync_db
+@pytest.mark.parametrize("hung", [16, 40])
+def test_many_hung_accounts_do_not_take_every_slot(ctx, fleet, monkeypatch, hung):  # noqa: F811
+    async def scenario():
+        await fleet.start(guarded=1)
+        await fleet.round()
+        for n in range(hung):
+            await fleet.sql("""INSERT INTO mtapi_connections(user_id,platform_host,external_login,status)
+                VALUES (:u,'hung.example.invalid',:l,'active')""", u=BOB, l=str(900000+n))
+        ids = {r[0] for r in (await fleet.sql("SELECT id FROM mtapi_connections WHERE platform_host='hung.example.invalid'")).all()}
+        real, started = worker._account, set()
+
+        async def account(store, owner, d, factory):
+            if d["id"] in ids:
+                started.add(d["id"])
+                await asyncio.Event().wait()
+            await real(store, owner, d, factory)
+        monkeypatch.setattr(worker, "_account", account)
+        monkeypatch.setattr(worker, "ROUND_SECONDS", .3)
+        monkeypatch.setattr(worker, "SLOW_SECONDS", .2)
+        try:
+            for _ in range(4):
+                ratelimit._budgets.clear()
+                assert ("positions", TOKEN_A) in await fleet.round(10)          # the guarded account is always first
+            assert await fleet.watched(fleet.ids[0])
+            assert ("positions", TOKEN_B) in await fleet.round(10)              # and an ordinary one is not starved
+            assert len(started) == hung
+        finally:
+            await worker.stop_running()
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_a_pass_that_never_ends_is_cancelled_and_retried_last(ctx, fleet, monkeypatch):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        stuck = Stuck(ctx, only=TOKEN_A)
+        monkeypatch.setattr(worker, "ROUND_SECONDS", .2)
+        monkeypatch.setattr(worker, "PASS_SECONDS", .3)
+        monkeypatch.setattr(worker, "SLOW_SECONDS", .1)
+        try:
+            await fleet.round(10, stuck.factory)
+            await asyncio.sleep(.2)
+            await fleet.round(0, stuck.factory)
+            assert fleet.ids[0] not in worker._running and fleet.ids[0] in worker._slow
+            assert (await fleet.leases()) == 0
+        finally:
+            await worker.stop_running()
+            worker._slow.clear()
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_waiting_for_the_broker_holds_no_database_connection(ctx, fleet, monkeypatch):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        stuck = Stuck(ctx)
+        monkeypatch.setattr(worker, "ROUND_SECONDS", .3)
+        try:
+            await fleet.round(10, stuck.factory)
+            held = """SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
+                AND query ILIKE '%mtapi_connections%'"""
+            assert stuck.count == 2 and (await fleet.sql(held)).scalar() == 0
+        finally:
+            await worker.stop_running()
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_a_guarded_lease_is_short_kept_while_running_and_never_revived(ctx, fleet, monkeypatch):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        cid = fleet.ids[0]
+        assert config.lease_seconds() == config.GUARDED_LEASE_SECONDS
+        # A crash costs at most one lease on top of the oldest equity reading, inside the FundingPips limit.
+        assert config.GUARDED_LEASE_SECONDS+config.fast_plan(True)["equity"] < pips.MAX_GAP.total_seconds()
+        stuck = Stuck(ctx, only=TOKEN_A)
+        monkeypatch.setattr(worker, "ROUND_SECONDS", .2)
+        monkeypatch.setattr(config, "GUARDED_LEASE_SECONDS", 1)
+        left = "SELECT extract(epoch FROM lease_expires_at-now()) FROM mtapi_connections WHERE id=:id"
+        try:
+            await fleet.round(10, stuck.factory)
+            await asyncio.sleep(1.5)
+            assert (await fleet.sql(left, id=cid)).scalar() > 0                  # still held past its length
+            await fleet.sql("UPDATE mtapi_connections SET lease_expires_at=now()-interval '1 second' WHERE id=:id", id=cid)
+            await asyncio.sleep(.6)
+            assert (await fleet.sql(left, id=cid)).scalar() < 0
+        finally:
+            await worker.stop_running()
+        monkeypatch.delenv(pips.FLAG)
+        assert config.lease_seconds() == 90
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_the_first_pass_after_a_restart_reads_equity(ctx, fleet):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        await fleet.round()
+        ratelimit._budgets.clear()
+        assert ("account-summary", TOKEN_A) not in await fleet.round(10)
+        sync_engine._resumed.clear()                                # a new process
+        ratelimit._budgets.clear()
+        assert ("account-summary", TOKEN_A) in await fleet.round(10)
+    run_db(ctx, scenario)
+
+
+# ───────── audit F-04 and F-08: how fast a close is found ─────────
+@sync_db
+def test_trades_are_read_twice_as_often_for_guarded_accounts_only(ctx, fleet):  # noqa: F811
+    async def scenario():
+        await fleet.start(guarded=1)
+        await fleet.round()
+        await fleet.sql("UPDATE mtapi_connections SET next_history_sync_at=now()+interval '1 day'")
+        ratelimit._budgets.clear()
+        calls = await fleet.round(16)
+        assert ("closed-positions", TOKEN_A) in calls and ("closed-positions", TOKEN_B) not in calls
+        assert ("ledgers", TOKEN_A) not in calls
+    run_db(ctx, scenario)
+
+
+@sync_db
+@pytest.mark.parametrize("age", [5, 31])
+def test_the_balance_that_proves_a_close_is_read_after_the_positions(ctx, fleet, age):  # noqa: F811
+    """In a full pass the first balance is read beside the positions, so it may predate the close."""
+    async def scenario():
+        await fleet.start(guarded=1)
+        broker = ctx.broker.accounts[TOKEN_A]
+        broker["positions"] = [position("1")]
+        await fleet.round()
+        await fleet.sql("UPDATE mtapi_connections SET next_history_sync_at=now()+interval '1 day'")
+        ratelimit._budgets.clear()
+        broker["positions"] = []
+        calls = [p for p, t in await fleet.round(age) if t == TOKEN_A]
+        assert "positions" in calls and "account-summary" in calls[calls.index("positions")+1:]
+        later = (await fleet.sql("""SELECT a.snapshot_at > p.snapshot_at FROM mtapi_sync_state a JOIN mtapi_sync_state p
+            USING (connection_id) WHERE connection_id=:id AND a.resource='summary' AND p.resource='positions'""", id=fleet.ids[0])).scalar()
+        assert later
+    run_db(ctx, scenario)

@@ -59,6 +59,8 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
         origin, path = f"{url.scheme}://{url.netloc}", url.path
         if extension and req.url == endpoint + STATE and req.method == "GET":
             return await r.continue_()
+        if extension and req.url == "https://ticket.test/frame" and req.method == "GET":
+            return await r.fulfill(content_type="text/html", body=FRAME)
         if extension and req.url == "https://ticket.test/orders" and req.method == "GET":
             return await r.fulfill(content_type="text/html", body="""
                 <button data-testid="active-account-button">
@@ -71,6 +73,9 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
                 </trade-order-panel>
                 <div data-testid="mw-action-buttons"><button data-testid="advanced-order-button" id="advanced">Options</button></div>
                 <button id="exit">Close position</button>
+                <iframe name="linked" src="/frame"></iframe>
+                <iframe name="inline" srcdoc='""" + FRAME + """'></iframe>
+                <iframe name="blank"></iframe>
                 <script>window.seen=[];document.onclick=e=>seen.push(e.target.id)</script>""")
         if origin == site and req.method == "GET":
             name = "index.html" if path == "/app" else path.lstrip("/")
@@ -211,6 +216,33 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
             await expect(banner).to_contain_text("No entry pause", timeout=13000)
             await ticket.click("#buy")
             assert await ticket.evaluate("window.seen") == ["buy"]
+            # Audit F-02: a ticket in a frame of the platform, by address, inline or written by script.
+            await ticket.frame("blank").evaluate("body=>{document.body.innerHTML=body;window.seen=[];document.onclick=e=>seen.push(e.target.id)}", FRAME)
+            frames = [ticket.frame(name) for name in ("linked", "inline", "blank")]
+
+            async def framed(expected):
+                for frame in frames:
+                    await frame.evaluate("window.seen=[]")
+                    await frame.click("#fbuy")
+                    await frame.click("#fexit")
+                    assert await frame.evaluate("window.seen") == expected, frame.name
+            for frame in frames:
+                await frame.evaluate("window.seen=[]")
+                async with asyncio.timeout(8):
+                    while not await frame.evaluate("window.seen.length"):
+                        await frame.click("#fbuy")
+                        await asyncio.sleep(.2)
+            # An exit in one frame ends the clearance of the page and of every other frame at once.
+            await frames[0].click("#fexit")
+            await expect(banner).to_contain_text("trade you just closed", timeout=1000)
+            await ticket.click("#buy")
+            assert await ticket.evaluate("window.seen") == ["buy"]
+            await framed(["fexit"])
+            # Fresh decisions about older readings do not count. Only a reading made after the exit does.
+            await asyncio.sleep(4.5)
+            await expect(banner).to_contain_text("trade you just closed")
+            await observe("reading")
+            await expect(banner).to_contain_text("No entry pause", timeout=13000)
             # Identical four-digit suffix. A switch must invalidate the old decision synchronously.
             header = ticket.get_by_test_id("trading-account-name")
             await header.evaluate("el=>el.textContent='92345'")
@@ -219,6 +251,8 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
             await ticket.click("#exit")
             assert await ticket.evaluate("window.seen") == ["buy", "exit"]
             await header.evaluate("el=>el.textContent='12345'")
+            await asyncio.sleep(2.5)
+            await observe("reading")
             await expect(banner).to_contain_text("No entry pause", timeout=13000)
             transport["offline"] = True
             await expect(banner).to_contain_text("Waiting for verified data", timeout=13000)
@@ -231,6 +265,7 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
                 await expect(banner).to_contain_text(message, timeout=13000)
                 for selector in ("#buy span", "#sell span", "#advanced", "#exit"):
                     await ticket.click(selector)
+                await framed(["fexit"])
             assert await ticket.evaluate("window.seen") == ["buy", "exit", "exit", "exit"]
             await observe("cap")
             await expect(banner).to_contain_text("Daily loss cap reached", timeout=13000)
@@ -407,6 +442,11 @@ async def exercise_pairing(pw, scoped, client, db, session, handle):
 
     async def observe(event):
         async with db.begin() as conn:
+            if event == "reading":
+                await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=now() WHERE resource='positions'"))
+                await conn.execute(text("""INSERT INTO mtapi_history_intervals(connection_id,resource,range_from,range_to,status)
+                    VALUES (1,'closed_positions',0,CAST(extract(epoch FROM now())*1000 AS bigint),'done')"""))
+                return
             if event in ("first", "second"):
                 # Readings on both sides of the trade, as the worker keeps them. A slow browser
                 # run must not look like missing telemetry while a position was open.
@@ -449,7 +489,8 @@ async def run_extension(pw, source, session, handle, endpoint, transport, observ
         manifest = json.loads(assets["manifest.json"])
         assert manifest["permissions"] == ["storage"]
         assert manifest["externally_connectable"]["matches"] == [QA["SITE"] + "/app"]
-        assert manifest["content_scripts"][0]["matches"] == ["https://ticket.test/orders"]
+        assert manifest["content_scripts"][0]["matches"] == ["https://ticket.test/*"]
+        assert manifest["content_scripts"][0]["all_frames"] is True
         assert set(assets) == {"manifest.json", "background.js", "entry-guard.js", "popup.js", "popup.html"}
         for filename, data in assets.items():
             (dest / filename).write_text(data, encoding="utf8")
@@ -476,6 +517,8 @@ async def run_extension(pw, source, session, handle, endpoint, transport, observ
 
 
 STATE = "/guardian-pro/entry/browser/state"
+FRAME = ("<button id=fbuy>Buy market</button><button id=fexit>Close position</button>"
+         "<script>window.seen=[];document.onclick=e=>seen.push(e.target.id)</script>")
 
 
 @asynccontextmanager
