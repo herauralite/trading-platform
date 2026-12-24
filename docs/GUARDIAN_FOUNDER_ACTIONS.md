@@ -13,6 +13,9 @@ December 24, 2026. Only the founder can do these. **Never put a password, token,
    - trial accounts, and read-only monitoring
 3. In Match-Trader, open *API Access* and note the overall and per-endpoint limits shown there. They appear once a token exists.
 
+4. Confirm or change the proposed [audit retention period](https://github.com/herauralite/trading-platform/blob/claude/guardian-compliance-hardening/docs/GUARDIAN_AUDIT_POLICY.md): the whole pilot plus at least 24 months, with no automatic deletion.
+5. Decide how [#335](https://github.com/herauralite/trading-platform/pull/335) lands after independent review of [#334](https://github.com/herauralite/trading-platform/pull/334): as a follow-up, or as a new candidate that needs its own review.
+
 Until FundingPips answers, treat browser entry pauses and trial accounts as not allowed.
 
 **E8.** Ask separately. FundingPips approval never covers E8. Use the message in the [template](GUARDIAN_EVIDENCE_TEMPLATES.md), naming the trial program, and ask whether a higher request limit is available. Without one, E8 entries stay paused while a position is open.

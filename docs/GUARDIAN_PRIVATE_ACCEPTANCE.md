@@ -108,7 +108,7 @@ In the rough run, ledgers and positions passed their limits for a time after ref
 
 ## 5. Browser entry guard: acceptance steps
 
-**FundingPips column blocked** until FundingPips allows browser entry pauses in writing. **E8 column blocked** until E8 gives its own permission. The guard pauses buttons in one paired browser. It is not a broker-wide limit. It does not reject competition accounts itself, so name only Evaluation or Master accounts.
+**FundingPips column blocked** until FundingPips allows browser entry pauses in writing. **E8 column blocked** until E8 gives its own permission. The guard pauses buttons in one paired browser. It is not a broker-wide limit. On `bfa68da3` it does not reject competition accounts, so name only Evaluation or Master accounts. [#335](https://github.com/herauralite/trading-platform/pull/335) rejects them and also needs `TALITRADE_GUARDIAN_ENTRY_CLEARANCE`, a record of the provider's written answer. Leave it unset until that answer exists.
 
 Record each as Pass, Fail, Blocked or Not applicable, with the time and a redacted screenshot. Use only accounts the provider's permission covers. If a step needs a trade that has not happened, mark it Blocked. Do not trade to complete a checklist.
 
@@ -158,7 +158,7 @@ Equity can already be about 33 seconds old when a restart begins. With a positio
 - [ ] Owner has checked the original approval against section 2.
 - [ ] FundingPips has agreed the pilot and answered the request-limit question.
 - [ ] Independent review of the exact head, and a separate owner approval naming the account and end time.
-- [ ] Two checks that the account is Evaluation or Master, not competition or trial. The software relies on the operator for this. Match-Trader does not report the program.
+- [ ] Two checks that the account is Evaluation or Master, not competition or trial. Match-Trader does not report the program. [#335](https://github.com/herauralite/trading-platform/pull/335) also requires the saved account setup to agree, but that is the trader's own statement.
 - [ ] Written check of current FundingPips rules, including news, holding time and consistency. The software does not check them.
 - [ ] Permission set to `tighten_stops`, ending within 24 hours. Review the approval at least every 30 days.
 - [ ] Token created for that one account, with the read access and trading right shown on screen, and a short expiry.
@@ -176,7 +176,7 @@ Equity can already be about 33 seconds old when a restart begins. With a positio
 | 6 | Revoke the token in Match-Trader | ☐ | Guardian reports the failure and does not retry the change |
 | 7 | Compare the log with Match-Trader's history | ☐ | Every automated change matches. No other order exists |
 
-Save the reason shown on screen whenever Guardian stops. The permanent log records that it stopped, but not why.
+On `bfa68da3`, save the reason shown on screen whenever Guardian stops, because the permanent log leaves it out. [#335](https://github.com/herauralite/trading-platform/pull/335) records it.
 
 ## 7. Stop immediately if
 
