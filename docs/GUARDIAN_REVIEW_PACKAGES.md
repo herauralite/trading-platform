@@ -2,9 +2,9 @@
 
 ## Current: #334 · Audit remediation candidate
 
-[Pull request](https://github.com/herauralite/trading-platform/pull/334), draft, exact head `4d1ed00879862565add0a7956d9c3b09cf776263`, base `main` `af1cadd7`. It replaces separate reviews of #330 to #333. Claude Code wrote the fixes, so another reviewer must clear them.
+[Pull request](https://github.com/herauralite/trading-platform/pull/334), draft, exact head `bfa68da390222fbf38b87bb2a4818179ac642bd1`, base `main` `af1cadd7`. It replaces separate reviews of #330 to #333. Claude Code wrote the fixes, so another reviewer must clear them.
 
-`git diff 3fc1bea..4d1ed008` shows only the remediation. `3fc1bea` is the plain combination of the audited branches.
+`git diff 3fc1bea..bfa68da3` shows only the remediation. `3fc1bea` is the plain combination of the audited branches.
 
 | Finding | Read | Question |
 |---|---|---|

@@ -67,23 +67,23 @@ The guard cannot be activated or report clear without it.
 | Reading | Limit | Measured |
 |---|---|---|
 | FundingPips equity, trades, ledgers | 60 s | At most 35.1 s steady |
-| FundingPips positions | 20 s | At most 6.3 s steady |
+| FundingPips positions | 20 s | At most 6.2 s steady |
 | E8 equity and trades while flat | 40 s | At most 31.0 s on the same cadence, using FundingPips test accounts |
 | E8 equity with a position open | 8 s | Cannot be met, so entries stay paused |
 
-**Requests, capacity and data age.** Measured December 24 on `4d1ed008` with the real worker, limiter and PostgreSQL, synthetic FundingPips accounts and a 0.35 second broker delay. Silent accounts never answer. *Rough* means replies of 0.1 to 3 seconds, some 429 and 503 answers, changing positions and a busy database. Results cover the healthy accounts after a 20 second start.
+**Requests, capacity and data age.** Measured December 24 on `bfa68da3` with the real worker, limiter and PostgreSQL, synthetic FundingPips accounts and a 0.35 second broker delay. Silent accounts never answer. *Rough* means replies of 0.1 to 3 seconds, some 429 and 503 answers, changing positions and a busy database. Results cover the healthy accounts after a 20 second start.
 
 | Accounts | Position | Conditions | Oldest equity | Oldest trades | Oldest ledgers | Oldest positions read | Operational | Requests per account per minute, average / peak |
 |---|---|---|---|---|---|---|---|---|
-| 20 | Open | Steady, 200 s | 32.4 s | 27.4 s | 34.2 s | 4.7 s | 100% | 22.4 / 27 |
-| 10 | Flat | Steady, 201 s | 31.0 s | 24.7 s | 35.1 s | 6.3 s | 100% | 18.9 / 21 |
-| 5 + 60 silent | Open | Rough, 202 s | 38.3 s | 35.6 s | 99.0 s | 30.3 s | 91.5% | 18.0 / 26 |
+| 20 | Open | Steady, 200 s | 32.5 s | 27.5 s | 33.8 s | 4.7 s | 100% | 22.4 / 27 |
+| 10 | Flat | Steady, 201 s | 31.0 s | 24.5 s | 35.1 s | 6.2 s | 100% | 18.9 / 21 |
+| 5 + 60 silent | Open | Rough, 202 s | 40.8 s | 39.5 s | 65.9 s | 33.0 s | 97.4% | 19.0 / 23 |
 
-In the rough run, ledgers and positions passed their limits for a time after refused requests. Entries pause during that time and resume after fresh data.
+In the rough run, ledgers and positions passed their limits for a time after refused requests. Entries pause during that time and resume after fresh data. The errors are random: an earlier run with twice as many refusals was operational 91.5% of the time, with ledgers up to 99 s old.
 
-- **Provider limits.** Positions peaked at 14 requests a minute against a published limit of 20. Every other endpoint peaked at 5 or less, against 20. The steady runs were never refused by our own limiter. The rough run was refused 9 times.
+- **Provider limits.** Positions peaked at 14 requests a minute against a published limit of 20. Every other endpoint peaked at 5 or less, against 20. The steady runs were never refused by our own limiter. The rough run was refused once.
 - **Not verified.** The provider does not publish its account-wide limit. Our ceiling is 30 a minute, and other apps on the same account share the real one.
-- **Cost.** At most 8.2% of one CPU core and 113 MB.
+- **Cost.** At most 8.3% of one CPU core and 121 MB.
 - **Capacity.** Tested to 20 healthy accounts in one worker process. Accounts that never answer give up their slot after 3 seconds. Healthy accounts stayed within limits beside 60 of them. Keep the private trial to the accounts the owner names.
 - **One process only.** Request counts live in memory. Running two service replicas would double the requests sent.
 
