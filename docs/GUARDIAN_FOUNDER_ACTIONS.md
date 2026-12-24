@@ -14,7 +14,7 @@ December 24, 2026. Only the founder can do these. **Never put a password, token,
    - Is a third-party tool allowed to use the trader's API token, given the public terms on sharing account access?
    - Does it expire, and how is it withdrawn?
    - Is there a request limit for the whole account?
-4. Fill in section 2 of the [acceptance runbook](GUARDIAN_PRIVATE_ACCEPTANCE.md) with a private reference and the answers, not the message.
+4. Fill in the [template](GUARDIAN_EVIDENCE_TEMPLATES.md), which also has a message ready to send. Then complete section 2 of the [acceptance runbook](GUARDIAN_PRIVATE_ACCEPTANCE.md) with a private reference and the answers, not the message.
 
 **E8.** Ask separately. FundingPips approval never covers E8. Ask the same questions, naming the trial program, plus whether a higher request limit is available. Without one, E8 entries stay paused while a position is open.
 
@@ -43,12 +43,14 @@ If `TALITRADE_DISCIPLINE` exists, report whether it holds one user ID or `true`.
 | Dependabot alerts, off | Settings → Advanced Security → turn on *Dependabot alerts*. Leave automatic updates off for now. This changes no code | Alerts are visible |
 | Exposed file in the public Git history | Optional, after the items above. It needs a rewrite of every branch and a request to GitHub Support. The new rules on `main` block it until the founder approves pausing them. It would also change every commit ID, so do it after this release candidate is settled | A separate decision is recorded |
 
-Never test an old credential to see whether it still works.
+Record each result in the [revocation template](GUARDIAN_EVIDENCE_TEMPLATES.md#old-credential-revocation). Never test an old credential to see whether it still works.
 
 ## 4. Decisions that may cost money
 
-- A private API, database and Telegram bot for acceptance. Name a spending limit and an end date.
-- A restore of a Railway backup into a new, separate service. Never over production. Name the backup and when to delete the copy.
+See the [environment proposal](GUARDIAN_ACCEPTANCE_ENVIRONMENT.md). The first option costs $0.
+
+- A private environment for acceptance.
+- One restore of a Railway backup into a new service. Never in place, because that replaces the production volume.
 
 ## 5. Independent review
 

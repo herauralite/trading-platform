@@ -73,9 +73,9 @@ All three merged together passed 199 related tests locally on PostgreSQL 17. The
 Proposed managed rehearsal, for approval:
 
 1. The owner approves the cost, the backup to use and an end time.
-2. Restore into a new, separate Railway service. Never restore over production.
+2. Restore into a **new service**. Railway keeps it in the production project and environment. Never choose the in-place option. See the [environment proposal](GUARDIAN_ACCEPTANCE_ENVIRONMENT.md).
 3. Use `pg_dump` and `pg_restore` from the server's own major version. A newer `pg_restore` failed against PostgreSQL 16 in testing.
-4. Give it no bot token, provider key or public address. Keep the sync worker off.
+4. Give the copy no public address, and connect no app or sync worker to it.
 5. Compare table counts, run migrations from the frozen SHA, check `/health/ready`, and record the time taken.
 6. Delete the service after the owner confirms the record.
 

@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-24 Pacific · Founder-assisted release verification
+
+- **Decision: HOLD.** #334 stays frozen at `bfa68da390222fbf38b87bb2a4818179ac642bd1`, with all 12 hosted checks passing. #326 and #328 are not merged separately. No independent review is recorded yet.
+- **Verified without a sign-in, around 16:05 UTC.** API and database ready. Web app responds. The new entry guard is not deployed. `main` is `af1cadd7` and its protection is active with no bypass.
+- **Railway: blocked on the founder's sign-in.** Deployed SHA, worker health, PostgreSQL version, flags, backups, errors and resource use are unverified.
+- **Prepared for the founder.** [Evidence templates](docs/GUARDIAN_EVIDENCE_TEMPLATES.md) for provider approval and old credentials, and an [environment proposal](docs/GUARDIAN_ACCEPTANCE_ENVIRONMENT.md) that starts at $0. Nothing is approved or created.
+- **Correction to the restore plan.** Railway restores a backup only into the same project and environment. A test restore must use *new service*, never in place.
+
 ### 2026-12-24 Pacific · Audit remediation candidate
 
 - **Decision: HOLD.** Grokbot's December 23 audit found 12 issues, 3 of them high. Public release stays NO-GO.
