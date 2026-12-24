@@ -8,6 +8,7 @@ Roles: the **owner** approves, holds credentials and performs every action at a 
 
 Stop if any line is missing.
 
+- [ ] **Provider-confirmed eligibility** for the exact login, as set out in [section 6](#provider-confirmed-eligibility). Required for either Guardian feature.
 - [ ] Independent review recorded for the exact head being tested ([packages](GUARDIAN_REVIEW_PACKAGES.md)).
 - [ ] Owner approval naming the head, the environment, the accounts and the end time.
 - [ ] A private service with its own database, Telegram bot and secrets. No production database, bot or keys. **None exists yet.** Creating one may cost money and needs separate approval.
@@ -153,18 +154,36 @@ Equity can already be about 33 seconds old when a restart begins. With a positio
 | Full close, daily-loss buffer, profit giveback | Built, needs a separate permission value | No |
 | Take-profit changes, partial closes, cancelling pending orders, daily cutoff | Not built | No |
 
-**Before starting**
+### Provider-confirmed eligibility
 
+**Hard stop. No protective execution, and no approval record for the account, until FundingPips has confirmed that exact login in writing.** The general approval does not do this. Neither does the saved account setup, the DEMO or REAL label, the account name, a dashboard screenshot, or the operator's own judgment.
+
+- [ ] FundingPips states in writing that this login is an Evaluation or Master account, and which one.
+- [ ] FundingPips states in writing that it is not a Monthly Competition account.
+- [ ] The reply comes from a checked FundingPips address. The owner records the date, sender role and last four digits in the private register, never here.
+- [ ] The login in the reply, the linked account and the approval record are the same.
+- [ ] The confirmation is less than 30 days old on the day of the pilot.
+
+Ask again after a new login, a move from Evaluation to Master, any program change, or 30 days. If FundingPips does not answer, the answer is no.
+
+The software cannot check this. It checks only that the approval record and the saved setup agree.
+
+### Before starting
+
+- [ ] Every line under *Provider-confirmed eligibility* is done.
 - [ ] Owner has checked the original approval against section 2.
 - [ ] FundingPips has agreed the pilot and answered the request-limit question.
 - [ ] Independent review of the exact head, and a separate owner approval naming the account and end time.
-- [ ] Two checks that the account is Evaluation or Master, not competition or trial. Match-Trader does not report the program. [#335](https://github.com/herauralite/trading-platform/pull/335) also requires the saved account setup to agree, but that is the trader's own statement.
+- [ ] The saved account setup names the program that FundingPips confirmed. [#335](https://github.com/herauralite/trading-platform/pull/335) refuses to start if it differs.
 - [ ] Written check of current FundingPips rules, including news, holding time and consistency. The software does not check them.
 - [ ] Permission set to `tighten_stops`, ending within 24 hours. Review the approval at least every 30 days.
 - [ ] Token created for that one account, with the read access and trading right shown on screen, and a short expiry.
-- [ ] A private place to record every change to the approval or emergency halt, and a retention period for the action log.
+- [ ] One named operator. Each change to the approval, switch or emergency halt is written in the private register with the person, time and reason, because the log does not record who made it.
+- [ ] Audit records kept under the [approved retention rule](GUARDIAN_INTEGRATION_SEQUENCE.md#audit-retention).
 
-**Steps.** The owner enters the token, gives consent and manages any position. Use only a position the owner already chose to open.
+### Steps
+
+The owner enters the token, gives consent and manages any position. Use only a position the owner already chose to open.
 
 | # | Step | Result | Pass when |
 |---|---|---|---|

@@ -1,8 +1,26 @@
 # Guardian reviewer packages
 
-## Current: #334 · Audit remediation candidate
+## Current: one review of #334 and #335
 
-[Pull request](https://github.com/herauralite/trading-platform/pull/334), draft, exact head `bfa68da390222fbf38b87bb2a4818179ac642bd1`, base `main` `af1cadd7`. It replaces separate reviews of #330 to #333. Claude Code wrote the fixes, so another reviewer must clear them.
+Both heads are frozen. A review covers only these commits. If either head changes, this package no longer applies to it.
+
+| | Audit remediation | Compliance hardening |
+|---|---|---|
+| Pull request | [#334](https://github.com/herauralite/trading-platform/pull/334), draft | [#335](https://github.com/herauralite/trading-platform/pull/335), draft |
+| Exact head | `bfa68da390222fbf38b87bb2a4818179ac642bd1` | `31a29e09859c044ec85503f2ea43679bf963441d` |
+| Base | `main` `af1cadd7` | [#334](https://github.com/herauralite/trading-platform/pull/334)'s head, one commit on top |
+| Size | 82 files, mostly merged history | 21 files |
+| PostgreSQL 16 and 18 | 1,523 passed, 2 skipped, on each | 1,658 passed, 2 skipped, on each |
+| Hosted checks | All 13 passed | All 10 passed. The Guardian private, signed sign-in and page-contract checks did not run, because its files did not trigger them |
+| Written by | Claude Code, on older work by Codex | Claude Code |
+
+**Who can review.** Not Claude Code. Grokbot is the independent auditor. Codex should not be the only reviewer of the older work it wrote.
+
+**Order.** Review #334 first, then #335. #335 contains all of #334, and merging it with today's `main` gives exactly the files in its own head. That makes `31a29e09` the combined code to clear.
+
+**How to record it.** Post one comment on each pull request with: reviewer, exact SHA, what was read, tests run, findings by severity, and *cleared* or *changes needed*. A clear result does not approve a merge, deployment or activation.
+
+### Part 1 · #334, audit remediation
 
 `git diff 3fc1bea..bfa68da3` shows only the remediation. `3fc1bea` is the plain combination of the audited branches.
 
@@ -18,6 +36,60 @@
 | F-11 | `guardian_alerts.py` `_quiet_until` | Is one refused send per person acceptable if the whole bot is limited? |
 
 Reproduce on a disposable PostgreSQL database: `pytest tests/test_audit_remediation.py tests/test_entry_monitoring.py tests/test_guardian_restore.py tests/test_e8_entry_guard.py tests/test_pro_entry_guard.py`. For load: `python ../qa/guardian-monitoring-load.py 5 200 open 60 rough`.
+
+### Part 2 · #335, compliance hardening
+
+`git diff bfa68da3..31a29e09` shows only this work. Background: [evidence matrix](https://github.com/herauralite/trading-platform/blob/31a29e09859c044ec85503f2ea43679bf963441d/docs/GUARDIAN_COMPLIANCE_MATRIX.md) and [audit policy](https://github.com/herauralite/trading-platform/blob/31a29e09859c044ec85503f2ea43679bf963441d/docs/GUARDIAN_AUDIT_POLICY.md).
+
+| Read | Question |
+|---|---|
+| `eligibility.py`, `execution.py` `_firm_clearance` | Can a trial, unfinished, unknown, other-firm or labelled competition account pass? Is anything looser than in #334? |
+| `live.py` `_current`, `_validate` | Is the saved program checked again before every change, not only at consent? |
+| `broker.py` `_permitted` | Can any entry, pending order, take-profit change, partial close or stop removal reach the provider? |
+| `entry_fundingpips.py` `clearance`, `evidence` | Can the browser guard be switched on without its own record? Does an execution approval ever count? |
+| `live.py` `_save`, `_interrupt`, `_cause` | Can a watch stop without a cause? Can private text enter the log? Can a log failure block a stop? |
+| `audit.py` `startup` | Can a control change go unrecorded? Is it right that a failure blocks startup only while Guardian is on? |
+| `entry_guard.py` `_note` | Is a refused change ever logged as consent? |
+| `scripts/guardian_audit_export.py` | Can it show another person's records, or call an incomplete log complete? |
+
+Reproduce on a disposable PostgreSQL database: `pytest tests/test_pro_compliance.py tests/test_pro_execution.py tests/test_pro_live_postgres.py tests/test_pro_broker.py tests/test_pro_entry_guard.py tests/test_entry_engine.py`.
+
+Two existing tests changed meaning. Changing only the program in an approval used to leave the account eligible. It is now refused until the saved setup agrees. Please check that this is stricter, not weaker.
+
+### Known limits, already accepted as open
+
+Report these only if they are worse than described.
+
+| Limit | Effect | Control until it is solved |
+|---|---|---|
+| **Account eligibility** | Match-Trader reports only DEMO or REAL. The saved setup is the trader's own statement. A competition account with an ordinary broker name, saved as an Evaluation, could pass | The provider confirms the exact login in writing before any protective execution. [Gate](GUARDIAN_PRIVATE_ACCEPTANCE.md#provider-confirmed-eligibility) |
+| **Who made a control change** | The control log says what changed and when it took effect, not who changed it. Railway's own history was not checked as a substitute | One named operator. Person, reason and time go in the private register at each change |
+| **When a control change is seen** | Only when the service starts, which is also when it takes effect | Restart after every change, then check the log |
+| **Program rules** | News, holding time and consistency rules are not checked | Written check before the pilot |
+| **Read-only sync** | Does not ask for the program, so it can include competition accounts today | Treat as not authorized until the provider answers |
+| **Position references** | Change at each restart, so older actions are matched by time and price | Compare the log with the provider's history on the same day |
+| **Live provider pages, sign-in and broker responses** | Tested with synthetic data only | Private acceptance |
+
+### Permission each provider must still give
+
+| | FundingPips protective execution | FundingPips browser entry pauses | E8 |
+|---|---|---|---|
+| Written permission | Supplied for Evaluation and Master. The founder still has to check the original | **Not given.** The approval does not mention it | **None on file** |
+| Login confirmed by the provider | **Missing** | **Missing** | **Missing** |
+| Account-wide request limit | **Missing** | **Missing** | **Missing** |
+| Status | Off | Off | Off |
+
+### Older security blockers
+
+These are outside both diffs. A clear code review does not close them.
+
+| Item | State on December 24 | Blocks |
+|---|---|---|
+| Two Neon values exposed in Git history | Revocation **INCONCLUSIVE** | Public release |
+| Telegram token, [alert 1](https://github.com/herauralite/trading-platform/security/secret-scanning/1) | Open. Records say it was replaced on November 26. Not confirmed in BotFather | Public release |
+| Dependabot alerts | Off | Public release |
+| Exposed file still in public Git history | Not removed. Optional once both credentials are confirmed revoked | Founder decision |
+| Reviewer identity | Every agent uses one GitHub account, so GitHub cannot enforce an independent approval | Enforced review |
 
 ## Earlier packages
 

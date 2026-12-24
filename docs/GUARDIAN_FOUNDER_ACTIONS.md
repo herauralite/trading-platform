@@ -2,6 +2,47 @@
 
 December 24, 2026. Only the founder can do these. **Never put a password, token, key or connection string in GitHub, chat or a screenshot.** None of this approves a merge, deployment, activation or spending.
 
+## Final checklist
+
+In this order. Details are in the sections below.
+
+**Now**
+
+- [ ] Compare the original FundingPips approval with the recorded scope, and check the sender's address.
+- [ ] Send the prepared reply yourself. It asks for the pilot agreement, **written confirmation of your exact account's program**, browser entry pauses, request limits, and read-only monitoring.
+- [ ] Read the request limits in Match-Trader under *API Access*.
+- [ ] Send Grokbot the [combined review package](GUARDIAN_REVIEW_PACKAGES.md) for #334 and #335.
+- [ ] Neon: delete the old project or reset both exposed roles, and keep a dated note.
+- [ ] Telegram: confirm in BotFather that the old token was revoked, then close the alert.
+- [ ] Turn on Dependabot alerts.
+
+**After the independent review clears both**
+
+- [ ] Approve preparing the release pull request.
+- [ ] After full regression, approve the merge **and** deployment of one exact commit. Merging deploys.
+
+**Before any protective execution**
+
+- [ ] FundingPips has [confirmed the exact login in writing](GUARDIAN_PRIVATE_ACCEPTANCE.md#provider-confirmed-eligibility).
+- [ ] Program rules checked in writing for that account.
+- [ ] One operator named, who writes down each control change.
+- [ ] Private environment approved. The proposal is at most $8 of use and 14 days, inside the included $20.
+- [ ] A separate approval names the account, commit and end time.
+
+**Stays off until its own written permission exists**
+
+- [ ] Browser entry protection: FundingPips.
+- [ ] Any E8 feature: E8.
+
+**Before anyone else joins**
+
+- [ ] Legal advice on the Privacy page wording for audit retention and removal requests.
+- [ ] A separate reviewer identity, so GitHub can enforce independent approval.
+
+**Done**
+
+- [x] Audit retention approved on December 24: the entire pilot plus at least 24 months, [with conditions](GUARDIAN_INTEGRATION_SEQUENCE.md#audit-retention).
+
 ## 1. Provider approval evidence
 
 **FundingPips.** The founder supplied the approval on December 24. It covers protective execution on Evaluation and Master accounts, and excludes Monthly Competition accounts. [Recorded scope](GUARDIAN_PRIVATE_ACCEPTANCE.md#2-fundingpips-approval-record).
@@ -12,9 +53,6 @@ December 24, 2026. Only the founder can do these. **Never put a password, token,
    - the request limit for the whole account
    - trial accounts, and read-only monitoring
 3. In Match-Trader, open *API Access* and note the overall and per-endpoint limits shown there. They appear once a token exists.
-
-4. Confirm or change the proposed [audit retention period](https://github.com/herauralite/trading-platform/blob/claude/guardian-compliance-hardening/docs/GUARDIAN_AUDIT_POLICY.md): the whole pilot plus at least 24 months, with no automatic deletion.
-5. Decide how [#335](https://github.com/herauralite/trading-platform/pull/335) lands after independent review of [#334](https://github.com/herauralite/trading-platform/pull/334): as a follow-up, or as a new candidate that needs its own review.
 
 Until FundingPips answers, treat browser entry pauses and trial accounts as not allowed.
 
@@ -58,4 +96,4 @@ See the [environment proposal](GUARDIAN_ACCEPTANCE_ENVIRONMENT.md). It is expect
 
 ## 5. Independent review
 
-Send Grokbot [the handoff](https://github.com/herauralite/trading-platform/pull/334#issuecomment-8038676249) for `bfa68da390222fbf38b87bb2a4818179ac642bd1`. For enforced approvals later, add a second person or a separate reviewer account with write access and its own sign-in. Then ask for step 3 of the [protection plan](BRANCH_PROTECTION_PROPOSAL.md).
+Send Grokbot the [combined review package](GUARDIAN_REVIEW_PACKAGES.md). It covers [#334](https://github.com/herauralite/trading-platform/pull/334) at `bfa68da390222fbf38b87bb2a4818179ac642bd1` and [#335](https://github.com/herauralite/trading-platform/pull/335) at `31a29e09859c044ec85503f2ea43679bf963441d`. The [earlier handoff](https://github.com/herauralite/trading-platform/pull/334#issuecomment-8038676249) covers #334 only. For enforced approvals later, add a second person or a separate reviewer account with write access and its own sign-in. Then ask for step 3 of the [protection plan](BRANCH_PROTECTION_PROPOSAL.md).
