@@ -85,7 +85,7 @@ Proposed managed rehearsal, for approval:
 |---|---|---|
 | Independent review of #326, #328, #330, #331, #332 and #333 | Codex or another reviewer | 1 to 3 |
 | Owner approval for each merge | Owner | 1 to 3 |
-| `main` has no branch protection, so checks and review are not enforced | Owner | Recommended before 1 |
+| ~~`main` has no branch protection~~ Applied December 24. Approvals still need a second identity | Owner | Before enforced review |
 | Original FundingPips approval, and separate E8 trial permission | Owner | 4 |
 | Private API, database, bot and extension builds | Owner approves cost, then engineering | 4 |
 | Restore of a Railway backup into a separate service | Owner | 4 |

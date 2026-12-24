@@ -1,10 +1,29 @@
-# Proposal: protect `main`
+# Protection for `main`
 
-**Status: proposed 2026-12-22 Pacific. Nothing is applied. Only the owner can change repository settings.**
+**Status: step 1 applied on 2026-12-24 at 16:04 UTC, approved by the founder.** Approvals are not required yet. Independent review remains a release requirement.
+
+## In effect
+
+[Ruleset 30436106](https://github.com/herauralite/trading-platform/rules/30436106), "Protect main", read back from GitHub after it was applied:
+
+| Setting | Effective value |
+| --- | --- |
+| Enforcement and target | Active, on `refs/heads/main` only |
+| Pull request required | Yes, with 0 approvals |
+| Required checks | `pytest`, `pytest-postgres`, `node-test`, `gitleaks`, accepted only from GitHub Actions (app `15368`) |
+| Branch up to date with `main` | Required |
+| Open review conversations | Must be resolved |
+| Force push, deletion | Blocked |
+| Bypass list | Empty. GitHub reports `current_user_can_bypass: never` for the administrator account |
+
+- **Administrators.** They cannot bypass the rules while the ruleset is active. An administrator can still edit or disable it, and every agent uses that one account. Only a separate identity with fewer rights closes this gap. Changing the ruleset needs the founder's approval each time.
+- **A GitHub default.** GitHub also turned on `require_extra_approval_for_unattributed_changes`. It concerns Copilot pull requests and has no effect while 0 approvals are required.
+- **Not tested by force.** No push or merge to `main` was attempted, because a successful one would deploy. The configuration was read back instead.
+- **Merge order.** Each merge to `main` puts every other pull request behind it, and updating a branch changes its head. [#334](https://github.com/herauralite/trading-platform/pull/334) contains #326 and #328. Merging those first would change the head that was reviewed.
 
 ## Why
 
-`main` has no branch protection or ruleset, and it deploys to production. "Exact-head CI and independent review" is written policy, but GitHub does not enforce it. The last twelve merged pull requests have no GitHub review.
+Before this, `main` had no branch protection or ruleset, and it deploys to production. "Exact-head CI and independent review" was written policy that GitHub did not enforce. The last twelve merged pull requests have no GitHub review.
 
 One thing blocks a simple fix: **the repository has one collaborator, `herauralite`, and every agent works through it.** GitHub does not let an author approve their own pull request, so requiring an approval today would stop every merge. Review needs a second identity first.
 
@@ -31,7 +50,7 @@ Do **not** require `contracts`, `isolated-browser` or the `disposable` checks ye
 
 ## Order
 
-1. **Now, one collaborator:** everything above except approvals.
+1. **Done, one collaborator:** everything above except approvals.
 2. **Add a reviewer identity:** a second person, or a separate account for an agent that did not write the change. It needs write access for its approval to count. Do not share its credentials with the authoring agent.
 3. **Then:** turn on the approval rules.
 
@@ -39,7 +58,7 @@ Until step 3, the reviewer posts a comment with the exact SHA reviewed, the chec
 
 ## Step 1 as a file
 
-For the owner to run or paste into Settings → Rules. **Not applied.** App `15368` is GitHub Actions, so no other app can report these checks. Check names verified on `main` on December 24.
+Applied exactly as below. App `15368` is GitHub Actions, so no other app can report these checks. Check names verified on `main` on December 24.
 
 ```json
 {

@@ -169,8 +169,10 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 - **Decision: HOLD.** Grokbot's December 23 audit found 12 issues, 3 of them high. Public release stays NO-GO.
 - **One candidate.** Draft [#334](https://github.com/herauralite/trading-platform/pull/334) at `bfa68da390222fbf38b87bb2a4818179ac642bd1` combines #330 to #333 and the audit fixes. It already contains #326, #328 and `main` at `af1cadd7`. Its description lists every finding, the evidence, the limits and the rollback.
 - **Fixed in code:** F-01, F-05, F-06, F-07, F-10 and F-11. **Improved, with limits that remain:** F-02 (no live provider page tested) and F-04 (about 7 seconds). **Included:** F-08. **Synthetic only:** F-09.
-- **Waiting on the founder:** F-03 branch protection, the [proposal](docs/BRANCH_PROTECTION_PROPOSAL.md) is ready and not applied, and F-12, the older security items.
-- **Next.** Grokbot reviews the exact head again. Then the founder decides on branch protection and merges. Private acceptance still needs a private service, original FundingPips approval, separate E8 permission and a tested managed restore.
+- **F-03 is closed for one collaborator.** The founder approved the rules, and they are [active on `main`](docs/BRANCH_PROTECTION_PROPOSAL.md) without a bypass list. Approvals wait for a separate reviewer identity.
+- **Frozen for review.** #334 stays at that head. Only a reproducible defect found by the independent reviewer reopens it.
+- **Waiting on the founder:** the [exact actions](docs/GUARDIAN_FOUNDER_ACTIONS.md) for provider approval, Railway access and F-12, the older security items.
+- **Next.** Grokbot reviews the exact head again. Then the founder decides on merges. Private acceptance still needs a private service, original FundingPips approval, separate E8 permission and a tested managed restore.
 - **Ownership.** Claude Code is the only engineering lead while Codex is unavailable. Grokbot is the independent auditor.
 
 ### 2026-12-23 Pacific · Guardian independent review and verification
