@@ -44,7 +44,7 @@ Approved by the founder: raise the production PostgreSQL volume from 500 MB to 5
 | | Before | After |
 |---|---|---|
 | Limit | 500 MB | **5 GB** (shown as 4.7 GB usable) |
-| Used | 265.9 MB | 271.0 MB. A larger file system needs a little more space for its own records |
+| Used | 265.9 MB | 331.5 MB at 17:00 UTC. The rise of about 65 MB is one step at the resize, flat since: the larger file system's own records, about $0.01 a month |
 | Database | Online, 6 connections | Online, 6 connections, same deployment, no restart logged |
 | Recovery window | December 16, 01:25 UTC to now | Same start, still advancing. Archiving succeeded after the resize |
 | Backups | Daily and weekly | Same schedules and every earlier backup, plus two Railway made before each step |
@@ -56,6 +56,7 @@ Approved by the founder: raise the production PostgreSQL volume from 500 MB to 5
 - **Logs.** No application warning or error. The only database errors were `pg_stat_statements` lookups caused by opening Railway's database page.
 - **Deviation.** It took two steps. The first selection was applied as 1 GB instead of 5 GB, because the operator's click landed on the wrong list entry. The second step was checked before confirming and set 5 GB.
 - **Data.** Checked by size, live reads and backups. No table was counted or read.
+- **What is stored.** The database is 42 MB and its recovery logs 128 MB. The rest was not itemised.
 - **Room left.** About 4.4 GB, or roughly two years at 6 MB a day. Alerts stay on at 80, 95 and 100%.
 
 ## Not covered
