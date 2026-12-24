@@ -2,6 +2,8 @@
 
 Synthetic accounts, a scripted broker and disposable databases only.
 """
+import os
+import json
 import asyncio
 import functools
 
@@ -10,6 +12,7 @@ from sqlalchemy import text
 
 from app.services.guardian_pro import entry_e8 as e8, entry_fundingpips as pips, entry_guard, store as pro_store
 from app.services.matchtrader_api import config, engine as sync_engine, ratelimit, worker
+from tests.entry_clearance import allow_entries
 from tests.mt_fakes import TOKEN_A, TOKEN_B, position
 from tests.test_entry_engine import clock, db_only, demo, expose, next_day, put, read, reading  # noqa: F401
 from tests.test_matchtrader_api_db import ALICE, BOB, connect, ctx, pytestmark as sync_db, q, run_db  # noqa: F401
@@ -148,6 +151,13 @@ class Fleet:
         c.broker.accounts[TOKEN_A]["details"]["brokerName"] = "FundingPips"
         c.broker.add_account(TOKEN_B, login="800002", platform_url="https://mtr.broker-one.example", broker_name="FundingPips")
         self.ids = [(await connect(c, token=t)).json()["connection"]["id"] for t in (TOKEN_A, TOKEN_B)]
+        async with c.db.connect() as conn:
+            host = {r[0]: r[1] for r in await conn.execute(text("SELECT id,platform_host FROM mtapi_connections"))}
+        records = {}
+        for n in self.ids[:guarded]:
+            allow_entries(self.env, f"{n}:{ALICE}", host=host[n], broker="FundingPips")
+            records.update(json.loads(os.environ[pips.CLEARANCE]))
+        self.env.setenv(pips.CLEARANCE, json.dumps(records))
         self.env.setenv("TALITRADE_FIRM_RESET_PILOT", ",".join(f"{n}:{ALICE}" for n in self.ids[:guarded]))
         async with c.db.begin() as conn:
             await conn.execute(text("""INSERT INTO telegram_guardian_pilot(user_id,enabled_since,fast_since,last_command)

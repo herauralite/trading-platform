@@ -17,7 +17,7 @@ import secrets
 
 from sqlalchemy import text
 
-from app.services.guardian_pro import entry_e8, entry_fundingpips, store
+from app.services.guardian_pro import audit, entry_e8, entry_fundingpips, store
 from app.services.guardian_pro.entry_core import decide, require, rollover_cap, telemetry
 from app.services import guardian_alerts
 from app.services.matchtrader_api import config, progress, ratelimit, read_models
@@ -33,6 +33,7 @@ def enabled():
 
 
 async def ensure_schema(conn):
+    await audit.create(conn)
     await conn.execute(text("""CREATE TABLE IF NOT EXISTS guardian_protection_rules (
         user_id TEXT NOT NULL, provider TEXT NOT NULL CHECK (provider IN ('fundingpips','e8')),
         platform_host TEXT NOT NULL, external_login TEXT NOT NULL,
@@ -147,6 +148,7 @@ async def _measure(conn, params, row, f, adapter, auth, proof):
             # Keep the status grant until expiry so a browser polling second also sees off.
             await conn.execute(text(f"""UPDATE guardian_protection_rules SET inactive=TRUE, gap_at=NULL,
                 revision=revision+1 WHERE {_KEY}"""), params)
+            await _note(conn, params, "turned_off", revision=row["revision"]+1)
             return dict(state="off", revision=row["revision"]+1)
         gap = (await _telemetry(conn, params, f, adapter, start)).critical_at
         # A guard cannot start on a day with a hole in it, or without monitoring that can sustain it.
@@ -174,6 +176,10 @@ async def _measure(conn, params, row, f, adapter, auth, proof):
                 expires=adapter.expires(f, end, measured))
 
 
+async def _note(conn, params, kind, **details):
+    await audit.note(conn, "entry_consent", params["id"], kind, provider=params["provider"], **details)
+
+
 async def _relink(conn, params, row):
     """Keep the restriction on a new link to the same account, and drop everything that loosens it.
 
@@ -184,6 +190,7 @@ async def _relink(conn, params, row):
         browser_hash=NULL, browser_context=NULL, browser_until=NULL, revision=revision+1 WHERE {_KEY}"""), params)
     row.update(connection_id=params["id"], next_cap=None, browser_hash=None, browser_context=None,
                browser_until=None, revision=row["revision"]+1)
+    await _note(conn, params, "pairing_revoked", revision=row["revision"], reason="Account linked again.")
 
 
 async def access(user, cid, *, change=None, pairing=False, digest=None, proof=None):
@@ -223,6 +230,13 @@ async def access(user, cid, *, change=None, pairing=False, digest=None, proof=No
                 async with conn.begin_nested():
                     result = await _apply(conn, params, row, f, adapter, auth, now, identity,
                                           change=change, pairing=pairing, proof=proof)
+                    if change:
+                        await _note(conn, params, "owner_consent", requested_cap_cents=change.cap_cents,
+                                    cap_cents=result.get("cap_cents"), next_cap=result.get("next_cap"),
+                                    revision=result["revision"])
+                    elif pairing:
+                        await _note(conn, params, "browser_paired", revision=result["revision"],
+                                    until=adapter.grant_until(auth, now).isoformat())
             except (store.Conflict, ValueError) as exc:
                 refused = exc
             if not refused and digest and result["state"] == "clear":

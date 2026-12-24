@@ -10,7 +10,7 @@ from app.services.matchtrader_api.schemas import AccountSummary
 from tests.test_pro_policy import NOW, snapshot, trade, STOPS
 from tests.test_pro_service import auth, client, enabled, OWNER
 
-ACCOUNT = dict(id=7, user_id=OWNER, platform_host="broker.invalid", broker_name="Funding-Pips", setup_version=5,
+ACCOUNT = dict(id=7, user_id=OWNER, program="evaluation", platform_host="broker.invalid", broker_name="Funding-Pips", setup_version=5,
                generation=2, account_type="DEMO")
 APPROVAL = ex.Permission(NOW + timedelta(hours=1), {"US30": (Decimal("1"), Decimal("1"))}, "fixture")
 PATH = "/guardian-pro/live/7"
@@ -224,6 +224,9 @@ def test_fundingpips_requires_positive_evidence_and_invalidates_review_on_progra
 
     prior = read()
     review["program"] = "master"
+    with pytest.raises(ex.Halt, match="does not match your account setup"):
+        read()
+    account["program"] = "master"
     current = read()
     assert prior.fingerprint != current.fingerprint and not current.allow_exits
     data = snapshot(trade("110"))

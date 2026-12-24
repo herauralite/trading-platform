@@ -6,9 +6,8 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 import json
 import os
-import re
 
-from app.services.guardian_pro import policy
+from app.services.guardian_pro import eligibility, policy
 from app.services.matchtrader_api import schemas
 
 PREFIX = "TALITRADE_GUARDIAN_PRO_"
@@ -16,12 +15,23 @@ MAX_TICKETS = 5
 
 
 class Halt(Exception):
-    """Fixed, safe reasons only. Never pass provider responses here."""
+    """Fixed, safe reasons only. Never pass provider responses here.
+
+    The audit trail keeps ``cause`` when it says more than the text shown to the trader.
+    """
+    def __init__(self, reason, cause=None):
+        super().__init__(reason)
+        self.cause = cause or reason
 
 
-def require(condition, reason="Account evidence changed. Check Match-Trader before restarting."):
+def require(condition, reason="Account evidence changed. Check Match-Trader before restarting.", cause=None):
     if not condition:
-        raise Halt(reason)
+        raise Halt(reason, cause)
+
+
+def approval_digest(cfg):
+    """Identifies one exact approval record. Consent and control events carry the same value."""
+    return policy._digest(json.dumps(cfg, sort_keys=True, allow_nan=False))
 
 
 @dataclass(frozen=True)
@@ -35,29 +45,23 @@ class Permission:
 def _firm_clearance(account, cfg, now, until):
     """Only operator-reviewed records can describe a firm's written authorization."""
     reason = "Live protection needs current firm approval for this login and program."
-    # This pilot has one reviewed firm. An unknown alias must never inherit
-    # permission through a generic broker fallback.
-    broker = re.sub(r"[ ._-]", "", account["broker_name"].casefold())
-    host = re.sub("[^a-z]", "", account["platform_host"].casefold())
-    require(broker == "fundingpips" and "competition" not in host, reason)
     review = cfg.get("firm_clearance")
-    require(isinstance(review, dict) and review.get("hosted_matchtrader") is True, reason)
-    for key in ("id", "generation", "setup_version"):
+    try:
+        expires = eligibility.reviewed(account, review, now)
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        raise Halt(reason) from None
+    require(review.get("hosted_matchtrader") is True, reason)
+    for key in ("generation", "setup_version"):
         require(type(review.get(key)) is int and review[key] == account.get(key), reason)
-    for key in ("account_type", "broker_name", "platform_host"):
-        require(review.get(key) == account[key], reason)
-    for key in ("program", "reference"):
-        value = review.get(key)
-        require(isinstance(value, str) and value.isprintable() and 0 < len(value.strip()) <= 128, reason)
-    # Match-Trader's DEMO/REAL field does not identify a firm program. Require
-    # positive operator evidence, including an explicit competition exclusion.
-    require(review.get("firm") == "fundingpips"
-            and review["program"] in ("evaluation", "master")
-            and review.get("monthly_competition") is False, reason)
     scope = review.get("actions")
     require(scope in ("tighten_stops", "tighten_stops_and_close"), reason)
-    expires = datetime.fromisoformat(review["expires_at"].replace("Z", "+00:00"))
-    require(expires.utcoffset() is not None and expires > now, reason)
+    # The approval says what the operator checked. The saved setup says what this account is.
+    require(account.get("program") in eligibility.PROGRAMS,
+            "Live protection covers saved FundingPips Evaluation and Master accounts only. Check your account setup.",
+            "Account program is missing, unfinished or not covered.")
+    require(account["program"] == review["program"],
+            "The approved program does not match your account setup. Do not restart until it has been reviewed.",
+            "Account program differs from the approval record.")
     return min(until, expires), scope == "tighten_stops_and_close"
 
 
@@ -83,7 +87,7 @@ def permission(account, now):
         if not limits or until <= now or until.utcoffset() is None:
             raise ValueError
         until, allow_exits = _firm_clearance(account, cfg, now, until)
-        return Permission(until, limits, policy._digest(json.dumps(cfg, sort_keys=True, allow_nan=False)), allow_exits)
+        return Permission(until, limits, approval_digest(cfg), allow_exits)
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         raise Halt("This account needs current broker and operator approval for live protection.") from None
 

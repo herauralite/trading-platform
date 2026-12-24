@@ -8,6 +8,7 @@ from sqlalchemy import text
 
 from app.services import guardian_alerts
 from app.services.guardian_pro import entry_core, entry_fundingpips as gate, entry_guard, store
+from tests.entry_clearance import allow_entries
 from tests.test_firm_reset_reference_unit import account, NOW, RESET
 from tests.test_pro_service import auth, client, enabled, OWNER, OTHER
 from tests.test_pro_live_postgres import linked, pytestmark as db_marks
@@ -115,7 +116,7 @@ async def test_guard_routes_are_session_only_strict_and_default_off(enabled):
 async def test_persistent_entry_latch_and_pairing(linked, monkeypatch):
     db, _, broker, _ = linked
     monkeypatch.setenv(gate.FLAG, "true")
-    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", "1:1001")
+    allow_entries(monkeypatch, "1:1001")
     f = feed()
 
     async def gather(*args, **kwargs):
@@ -168,7 +169,7 @@ def test_unfinished_sibling_counts_only_a_realized_loss_and_lower_baseline_is_sa
 async def test_web_reads_first_after_turnoff_and_oversized_increase_refused(linked, monkeypatch):
     db, _, _, _ = linked
     monkeypatch.setenv(gate.FLAG, "true")
-    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", "1:1001")
+    allow_entries(monkeypatch, "1:1001")
     # Keep the saved firm day consistent with the database clock. A mismatched
     # day_end would make even the valid control request fail with 409.
     async with db.connect() as conn:
@@ -229,7 +230,7 @@ async def test_simultaneous_entries_are_judged_together_when_one_closed_before_t
     """
     db, _, _, _ = linked
     monkeypatch.setenv(gate.FLAG, "true")
-    monkeypatch.setenv("TALITRADE_FIRM_RESET_PILOT", "1:1001")
+    allow_entries(monkeypatch, "1:1001")
     async with db.connect() as conn:
         now = await conn.scalar(text("SELECT clock_timestamp()"))
     reset = (now-timedelta(minutes=5)).replace(second=0, microsecond=0)
