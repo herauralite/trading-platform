@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-25 Pacific · Worker review and late broker confirmations
+
+**HOLD for private acceptance and release.** The founder relayed Claude's independent clearance of [#341](https://github.com/herauralite/trading-platform/pull/341) at `d7845f951b8d4a4a6f1e1c1af365eeaada898391`. This covers the account worker cancellation change alone. Claude requested a correction on #343. Neither review changes the underlying approval requirements.
+
+- Codex [reproduced the narrow export failure](https://github.com/herauralite/trading-platform/actions/runs/51893487864) on #343 with a synthetic broker and disposable PostgreSQL 16 and 18. On each, two lost-stop intervals incorrectly passed before and after acknowledgment. The recorded-stop control passed. An earlier harness omitted dependency installation and produced no test evidence.
+- [Draft #346](https://github.com/herauralite/trading-platform/pull/346) at `2bad0cd1bb065be72e629bb277253728a19258db` changes two journal boundaries. A late confirmation remains action evidence but no longer stands in for a watch transition. [Targeted regression and independent reversions](https://github.com/herauralite/trading-platform/actions/runs/51893684178) and [scoped checks](https://github.com/herauralite/trading-platform/pull/346/checks) are separate from the #343 combined comparison. Review the three-file delta against #343. Do not merge into a frozen head.
+- Keep optional market polling off during the private monitoring exercise. Claude reports a separate market claim cancellation gap and slow shutdown when a database stops responding. Neither is cleared by the account worker verdict. Reconcile restored history independently when evidence may have been erased. No production action or live testing authorized.
+
 ### 2026-12-25 Pacific · Combined Guardian regression and private setup
 
 **HOLD for independent review and acceptance.** [QA comparison #344](https://github.com/herauralite/trading-platform/pull/344) compares #343 at `7c799f8a372e56ede23195a1318779b4dbe82fde` with an isolated copy of main at `af1cadd72e82cbcffb552a26f17ad232b424120d`. Leave #341 and #343 unchanged for Claude. Do not merge test branches.
