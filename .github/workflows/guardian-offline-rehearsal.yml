@@ -1,0 +1,18 @@
+name: guardian-offline-rehearsal
+on:
+  push:
+    branches: [test/guardian-offline-dec25-1]
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3732a5388010498b45e4ce5826de6fce3ad28f77
+          fetch-depth: 2
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 3732a5388010498b45e4ce5826de6fce3ad28f77
+      - run: bash qa/guardian-offline/run.sh
