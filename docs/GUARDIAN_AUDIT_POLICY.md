@@ -2,6 +2,8 @@
 
 **The founder approved the retention period on December 24, 2026, subject to privacy and regulatory requirements.**
 
+This engineering policy does not provide legal advice.
+
 ## What is recorded
 
 | Table | Records | Written when |
@@ -33,7 +35,7 @@ TALITRADE_REPORT_USER=<user id> python -m scripts.guardian_audit_export <connect
 - Each export says whether it is `complete`. It lists missing revisions, requests with no broker confirmation, and stops with no cause. Records from before this change have no cause and are listed.
 - `missing_revisions` lists up to 100 missing revision numbers that **may fall in this interval**. A missing entry has no timestamp. Several adjacent intervals can therefore flag the same gap, including an interval with no events. An unresolved gap can persist after disconnection.
 - `watch_revision_conflict` means the watch is missing despite journal history, trails the journal, or reports a failed write at a revision already reached by the journal. This check reflects the current watch and can clear as it advances. Missing tables appear in `unavailable_tables`.
-- `journal_revision_conflict` flags every interval for the connection if a recorded watch transition repeats a revision or goes backwards, even if the watch later catches up. Broker readbacks can legitimately share a reservation revision and do not count as transitions.
+- `journal_revision_conflict` flags every interval for the connection if a recorded watch transition repeats a revision or goes backwards, even if the watch later catches up. Broker readbacks can legitimately share a reservation revision and do not count as transitions. A confirmation arriving after a stop cannot establish the next transition or separate a missing stop from its later acknowledgment.
 - `later_incomplete_marker` means a subsequent acknowledgment records a failed write that could have occurred within the requested interval. The preceding journal event falls before the exclusive end of the interval or is missing. The export flags the uncertainty without including the later event.
 - `sha256` covers all output fields except itself, including the checks and completeness result. Keep the expected digest separately for comparison. It cannot establish that the database was intact.
 - **Trader request:** confirm the person through their signed-in account, export only their connection, review the file, and send it only with the founder's approval.

@@ -726,3 +726,53 @@ async def test_audit_survives_duplicate_or_backward_transition(linked, monkeypat
     result = await exporter.export(OWNER, 1, start, start + timedelta(seconds=1))
     assert not result["actions"] and not result["complete"]
     assert result["checks"]["journal_revision_conflict"]
+
+
+@db_test
+@pytest.mark.parametrize("case", ["lost", "acknowledged", "recorded"])
+async def test_late_readback_does_not_hide_stop(linked, monkeypatch, case):
+    db, _, broker, _ = linked
+    monkeypatch.setattr(exporter, "engine", lambda: db)
+    await audit.startup()
+    await _arm()
+    await _move(db, broker)
+    original = broker.tighten
+    edges = []
+
+    async def stamp():
+        async with db.connect() as conn:
+            return await conn.scalar(text("SELECT clock_timestamp()"))
+
+    async def broken(conn, *args, **kwargs):
+        await conn.execute(text("SELECT 1/0"))
+
+    async def delayed(client, position, stop):
+        confirmed = await original(client, position, stop)
+        # Stop after the simulated write but before its confirmation is journalled.
+        edges.append(await stamp())
+        with monkeypatch.context() as patch:
+            if case != "recorded":
+                patch.setattr(live, "_audit", broken)
+            await live.change(OWNER, 1, "stop", 0)
+        edges.append(await stamp())
+        return confirmed
+
+    monkeypatch.setattr(broker, "tighten", delayed)
+    await live.sweep()
+    start, end = edges
+    async with db.connect() as conn:
+        assert await conn.scalar(text("""SELECT count(*) FROM guardian_pro_execution_audit
+            WHERE connection_id=1 AND event_kind='broker_readback' AND revision=2
+            AND occurred_at>=:end"""), {"end": end}) == 1
+    if case == "acknowledged":
+        await sql(db, "UPDATE guardian_pro_live SET checked_at=now()-interval '60 seconds'")
+        await live.change(OWNER, 1, "acknowledge", 3)
+    out = await exporter.export(OWNER, 1, start, end)
+    if case == "recorded":
+        assert [e["event_kind"] for e in out["actions"]] == ["owner_stop"]
+        assert out["complete"]
+    else:
+        assert not out["actions"]
+        assert not out["complete"]
+        assert out["checks"]["missing_revisions"] == [3]
+        assert out["checks"]["later_incomplete_marker"] is (case == "acknowledged")
