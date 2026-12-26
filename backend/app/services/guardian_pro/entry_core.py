@@ -43,14 +43,14 @@ def attempts(rows, positions, now):
     """Combine partial fills by ticket, then group simultaneous opens across symbols.
 
     The window is anchored at the first entry, never extended. An entry after
-    the first completed leg is a new attempt even inside the five-second window.
+    the first realized fill is a new attempt even inside the five-second window.
 
     An attempt with a position still open is not finished, so a gain in it settles nothing.
     A loss already realized in it counts at once, dated from its last losing fill. Otherwise
     one small open leg would hide every loss closed beside it.
     """
     require(len(rows) + len(positions) <= MAX_ROWS)
-    tickets, lost_at = {}, {}
+    tickets, lost_at, first_close = {}, {}, {}
     with localcontext() as ctx:
         ctx.prec = 100
         for r in rows:
@@ -59,6 +59,8 @@ def attempts(rows, positions, now):
                     and net.is_finite() and abs(net) < 10**19 and net.as_tuple().exponent >= -20)
             leg = tickets.setdefault(pid, [start, end, Decimal(0), r["symbol"]])
             require(leg[0] == start and leg[3] == r["symbol"])
+            # A later fill changes settlement time, never the boundary for grouping new entries.
+            first_close[pid] = min(first_close.get(pid, end), end)
             leg[1] = max(end, leg[1])
             leg[2] += net
             if net < 0:
@@ -76,7 +78,7 @@ def attempts(rows, positions, now):
             if not groups or start - groups[-1][0] > GROUP or start >= groups[-1][1]:
                 groups.append([start, end, end, Decimal(0), False, None])
             g = groups[-1]
-            g[1], g[2], g[3], g[4] = min(g[1], end), max(g[2], end), g[3]+net, g[4] or pid in open_ids
+            g[1], g[2], g[3], g[4] = min(g[1], first_close.get(pid, end)), max(g[2], end), g[3]+net, g[4] or pid in open_ids
             if pid in lost_at:
                 g[5] = max(lost_at[pid], g[5] or lost_at[pid])
         return sorted((lost if partial else end, net) for _, _, end, net, partial, lost in groups
