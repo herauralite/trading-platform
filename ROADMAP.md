@@ -164,6 +164,15 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-25 Pacific · Guardian combined regression
+
+**HOLD for independent review and private acceptance.** Codex ran synthetic QA on [#337](https://github.com/herauralite/trading-platform/pull/337) at `d24fc0e1430e03af7d7395087f90ddb24d32a8b6`, which includes both frozen heads. [#338](https://github.com/herauralite/trading-platform/pull/338) is an evidence-only comparison against a separate copy of `af1cadd72e82cbcffb552a26f17ad232b424120d`. Do not merge it. See its description for the outcome and counts of the combined runs. No production, customer or provider access. Repeat regression if the release tree changes.
+
+- All three disposable checks (Guardian, E8 and signed sign-in) ran successfully. Isolated Chromium passed 4/4. Revision 2.1 contracts passed including 279 JS tests. Both push and PR scans passed. [Python 3.13.18 suites](https://github.com/herauralite/trading-platform/actions/runs/51881178728) complement the standard [Python 3.12 suites](https://github.com/herauralite/trading-platform/actions/runs/51881238020).
+- [Recovery](https://github.com/herauralite/trading-platform/actions/runs/51881407599/job/160401365280) passed both cases on PostgreSQL 18. A restored daily cap retained its lock through the old SQL and Guardian schema code at `af1cadd7` and forward again. A backup preceding the lock still requires the guard off until verified reset. This is a disposable schema rehearsal only.
+- **Load test correction.** Discard the first 95.8% monitoring figure. The stock fixture omits the synthetic browser clearance now required by #335. Its oldest ledger reached 124.9 seconds on the ordinary schedule. Use the [QA-only fixture](https://github.com/herauralite/trading-platform/commit/b28555ec01e1a6159d1a5c04e69841a9ca36c77e) for this candidate. It checks every healthy account reached the guarded path. The [verification jobs](https://github.com/herauralite/trading-platform/actions/runs/51881743624) check the backend tree is unchanged, run steady and rough cases, verify TLS startup and shutdown twice per Python version and repeat control mutations. The first mutation runner misclassified an expected logged error as a test error despite the intended assertion failing.
+- The monitoring percentage measures the worker's freshness check. It cannot establish permission to enter, fills, protection across unpaired browsers or provider acceptance. Keep the provider, individual account, audit, independent review and founder gates. No release PR or deployment authorization.
+
 ### 2026-12-25 Pacific · Guardian review follow-up
 
 **HOLD. Codex review of Claude's changes. Both frozen heads need changes.** The founder assigned remediation to Codex. [Draft #337](https://github.com/herauralite/trading-platform/pull/337) at `d24fc0e1430e03af7d7395087f90ddb24d32a8b6` stacks on #335 for review only. Do not merge into either frozen branch. No deployment, rollout or broker actions.
