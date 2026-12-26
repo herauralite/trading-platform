@@ -1,0 +1,107 @@
+name: guardian-343-private-start
+on:
+  push:
+    branches: [test/guardian-343-private-start-dec25]
+permissions:
+  contents: read
+jobs:
+  startup:
+    name: startup-python-${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13.18"]
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: smoke
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7c799f8a372e56ede23195a1318779b4dbe82fde
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -q -r requirements.txt && python -VV && git rev-parse HEAD
+      - name: Turn on TLS with a private CA that has no keyUsage, like Railway's image
+        run: |
+          mkdir /tmp/c && cd /tmp/c
+          printf '[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=v3\n[dn]\nCN=root-ca\n[v3]\nbasicConstraints=critical,CA:TRUE\nsubjectKeyIdentifier=hash\n' > ca.cnf
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.crt -config ca.cnf
+          openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj /CN=localhost
+          printf 'subjectAltName=DNS:localhost\nauthorityKeyIdentifier=keyid\n' > leaf.ext
+          openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -out server.crt -extfile leaf.ext
+          D=${{ job.services.postgres.id }}
+          docker cp server.crt $D:/tmp/server.crt; docker cp server.key $D:/tmp/server.key
+          docker exec $D sh -c 'chown postgres:postgres /tmp/server.*; chmod 600 /tmp/server.key'
+          docker exec -u postgres $D psql -c "alter system set ssl_cert_file='/tmp/server.crt'" -c "alter system set ssl_key_file='/tmp/server.key'" -c "alter system set ssl=on" -c "select pg_reload_conf()"
+      - name: Exercise private settings with disposable storage and no external connections
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/smoke
+          SECRET_KEY: ci-only-not-a-secret
+          APP_BASE_URL: http://127.0.0.1:8099
+          TALITRADE_MT_API_ENABLED: "true"
+          TALITRADE_MT_API_WORKER_ENABLED: "true"
+          TALITRADE_ACCOUNT_SETUP_ENABLED: "true"
+          TALITRADE_GUARDIAN_PRO_PAPER_ENABLED: "true"
+          TALITRADE_GUARDIAN_OWNER: "7000001"
+          TALITRADE_GUARDIAN_PRO_HALT: "true"
+          TALITRADE_DB_SSL_X509_STRICT: "off"
+        run: |
+          export TALITRADE_DB_SSL_ROOT_CERT_PEM="$(cat /tmp/c/ca.crt)"
+          for round in 1 2; do
+            python - <<'PY'
+          import asyncio, base64, json, os, sys
+          def local(event, args):
+              if event in ("socket.connect", "socket.getaddrinfo"):
+                  host = args[1][0] if event == "socket.connect" else args[0]
+                  if host not in ("localhost","127.0.0.1","::1"):
+                      raise PermissionError("Offline rehearsal")
+          sys.addaudithook(local)
+          from app import main
+          from app.services.matchtrader_api import config
+          from app.services.guardian_pro import live, entry_fundingpips as fp
+          from sqlalchemy import text
+          assert not config.service_status("7000001")["accepting_connections"]
+          os.environ["TALITRADE_MT_API_PILOT_USER_IDS"]="7000001"
+          os.environ["TALITRADE_MT_TOKEN_KEYS"]=json.dumps({"v1":base64.b64encode(os.urandom(32)).decode()})
+          os.environ["TALITRADE_MT_TOKEN_KEY_ACTIVE"]="v1"
+          assert config.service_status("7000001")["accepting_connections"]
+          assert not config.service_status("7000002")["accepting_connections"]
+          os.environ[fp.FLAG]="true"
+          assert fp.enabled() and not fp.clearance(1, {}, None)
+          assert not live.enabled() and live.halted()
+          tasks={}
+          supervise=main.health.supervise_task
+          def track(task,name):
+              tasks[name]=task
+              return supervise(task,name)
+          main.health.supervise_task=track
+          async def run():
+              async with main.app.router.lifespan_context(main.app):
+                  await asyncio.sleep(3)
+                  assert (await main.health_ready()).status_code==200
+                  for name in ("mt_api_worker","guardian_pro_paper","guardian_alerts"):
+                      assert name in tasks and not tasks[name].done(), name
+                  assert "guardian_pro_live" not in tasks
+                  async with main.engine.connect() as c:
+                      assert await c.scalar(text("select to_regclass('guardian_protection_rules') is not null"))
+                      assert await c.scalar(text("select count(*) from mtapi_connections")) == 0
+              print("Private startup OK, pilot only, no accounts or live worker")
+          asyncio.run(run())
+          PY
+          done
