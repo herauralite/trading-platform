@@ -88,15 +88,30 @@ async def export(user, cid, start, end):
             # neighbouring payloads. A gap with no timestamp cannot certify a clean
             # interval between its neighbours, so conservatively flag it.
             before = after = None
-            watch_conflict = False
+            watch_conflict = journal_conflict = later_marker = False
             if not await conn.scalar(text("SELECT to_regclass('guardian_pro_live') IS NOT NULL")):
                 unavailable.append("guardian_pro_live")
             elif not unavailable:
-                before, after, journal_high = (await conn.execute(text("""
+                # Read in insertion order. Readbacks share the reservation's
+                # revision and are not new watch transitions. Return only flags
+                # about the surrounding journal, never out-of-window payloads.
+                before, after, journal_high, journal_conflict, later_marker = (await conn.execute(text("""
+                    WITH history AS (
+                        SELECT revision, occurred_at, event_kind,
+                               details->>'audit_incomplete' = 'true' AS incomplete,
+                               lag(occurred_at) OVER (ORDER BY event_id) AS previous_at,
+                               max(revision) FILTER (WHERE event_kind <> 'broker_readback')
+                                   OVER (ORDER BY event_id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+                                   AS prior_high
+                        FROM guardian_pro_execution_audit WHERE connection_id=:id
+                    )
                     SELECT coalesce(max(revision) FILTER (WHERE occurred_at < :start), 0),
                            min(revision) FILTER (WHERE occurred_at >= :end),
-                           coalesce(max(revision), 0)
-                    FROM guardian_pro_execution_audit WHERE connection_id=:id
+                           coalesce(max(revision), 0),
+                           coalesce(bool_or(event_kind <> 'broker_readback' AND revision <= prior_high), false),
+                           coalesce(bool_or(incomplete AND occurred_at >= :end
+                                            AND (previous_at IS NULL OR previous_at < :end)), false)
+                    FROM history
                 """), params)).one()
                 watch = (await conn.execute(text("""
                     SELECT revision, reason = :gap AS incomplete FROM guardian_pro_live
@@ -122,6 +137,8 @@ async def export(user, cid, start, end):
     checks = review(actions, before=before, after=after)
     checks["unavailable_tables"] = unavailable
     checks["watch_revision_conflict"] = watch_conflict
+    checks["journal_revision_conflict"] = journal_conflict
+    checks["later_incomplete_marker"] = later_marker
     body.update(checks=checks, complete=not any(checks.values()))
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return dict(body, sha256=digest)

@@ -640,7 +640,7 @@ async def test_export_watch_conflict_is_scoped_to_one_connection(linked, monkeyp
     monkeypatch.setattr(exporter, "engine", lambda: db)
     await audit.startup()
     await sql(db, """INSERT INTO guardian_pro_execution_audit(connection_id,revision,event_kind,details)
-        VALUES (2, 99, 'owner_review', '{}')""")
+        VALUES (2, 99, 'owner_review', '{}'), (2, 98, 'owner_review', '{"audit_incomplete":true}')""")
     start = datetime.now(timezone.utc) - timedelta(minutes=1)
     end = start + timedelta(minutes=2)
     for armed in (False, True):
