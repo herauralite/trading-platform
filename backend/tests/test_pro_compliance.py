@@ -588,3 +588,66 @@ def test_export_caps_unexplained_edge_gaps_without_materializing_the_range():
     assert not any(exporter.review([], before=4, after=5).values())
     events = [dict(revision=n, event_kind="owner_review", details={}) for n in (3, 5)]
     assert exporter.review(events, before=2, after=4)["missing_revisions"] == [4]
+
+
+@db_test
+@pytest.mark.parametrize("damage", ["missing_row", "recreated_table", "rewound", "reused_revision"])
+async def test_export_requires_consistent_watch_after_lost_stop(linked, monkeypatch, damage):
+    db, _, broker, _ = linked
+    monkeypatch.setattr(exporter, "engine", lambda: db)
+    await audit.startup()
+    await _arm()
+    if damage in ("rewound", "reused_revision"):
+        # Partial restore left an active watch at revision 1 but newer journal rows.
+        high = 3 if damage == "rewound" else 2
+        await sql(db, """INSERT INTO guardian_pro_execution_audit(connection_id,revision,event_kind,details)
+            SELECT 1, n, 'owner_review', '{}' FROM generate_series(2, :high) AS n""", high=high)
+
+    async def broken(conn, *args, **kwargs):
+        await conn.execute(text("SELECT 1/0"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(live, "_audit", broken)
+        patch.setenv(live.PREFIX + "HALT", "true")
+        await _move(db, broker)
+        await live.sweep()
+    async with db.connect() as conn:
+        assert (await conn.execute(text(
+            "SELECT revision,reason FROM guardian_pro_live WHERE connection_id=1"))).one() == (2, live._AUDIT_GAP)
+        end = await conn.scalar(text("SELECT clock_timestamp()"))
+    start = end - timedelta(hours=1)
+    if damage in ("missing_row", "recreated_table"):
+        assert not (await exporter.export(OWNER, 1, start, end))["complete"]
+        if damage == "missing_row":
+            await sql(db, "DELETE FROM guardian_pro_live WHERE connection_id=1")
+        else:
+            await sql(db, "DROP TABLE guardian_pro_live")
+            await live.ensure_schema()
+    out = await exporter.export(OWNER, 1, start, end)
+    assert not out["complete"]
+    assert out["checks"]["watch_revision_conflict"] is True
+    assert not out["checks"]["unavailable_tables"]
+    assert out["checks"]["missing_revisions"] == []
+    # No neighbouring event contents should leak into a later, empty interval.
+    empty = await exporter.export(OWNER, 1, end, end + timedelta(hours=1))
+    assert not empty["complete"] and not empty["actions"]
+    assert not broker.writes
+
+
+@db_test
+async def test_export_watch_conflict_is_scoped_to_one_connection(linked, monkeypatch):
+    db, _, _, _ = linked
+    monkeypatch.setattr(exporter, "engine", lambda: db)
+    await audit.startup()
+    await sql(db, """INSERT INTO guardian_pro_execution_audit(connection_id,revision,event_kind,details)
+        VALUES (2, 99, 'owner_review', '{}')""")
+    start = datetime.now(timezone.utc) - timedelta(minutes=1)
+    end = start + timedelta(minutes=2)
+    for armed in (False, True):
+        if armed:
+            await _arm()
+        out = await exporter.export(OWNER, 1, start, end)
+        assert out["complete"] and out["checks"]["watch_revision_conflict"] is False
+        assert [a["revision"] for a in out["actions"]] == ([1] if armed else [])
+    with pytest.raises(read_models.NotFound):
+        await exporter.export(OTHER, 1, start, end)

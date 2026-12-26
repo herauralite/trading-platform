@@ -31,7 +31,9 @@ TALITRADE_REPORT_USER=<user id> python -m scripts.guardian_audit_export <connect
 
 - It is read-only. It returns one owner's connection and the service-wide switches, never another connection.
 - Each export says whether it is `complete`. It lists missing revisions, requests with no broker confirmation, and stops with no cause. Records from before this change have no cause and are listed.
-- `sha256` covers the exported interval. Save it with the file to show later that the file did not change. It does not prove the database was unchanged.
+- `missing_revisions` lists up to 100 missing revision numbers that **may fall in this interval**. A missing entry has no timestamp. Several adjacent intervals can therefore flag the same gap, including an interval with no events. An unresolved gap can persist after disconnection.
+- `watch_revision_conflict` means the watch is missing despite journal history, trails the journal, or reports a failed write at a revision already reached by the journal. This affects every interval for that connection. Reconcile the watch and journal before relying on the export. Missing tables are reported separately in `unavailable_tables`.
+- `sha256` covers all output fields except itself, including the checks and completeness result. Keep the expected digest separately for comparison. It cannot establish that the database was intact.
 - **Trader request:** confirm the person through their signed-in account, export only their connection, review the file, and send it only with the founder's approval.
 - **Provider request:** founder approval first. Share the shortest interval that answers the question.
 - Store exports privately. Never put one in GitHub or chat.
