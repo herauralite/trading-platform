@@ -1,0 +1,71 @@
+name: guardian-343-recovery-check
+on:
+  push:
+    branches: [test/guardian-343-recovery-dec25]
+permissions:
+  contents: read
+jobs:
+  recovery:
+    # 16 keeps the original check name. 18 is the major version production runs on.
+    name: post-fault-recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          ref: e5ffb1a23de485c479353d5971982fc0e7d90049
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = e5ffb1a23de485c479353d5971982fc0e7d90049
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.18"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pytest-asyncio aiosqlite
+      - name: Five healthy accounts with sixty stalled peers
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('../qa/guardian-monitoring-load.py')
+          s=p.read_text()
+          s=s.replace("        if not ROUGH:", """        if 80 <= now-start < 90:
+                      faults['forced_503'] += 1
+                      return httpx.Response(503)
+                  if now-start >= 90 or not ROUGH:""")
+          anchor="                    watch[ok] += 1"
+          s=s.replace(anchor,anchor+"""
+                              if time.monotonic()-start>=90 and not ok:
+                                  faults['last_unavailable_second']=round(time.monotonic()-start,1)
+                              if n == HEALTHY and time.monotonic()-start>=90:
+                                  remaining=await conn.scalar(text('SELECT count(*) FROM mtapi_sync_state WHERE last_error_code IS NOT NULL AND connection_id<=:n'),{'n':HEALTHY})
+                                  faults['peak_outstanding']=max(faults['peak_outstanding'],remaining)
+                                  if remaining:
+                                      faults['last_error_second']=round(time.monotonic()-start,1)""")
+          p.write_text(s)
+          PY
+          timeout 310 python ../qa/guardian-monitoring-load.py 5 200 open 60 rough
