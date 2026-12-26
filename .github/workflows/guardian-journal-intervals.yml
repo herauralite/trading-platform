@@ -1,0 +1,104 @@
+name: guardian-journal-intervals
+on:
+  push:
+    branches: [test/guardian-journal-intervals343-final]
+permissions:
+  contents: read
+jobs:
+  pytest-postgres:
+    # 16 keeps the original check name. 18 is the major version production runs on.
+    name: pytest-postgres${{ matrix.postgres != '16' && format('-{0}', matrix.postgres) || '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7c799f8a372e56ede23195a1318779b4dbe82fde
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 7c799f8a372e56ede23195a1318779b4dbe82fde
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.18"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pytest-asyncio aiosqlite
+      - name: Randomized interval model with unrelated account
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+        run: |
+          python - <<'PY'
+          import asyncio,random,json,os,hashlib
+          from datetime import datetime,timedelta,timezone
+          from sqlalchemy.ext.asyncio import create_async_engine
+          from sqlalchemy import text
+          from scripts import guardian_audit_export as x
+          
+          async def run():
+              rng=random.Random(343)
+              db=create_async_engine(os.environ['TALITRADE_TEST_DATABASE_URL'])
+              x.engine=lambda:db
+              t=datetime(2026,12,1,tzinfo=timezone.utc)
+              async with db.begin() as c:
+                  for sql in [
+                      'CREATE TABLE mtapi_connections(id int,user_id text)',
+                      "INSERT INTO mtapi_connections VALUES(1,'owner'),(2,'other')",
+                      'CREATE TABLE guardian_pro_live(connection_id int,user_id text,revision bigint,reason text)',
+                      "INSERT INTO guardian_pro_live VALUES(1,'owner',0,'ok')",
+                      'CREATE TABLE guardian_pro_execution_audit(connection_id int,event_id serial,revision bigint,occurred_at timestamptz,event_kind text,details jsonb)',
+                      'CREATE TABLE guardian_pro_control_audit(connection_id int,event_id serial,control text,occurred_at timestamptz,event_kind text,details jsonb)',
+                      """INSERT INTO guardian_pro_execution_audit(connection_id,revision,occurred_at,event_kind,details) VALUES
+                      (2,6,now(),'owner_review','{}'),(2,5,now(),'owner_review',jsonb_build_object('audit_incomplete', true))"""]:
+                      await c.execute(text(sql))
+              counts=[0,0,0]
+              for i in range(300):
+                  kind=i%3
+                  rows=[]
+                  times=sorted(rng.sample(range(1,70),rng.randint(4,13)))
+                  marker=rng.randrange(1,len(times)) if kind==1 else -1
+                  repeat=rng.randrange(1,len(times)) if kind==2 else -1
+                  rev=0
+                  for j,at in enumerate(times):
+                      rev=rev+1 if j!=repeat else max(1,rev-rng.randrange(0,rev))
+                      rows.append(dict(r=rev,t=t+timedelta(seconds=at),d=json.dumps(dict(audit_incomplete=j==marker))))
+                  async with db.begin() as c:
+                      await c.execute(text("DELETE FROM guardian_pro_execution_audit WHERE connection_id=1"))
+                      await c.execute(text("INSERT INTO guardian_pro_execution_audit(connection_id,revision,occurred_at,event_kind,details) VALUES (1,:r,:t,'owner_review',CAST(:d AS jsonb))"),rows)
+                      await c.execute(text('UPDATE guardian_pro_live SET revision=:r WHERE connection_id=1'),dict(r=rev))
+                  for _ in range(5):
+                      left,right=sorted(rng.sample(range(0,76),2))
+                      out=await x.export('owner',1,t+timedelta(seconds=left),t+timedelta(seconds=right))
+                      overlap=kind==1 and times[marker]>=left and times[marker-1]<right
+                      assert out['complete']==(kind!=2 and not overlap),(i,left,right,out['checks'])
+                      assert out['checks']['journal_revision_conflict']==(kind==2)
+                      assert out['checks']['later_incomplete_marker']==(kind==1 and times[marker]>=right and times[marker-1]<right)
+                      assert [e['revision'] for e in out['actions']]==[r['r'] for r,at in zip(rows,times) if left<=at<right]
+                      digest=out.pop('sha256')
+                      assert hashlib.sha256(json.dumps(out,sort_keys=True,separators=(',',':')).encode()).hexdigest()==digest
+                      counts[kind]+=1
+              print('RANDOM_EXPORTS_PASS clean acknowledged rewound',counts,flush=True)
+              await db.dispose()
+          
+          asyncio.run(run())
+          PY
