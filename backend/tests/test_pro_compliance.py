@@ -651,3 +651,78 @@ async def test_export_watch_conflict_is_scoped_to_one_connection(linked, monkeyp
         assert [a["revision"] for a in out["actions"]] == ([1] if armed else [])
     with pytest.raises(read_models.NotFound):
         await exporter.export(OTHER, 1, start, end)
+
+
+@db_test
+@pytest.mark.parametrize("case", ["acknowledge", "catch_up"])
+async def test_audit_survives_watch_progress(linked, monkeypatch, case):
+    db, _, broker, _ = linked
+    monkeypatch.setattr(exporter, "engine", lambda: db)
+    await audit.startup()
+
+    async def stamp():
+        async with db.connect() as conn:
+            return await conn.scalar(text("SELECT clock_timestamp()"))
+
+    start = await stamp()
+    await _arm()
+    await live.change(OWNER, 1, "stop", 1)
+    await _arm(2)
+    before = await stamp()
+    assert (await exporter.export(OWNER, 1, start, before))["complete"]
+    if case == "acknowledge":
+        await sql(db, "UPDATE guardian_pro_live SET revision=2 WHERE connection_id=1")
+
+    async def broken(conn, *args, **kwargs):
+        await conn.execute(text("SELECT 1/0"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(live, "_audit", broken)
+        await live.change(OWNER, 1, "stop", 0)
+    end = await stamp()
+    assert not (await exporter.export(OWNER, 1, start, end))["complete"]
+    if case == "acknowledge":
+        await sql(db, "UPDATE guardian_pro_live SET checked_at=now()-interval '60 seconds'")
+        await live.change(OWNER, 1, "acknowledge", 3)
+    else:
+        await sql(db, "UPDATE guardian_pro_live SET status='active', revision=1 WHERE connection_id=1")
+        await live.change(OWNER, 1, "stop", 1)
+        await _arm(2)
+
+    whole = await exporter.export(OWNER, 1, start, end)
+    narrow = await exporter.export(OWNER, 1, before, end)
+    assert [e["revision"] for e in whole["actions"]] == [1, 2, 3]
+    assert narrow["actions"] == []
+    assert not whole["complete"] and not narrow["complete"]
+    for out in (whole, narrow):
+        checks = out["checks"]
+        assert checks["journal_revision_conflict"] is (case == "catch_up")
+        assert checks["later_incomplete_marker"] is (case == "acknowledge")
+        assert not checks["incomplete_events"] and not checks["watch_revision_conflict"]
+        digest = out.pop("sha256")
+        assert hashlib.sha256(json.dumps(out, sort_keys=True, separators=(",", ":")).encode()).hexdigest() == digest
+    if case == "acknowledge":
+        async with db.connect() as conn:
+            previous, marker = (await conn.execute(text("""
+                SELECT max(occurred_at) FILTER (WHERE revision=3), max(occurred_at)
+                FROM guardian_pro_execution_audit WHERE connection_id=1"""))).one()
+        assert (await exporter.export(OWNER, 1, start, previous))["complete"]
+        assert not (await exporter.export(OWNER, 1, before, marker))["complete"]
+        assert (await exporter.export(OWNER, 1, marker + timedelta(microseconds=1),
+                                      marker + timedelta(seconds=1)))["complete"]
+    assert not broker.writes
+
+
+@db_test
+@pytest.mark.parametrize("revision", [1, 0])
+async def test_audit_survives_duplicate_or_backward_transition(linked, monkeypatch, revision):
+    db, _, _, _ = linked
+    monkeypatch.setattr(exporter, "engine", lambda: db)
+    await audit.startup()
+    await _arm()
+    start = datetime.now(timezone.utc) + timedelta(hours=1)
+    await sql(db, """INSERT INTO guardian_pro_execution_audit(connection_id,revision,event_kind,details)
+        VALUES (1,:revision,'owner_review','{}')""", revision=revision)
+    result = await exporter.export(OWNER, 1, start, start + timedelta(seconds=1))
+    assert not result["actions"] and not result["complete"]
+    assert result["checks"]["journal_revision_conflict"]
