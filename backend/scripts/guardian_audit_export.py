@@ -99,14 +99,16 @@ async def export(user, cid, start, end):
                     WITH history AS (
                         SELECT revision, occurred_at, event_kind,
                                details->>'audit_incomplete' = 'true' AS incomplete,
-                               lag(occurred_at) OVER (ORDER BY event_id) AS previous_at,
+                               max(occurred_at) FILTER (WHERE event_kind <> 'broker_readback')
+                                   OVER (ORDER BY event_id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+                                   AS previous_at,
                                max(revision) FILTER (WHERE event_kind <> 'broker_readback')
                                    OVER (ORDER BY event_id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
                                    AS prior_high
                         FROM guardian_pro_execution_audit WHERE connection_id=:id
                     )
                     SELECT coalesce(max(revision) FILTER (WHERE occurred_at < :start), 0),
-                           min(revision) FILTER (WHERE occurred_at >= :end),
+                           min(revision) FILTER (WHERE occurred_at >= :end AND event_kind <> 'broker_readback'),
                            coalesce(max(revision), 0),
                            coalesce(bool_or(event_kind <> 'broker_readback' AND revision <= prior_high), false),
                            coalesce(bool_or(incomplete AND occurred_at >= :end
