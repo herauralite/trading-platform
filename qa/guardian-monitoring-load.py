@@ -8,7 +8,7 @@ process and database cost. Measured after a 20 second start. Use at least 200 se
 routine history pass. Hung accounts never answer until the client's 15 second timeout, and only the
 healthy ones are reported. "rough" replaces the fixed delay with 0.1 to 3 second replies, answers 1% with a
 rate limit and 2% with a server error, closes and opens positions, and keeps ten slow queries running on the
-same connection pool. "crash" kills the worker half way without releasing its leases, waits five seconds and
+same connection pool. "crash" simulates a killed worker by restoring abandoned leases, waits five seconds and
 starts another. It changes no limit and contacts no provider.
 """
 import asyncio
@@ -50,7 +50,25 @@ async def main(patch):
     for name in ("ENABLED", "WORKER_ENABLED"):
         patch.setenv("TALITRADE_MT_API_"+name, "true")
     patch.setenv("TALITRADE_MT_API_INITIAL_BACKFILL_DAYS", "0")
-    patch.setenv("TALITRADE_DISCIPLINE", base.ALICE)
+    patch.setenv("TALITRADE_GUARDIAN_OWNER", base.ALICE)
+    # Only for these synthetic accounts. A flag alone no longer selects the guarded schedule.
+    from datetime import datetime, timedelta, timezone
+    expires = (datetime.now(timezone.utc) + timedelta(seconds=SECONDS + 600)).isoformat()
+    patch.setenv(pips.CLEARANCE, json.dumps({
+        str(n): dict(id=n, account_type="DEMO", broker_name="FundingPips", platform_host="load.example.invalid",
+                     firm="fundingpips", program="evaluation", monthly_competition=False,
+                     reference="synthetic-load-only", expires_at=expires, browser_entry_pauses=True)
+        for n in range(1, ACCOUNTS+1)}))
+    seen_guarded = set()
+    original_guarded = engine._guarded_ledgers
+
+    def observe_guarded(opened, connection_id):
+        authorized = original_guarded(opened, connection_id)
+        if authorized:
+            seen_guarded.add(connection_id)
+        return authorized
+
+    patch.setattr(engine, "_guarded_ledgers", observe_guarded)
     patch.setenv(pips.FLAG, "true")
     patch.setenv("TALITRADE_FIRM_RESET_PILOT", ",".join(f"{n}:{base.ALICE}" for n in range(1, ACCOUNTS+1)))
     patch.setattr(pro_store, "enabled", lambda: True)
@@ -59,13 +77,19 @@ async def main(patch):
     store, broker, calls = SqlStore(lambda: db), FakeBroker(), Counter()
     windows, peaks, refusals, faults = defaultdict(deque), Counter(), Counter(), Counter()
     started = time.monotonic()
+    denied = Counter()
     reserve = ratelimit.AccountRateBudget.reserve
 
     def counted(self, path, **kw):
         try:
             return reserve(self, path, **kw)
         except ratelimit.BudgetExhausted:
-            refusals["start" if time.monotonic()-started < WARM else "steady"] += 1
+            phase = "start" if time.monotonic()-started < WARM else "steady"
+            refusals[phase] += 1
+            blocked = any(self._blocked_until.get(key, 0) > self._clock() for key in (path, "*"))
+            reason = "backoff" if blocked else "budget"
+            resource_name = path.rsplit("/", 1)[-1] if path in ratelimit.ENDPOINT_LIMITS_PER_MINUTE else "other"
+            denied[f"{phase}/{reason}/{resource_name}"] += 1
             raise
 
     patch.setattr(ratelimit.AccountRateBudget, "reserve", counted)
@@ -167,6 +191,7 @@ async def main(patch):
     await asyncio.wait({task}, timeout=SECONDS/2 if CRASH else SECONDS)
     if CRASH and not task.done():
         task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
         await worker.stop_running()
         # A clean stop released the leases. Put them back as a killed process would have left them.
         async with db.begin() as conn:
@@ -184,27 +209,32 @@ async def main(patch):
     await asyncio.gather(watcher, *contention)
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
+    await worker.stop_running()
     minutes = (time.monotonic()-start)/60
     async with db.connect() as conn:
         gap = await conn.scalar(text("""SELECT max(extract(epoch FROM gap)) FROM (SELECT observed_at-lag(observed_at)
             OVER (PARTITION BY connection_id ORDER BY observed_at) AS gap FROM mtapi_balance_samples WHERE connection_id<=:n) s"""), {"n": HEALTHY})
         errors = await conn.scalar(text("SELECT count(*) FROM mtapi_sync_state WHERE last_error_code IS NOT NULL AND connection_id<=:n"), {"n": HEALTHY})
     await db.dispose()
+    covered = len(seen_guarded.intersection(range(1, HEALTHY + 1)))
+    if covered != HEALTHY or not sum(watch.values()) or not calls["steady"]:
+        sys.exit(f"Invalid measurement: guarded {covered}/{HEALTHY}, observations {sum(watch.values())}.")
     steady = max(1/60, minutes-WARM/60)
-    print(json.dumps({"healthy": HEALTHY, "hung": HUNG, "positions": "open" if OPEN else "flat", "seconds": round(minutes*60),
+    print(json.dumps({"guarded_healthy": covered, "healthy": HEALTHY, "hung": HUNG, "positions": "open" if OPEN else "flat", "seconds": round(minutes*60),
         "oldest_reading_s": {k: round(v, 1) for k, v in sorted(oldest.items())},
         "operational_pct": round(100*watch[True]/max(1, sum(watch.values())), 1), "resources_in_error": errors,
         "longest_equity_gap_s": round(float(gap or 0), 1), "faults": dict(faults),
         "crash_to_unverified_s": round(down[1]-down[0], 1) if len(down) > 1 else None,
         "crash_to_recovered_s": round(down[2]-down[0], 1) if len(down) > 2 else None,
         "requests_per_account_min": round(calls["steady"]/steady/HEALTHY, 1), "peak_requests_any_60s": dict(sorted(peaks.items())),
-        "refused_by_own_limiter": dict(refusals), "cpu_pct_of_one_core": round(100*(time.process_time()-cpu)/(minutes*60), 1),
+        "refused_by_own_limiter": dict(refusals), "refusal_detail": dict(denied), "cpu_pct_of_one_core": round(100*(time.process_time()-cpu)/(minutes*60), 1),
         "peak_memory_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/(1024**2 if sys.platform == "darwin" else 1024))}))
 
 
 if __name__ == "__main__":
     url = make_url(os.environ["TALITRADE_TEST_DATABASE_URL"])
-    if url.host not in ("127.0.0.1", "localhost") or not ("test" in url.database or "disposable" in url.database):
+    if url.query or not url.database or url.host not in ("127.0.0.1", "localhost") or not ("test" in url.database or "disposable" in url.database):
         sys.exit("Loopback test database only.")
     with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("DATABASE_URL", os.environ["TALITRADE_TEST_DATABASE_URL"])
         asyncio.run(main(patch))
