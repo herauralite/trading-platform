@@ -1,0 +1,116 @@
+name: guardian-readback-before
+on:
+  push:
+    branches: [test/guardian-readback-before-dec25]
+permissions:
+  contents: read
+jobs:
+  reports:
+    # 16 keeps the original check name. 18 is the major version production runs on.
+    name: late-readback
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          ref: 7c799f8a372e56ede23195a1318779b4dbe82fde
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 7c799f8a372e56ede23195a1318779b4dbe82fde
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.18"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pytest-asyncio aiosqlite
+      - name: Reproduce late readback on #343
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+        run: |
+          cat >> tests/test_pro_compliance.py <<'PY'
+          
+          
+          @db_test
+          @pytest.mark.parametrize("case", ["lost", "acknowledged", "recorded"])
+          async def test_late_readback_does_not_hide_stop(linked, monkeypatch, case):
+              db, _, broker, _ = linked
+              monkeypatch.setattr(exporter, "engine", lambda: db)
+              await audit.startup()
+              await _arm()
+              await _move(db, broker)
+              original = broker.tighten
+              edges = []
+          
+              async def stamp():
+                  async with db.connect() as conn:
+                      return await conn.scalar(text("SELECT clock_timestamp()"))
+          
+              async def broken(conn, *args, **kwargs):
+                  await conn.execute(text("SELECT 1/0"))
+          
+              async def delayed(client, position, stop):
+                  confirmed = await original(client, position, stop)
+                  # Stop after the simulated write but before its confirmation is journalled.
+                  edges.append(await stamp())
+                  with monkeypatch.context() as patch:
+                      if case != "recorded":
+                          patch.setattr(live, "_audit", broken)
+                      await live.change(OWNER, 1, "stop", 0)
+                  edges.append(await stamp())
+                  return confirmed
+          
+              monkeypatch.setattr(broker, "tighten", delayed)
+              await live.sweep()
+              start, end = edges
+              async with db.connect() as conn:
+                  assert await conn.scalar(text("""SELECT count(*) FROM guardian_pro_execution_audit
+                      WHERE connection_id=1 AND event_kind='broker_readback' AND revision=2
+                      AND occurred_at>=:end"""), {"end": end}) == 1
+              if case == "acknowledged":
+                  await sql(db, "UPDATE guardian_pro_live SET checked_at=now()-interval '60 seconds'")
+                  await live.change(OWNER, 1, "acknowledge", 3)
+              out = await exporter.export(OWNER, 1, start, end)
+              if case == "recorded":
+                  assert [e["event_kind"] for e in out["actions"]] == ["owner_stop"]
+                  assert out["complete"]
+              else:
+                  assert not out["actions"]
+                  assert not out["complete"]
+                  assert out["checks"]["missing_revisions"] == [3]
+                  assert out["checks"]["later_incomplete_marker"] is (case == "acknowledged")
+          PY
+          python -m pytest -q tests/test_pro_compliance.py -k late_readback --tb=short --junitxml=/tmp/before.xml || test $? = 1
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases=ET.parse('/tmp/before.xml').findall('.//testcase')
+          assert len(cases)==3
+          for c in cases:
+              assert c.find('error') is None and c.find('skipped') is None
+              failure=c.find('failure')
+              if c.get('name').endswith('[recorded]'):
+                  assert failure is None
+              else:
+                  assert failure is not None and 'assert not True' in failure.text
+          PY
