@@ -344,12 +344,21 @@ class FastOps:
     """Mixed into SqlStore."""
 
     @asynccontextmanager
-    async def session(self):
+    async def session(self, *, pinned: bool = True):
         """Hold one connection for a pass. Statements issued through ``_one`` reuse it; they must
-        be awaited one at a time (a connection runs one statement at a time)."""
+        be awaited one at a time (a connection runs one statement at a time). Unpinned, each
+        statement borrows a connection, so none is held while the broker is slow."""
         current = _SESSION.get()
         if current is not None:
             yield current
+            return
+        if not pinned:
+            session = PassSession(None)
+            token = _SESSION.set(session)
+            try:
+                yield session
+            finally:
+                _SESSION.reset(token)
             return
         async with self.engine.connect() as raw:
             conn = await raw.execution_options(isolation_level="AUTOCOMMIT")
@@ -370,6 +379,10 @@ class FastOps:
                 return [dict(r) for r in (await conn.execute(text(sql), params)).mappings().all()]
         started = time.monotonic()
         try:
+            if session.conn is None:
+                async with self.engine.connect() as raw:
+                    conn = await raw.execution_options(isolation_level="AUTOCOMMIT")
+                    return [dict(r) for r in (await conn.execute(text(sql), params)).mappings().all()]
             return [dict(r) for r in (await session.conn.execute(text(sql), params)).mappings().all()]
         finally:
             session.db_calls += 1
@@ -706,18 +719,32 @@ class SqlStore(FastOps):
                 await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "connection_changed"})
         return bool(result.rowcount)
 
-    async def rotate_credential(self, connection_id: int, *, encrypt: Callable[[int], str], key_version: Callable[[str], str], token_hint: str, capabilities: dict,
+    async def rotate_credential(self, connection_id: int, *, expected_owner: str, expected_generation: int,
+                                encrypt: Callable[[int], str], key_version: Callable[[str], str], token_hint: str, capabilities: dict,
                                 account_created_ms: int | None = None) -> dict:
+        created_ms = plausible_creation_ms(account_created_ms)
         async with self.engine.begin() as conn:
+            # A sync can populate the birth timestamp after the route's ownership
+            # read. Check under the row lock before touching credentials or leases.
+            current = (await conn.execute(text("""
+                SELECT CAST(EXTRACT(EPOCH FROM account_created_at)*1000 AS BIGINT) AS created_ms
+                FROM mtapi_connections WHERE id=:id AND user_id=:owner AND generation=:generation
+                  AND status <> 'disconnected' FOR UPDATE
+            """), {"id": connection_id, "owner": expected_owner, "generation": expected_generation})).first()
+            if current is None:
+                raise StaleWriter()
+            if current.created_ms is not None and current.created_ms != created_ms:
+                raise IdentityConflict()
             row = (await conn.execute(text("""
                 UPDATE mtapi_connections
                 SET generation = generation + 1, status = 'active', status_detail = NULL, token_hint = :hint,
-                    account_created_at = COALESCE(CASE WHEN CAST(:created AS bigint) IS NULL THEN NULL ELSE to_timestamp(CAST(:created AS bigint) / 1000.0) END,
-                                                  account_created_at),
+                    account_created_at = COALESCE(account_created_at, to_timestamp(CAST(:created AS bigint) / 1000.0)),
                     capabilities = CAST(:caps AS jsonb), lease_owner = NULL, lease_expires_at = NULL,
                     next_live_sync_at = NOW(), next_history_sync_at = NOW(), updated_at = NOW()
-                WHERE id = :id AND status <> 'disconnected' RETURNING *
-            """), {"id": connection_id, "hint": token_hint, "caps": json.dumps(capabilities), "created": plausible_creation_ms(account_created_ms)})).mappings().first()
+                WHERE id = :id AND user_id = :owner AND generation = :generation
+                    AND status <> 'disconnected' RETURNING *
+            """), {"id": connection_id, "owner": expected_owner, "generation": expected_generation,
+                   "hint": token_hint, "caps": json.dumps(capabilities), "created": created_ms})).mappings().first()
             if not row:
                 raise StaleWriter()
             blob = encrypt(connection_id)
@@ -754,6 +781,13 @@ class SqlStore(FastOps):
                 RETURNING generation
             """), {"id": connection_id, "o": owner, "ttl": ttl_seconds})).first()
         return int(row[0]) if row else None
+
+    async def renew_lease(self, connection_id: int, owner: str, ttl_seconds: int) -> None:
+        """Extend a lease this owner still holds. Never revives one that expired or was released."""
+        await self._one("""
+            UPDATE mtapi_connections SET lease_expires_at = GREATEST(lease_expires_at, NOW() + make_interval(secs => CAST(:ttl AS double precision)))
+            WHERE id = :id AND lease_owner = :o AND lease_expires_at > NOW() RETURNING 1
+        """, {"id": connection_id, "o": owner, "ttl": ttl_seconds})
 
     async def release_lease(self, connection_id: int, owner: str) -> None:
         async with self.engine.begin() as conn:
@@ -802,7 +836,7 @@ class SqlStore(FastOps):
     async def due_connections(self, limit: int = 20) -> list[dict]:
         """Connections with work to do and no live lease. Requested refreshes come first."""
         return await self._one("""
-            SELECT c.id, c.next_live_sync_at <= NOW() AS live_due, c.next_history_sync_at <= NOW() AS history_due,
+            SELECT c.id, c.user_id, c.next_live_sync_at <= NOW() AS live_due, c.next_history_sync_at <= NOW() AS history_due,
                    COALESCE(r.state IN ('queued', 'running'), FALSE) AS sync_requested
             FROM mtapi_connections c LEFT JOIN mtapi_sync_requests r ON r.connection_id = c.id
             WHERE c.status = 'active'
@@ -1230,13 +1264,14 @@ async def guardian_state(store, opened):
         return None
     rows = await store._one("""
         SELECT now() AS observed, p.fast_since, a.snapshot_at AS summary_at,
-               t.last_attempt_at AS history_at, s.snapshot_at AS positions_at,
+               t.last_attempt_at AS history_at, l.last_attempt_at AS ledgers_at, s.snapshot_at AS positions_at,
                EXISTS (SELECT 1 FROM mtapi_history_intervals h WHERE h.connection_id=c.id
                        AND h.status='queued' AND h.kind IN ('backfill','reconcile')) AS catchup,
                x.external_id, x.volume
         FROM telegram_guardian_pilot p JOIN mtapi_connections c ON c.user_id=p.user_id
         LEFT JOIN mtapi_sync_state a ON a.connection_id=c.id AND a.resource='summary'
         LEFT JOIN mtapi_sync_state t ON t.connection_id=c.id AND t.resource='closed_positions'
+        LEFT JOIN mtapi_sync_state l ON l.connection_id=c.id AND l.resource='ledgers'
         LEFT JOIN mtapi_sync_state s ON s.connection_id=c.id AND s.resource='positions'
         LEFT JOIN mtapi_positions x ON x.connection_id=c.id
         WHERE p.user_id=:u AND p.enabled_since IS NOT NULL AND p.fast_since IS NOT NULL

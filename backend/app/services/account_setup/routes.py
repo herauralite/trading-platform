@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from app.core import ingest_auth
 from app.routers.discipline import is_single_founder
+from app.services import guardian_alerts
 from app.core.ingest_auth import Principal
 from app.services.account_setup import config, schemas
 from app.services.account_setup.store import Conflict, InvalidProgram, NotFound, SetupStore
@@ -67,7 +68,8 @@ async def save_profile(connection_id: int, body: schemas.SaveBody, response: Res
         raise HTTPException(status_code=422, detail={"message": "These answers could not be saved.",
                                                      "fields": sorted({".".join(str(p) for p in e["loc"]) for e in exc.errors()})}) from None
     lower = profile.firmRules and profile.firmRules.overallRef == "lower"
-    if (profile.trial or profile.preset or profile.programChoice or lower) and not is_single_founder(principal.user_id):
+    if (profile.trial or profile.preset or profile.programChoice or lower) and not (
+            is_single_founder(principal.user_id) or principal.user_id == guardian_alerts.owner()):
         raise HTTPException(422, "Unsupported account rules")
     if lower and profile.firmRules.overallMode != "static":
         raise HTTPException(422, "Both observations require a fixed floor")

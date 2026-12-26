@@ -304,7 +304,7 @@ async def test_watch_only_promotes_healthy_idle_history_postgresql(monkeypatch, 
             assert await schedule(conn)
             assert not await schedule(conn)
             assert await conn.scalar(text("SELECT history_requested_at FROM mtapi_connections WHERE id=1")) is None
-        assert await sql.due_connections() == [dict(id=1, history_due=True, live_due=False, sync_requested=False)]
+        assert await sql.due_connections() == [dict(id=1, user_id="1001", history_due=True, live_due=False, sync_requested=False)]
     finally:
         async with db.begin() as conn:
             await conn.execute(text(f"DROP SCHEMA {schema} CASCADE"))
