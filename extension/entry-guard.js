@@ -18,7 +18,11 @@
   // Only the selected account in the header. A position, history row or secondary
   // menu item may contain another valid account number.
   function activeDemo(){
-    const roots=document.querySelectorAll('button[data-testid="active-account-button"]')
+    // A frame can outlive a change of the selected account. Read the same header
+    // before and after the reply and at each entry. Never trust a frame's own labels.
+    let page
+    try{page=window.top.document}catch{return null}
+    const roots=page.querySelectorAll('button[data-testid="active-account-button"]')
     if(roots.length!==1)return null
     const visible=el=>el&&!el.closest('[hidden],[aria-hidden="true"],[inert]')&&
       el.getClientRects().length>0&&getComputedStyle(el).visibility==='visible'&&
@@ -34,7 +38,6 @@
   }
   function current(){
     if(state!=='clear')return state
-    if(inFrame)return performance.now()>=expires||Date.now()>=wallExpiry?'unverified':state
     if(!matched||activeDemo()!==matched){matched=null;state='account';return state}
     return performance.now()>=expires||Date.now()>=wallExpiry?'unverified':state
   }
@@ -127,13 +130,15 @@
     const n=++seq, started=performance.now(), wallStart=Date.now()
     let d, login
     try{
-      login=inFrame?null:activeDemo()
+      login=activeDemo()
       d=await chrome.runtime.sendMessage(inFrame?{type:'TALI_GUARD_FRAME'}:{type:'TALI_GUARD_READ',login})
     }catch{}
     if(n!==seq)return
     if(inFrame){
       const left=d?.state==='clear'&&Number.isFinite(d.left)?Math.min(d.left,FRAME_LEASE):0
       state=['off','unpaired'].includes(d?.state)?d.state:left>0?'clear':'unverified'
+      matched=left>0&&login&&activeDemo()===login?login:null
+      if(state==='clear'&&!matched)state='account'
       expires=started+left
       wallExpiry=wallStart+left
       return

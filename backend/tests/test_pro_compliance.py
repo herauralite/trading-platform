@@ -264,6 +264,13 @@ async def test_a_reason_lost_to_a_failed_journal_write_is_recorded_at_review(lin
     assert state["status"] == "review"
     await live.change(OWNER, 1, "acknowledge", state["revision"])
     last = (await _history(db))[-1]
+    monkeypatch.setattr(exporter, "engine", lambda: db)
+    async with db.connect() as conn:
+        stamp = await conn.scalar(text(
+            "SELECT max(occurred_at) FROM guardian_pro_execution_audit WHERE connection_id=1"))
+    out = await exporter.export(OWNER, 1, stamp, stamp + timedelta(seconds=1))
+    assert out["complete"] is False
+    assert out["checks"]["incomplete_events"] == [out["actions"][-1]["event_id"]]
     assert last.details["audit_incomplete"] is True and last.details["unrecorded_reason"] == "Emergency halt is on."
     assert not broker.writes
 
@@ -503,3 +510,12 @@ async def test_export_reports_what_is_missing(linked, monkeypatch):
     assert out["complete"] is False and checks["missing_revisions"] == [4]
     assert len(checks["unconfirmed_actions"]) == 1 and checks["stops_without_reason"] == [out["actions"][-1]["event_id"]]
     assert checks["confirmations_without_request"] == []
+
+
+def test_export_flags_explicit_gap_even_in_a_single_event_interval():
+    for flag in (False, True):
+        event = dict(event_id=42, revision=9, event_kind="owner_review",
+                     details={"audit_incomplete": flag})
+        checks = exporter.review([event])
+        assert checks["incomplete_events"] == ([42] if flag else [])
+        assert any(checks.values()) == flag

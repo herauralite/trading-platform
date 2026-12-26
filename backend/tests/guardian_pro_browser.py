@@ -246,7 +246,20 @@ async def exercise(browser, width, session, token, handle, advance, isolated, ex
             await expect(banner).to_contain_text("No entry pause", timeout=13000)
             # Identical four-digit suffix. A switch must invalidate the old decision synchronously.
             header = ticket.get_by_test_id("trading-account-name")
-            await header.evaluate("el=>el.textContent='92345'")
+            # Confirm a real framed control is clear, then switch and click in one JS turn.
+            # Wait for both leases without changing the header on an already paused frame.
+            async with asyncio.timeout(12):
+                while not await frames[0].evaluate("""() => {
+                    const button = document.getElementById('fbuy')
+                    window.seen = []
+                    button.click()
+                    if (!window.seen.length) return false
+                    top.document.querySelector('[data-testid="trading-account-name"]').textContent='92345'
+                    button.click()
+                    return true
+                }"""):
+                    await asyncio.sleep(.1)
+            assert await frames[0].evaluate("window.seen") == ["fbuy"]
             await ticket.click("#sell")
             await expect(banner).to_contain_text("Cannot verify")
             await ticket.click("#exit")

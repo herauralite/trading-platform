@@ -40,6 +40,7 @@ def review(events):
     revisions = {e["revision"] for e in events}
     gaps = sorted(set(range(min(revisions), max(revisions) + 1)) - revisions) if revisions else []
     return dict(missing_revisions=gaps[:100],
+                incomplete_events=[e["event_id"] for e in events if e["details"].get("audit_incomplete")],
                 unconfirmed_actions=sorted(set(reserved) - confirmed),
                 confirmations_without_request=sorted(confirmed - set(reserved)),
                 stops_without_reason=[e["event_id"] for e in events
@@ -58,8 +59,11 @@ async def export(user, cid, start, end):
             if not await conn.scalar(text("SELECT 1 FROM mtapi_connections WHERE id=:id AND user_id=:u"), params):
                 raise read_models.NotFound()
 
+            unavailable = []
+
             async def rows(table, query):
                 if not await conn.scalar(text("SELECT to_regclass(:name) IS NOT NULL"), {"name": table}):
+                    unavailable.append(table)
                     return []
                 return [dict(r, occurred_at=r["occurred_at"].isoformat())
                         for r in (await conn.execute(text(query), params)).mappings()]
@@ -78,6 +82,7 @@ async def export(user, cid, start, end):
     body = dict(connection_id=cid, start=start.isoformat(), end=end.isoformat(), actions=actions, controls=controls)
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     checks = review(actions)
+    checks['unavailable_tables'] = unavailable
     return dict(body, checks=checks, complete=not any(checks.values()), sha256=digest)
 
 
