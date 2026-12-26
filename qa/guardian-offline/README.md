@@ -1,0 +1,7 @@
+# Guardian offline acceptance rehearsal
+
+Run `bash qa/guardian-offline/run.sh` from this draft checkout with Git, Bash and Docker. Use a full clone containing the pinned #346 commit. The build uses public package registries and caches a local Docker image. Runtime has no external network, host mounts, public ports or supplied secrets. The database and test keys are temporary. The image remains locally for repeat runs.
+
+This is a synthetic rehearsal only. No provider or real Telegram account is involved. The runner builds from the committed #346 application and the QA folder on HEAD. It ignores working-tree edits. It starts a fresh PostgreSQL 18 cluster with TLS and starts the app lifespan twice in separate processes. It delivers synthetic updates in process through the normal authenticated webhook after startup. It checks pilot scope, command ordering, persisted monitoring settings, stop behavior, disabled execution, ledger age and a test-only extension build. Expect two passing relay rounds, the ledger check and the extension check.
+
+Live acceptance is separate. No production credentials, real update polling, external sign-in, provider pairing or trade action belongs here. The real provider page, linked-account recovery and private bot delivery remain unverified. Never adapt the generated synthetic clearance or test identity as operator evidence. A real pilot still requires the approved private environment and the acceptance runbook. Keep the review branch frozen.
