@@ -29,7 +29,7 @@ def engine():
     return store.engine()
 
 
-def review(events):
+def review(events, *, before=None, after=None):
     """What an auditor must follow up before calling this interval complete."""
     reserved, confirmed = {}, set()
     for e in events:
@@ -38,8 +38,20 @@ def review(events):
         if e["event_kind"] == "broker_readback":
             confirmed.add(e["details"]["action_id"])
     revisions = {e["revision"] for e in events}
-    gaps = sorted(set(range(min(revisions), max(revisions) + 1)) - revisions) if revisions else []
-    return dict(missing_revisions=gaps[:100],
+    # Boundary sentinels must never supply a missing journal event. In particular
+    # a live snapshot behind the journal cannot fill an internal gap.
+    if before is not None and (not revisions or before < min(revisions)):
+        revisions.add(before)
+    if after is not None and (not revisions or after > max(revisions)):
+        revisions.add(after)
+    # Keep work bounded even for a very large jump between the two edge revisions.
+    gaps = []
+    ordered = sorted(revisions)
+    for left, right in zip(ordered, ordered[1:]):
+        gaps.extend(range(left + 1, min(right, left + 1 + 100 - len(gaps))))
+        if len(gaps) == 100:
+            break
+    return dict(missing_revisions=gaps,
                 incomplete_events=[e["event_id"] for e in events if e["details"].get("audit_incomplete")],
                 unconfirmed_actions=sorted(set(reserved) - confirmed),
                 confirmations_without_request=sorted(confirmed - set(reserved)),
@@ -71,6 +83,21 @@ async def export(user, cid, start, end):
             actions = await rows("guardian_pro_execution_audit", """
                 SELECT event_id,occurred_at,revision,event_kind,details FROM guardian_pro_execution_audit
                 WHERE connection_id=:id AND occurred_at>=:start AND occurred_at<:end ORDER BY event_id""")
+            # A stop can advance the watch without a journal row. Compare revisions
+            # inside this same snapshot, even for an empty interval. Never export
+            # neighbouring payloads. A gap with no timestamp cannot certify a clean
+            # interval between its neighbours, so conservatively flag it.
+            before = after = None
+            if not await conn.scalar(text("SELECT to_regclass('guardian_pro_live') IS NOT NULL")):
+                unavailable.append("guardian_pro_live")
+            elif not unavailable:
+                before, after = (await conn.execute(text("""
+                    SELECT coalesce(max(revision) FILTER (WHERE occurred_at < :start), 0),
+                           coalesce(min(revision) FILTER (WHERE occurred_at >= :end),
+                                    (SELECT revision + 1 FROM guardian_pro_live
+                                     WHERE connection_id=:id AND user_id=:u))
+                    FROM guardian_pro_execution_audit WHERE connection_id=:id
+                """), params)).one()
             # Service-wide switches (connection 0) and this connection. Never another connection's records.
             # The state already in force at the start comes first, so the interval can be read alone.
             controls = await rows("guardian_pro_control_audit", """
@@ -80,10 +107,11 @@ async def export(user, cid, start, end):
                         AND p.connection_id=c.connection_id AND p.occurred_at<:start))
                 ORDER BY event_id""")
     body = dict(connection_id=cid, start=start.isoformat(), end=end.isoformat(), actions=actions, controls=controls)
+    checks = review(actions, before=before, after=after)
+    checks["unavailable_tables"] = unavailable
+    body.update(checks=checks, complete=not any(checks.values()))
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    checks = review(actions)
-    checks['unavailable_tables'] = unavailable
-    return dict(body, checks=checks, complete=not any(checks.values()), sha256=digest)
+    return dict(body, sha256=digest)
 
 
 async def main(argv):

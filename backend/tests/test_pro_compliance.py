@@ -3,6 +3,7 @@
 Synthetic accounts and an intercepted broker only. No provider is contacted.
 """
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -519,3 +520,71 @@ def test_export_flags_explicit_gap_even_in_a_single_event_interval():
         checks = exporter.review([event])
         assert checks["incomplete_events"] == ([42] if flag else [])
         assert any(checks.values()) == flag
+
+
+@db_test
+@pytest.mark.parametrize("case", ["pending", "before_ack", "lost_only", "disconnected"])
+async def test_export_detects_stop_missing_at_interval_edge(linked, monkeypatch, case):
+    db, _, broker, _ = linked
+    monkeypatch.setattr(exporter, "engine", lambda: db)
+    await audit.startup()
+
+    async def stamp():
+        async with db.connect() as conn:
+            return await conn.scalar(text("SELECT clock_timestamp()"))
+
+    async def broken(conn, *args, **kwargs):
+        await conn.execute(text("SELECT 1/0"))
+
+    start = await stamp()
+    await _arm()
+    armed = await stamp()
+    with monkeypatch.context() as patch:
+        patch.setattr(live, "_audit", broken)
+        patch.setenv(live.PREFIX + "HALT", "true")
+        await _move(db, broker)
+        await live.sweep()
+    end = await stamp()
+    state = await live.read(OWNER, 1)
+    assert state["status"] == "review" and state["revision"] == 2
+    if case == "before_ack":
+        await sql(db, "UPDATE guardian_pro_live SET checked_at=now()-interval '60 seconds'")
+        await live.change(OWNER, 1, "acknowledge", state["revision"])
+    if case == "disconnected":
+        await sql(db, "UPDATE mtapi_connections SET status='disconnected',generation=generation+1")
+    out = await exporter.export(OWNER, 1, armed if case == "lost_only" else start, end)
+    assert [r["revision"] for r in out["actions"]] == ([] if case == "lost_only" else [1])
+    assert not out["complete"]
+    assert out["checks"]["missing_revisions"] == [2]
+    assert not out["checks"]["unavailable_tables"]
+    digest = out.pop("sha256")
+    assert hashlib.sha256(json.dumps(out, sort_keys=True, separators=(",", ":")).encode()).hexdigest() == digest
+    assert (await exporter.export(OWNER, 1, start-timedelta(hours=1), start))["complete"]
+    with pytest.raises(read_models.NotFound):
+        await exporter.export(OTHER, 1, start, end)
+    assert not broker.writes
+
+
+@db_test
+@pytest.mark.parametrize("table", ["guardian_pro_execution_audit", "guardian_pro_control_audit", "guardian_pro_live"])
+async def test_export_unavailable_tables(linked, monkeypatch, table):
+    db, _, _, _ = linked
+    monkeypatch.setattr(exporter, "engine", lambda: db)
+    await audit.startup()
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(minutes=1)
+    assert (await exporter.export(OWNER, 1, start, end))["complete"]
+    await sql(db, f"ALTER TABLE {table} RENAME TO hidden_for_export")
+    try:
+        result = await exporter.export(OWNER, 1, start, end)
+        assert not result["complete"]
+        assert result["checks"]["unavailable_tables"] == [table]
+    finally:
+        await sql(db, f"ALTER TABLE hidden_for_export RENAME TO {table}")
+
+
+def test_export_caps_unexplained_edge_gaps_without_materializing_the_range():
+    assert exporter.review([], before=4, after=10**12)["missing_revisions"] == list(range(5, 105))
+    assert not any(exporter.review([], before=4, after=5).values())
+    events = [dict(revision=n, event_kind="owner_review", details={}) for n in (3, 5)]
+    assert exporter.review(events, before=2, after=4)["missing_revisions"] == [4]
