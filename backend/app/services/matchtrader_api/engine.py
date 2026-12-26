@@ -28,6 +28,7 @@ import logging
 import time
 import uuid
 from collections import deque
+from contextlib import asynccontextmanager
 from typing import Any, Callable
 
 from app.services.matchtrader_api import backfill, client as api, config, crypto, ratelimit, read_models
@@ -208,6 +209,31 @@ async def _keep_lease(store: SqlStore, connection_id: int, owner: str) -> None:
             logger.warning("matchtrader lease not renewed connection=%s error_type=%s", connection_id, type(exc).__name__)
 
 
+@asynccontextmanager
+async def _release_on_cancel(store: SqlStore, connection_id: int, owner: str):
+    """The claim can commit before open_pass returns, outside normal pass cleanup."""
+    try:
+        yield
+    except asyncio.CancelledError:
+        # The heartbeat and pass session have stopped. The conditional UPDATE
+        # cannot release a successor's lease or acknowledge a pending request.
+        # Bound the extra wait if the database is down. Expiry remains the fallback.
+        async def release():
+            try:
+                await asyncio.wait_for(store.release_lease(connection_id, owner), timeout=5)
+            except Exception as exc:
+                logger.warning("Cancelled sync lease cleanup failed: %s", type(exc).__name__)
+
+        cleanup = asyncio.create_task(release())
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                # A second worker timeout or shutdown must not interrupt the release.
+                continue
+        raise
+
+
 async def sync_connection(store: SqlStore, connection_id: int, *, owner: str | None = None, client_factory: ClientFactory = default_client_factory,
                           live: bool = True, history: bool = True, now_ms: Callable[[], int] = lambda: int(time.time() * 1000),
                           metrics: dict | None = None, schedule: bool = False) -> dict:
@@ -222,7 +248,7 @@ async def sync_connection(store: SqlStore, connection_id: int, *, owner: str | N
     guarded = config.guard_enabled()
     # A guarded round runs many accounts side by side. Holding a pooled connection through every broker
     # reply would let a few silent accounts take the whole pool, from the API as well.
-    async with store.session(pinned=not guarded) as session:
+    async with _release_on_cancel(store, connection_id, owner), store.session(pinned=not guarded) as session:
         beat = asyncio.create_task(_keep_lease(store, connection_id, owner)) if guarded else None
         try:
             return await _run_pass(store, session, connection_id, owner, client_factory, live, history, now_ms, metrics, schedule)

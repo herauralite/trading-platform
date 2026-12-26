@@ -589,6 +589,40 @@ def test_a_pass_that_ends_between_rounds_does_not_cost_the_next_one(ctx, fleet, 
     run_db(ctx, scenario)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("db_error", [False, True])
+async def test_repeated_cancellation_waits_for_one_cleanup(db_error, caplog):
+    entered = asyncio.Event()
+    finish = asyncio.Event()
+    calls = []
+
+    class Store:
+        async def release_lease(self, cid, owner):
+            calls.append((cid, owner))
+            entered.set()
+            await finish.wait()
+            if db_error:
+                raise OSError("private database details")
+
+    async def run():
+        async with sync_engine._release_on_cancel(Store(), 7, "pass"):
+            raise asyncio.CancelledError
+
+    task = asyncio.create_task(run())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+    finally:
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=2)
+    assert calls == [(7, "pass")]
+    assert ("Cancelled sync lease cleanup failed" in caplog.text) == db_error
+    assert "private database details" not in caplog.text
+
+
 @sync_db
 def test_cancel_after_claim_commit_releases_lease_immediately(ctx, fleet):  # noqa: F811
     """Cancel at the actual PostgreSQL claim, before open_pass delivers its result."""
