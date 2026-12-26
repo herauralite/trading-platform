@@ -164,6 +164,13 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-25 Pacific · Guardian review follow-up
+
+- **HOLD — changes needed.** Codex reviewed selected Claude changes in [#334](https://github.com/herauralite/trading-platform/pull/334) at `bfa68da390222fbf38b87bb2a4818179ac642bd1` and [#335](https://github.com/herauralite/trading-platform/pull/335) at `31a29e09859c044ec85503f2ea43679bf963441d`. GitHub returned nine and six successful PR workflows respectively. No formal reviews returned. This targeted review does not clear older Codex work or replace independent review of the release.
+- **High priority, grouped losses (#334 and #335).** A synthetic Python 3.12 replay of `entry_core.decide` on a fresh rule gave inconsistent streaks after an additional fill on the first ticket. A new entry after a realized loss counted separately before that fill but as part of the original group afterwards. With all rows first observed together, the two-loss latch was absent and the decision was clear after cooldown. An existing saved latch was not shown to unlock. Engineering should preserve the earliest realized close as the grouping boundary independently of final settlement, test both observation orders, simultaneous opens, partial fills and restart, and verify through each adapter.
+- **Medium priority, export accuracy (#335).** In an isolated call to `guardian_audit_export.review`, a bounded interval containing only an owner review with an explicit incomplete-audit marker returned no findings. The export's completeness expression returned true. Flag marked events even when no revision gap is visible within the interval. Add paired clean and incomplete interval tests and distinguish unavailable audit tables from empty results.
+- **Scope.** Pure function probes with synthetic inputs only. No database, provider, extension, deployment or production action. Claude owns remediation on a separate follow-up. Keep both frozen refs intact, rerun full regression on the resulting release candidate and obtain independent review. No change to rollout authority.
+
 ### 2026-12-24 Pacific · Founder-assisted release verification
 
 - **Decision: HOLD.** #334 stays frozen at `bfa68da390222fbf38b87bb2a4818179ac642bd1`, with all 12 hosted checks passing. #326 and #328 are not merged separately. No independent review is recorded yet.
