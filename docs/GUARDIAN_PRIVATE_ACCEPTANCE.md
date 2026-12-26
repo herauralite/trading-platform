@@ -1,8 +1,26 @@
 # Guardian private acceptance runbook
 
-**Not approved to run.** This prepares a founder-only exercise of [#343](https://github.com/herauralite/trading-platform/pull/343) at `7c799f8a372e56ede23195a1318779b4dbe82fde` on accounts the owner names. It authorizes no merge, deployment, flag, spending or trade.
+**Not approved to run.** This prepares a founder-only exercise of [#346](https://github.com/herauralite/trading-platform/pull/346) at `2bad0cd1bb065be72e629bb277253728a19258db` on accounts the owner names. It authorizes no merge, deployment, flag, spending or trade.
 
 Roles: the **owner** approves, holds credentials and performs every action at a provider. The **operator** configures the private service and records results. No agent places, closes or edits an order, or enters a token.
+
+## Rehearsal and handoff
+
+**Offline rehearsal.** From a full checkout of [#348](https://github.com/herauralite/trading-platform/pull/348) at `3732a5388010498b45e4ce5826de6fce3ad28f77`, run `bash qa/guardian-offline/run.sh` on a Docker host. It reads committed files and pins the #346 backend. Building uses network access. The disposable runtime has no external network. Expect both relay rounds, the 59/60/71-second ledger check and the status-only extension build to pass. [Linux evidence](https://github.com/herauralite/trading-platform/actions/runs/51899877526). No provider, real login or live bot is part of this check.
+
+The [combined regression](https://github.com/herauralite/trading-platform/pull/347) passed on the pinned commit. Claude cleared the #341 and #346 changes individually. The full review and private acceptance decisions remain separate.
+
+| Phase | What to demonstrate | Stop condition |
+|---|---|---|
+| Offline only | Use the synthetic rehearsal below. No real identifiers, bot, provider sessions, credentials or external runtime traffic. | Any skipped step, a live worker, unexpected origin or additional account. |
+| Private service with no linked accounts | After authorization, verify the selected QA resources, origin, private access controls and bot identity before connecting the bot. Confirm a second identity cannot access the service. | Production reference, wrong bot, unapproved network access or mixed secrets. |
+| One approved read-only account | Owner links only after the checks in section 1. Verify timestamps for positions, summary, ledgers and trade history separately. Check slow, fast, restart, off and disconnect while flat. | Any execution permission, stale evidence reported as verified or continued polling after revocation beyond an in-flight read. |
+| Browser test | Separate written browser approval, reviewed private build and account-specific pairing. Follow section 5. | Any blocked exit or wrong account. |
+| Stop tightening | Separate consent, confirmed program, approved time window and section 6. Keep account exits off. | Ambiguous broker outcome, unexpected change or incomplete audit. Stop and reconcile before another attempt. |
+
+Keep optional market polling off. A healthy process or fast status is insufficient for entry clearance. In the #346 forced-outage rehearsal fast monitoring stayed operational while ledger age reached 63.7 seconds, beyond the 60-second boundary. Record both the status and the four observed ages. Never lower a freshness requirement to get a pass.
+
+Use a private evidence sheet for each approved session. Record UTC start and end, head, reviewer, operator, provider permission reference, account alias, allowed actions, budget, checks, observed outcomes and cleanup. Keep identifying details and raw logs out of GitHub. At the end verify the QA worker stopped, the QA bot stopped receiving updates, any test-only pairing is removed, dedicated access has been revoked and audit evidence is preserved. Never revoke unrelated keys.
 
 ## 1. Before starting
 
@@ -80,7 +98,7 @@ The guard cannot be activated or report clear without it.
 | E8 equity and trades while flat | 40 s | At most 31.0 s on the same cadence, using FundingPips test accounts |
 | E8 equity with a position open | 8 s | Cannot be met, so entries stay paused |
 
-**Current monitoring evidence.** See [#344](https://github.com/herauralite/trading-platform/pull/344) for the combined #343 run. Use the [updated QA harness](https://github.com/herauralite/trading-platform/pull/345) on a disposable synthetic database only. The earlier harness could report results without reaching the protected schedule after browser clearance became mandatory. The monitoring percentage samples freshness and availability. It cannot establish actual browser coverage or execution.
+**Current monitoring evidence.** See [#347](https://github.com/herauralite/trading-platform/pull/347) for the combined #346 run. Use the [updated QA harness](https://github.com/herauralite/trading-platform/pull/345) on a disposable synthetic database only. The earlier harness could report results without reaching the protected schedule after browser clearance became mandatory. The monitoring percentage samples freshness and availability. It cannot establish actual browser coverage or execution.
 
 **Historical requests, capacity and data age.** Measured December 24 on `bfa68da3` with the real worker, limiter and PostgreSQL, synthetic FundingPips accounts and a 0.35 second broker delay. Silent accounts never answer. *Rough* means replies of 0.1 to 3 seconds, some 429 and 503 answers, changing positions and a busy database. Results cover the healthy accounts after a 20 second start.
 

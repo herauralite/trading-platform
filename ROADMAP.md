@@ -164,6 +164,13 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-25 Pacific · Private acceptance preparation
+
+**Offline rehearsal PASS. Live acceptance HOLD.** Codex verified [#346](https://github.com/herauralite/trading-platform/pull/346) at `2bad0cd1bb065be72e629bb277253728a19258db`. All nine [combined comparison workflows](https://github.com/herauralite/trading-platform/pull/347) and [17 supplemental jobs](https://github.com/herauralite/trading-platform/actions/runs/51898241770) passed. The combined review remains separate from individual delta clearances.
+
+- [Draft #348](https://github.com/herauralite/trading-platform/pull/348) adds only an offline rehearsal under qa. The [Linux container check](https://github.com/herauralite/trading-platform/actions/runs/51899877526) used PostgreSQL 18 with TLS, two app processes in succession and no external runtime network. The owner could opt in, switch monitoring speeds and opt out via synthetic webhook updates. Earlier messages could not reverse later changes. The execution worker stayed absent. Stale ledgers failed at 60 and 71 seconds. The 59-second control passed.
+- [Private runbook](docs/GUARDIAN_PRIVATE_ACCEPTANCE.md) now tracks #346. Still unverified are a Mac run, actual isolated service and bot, real private sign-in, linked account, provider permissions and private browser build. No spending, production access or real trading approved by this preparation. Keep the candidate frozen.
+
 ### 2026-12-25 Pacific · Late readback review cleared and combined #346 verification
 
 **Release and private live testing remain on HOLD.** The founder relayed Claude's independent clearance of the [three-file change in #346](https://github.com/herauralite/trading-platform/pull/346) at `2bad0cd1bb065be72e629bb277253728a19258db` relative to #343 at `7c799f8a`. Claude reported all 250 targeted tests passed on PostgreSQL 16 and the in-flight stop reproduction now distinguishes lost stops from recorded ones before and after acknowledgment. This clears that delta only. It does not confer approval of #335 or the combined release.
