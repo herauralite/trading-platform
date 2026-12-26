@@ -1,0 +1,249 @@
+name: guardian-337-verified
+on:
+  push:
+    branches: [test/guardian-337-verified-dec25]
+permissions:
+  contents: read
+jobs:
+  controls:
+    # 16 keeps the original check name. 18 is the major version production runs on.
+    name: mutation-regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d24fc0e1430e03af7d7395087f90ddb24d32a8b6
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = d24fc0e1430e03af7d7395087f90ddb24d32a8b6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.18"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pytest-asyncio aiosqlite
+      - name: Clean controls and independent mutations
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+        run: |
+          export PYTHONDONTWRITEBYTECODE=1
+          python -B -m pytest -q tests/test_entry_replay_boundary.py tests/test_pro_compliance.py
+          python - <<'PY'
+          import subprocess,sys,os
+          from pathlib import Path
+          cases=[["eligibility","p.get(\"status\") != \"saved\"","False","only_a_finished"],["eligibility","and \"competition\" not in host","","broker_identity"],["execution","account[\"program\"] == review[\"program\"]","True","saved_program_must"],["live","eligibility.program(setup.data) if setup else None","\"evaluation\"","setup_changed_during"],["broker","return not body","return True","network_boundary"],["broker","return set(change) == {\"slPrice\"}","return \"slPrice\" in change","network_boundary"],["broker","change[\"slPrice\"] > 0","change[\"slPrice\"] >= 0","network_boundary"],["live","\"reason\": cause or reason","\"reason\": \"unknown\"","every_stop_records"],["live","\"audit_incomplete\": row[\"reason\"] == _AUDIT_GAP","\"audit_incomplete\": False","a_reason_lost"],["audit","if on:\n            raise","if False:\n            raise","failed_control_record"],["audit","kind == \"removed\" or before != details","kind == \"removed\"","control_changes_are_recorded_once"],["entry_fundingpips","if record.get(\"browser_entry_pauses\") is True else None","","entry_guard_needs_its_own"],["entry_fundingpips","proof is None and eligibility.program(f.profile) == auth.program","proof is None","entry_guard_pauses_when"],["entry_guard","_note(conn, params, \"owner_consent\"","_note(conn, params, \"unrecorded\"","entry_consent_changes"],["scripts/guardian_audit_export.py","if e[\"details\"].get(\"audit_incomplete\")","if False","export_flags_explicit"],["entry_core","min(first_close.get(pid, end), end)","max(first_close.get(pid, end), end)","partial_loss_separates"]]
+          failed=[]
+          for n,a,b,test in cases:
+              path=Path(n if '/' in n else 'app/services/guardian_pro/'+n+'.py')
+              src=path.read_text()
+              assert src.count(a)==1,(n,a)
+              try:
+                  path.write_text(src.replace(a,b))
+                  p=subprocess.run([sys.executable,'-B','-m','pytest','-q','--tb=short','-x','tests/test_entry_replay_boundary.py' if n=='entry_core' else 'tests/test_pro_compliance.py','-k',test],capture_output=True,text=True,timeout=75)
+                  ok=p.returncode==1 and "FAILED " in p.stdout and test in p.stdout and not any(l.startswith("ERROR tests/") for l in p.stdout.splitlines())
+                  print(test, n, a[:27], 'caught' if ok else 'REVIEW', flush=True)
+                  if not ok:
+                      print(p.stdout[-700:])
+                      failed.append(test)
+                  else:
+                      print(next(l for l in p.stdout.splitlines() if l.startswith('FAILED '))[:180])
+              finally:
+                  path.write_text(src)
+          assert not failed,failed
+          PY
+          git diff --exit-code
+      - uses: actions/setup-node@v4
+        if: always()
+        with:
+          node-version: '24'
+      - name: Browser mutation
+        if: always()
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          node --test --test-name-pattern='a frame discards' revision-2-1/entry-guard.test.mjs
+          sed -i 's/if(!matched||activeDemo()!==matched)/if(!matched||(!inFrame\&\&activeDemo()!==matched))/' ../extension/entry-guard.js
+          if node --test --test-name-pattern='a frame discards' revision-2-1/entry-guard.test.mjs > /tmp/frame.log 2>&1; then exit 1; fi
+          grep -E 'AssertionError|ERR_ASSERTION' /tmp/frame.log
+          git restore ../extension/entry-guard.js
+  stress:
+    # 16 keeps the original check name. 18 is the major version production runs on.
+    name: synthetic-rough-200
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          ref: b28555ec01e1a6159d1a5c04e69841a9ca36c77e
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = b28555ec01e1a6159d1a5c04e69841a9ca36c77e
+      - run: test "$(git rev-parse HEAD:backend)" = "$(git rev-parse HEAD^:backend)"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.18"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pytest-asyncio aiosqlite
+      - name: Five healthy accounts with sixty stalled peers
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+        run: timeout 300 python ../qa/guardian-monitoring-load.py 5 200 open 60 rough
+  steady:
+    # 16 keeps the original check name. 18 is the major version production runs on.
+    name: steady-200
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          ref: b28555ec01e1a6159d1a5c04e69841a9ca36c77e
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = b28555ec01e1a6159d1a5c04e69841a9ca36c77e
+      - run: test "$(git rev-parse HEAD:backend)" = "$(git rev-parse HEAD^:backend)"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.18"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pytest-asyncio aiosqlite
+      - name: Five healthy accounts with sixty stalled peers
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+        run: timeout 300 python ../qa/guardian-monitoring-load.py 5 200 open 60 smooth
+  startup:
+    name: startup-python-${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13.18"]
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: smoke
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d24fc0e1430e03af7d7395087f90ddb24d32a8b6
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -q -r requirements.txt && python -VV && git rev-parse HEAD
+      - name: Turn on TLS with a private CA that has no keyUsage, like Railway's image
+        run: |
+          mkdir /tmp/c && cd /tmp/c
+          printf '[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=v3\n[dn]\nCN=root-ca\n[v3]\nbasicConstraints=critical,CA:TRUE\nsubjectKeyIdentifier=hash\n' > ca.cnf
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.crt -config ca.cnf
+          openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj /CN=localhost
+          printf 'subjectAltName=DNS:localhost\nauthorityKeyIdentifier=keyid\n' > leaf.ext
+          openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -out server.crt -extfile leaf.ext
+          D=${{ job.services.postgres.id }}
+          docker cp server.crt $D:/tmp/server.crt; docker cp server.key $D:/tmp/server.key
+          docker exec $D sh -c 'chown postgres:postgres /tmp/server.*; chmod 600 /tmp/server.key'
+          docker exec -u postgres $D psql -c "alter system set ssl_cert_file='/tmp/server.crt'" -c "alter system set ssl_key_file='/tmp/server.key'" -c "alter system set ssl=on" -c "select pg_reload_conf()"
+      - name: Start the app with the production command, twice, and stop it cleanly
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/smoke
+          SECRET_KEY: ci-only-not-a-secret
+          TALITRADE_DB_SSL_X509_STRICT: "off"
+          TALITRADE_MT_API_ENABLED: "true"
+          TALITRADE_MT_API_WORKER_ENABLED: "true"
+        run: |
+          set +e
+          export TALITRADE_DB_SSL_ROOT_CERT_PEM="$(cat /tmp/c/ca.crt)"
+          for round in 1 2; do
+            python -W default -m uvicorn app.main:app --host 127.0.0.1 --port 8099 > /tmp/app.log 2>&1 &
+            P=$!; ok=1
+            for i in $(seq 1 80); do
+              curl -fsS http://127.0.0.1:8099/health/ready 2>/dev/null && ok=0 && break
+              kill -0 $P 2>/dev/null || break
+              sleep 0.5
+            done
+            kill -TERM $P 2>/dev/null; wait $P; code=$?
+            echo; echo "round $round ready=$([ $ok = 0 ] && echo yes || echo no) exit=$code"
+            grep -F 'Application shutdown complete' /tmp/app.log || exit 1
+            [ $ok = 0 ] || exit 1
+            ! grep -q Traceback /tmp/app.log || exit 1
+          done
+
