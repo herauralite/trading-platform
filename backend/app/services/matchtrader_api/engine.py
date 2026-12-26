@@ -53,7 +53,9 @@ def _trial_sample(opened, connection_id):
 def _guarded_ledgers(opened, connection_id):
     """The FundingPips entry guard needs ledgers as fresh as trades. Every other account keeps the routine cadence."""
     from app.services.guardian_pro import entry_fundingpips
-    return bool(entry_fundingpips.enabled() and entry_fundingpips.authorize(opened.get("user_id"), connection_id, opened, now_utc()))
+    user = opened.get("user_id")
+    return entry_fundingpips.monitor_only(user, connection_id, opened) or bool(
+        entry_fundingpips.enabled() and entry_fundingpips.authorize(user, connection_id, opened, now_utc()))
 
 
 def _guarded(opened, connection_id):

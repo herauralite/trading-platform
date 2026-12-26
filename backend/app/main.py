@@ -1492,6 +1492,8 @@ async def _run_schema_steps(step):
     await step("backfill_legacy_prop_accounts", backfill_legacy_prop_accounts_to_trading_accounts)
     await step("ensure_waitlist_table", ensure_waitlist_table)
     await step("ensure_demo_scores_table", ensure_demo_scores_table)
+    if not pro_live.enabled():
+        await step("guardian_pro_live_reconcile", pro_live.reconcile_disabled)
     await step("auth_rate_limit_schema", auth_rate_limit.ensure_schema)
     await step("telegram_webapp_auth_schema", telegram_webapp_auth.ensure_schema)
     await step("discipline_schema", ensure_discipline_tables)

@@ -50,6 +50,13 @@ def clearance(cid, account, now):
         return None
 
 
+def monitor_only(user, cid, account):
+    """An explicitly selected read-only connection. Never used by authorize()."""
+    return (config.monitor_pilot() == (cid, user) and store.enabled()
+            and account["account_type"] == "DEMO" and eligibility.fundingpips(account)
+            and bool(re.fullmatch(r"[0-9]{5,16}", str(account["external_login"]))))
+
+
 def authorize(user, cid, account, now):
     """Return a private authorization for this exact connection, or None."""
     if (enabled() and config.firm_reset_enabled(cid, user) and account["account_type"] == "DEMO"

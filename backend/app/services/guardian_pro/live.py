@@ -49,6 +49,15 @@ def _approval(account, now):
     return permission(account, now)
 
 
+async def reconcile_disabled():
+    """A restart invalidates the in-memory key even when execution is switched off."""
+    async with store.engine().connect() as conn:
+        if not await conn.scalar(text("SELECT to_regclass('guardian_pro_live') IS NOT NULL")):
+            return
+    # Reuse the atomic update and journal insert. No tables on a never-enabled installation.
+    await ensure_schema()
+
+
 async def ensure_schema():
     async with store.engine().begin() as conn:
         await conn.execute(text("""CREATE TABLE IF NOT EXISTS guardian_pro_live (
