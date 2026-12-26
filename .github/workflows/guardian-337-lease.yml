@@ -1,0 +1,101 @@
+name: guardian-337-lease
+on:
+  push:
+    branches: [test/guardian-337-lease-dec25]
+permissions:
+  contents: read
+jobs:
+  stress:
+    # 16 keeps the original check name. 18 is the major version production runs on.
+    name: lease-diagnostics
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d24fc0e1430e03af7d7395087f90ddb24d32a8b6
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = d24fc0e1430e03af7d7395087f90ddb24d32a8b6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.18"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pytest-asyncio aiosqlite
+      - name: Identify outstanding leases on a disposable database
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("tests/test_entry_monitoring.py")
+          s=p.read_text()
+          start=s.index("def test_a_pass_that_never_ends")
+          end=s.index("\n@sync_db",start)
+          t=s[start:end].replace("def test_a_pass_that_never_ends_is_cancelled_and_retried_last(ctx, fleet, monkeypatch)",'@pytest.mark.parametrize("mode", ["normal"]*8+["slow_peer","claim_cancel"])\ndef test_cancel_trace(ctx, fleet, monkeypatch, mode)')
+          i=t.index("        try:")
+          j=t.index("        finally:")
+          t=t[:i]+"""        a,b=fleet.ids
+                  async def held():
+                      return [("stuck" if n==a else "peer",n in worker._running) for n, in await fleet.sql("SELECT id FROM mtapi_connections WHERE lease_owner IS NOT NULL")]
+                  orig=type(ctx.store).open_pass
+                  event=asyncio.Event()
+                  async def opened(self,cid,*args,**kwargs):
+                      result=await orig(self,cid,*args,**kwargs)
+                      if result and cid==b and mode!='normal':
+                          event.set()
+                          await asyncio.sleep(.65)
+                      return result
+                  try:
+                      if mode=="claim_cancel":
+                          monkeypatch.setattr(type(ctx.store),"open_pass",opened)
+                      await fleet.round(10, stuck.factory)
+                      await asyncio.sleep(.2)
+                      if mode=="slow_peer":
+                          if b in worker._running:
+                              await asyncio.wait_for(asyncio.shield(worker._running[b]),5)
+                          monkeypatch.setattr(type(ctx.store),"open_pass",opened)
+                          await fleet.sql("UPDATE mtapi_connections SET next_live_sync_at=now() WHERE id=:b", b=b)
+                      await fleet.round(0,stuck.factory)
+                      immediate=await held()
+                      pending=list(worker._running.values())
+                      if pending:
+                          assert not (await asyncio.wait(pending,timeout=5))[1]
+                      worker._reap()
+                      final=await held()
+                      print("LEASE_TRACE",mode,"acquired",event.is_set(),"immediate",immediate,"settled",final,"stuck_slow",a in worker._slow,flush=True)
+                      assert a in worker._slow and not any(role=="stuck" for role,_ in final)
+                      if mode!='claim_cancel':
+                          assert not final
+                      elif final:
+                          await fleet.sql("UPDATE mtapi_connections SET lease_expires_at=now()-interval '1 second' WHERE id=:b", b=b)
+                          monkeypatch.setattr(type(ctx.store),"open_pass",orig)
+                          await fleet.round(10,stuck.factory,finish=[b])
+                          assert not any(role=="peer" for role,_ in await held())
+                          print("LEASE_TRACE peer recovered after expiry")
+          """+t[j:]
+          p.write_text(s[:start]+t+s[end:])
+          PY
+          python -m pytest -s -q tests/test_entry_monitoring.py -k test_cancel_trace -rs
