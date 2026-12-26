@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-26 Pacific · Read-only review and #349 rehearsal
+
+**HOLD.** Claude's follow-up cleared the [#349](https://github.com/herauralite/trading-platform/pull/349) read-only delta at `27411d36` for engineering. R1, R2 and S2 passed the review. Independent review of earlier Claude-authored code remains open. The combined release and private session have no authorization.
+
+- [#351](https://github.com/herauralite/trading-platform/pull/351) at `b623c241` replaces the #348 rehearsal for this head. [Offline Linux run](https://github.com/herauralite/trading-platform/actions/runs/52021450225) passed both synthetic relay rounds, ledger boundaries, status extension assembly and both monitor-only tests. No live provider or Telegram coverage.
+- Follow the [private runbook](docs/GUARDIAN_PRIVATE_ACCEPTANCE.md) for one account. Obtain provider confirmation for the login and request limits, an isolated service, database and QA bot, independent review and founder authorization naming the commit, account and end time. Leave browser guards and execution off.
+- S1 remains open. A manual edit after the final read can still be overwritten. Require provider-side atomic protection, verified adapter support and a request budget covering monitoring and execution before testing stop changes. Browser acceptance requires separate permission and a private build.
+
 ### 2026-12-25 Pacific · Private monitoring and execution review
 
 **HOLD.** The founder relayed Claude's combined #346 findings. Read-only acceptance needs a separately measurable polling schedule. Tightening remains blocked by a race after the final read. Keep all provider, review and release gates intact. No production access, provider contact or live test.

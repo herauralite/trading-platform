@@ -1,6 +1,6 @@
 # Private acceptance environment: lowest-cost proposal
 
-December 24, 2026. **A proposal. Nothing is created and no spending is approved.** It would run the frozen candidate `2bad0cd1bb065be72e629bb277253728a19258db` for the founder only, under the [acceptance runbook](GUARDIAN_PRIVATE_ACCEPTANCE.md).
+December 24, 2026. **A proposal. Nothing is created and no spending is approved.** It would run the frozen candidate `27411d36111a56d6a943f68437d59ee452940312` for the founder only, under the [acceptance runbook](GUARDIAN_PRIVATE_ACCEPTANCE.md).
 
 ## Recommendation
 
@@ -22,7 +22,7 @@ Start with option A. Use option B only for the steps A cannot cover, and only af
 - Local sign-in for a single test identity that uses the founder's numeric ID.
 - The Mac on power, awake and online. Stop at the end of each session while flat.
 
-**December 25 preparation.** [#348](https://github.com/herauralite/trading-platform/pull/348) supplies a disposable offline launcher and synthetic relay. It exercises monitoring and the authenticated webhook without polling Telegram. It uses test hosts only. Actual Mac acceptance still requires a separately approved private bot transport, owner sign-in and private provider build. Never connect the offline rehearsal to real accounts.
+**December 26 preparation.** [#351](https://github.com/herauralite/trading-platform/pull/351) pins #349. The [offline Linux rehearsal](https://github.com/herauralite/trading-platform/actions/runs/52021450225) passed both synthetic relay rounds, the ledger checks, status extension assembly and two monitor-only tests in a second database. No external service was tested. Actual Mac acceptance still requires a separately approved private bot transport, owner sign-in and private provider build. Never connect the offline rehearsal to real accounts.
 
 ## B. On Railway
 
