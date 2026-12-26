@@ -3,6 +3,7 @@
 Synthetic accounts and an intercepted broker only. No provider is contacted.
 """
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -556,6 +557,8 @@ async def test_export_detects_stop_missing_at_interval_edge(linked, monkeypatch,
     assert not out["complete"]
     assert out["checks"]["missing_revisions"] == [2]
     assert not out["checks"]["unavailable_tables"]
+    digest = out.pop("sha256")
+    assert hashlib.sha256(json.dumps(out, sort_keys=True, separators=(",", ":")).encode()).hexdigest() == digest
     assert (await exporter.export(OWNER, 1, start-timedelta(hours=1), start))["complete"]
     with pytest.raises(read_models.NotFound):
         await exporter.export(OTHER, 1, start, end)
@@ -578,3 +581,8 @@ async def test_export_unavailable_tables(linked, monkeypatch, table):
         assert result["checks"]["unavailable_tables"] == [table]
     finally:
         await sql(db, f"ALTER TABLE hidden_for_export RENAME TO {table}")
+
+
+def test_export_caps_unexplained_edge_gaps_without_materializing_the_range():
+    assert exporter.review([], before=4, after=10**12)["missing_revisions"] == list(range(5, 105))
+    assert not any(exporter.review([], before=4, after=5).values())
