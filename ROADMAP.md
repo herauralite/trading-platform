@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-25 Pacific · Audit evidence after acknowledgment
+
+**HOLD for independent re-review.** The founder relayed Claude's review of #340. Its original watch integrity cases passed, but an acknowledgment or a later re-arm could conceal evidence after a partial restore. #341 retained the same exporter. [Four new regression cases](https://github.com/herauralite/trading-platform/actions/runs/51889492203) reproduced false complete results there on PostgreSQL 16 and 18.
+
+- [Draft #343](https://github.com/herauralite/trading-platform/pull/343) at `9b2118d4974276ac22482182ca1b9b511bc97c7c` stacks on #341. It flags repeated and backward transitions, excludes ordinary broker readbacks from that comparison and uses later incomplete markers to check earlier intervals without exporting later payloads. See [targeted QA](https://github.com/herauralite/trading-platform/actions/runs/51889675996) and [PR checks](https://github.com/herauralite/trading-platform/pull/343/checks).
+- A restore can erase every trace of a stop. Compare restored evidence with Match-Trader history and independent records before trusting an export. The audit policy records the founder's conditional retention approval.
+- Review the journal change separately from the worker fix. Keep #340 and #341 unchanged. No production actions, provider acceptance or release authorization.
+
 ### 2026-12-25 Pacific · Guardian worker cancellation
 
 **Draft for review. Live acceptance remains on HOLD.** At [#340](https://github.com/herauralite/trading-platform/pull/340) `dc006711512022d85474283de6c271212b3985e1`, cancellation just after the database committed a claim left a lease on PostgreSQL 16 and 18. [Both baseline failures](https://github.com/herauralite/trading-platform/actions/runs/51887300026) reproduced with the production code unchanged.
