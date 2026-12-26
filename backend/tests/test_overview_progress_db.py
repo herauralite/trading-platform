@@ -281,6 +281,11 @@ def test_late_funding_only_supports_the_owners_static_floor_after_full_import(ct
 
     async def scenario():
         await fresh_setup_table(ctx, store)
+        # A sole founder's sync reads this table. Startup always creates it, so do not
+        # depend on another test having run first.
+        from app.services import guardian_alerts
+        async with ctx.db.begin() as conn:
+            await guardian_alerts.setup(conn)
         now = int(time.time() * 1000)
         acct = ctx.broker.accounts[TOKEN_A]
         acct["details"]["brokerName"] = "FundingPips"

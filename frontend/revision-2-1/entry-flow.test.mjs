@@ -1576,3 +1576,39 @@ for(const [state,label] of [
   assert.ok(msg().startsWith(label))
  }finally{w.close()}
 })
+
+test('active login key replacement uses rotate once, retains setup and never arms protection',async()=>{
+ const {w,posts,puts}=await founderSetup('active',{ordinary:true,saved:true});
+ try{
+  await w.eval("openConnectionForm()");
+  click(w,'[data-existing-accounts]');
+  assert.ok(q(w,'[data-existing-pro="mtapi:7"]'));
+  click(w,'[data-existing-key="mtapi:7"]');
+  await until(()=>q(w,'#connectAccountForm'));
+  const f=q(w,'#connectAccountForm');
+  f.elements.token.value=brokerInput;
+  f.requestSubmit();
+  assert.deepEqual(posts,[]);
+  assert.match(f.textContent,/Keep Trading off/);
+  f.elements.confirmReplacement.click();f.requestSubmit();
+  assert.equal(f.elements.token.value,'');
+  await until(()=>title(w)==='API key replaced');
+  assert.deepEqual(posts,['/connectors/matchtrader-api/connections/7/rotate']);
+  assert.equal(puts.length,0);
+  assert.ok(!w.document.documentElement.innerHTML.includes(brokerInput));
+  assert.ok(!Object.values(w.localStorage).includes(brokerInput));
+ }finally{w.close()}
+});
+test('duplicate connect offers existing Guardian account without silently rotating or retaining a key',async()=>{
+ const {w,posts}=await founderSetup('active',{ordinary:true,reject:true});
+ try{
+  await w.eval("openConnectionForm()");
+  const f=q(w,'#connectAccountForm');
+  f.elements.token.value=brokerInput;f.requestSubmit();
+  await until(()=>title(w)==='Use a linked account');
+  assert.equal(f.elements.token.value,'');
+  assert.equal(q(w,'#linkToken'),null);
+  assert.ok(q(w,'[data-existing-pro="mtapi:7"]'));
+  assert.deepEqual(posts,['/connectors/matchtrader-api/connections']);
+ }finally{w.close()}
+});
