@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-25 Pacific · Guardian worker cancellation
+
+**Draft for review. Live acceptance remains on HOLD.** At [#340](https://github.com/herauralite/trading-platform/pull/340) `dc006711512022d85474283de6c271212b3985e1`, cancellation just after the database committed a claim left a lease on PostgreSQL 16 and 18. [Both baseline failures](https://github.com/herauralite/trading-platform/actions/runs/51887300026) reproduced with the production code unchanged.
+
+- [#341](https://github.com/herauralite/trading-platform/pull/341) at `d7845f951b8d4a4a6f1e1c1af365eeaada898391` adds owner-scoped cleanup after the heartbeat and session close. It preserves the cancellation if shutdown repeats. A failed cleanup still relies on lease expiry. No new broker writes or schedule changes. Tests cover immediate reacquisition, successor ownership, repeat cancellation, error handling and the original timeout case.
+- [#342](https://github.com/herauralite/trading-platform/pull/342) compares the same head to a disposable copy of `af1cadd72e82cbcffb552a26f17ad232b424120d` for the complete workflow set. See that evidence record and the [Python 3.13, startup, stress, mutation and recovery jobs](https://github.com/herauralite/trading-platform/actions/runs/51887582112) for results. Use the verified synthetic eligibility fixture for load. No production or provider access.
+- Re-review the worker diff independently. Claude's review of the preceding export change remains separate. Do not merge into frozen branches or approve deployment from a synthetic result. Repeat release checks if the candidate changes.
+
 ### 2026-12-25 Pacific · Guardian audit integrity after partial restore
 
 **HOLD.** The founder relayed Claude's re-review of [#339](https://github.com/herauralite/trading-platform/pull/339) at `0a6fa733a81303ca7109983226515ea3ccea9379`. The earlier interval cases passed. Claude requested changes because a missing or rewound live watch could make an incomplete journal look complete.
