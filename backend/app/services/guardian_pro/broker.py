@@ -123,7 +123,7 @@ class Broker:
                  and self._batch is None and not self._halted and not self._acting
                  and type(count) is int and 1 <= count <= 5 and type(closing) is bool)
         costs = ["/v1/positions", "/v1/positions"]
-        costs += ["/v1/positions/{id}/close"] if closing else ["/v1/symbols", "/v1/quotes", "/v1/positions/{id}"]
+        costs += ["/v1/positions/{id}/close"] if closing else ["/v1/symbols", "/v1/quotes", "/v1/positions", "/v1/positions/{id}"]
         requested = Counter(costs * count)
         self._check_capacity(requested)
         try:
@@ -327,6 +327,13 @@ class Broker:
         # Budget for reconciliation before writing so a local limit cannot strand the action.
         self._reserve("/v1/positions")
         _require(await self._guard() is not False, "Broker authorization is required.")
+        if stop is not None:
+            # Catch manual edits during authorization. This is still not an atomic
+            # compare-and-set. Recheck consent after the additional network wait.
+            latest = await self._current(position.id)
+            _matches(position, latest, position.slPrice)
+            _require(stop < latest.currentPrice if latest.side == "BUY" else stop > latest.currentPrice, _STOP)
+            _require(await self._guard() is not False, "Broker authorization is required.")
         _require(time.monotonic() - started < 5, _CHANGED)
         if quote_time is not None:
             _require(0 <= int(time.time()*1000) - quote_time < 5000, _STOP)

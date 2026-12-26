@@ -136,10 +136,21 @@ LEASE_SECONDS = 90
 GUARDED_LEASE_SECONDS = 20      # renewed every 5 s while a pass runs, so a killed process blocks an account briefly
 
 
+def monitor_pilot():
+    """One opt-in polling target. Confers no entry, execution or linking permissions."""
+    raw = os.getenv("TALITRADE_GUARDIAN_MONITOR_ONLY", "")
+    owner = os.getenv("TALITRADE_GUARDIAN_OWNER", "").strip()
+    if not (raw.isascii() and raw.isdecimal() and 0 < len(raw) <= 18 and not raw.startswith("0")
+            and owner.isascii() and owner.isdecimal() and worker_enabled()
+            and firm_reset_enabled(int(raw), owner)):
+        return None
+    return int(raw), owner
+
+
 def guard_enabled() -> bool:
-    """Whether any entry guard is on. Then accounts sync side by side, with short leases."""
+    """Use parallel sync and short leases for entry guards or the monitor-only pilot."""
     from app.services.guardian_pro import entry_guard
-    return entry_guard.enabled()
+    return entry_guard.enabled() or monitor_pilot() is not None
 
 
 def lease_seconds() -> int:

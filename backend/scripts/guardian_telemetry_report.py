@@ -15,7 +15,7 @@ import sys
 
 from sqlalchemy import text
 
-from app.services.guardian_pro import entry_guard, store
+from app.services.guardian_pro import entry_fundingpips, entry_guard, store
 from app.services.guardian_pro.entry_core import exposed_from, intervals
 from app.services.matchtrader_api import read_models
 
@@ -39,9 +39,15 @@ async def measure(user, cid, hours=24):
             await conn.execute(text("SET TRANSACTION READ ONLY"))
             params = {"u": user, "id": cid, "hours": hours}
             match = await entry_guard._authorize(conn, params)
-            if not match:
-                raise read_models.NotFound()
-            account, adapter, _ = match
+            if match:
+                account, adapter, _ = match
+            else:
+                adapter = entry_fundingpips
+                account = (await conn.execute(text("""SELECT account_type,broker_name,external_login,platform_host
+                    FROM mtapi_connections WHERE id=:id AND user_id=:u AND status='active'
+                    AND disconnected_at IS NULL"""), params)).mappings().first()
+                if not account or not adapter.monitor_only(user, cid, account):
+                    raise read_models.NotFound()
             params.update(provider=adapter.NAME, host=account["platform_host"], login=str(account["external_login"]))
             now, since = (await conn.execute(text("SELECT now(), now()-make_interval(hours=>:hours)"), params)).one()
             params["since"] = since
@@ -53,8 +59,21 @@ async def measure(user, cid, hours=24):
             spans = [(r[0] or since, r[1] or now) for r in (await conn.execute(text("""
                 SELECT open_time,close_time FROM mtapi_closed_positions WHERE connection_id=:id AND close_time>=:since
                 UNION ALL SELECT open_time,NULL FROM mtapi_positions WHERE connection_id=:id"""), params)).all()]
-            hold = await conn.scalar(text(f"""SELECT gap_at IS NOT NULL AND day_end>now()
-                FROM guardian_protection_rules WHERE {entry_guard._KEY}"""), params)
+            limits = {"positions": adapter.MONITOR_AGE, "summary": adapter.fresh(exposed),
+                      "closed_positions": adapter.fresh(False), "ledgers": getattr(adapter, "MAX_LEDGER_AGE", adapter.fresh(False))}
+            ages = dict.fromkeys(limits)
+            healthy = True
+            for resource, stamp, error in await conn.execute(text("""SELECT resource,last_success_at,last_error_code
+                    FROM mtapi_sync_state WHERE connection_id=:id"""), params):
+                if resource in limits and stamp is not None:
+                    age = now - stamp
+                    ages[resource] = int(age.total_seconds() // 1)
+                    healthy &= error is None and timedelta(0) <= age < limits[resource]
+            healthy &= None not in ages.values()
+            hold = None
+            if await conn.scalar(text("SELECT to_regclass('guardian_protection_rules') IS NOT NULL")):
+                hold = await conn.scalar(text(f"""SELECT gap_at IS NOT NULL AND day_end>now()
+                    FROM guardian_protection_rules WHERE {entry_guard._KEY}"""), params)
     # Measure from the first reading. Time before the account was linked is not an outage.
     rows = intervals(min(readings), now, readings)[1:] if readings else []
     gaps = sorted(right - left for left, right in rows)
@@ -69,7 +88,8 @@ async def measure(user, cid, hours=24):
         "gaps_over_critical": sum(gap >= limit for gap in gaps),
         "critical_while_exposed": sum(right - left >= limit and exposed_from(left, right, spans) is not None
                                       for left, right in rows),
-        "hold_active": bool(hold), "monitoring_operational": running,
+        "hold_active": bool(hold), "fast_polling": running, "reading_age_s": ages,
+        "monitoring_operational": running and healthy,
         "cadence_sustainable_flat": entry_guard.sustainable(adapter, False),
         "cadence_sustainable_exposed": entry_guard.sustainable(adapter, True),
     }

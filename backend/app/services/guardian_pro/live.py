@@ -35,7 +35,8 @@ _IDLE = timedelta(seconds=45)
 
 
 def enabled():
-    return store.enabled() and os.getenv(PREFIX + "EXECUTION_ENABLED") == "true"
+    return (store.enabled() and os.getenv(PREFIX + "EXECUTION_ENABLED") == "true"
+            and not os.getenv("TALITRADE_GUARDIAN_MONITOR_ONLY"))
 
 
 def halted():
@@ -47,6 +48,15 @@ def _approval(account, now):
     require(enabled() and not halted(), "Live protection is unavailable. Check your broker directly.",
             "Emergency halt is on." if halted() else "Execution switch is off.")
     return permission(account, now)
+
+
+async def reconcile_disabled():
+    """A restart invalidates the in-memory key even when execution is switched off."""
+    async with store.engine().connect() as conn:
+        if not await conn.scalar(text("SELECT to_regclass('guardian_pro_live') IS NOT NULL")):
+            return
+    # Reuse the atomic update and journal insert. No tables on a never-enabled installation.
+    await ensure_schema()
 
 
 async def ensure_schema():
