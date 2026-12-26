@@ -589,6 +589,100 @@ def test_a_pass_that_ends_between_rounds_does_not_cost_the_next_one(ctx, fleet, 
     run_db(ctx, scenario)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("db_error", [False, True])
+async def test_repeated_cancellation_waits_for_one_cleanup(db_error, caplog):
+    entered = asyncio.Event()
+    finish = asyncio.Event()
+    calls = []
+
+    class Store:
+        async def release_lease(self, cid, owner):
+            calls.append((cid, owner))
+            entered.set()
+            await finish.wait()
+            if db_error:
+                raise OSError("private database details")
+
+    async def run():
+        async with sync_engine._release_on_cancel(Store(), 7, "pass"):
+            raise asyncio.CancelledError
+
+    task = asyncio.create_task(run())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+    finally:
+        finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=2)
+    assert calls == [(7, "pass")]
+    assert ("Cancelled sync lease cleanup failed" in caplog.text) == db_error
+    assert "private database details" not in caplog.text
+
+
+@sync_db
+def test_cancel_after_claim_commit_releases_lease_immediately(ctx, fleet):  # noqa: F811
+    """Cancel at the actual PostgreSQL claim, before open_pass delivers its result."""
+    from sqlalchemy import event
+
+    async def scenario():
+        await fleet.start()
+        cid = fleet.ids[0]
+        owner = sync_engine.new_owner()
+        fired = asyncio.Event()
+        task = asyncio.create_task(sync_engine.sync_connection(
+            ctx.store, cid, owner=owner, client_factory=ctx.factory, history=False, schedule=True))
+
+        def interrupt(conn, cursor, statement, params, context, many):
+            if (asyncio.current_task() is task and "UPDATE mtapi_connections" in statement
+                    and "SET lease_owner =" in statement and not fired.is_set()):
+                fired.set()
+                asyncio.get_running_loop().call_soon(task.cancel)
+
+        event.listen(ctx.db.sync_engine, "after_cursor_execute", interrupt)
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        finally:
+            event.remove(ctx.db.sync_engine, "after_cursor_execute", interrupt)
+        assert fired.is_set()
+        row = (await fleet.sql("SELECT lease_owner, lease_expires_at FROM mtapi_connections WHERE id=:id",
+                               id=cid)).one()
+        assert tuple(row) == (None, None)
+        contender = sync_engine.new_owner()
+        assert await ctx.store.acquire_lease(cid, contender, config.lease_seconds()) is not None
+        await ctx.store.release_lease(cid, contender)
+
+    run_db(ctx, scenario)
+
+
+@sync_db
+def test_cancelled_pass_cannot_release_a_successor(ctx, fleet, monkeypatch):  # noqa: F811
+    async def scenario():
+        await fleet.start()
+        cid = fleet.ids[0]
+        successor = sync_engine.new_owner()
+        claim = ctx.store.open_pass
+
+        async def takeover(*args, **kwargs):
+            assert await claim(*args, **kwargs) is not None
+            await fleet.sql("UPDATE mtapi_connections SET lease_expires_at=now()-interval '1 second' WHERE id=:id",
+                            id=cid)
+            assert await ctx.store.acquire_lease(cid, successor, config.lease_seconds()) is not None
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(ctx.store, "open_pass", takeover)
+        with pytest.raises(asyncio.CancelledError):
+            await sync_engine.sync_connection(ctx.store, cid, client_factory=ctx.factory)
+        assert (await fleet.sql("SELECT lease_owner FROM mtapi_connections WHERE id=:id", id=cid)).scalar() == successor
+        await ctx.store.release_lease(cid, successor)
+
+    run_db(ctx, scenario)
+
+
 @sync_db
 def test_a_pass_that_never_ends_is_cancelled_and_retried_last(ctx, fleet, monkeypatch):  # noqa: F811
     async def scenario():
@@ -598,11 +692,16 @@ def test_a_pass_that_never_ends_is_cancelled_and_retried_last(ctx, fleet, monkey
         monkeypatch.setattr(worker, "PASS_SECONDS", .3)
         monkeypatch.setattr(worker, "SLOW_SECONDS", .1)
         try:
-            await fleet.round(10, stuck.factory)
+            await fleet.round(10, stuck.factory, finish=fleet.ids[1:])
+            await stuck.reached(1)
             await asyncio.sleep(.2)
-            await fleet.round(0, stuck.factory)
+            # Bound the wait for cancellation and any healthy work started this round.
+            await fleet.round(0, stuck.factory, finish=fleet.ids)
+            worker._reap()
             assert fleet.ids[0] not in worker._running and fleet.ids[0] in worker._slow
-            assert (await fleet.leases()) == 0
+            assert (await fleet.sql("SELECT lease_owner FROM mtapi_connections WHERE id=:id",
+                                    id=fleet.ids[0])).scalar_one() is None
+            assert await fleet.leases() == 0
         finally:
             await worker.stop_running()
             worker._slow.clear()
