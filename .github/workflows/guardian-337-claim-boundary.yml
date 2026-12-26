@@ -1,0 +1,90 @@
+name: guardian-337-claim-boundary
+on:
+  push:
+    branches: [test/guardian-337-claim-boundary-dec25]
+permissions:
+  contents: read
+jobs:
+  stress:
+    # 16 keeps the original check name. 18 is the major version production runs on.
+    name: lease-diagnostics
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d24fc0e1430e03af7d7395087f90ddb24d32a8b6
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = d24fc0e1430e03af7d7395087f90ddb24d32a8b6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.18"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pytest-asyncio aiosqlite
+      - name: Identify outstanding leases on a disposable database
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+        run: |
+          cat >> tests/test_entry_monitoring.py <<'PY'
+
+          @sync_db
+          def test_actual_claim_boundary(ctx, fleet):
+              from sqlalchemy import event
+              async def scenario():
+                  await fleet.start()
+                  a,b=fleet.ids
+                  owner=sync_engine.new_owner()
+                  armed=[]
+                  def cancel_after_claim(conn,cursor,sql,params,context,many):
+                      if not armed and 'UPDATE mtapi_connections' in sql and 'SET lease_owner =' in sql and 'lease_expires_at' in sql:
+                          armed.append(True)
+                          asyncio.get_running_loop().call_soon(asyncio.current_task().cancel)
+                  async def run():
+                      await sync_engine.sync_connection(ctx.store,a,owner=owner,client_factory=ctx.factory,live=True,history=False,schedule=True)
+                  event.listen(ctx.db.sync_engine,"after_cursor_execute",cancel_after_claim)
+                  try:
+                      t=asyncio.create_task(run())
+                      await asyncio.gather(t,return_exceptions=True)
+                      assert armed and t.cancelled()
+                  finally:
+                      event.remove(ctx.db.sync_engine,"after_cursor_execute",cancel_after_claim)
+                  async def status():
+                      return (await fleet.sql("SELECT lease_owner IS NOT NULL, lease_owner=:o, EXTRACT(epoch from lease_expires_at-now()) FROM mtapi_connections WHERE id=:id",id=a,o=owner)).one()
+                  row=await status()
+                  print('BOUNDARY cancelled owner still present, owned by task, seconds left',tuple(row),flush=True)
+                  if row[0]:
+                      assert row[1] and float(row[2])<=20.1
+                      contender=sync_engine.new_owner()
+                      assert await ctx.store.acquire_lease(a,contender,20) is None
+                      await asyncio.sleep(21)
+                      assert await ctx.store.acquire_lease(a,contender,20) is not None
+                      await ctx.store.release_lease(a,contender)
+                      print("BOUNDARY takeover after natural expiry verified")
+                  assert not (await status())[0]
+              run_db(ctx, scenario)
+          
+          PY
+          python -m pytest -s -q tests/test_entry_monitoring.py -k test_actual_claim_boundary -rs
