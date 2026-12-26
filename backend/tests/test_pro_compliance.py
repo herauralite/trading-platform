@@ -632,3 +632,22 @@ async def test_export_requires_consistent_watch_after_lost_stop(linked, monkeypa
     empty = await exporter.export(OWNER, 1, end, end + timedelta(hours=1))
     assert not empty["complete"] and not empty["actions"]
     assert not broker.writes
+
+
+@db_test
+async def test_export_watch_conflict_is_scoped_to_one_connection(linked, monkeypatch):
+    db, _, _, _ = linked
+    monkeypatch.setattr(exporter, "engine", lambda: db)
+    await audit.startup()
+    await sql(db, """INSERT INTO guardian_pro_execution_audit(connection_id,revision,event_kind,details)
+        VALUES (2, 99, 'owner_review', '{}')""")
+    start = datetime.now(timezone.utc) - timedelta(minutes=1)
+    end = start + timedelta(minutes=2)
+    for armed in (False, True):
+        if armed:
+            await _arm()
+        out = await exporter.export(OWNER, 1, start, end)
+        assert out["complete"] and out["checks"]["watch_revision_conflict"] is False
+        assert [a["revision"] for a in out["actions"]] == ([1] if armed else [])
+    with pytest.raises(read_models.NotFound):
+        await exporter.export(OTHER, 1, start, end)

@@ -18,7 +18,7 @@ import sys
 
 from sqlalchemy import text
 
-from app.services.guardian_pro import store
+from app.services.guardian_pro import live, store
 from app.services.matchtrader_api import read_models
 
 # Events that end a watch. Each must say why.
@@ -88,16 +88,28 @@ async def export(user, cid, start, end):
             # neighbouring payloads. A gap with no timestamp cannot certify a clean
             # interval between its neighbours, so conservatively flag it.
             before = after = None
+            watch_conflict = False
             if not await conn.scalar(text("SELECT to_regclass('guardian_pro_live') IS NOT NULL")):
                 unavailable.append("guardian_pro_live")
             elif not unavailable:
-                before, after = (await conn.execute(text("""
+                before, after, journal_high = (await conn.execute(text("""
                     SELECT coalesce(max(revision) FILTER (WHERE occurred_at < :start), 0),
-                           coalesce(min(revision) FILTER (WHERE occurred_at >= :end),
-                                    (SELECT revision + 1 FROM guardian_pro_live
-                                     WHERE connection_id=:id AND user_id=:u))
+                           min(revision) FILTER (WHERE occurred_at >= :end),
+                           coalesce(max(revision), 0)
                     FROM guardian_pro_execution_audit WHERE connection_id=:id
                 """), params)).one()
+                watch = (await conn.execute(text("""
+                    SELECT revision, reason = :gap AS incomplete FROM guardian_pro_live
+                    WHERE connection_id=:id AND user_id=:u
+                """), {**params, "gap": live._AUDIT_GAP})).one()
+                # A missing watch is normal before the first journal entry. After
+                # a partial restore it can no longer vouch for the end of history.
+                current = watch.revision if watch else 0
+                watch_conflict = current < journal_high or (
+                    current == journal_high and watch is not None and bool(watch.incomplete)
+                )
+                if after is None and watch is not None:
+                    after = current + 1
             # Service-wide switches (connection 0) and this connection. Never another connection's records.
             # The state already in force at the start comes first, so the interval can be read alone.
             controls = await rows("guardian_pro_control_audit", """
@@ -109,6 +121,7 @@ async def export(user, cid, start, end):
     body = dict(connection_id=cid, start=start.isoformat(), end=end.isoformat(), actions=actions, controls=controls)
     checks = review(actions, before=before, after=after)
     checks["unavailable_tables"] = unavailable
+    checks["watch_revision_conflict"] = watch_conflict
     body.update(checks=checks, complete=not any(checks.values()))
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return dict(body, sha256=digest)
