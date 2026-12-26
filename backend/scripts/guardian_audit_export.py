@@ -38,7 +38,12 @@ def review(events, *, before=None, after=None):
         if e["event_kind"] == "broker_readback":
             confirmed.add(e["details"]["action_id"])
     revisions = {e["revision"] for e in events}
-    revisions.update(r for r in (before, after) if r is not None)
+    # Boundary sentinels must never supply a missing journal event. In particular
+    # a live snapshot behind the journal cannot fill an internal gap.
+    if before is not None and (not revisions or before < min(revisions)):
+        revisions.add(before)
+    if after is not None and (not revisions or after > max(revisions)):
+        revisions.add(after)
     # Keep work bounded even for a very large jump between the two edge revisions.
     gaps = []
     ordered = sorted(revisions)

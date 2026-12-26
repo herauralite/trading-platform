@@ -586,3 +586,5 @@ async def test_export_unavailable_tables(linked, monkeypatch, table):
 def test_export_caps_unexplained_edge_gaps_without_materializing_the_range():
     assert exporter.review([], before=4, after=10**12)["missing_revisions"] == list(range(5, 105))
     assert not any(exporter.review([], before=4, after=5).values())
+    events = [dict(revision=n, event_kind="owner_review", details={}) for n in (3, 5)]
+    assert exporter.review(events, before=2, after=4)["missing_revisions"] == [4]
