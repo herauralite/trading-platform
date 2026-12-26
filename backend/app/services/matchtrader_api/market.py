@@ -402,7 +402,7 @@ async def run_pass(store: SqlStore, connection_id: int, feeds: list[dict], *, ow
     started = time.monotonic()
     upstream: dict[str, int] = {}
     async with store.session() as session:
-        opened = await store.open_pass(connection_id, owner, config.LEASE_SECONDS, claim_request=False)
+        opened = await store.open_pass(connection_id, owner, config.lease_seconds(), claim_request=False)
         if opened is None:
             return {"skipped": "busy"}
         generation = int(opened["generation"])
