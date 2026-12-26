@@ -51,6 +51,24 @@ async def main(patch):
         patch.setenv("TALITRADE_MT_API_"+name, "true")
     patch.setenv("TALITRADE_MT_API_INITIAL_BACKFILL_DAYS", "0")
     patch.setenv("TALITRADE_DISCIPLINE", base.ALICE)
+    # Only for these synthetic accounts. A flag alone no longer selects the guarded schedule.
+    from datetime import datetime, timedelta, timezone
+    expires = (datetime.now(timezone.utc) + timedelta(seconds=SECONDS + 600)).isoformat()
+    patch.setenv(pips.CLEARANCE, json.dumps({
+        str(n): dict(id=n, account_type="DEMO", broker_name="FundingPips", platform_host="load.example.invalid",
+                     firm="fundingpips", program="evaluation", monthly_competition=False,
+                     reference="synthetic-load-only", expires_at=expires, browser_entry_pauses=True)
+        for n in range(1, ACCOUNTS+1)}))
+    seen_guarded = set()
+    original_guarded = engine._guarded_ledgers
+
+    def observe_guarded(opened, connection_id):
+        authorized = original_guarded(opened, connection_id)
+        if authorized:
+            seen_guarded.add(connection_id)
+        return authorized
+
+    patch.setattr(engine, "_guarded_ledgers", observe_guarded)
     patch.setenv(pips.FLAG, "true")
     patch.setenv("TALITRADE_FIRM_RESET_PILOT", ",".join(f"{n}:{base.ALICE}" for n in range(1, ACCOUNTS+1)))
     patch.setattr(pro_store, "enabled", lambda: True)
@@ -190,8 +208,11 @@ async def main(patch):
             OVER (PARTITION BY connection_id ORDER BY observed_at) AS gap FROM mtapi_balance_samples WHERE connection_id<=:n) s"""), {"n": HEALTHY})
         errors = await conn.scalar(text("SELECT count(*) FROM mtapi_sync_state WHERE last_error_code IS NOT NULL AND connection_id<=:n"), {"n": HEALTHY})
     await db.dispose()
+    covered = len(seen_guarded.intersection(range(1, HEALTHY + 1)))
+    if covered != HEALTHY or not sum(watch.values()) or not calls["steady"]:
+        sys.exit(f"Invalid measurement: guarded {covered}/{HEALTHY}, observations {sum(watch.values())}.")
     steady = max(1/60, minutes-WARM/60)
-    print(json.dumps({"healthy": HEALTHY, "hung": HUNG, "positions": "open" if OPEN else "flat", "seconds": round(minutes*60),
+    print(json.dumps({"guarded_healthy": covered, "healthy": HEALTHY, "hung": HUNG, "positions": "open" if OPEN else "flat", "seconds": round(minutes*60),
         "oldest_reading_s": {k: round(v, 1) for k, v in sorted(oldest.items())},
         "operational_pct": round(100*watch[True]/max(1, sum(watch.values())), 1), "resources_in_error": errors,
         "longest_equity_gap_s": round(float(gap or 0), 1), "faults": dict(faults),
