@@ -164,6 +164,16 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-25 Pacific · Private monitoring and execution review
+
+**HOLD.** The founder relayed Claude's combined #346 findings. Read-only acceptance needs a separately measurable polling schedule. Tightening remains blocked by a race after the final read. Keep all provider, review and release gates intact. No production access, provider contact or live test.
+
+- [Draft #349](https://github.com/herauralite/trading-platform/pull/349) at `27411d36111a56d6a943f68437d59ee452940312` follows frozen #346. The [baseline](https://github.com/herauralite/trading-platform/actions/runs/51903731798) reproduced six cases on both PostgreSQL versions after correcting missing harness dependencies. See [combined comparison](https://github.com/herauralite/trading-platform/pull/350) and [additional jobs](https://github.com/herauralite/trading-platform/actions/runs/51904405678) for the new head. Repeat independent review before any pilot.
+- R1/R2. Select one approved FundingPips connection for monitoring without browser permission. Fast polling and all-four freshness are distinct. The [first synthetic load run](https://github.com/herauralite/trading-platform/actions/runs/51903946386) on the earlier draft showed all four readings available throughout both steady runs and 83.3% of samples during simulated errors. Measure this setting separately from the historical browser-enabled runs. See [private runbook](docs/GUARDIAN_PRIVATE_ACCEPTANCE.md).
+- S1. Refresh inventory after authorization, check consent again and reserve the extra read before dispatch. Concurrent changes after the final snapshot still require provider-side protection. Do not rely on this mitigation to guarantee that a stop never moves further away.
+- S2. Reconcile existing active and dispatching watches on restart with execution off. Require one restart record and preserve the review state for in-flight actions. Never enable execution to perform recovery.
+- Independent coverage remains outstanding across the original Claude-authored backend, mixed execution code and inherited extension controls. The owner must authorize any third-party review access. Do not merge the stacked drafts.
+
 ### 2026-12-25 Pacific · Private acceptance preparation
 
 **Offline rehearsal PASS. Live acceptance HOLD.** Codex verified [#346](https://github.com/herauralite/trading-platform/pull/346) at `2bad0cd1bb065be72e629bb277253728a19258db`. All nine [combined comparison workflows](https://github.com/herauralite/trading-platform/pull/347) and [17 supplemental jobs](https://github.com/herauralite/trading-platform/actions/runs/51898241770) passed. The combined review remains separate from individual delta clearances.
