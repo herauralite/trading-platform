@@ -62,6 +62,24 @@ def _one(data, key, symbol):
     return rows[0]
 
 
+def _permitted(request):
+    """The only two changes this service may request: a stop price, or a full close with no options.
+
+    A take-profit change shares the first URL and a partial close shares the second, so the body counts too.
+    """
+    path, body = request.url.path, request.content
+    if request.method == "POST" and re.fullmatch(r"/v1/positions/[A-Za-z0-9_-]+/close", path):
+        return not body
+    if request.method != "PATCH" or not re.fullmatch(r"/v1/positions/[A-Za-z0-9_-]+", path):
+        return False
+    try:
+        change = json.loads(body, parse_float=Decimal, parse_int=Decimal, object_pairs_hook=_unique,
+                            parse_constant=lambda _: _require(False))
+        return set(change) == {"slPrice"} and type(change["slPrice"]) is Decimal and change["slPrice"] > 0
+    except (ValueError, TypeError, BrokerError):
+        return False
+
+
 def _matches(a, b, stop):
     _require(b is not None and a.id == b.id and a.symbol == b.symbol and a.side == b.side
              and a.openTime == b.openTime and a.openPrice == b.openPrice and a.volume == b.volume
@@ -105,7 +123,7 @@ class Broker:
                  and self._batch is None and not self._halted and not self._acting
                  and type(count) is int and 1 <= count <= 5 and type(closing) is bool)
         costs = ["/v1/positions", "/v1/positions"]
-        costs += ["/v1/positions/{id}/close"] if closing else ["/v1/symbols", "/v1/quotes", "/v1/positions/{id}"]
+        costs += ["/v1/positions/{id}/close"] if closing else ["/v1/symbols", "/v1/quotes", "/v1/positions", "/v1/positions/{id}"]
         requested = Counter(costs * count)
         self._check_capacity(requested)
         try:
@@ -168,8 +186,7 @@ class Broker:
         _require(url.scheme == "https" and url.host == "trader-api.match-trader.com" and url.port is None)
         if write:
             _require(self._acting and self._identified and self._guard is not None and not url.query
-                     and ((request.method == "POST" and re.fullmatch(r"/v1/positions/[A-Za-z0-9_-]+/close", url.path))
-                          or (request.method == "PATCH" and re.fullmatch(r"/v1/positions/[A-Za-z0-9_-]+", url.path))))
+                     and _permitted(request))
         else:
             _require(request.method == "GET" and url.path in _READS)
         # Stream only successful GETs. Never expose broker error text or redirect targets.
@@ -310,6 +327,13 @@ class Broker:
         # Budget for reconciliation before writing so a local limit cannot strand the action.
         self._reserve("/v1/positions")
         _require(await self._guard() is not False, "Broker authorization is required.")
+        if stop is not None:
+            # Catch manual edits during authorization. This is still not an atomic
+            # compare-and-set. Recheck consent after the additional network wait.
+            latest = await self._current(position.id)
+            _matches(position, latest, position.slPrice)
+            _require(stop < latest.currentPrice if latest.side == "BUY" else stop > latest.currentPrice, _STOP)
+            _require(await self._guard() is not False, "Broker authorization is required.")
         _require(time.monotonic() - started < 5, _CHANGED)
         if quote_time is not None:
             _require(0 <= int(time.time()*1000) - quote_time < 5000, _STOP)

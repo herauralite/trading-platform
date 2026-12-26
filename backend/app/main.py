@@ -99,7 +99,7 @@ from app.services.account_setup import config as setup_config, routes as setup_r
 from app.services.account_setup.store import SetupStore
 from app.services.account_workspace_prefs import routes as workspace_prefs_routes
 from app.services.account_workspace_prefs.store import WorkspacePrefsStore
-from app.services.guardian_pro import community as pro_community, live as pro_live, membership as pro_membership, routes as pro_routes, store as pro_store
+from app.services.guardian_pro import audit as pro_audit, community as pro_community, live as pro_live, membership as pro_membership, routes as pro_routes, store as pro_store
 from app.core.ingest_auth import Principal
 from app.core import execution_gate
 from app.core import http_security
@@ -1480,6 +1480,7 @@ async def _run_schema_steps(step):
     if setup_config.enabled():
         await step("account_setup_schema", SetupStore().ensure_schema)
     await step("account_workspace_prefs_schema", WorkspacePrefsStore().ensure_schema)
+    await step("guardian_pro_control_audit", pro_audit.startup)
     if pro_store.enabled():
         await step("guardian_pro_paper_schema", pro_store.ensure_schema)
         if pro_community.pilot_enabled():
@@ -1491,6 +1492,8 @@ async def _run_schema_steps(step):
     await step("backfill_legacy_prop_accounts", backfill_legacy_prop_accounts_to_trading_accounts)
     await step("ensure_waitlist_table", ensure_waitlist_table)
     await step("ensure_demo_scores_table", ensure_demo_scores_table)
+    if not pro_live.enabled():
+        await step("guardian_pro_live_reconcile", pro_live.reconcile_disabled)
     await step("auth_rate_limit_schema", auth_rate_limit.ensure_schema)
     await step("telegram_webapp_auth_schema", telegram_webapp_auth.ensure_schema)
     await step("discipline_schema", ensure_discipline_tables)
@@ -2946,7 +2949,7 @@ async def telegram_webhook(request: Request):
         return reply("No change. Open Alerts to choose your preference.")
     from app.services import guardian_alerts
     pilot_command = "/stop" if telegram_command_matches(command, "/stop") else cmd
-    if founder:
+    if founder or tg_uid == guardian_alerts.owner():
         # Match qualified opt-outs, even with extra whitespace or trailing text.
         actions = ("/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test",
                    "/guardian_fast", "/guardian_slow", "/guardian_probe", "/guardian_review_test", "/stop")

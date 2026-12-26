@@ -221,7 +221,7 @@ async def test_batch_costs_once_and_no_excess_actions(closing):
         await b.summary()
         b.reserve_batch(1, closing=closing)
         charged = len(budget._calls["*"])
-        assert charged == 4 + (3 if closing else 5)
+        assert charged == 4 + (3 if closing else 6)
         if closing:
             await b.close(f.expected, uuid.uuid4())
         else:

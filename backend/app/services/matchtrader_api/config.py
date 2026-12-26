@@ -1,6 +1,7 @@
 """Feature flags and tunables. Everything defaults to OFF / conservative."""
 from __future__ import annotations
 
+import math
 import os
 
 PROVIDER = "matchtrader_trader_api"
@@ -132,6 +133,54 @@ def service_status(user_id: str | None = None) -> dict:
 
 
 LEASE_SECONDS = 90
+GUARDED_LEASE_SECONDS = 20      # renewed every 5 s while a pass runs, so a killed process blocks an account briefly
+
+
+def monitor_pilot():
+    """One opt-in polling target. Confers no entry, execution or linking permissions."""
+    raw = os.getenv("TALITRADE_GUARDIAN_MONITOR_ONLY", "")
+    owner = os.getenv("TALITRADE_GUARDIAN_OWNER", "").strip()
+    if not (raw.isascii() and raw.isdecimal() and 0 < len(raw) <= 18 and not raw.startswith("0")
+            and owner.isascii() and owner.isdecimal() and worker_enabled()
+            and firm_reset_enabled(int(raw), owner)):
+        return None
+    return int(raw), owner
+
+
+def guard_enabled() -> bool:
+    """Use parallel sync and short leases for entry guards or the monitor-only pilot."""
+    from app.services.guardian_pro import entry_guard
+    return entry_guard.enabled() or monitor_pilot() is not None
+
+
+def lease_seconds() -> int:
+    return GUARDED_LEASE_SECONDS if guard_enabled() else LEASE_SECONDS
+
+
+# Fast monitoring targets. The entry guard checks its freshness limits against these same numbers.
+FAST_OPEN_SECONDS, FAST_FLAT_SECONDS, FAST_FULL_SECONDS = 4.4, 6.0, 29
+FAST_TRADES_SECONDS = 15        # guarded accounts, while the request budget has room: finds a trade opened and closed between two position reads
+FAST_ALLOWANCE_SECONDS = 3      # request time and worker wake-up
+
+
+def fast_full_seconds() -> int:
+    """Age at which fast monitoring reads equity again. Ledgers follow FAST_FULL_SECONDS."""
+    return min(FAST_FULL_SECONDS, live_interval_seconds() - 1)
+
+
+def fast_plan(exposed: bool) -> dict:
+    """Oldest each reading should get between fast passes, in seconds, and the requests that takes a minute."""
+    step = FAST_OPEN_SECONDS if exposed else FAST_FLAT_SECONDS
+    equity, trades = fast_full_seconds() + step, FAST_FULL_SECONDS + step      # without the extra trade reads
+    # A reading falls due between passes and is taken by the next one.
+    every = lambda seconds: math.ceil(seconds / step) * step
+    routine = history_interval_seconds()
+    return {"positions": step + FAST_ALLOWANCE_SECONDS, "equity": equity + FAST_ALLOWANCE_SECONDS,
+            "trades": trades + FAST_ALLOWANCE_SECONDS,
+            "routine_history": routine + history_pass_seconds() + FAST_ALLOWANCE_SECONDS,
+            # positions, equity with pending orders, trades, ledgers, then the routine history pass
+            "calls": 60 / step + 2 * 60 / every(fast_full_seconds()) + 60 / every(FAST_TRADES_SECONDS)
+                     + 60 / every(FAST_FULL_SECONDS) + 2 * 60 / routine}
 SYNC_REQUEST_MAX_ATTEMPTS = 3
 
 
