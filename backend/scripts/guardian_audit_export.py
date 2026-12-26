@@ -101,7 +101,7 @@ async def export(user, cid, start, end):
                 watch = (await conn.execute(text("""
                     SELECT revision, reason = :gap AS incomplete FROM guardian_pro_live
                     WHERE connection_id=:id AND user_id=:u
-                """), {**params, "gap": live._AUDIT_GAP})).one()
+                """), {**params, "gap": live._AUDIT_GAP})).one_or_none()
                 # A missing watch is normal before the first journal entry. After
                 # a partial restore it can no longer vouch for the end of history.
                 current = watch.revision if watch else 0
