@@ -1,0 +1,75 @@
+name: guardian-readback-proof
+on:
+  push:
+    branches: [test/guardian-readback-proof-dec25]
+permissions:
+  contents: read
+jobs:
+  reports:
+    # 16 keeps the original check name. 18 is the major version production runs on.
+    name: late-readback
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          ref: 2bad0cd1bb065be72e629bb277253728a19258db
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 2bad0cd1bb065be72e629bb277253728a19258db
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.18"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pytest-asyncio aiosqlite
+      - name: Run late readback and two mutations
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+        run: |
+          export PYTHONDONTWRITEBYTECODE=1
+          python -m pytest -q tests/test_pro_compliance.py tests/test_pro_live_postgres.py tests/test_pro_execution.py --tb=short -rs
+          python - <<'PY'
+          import subprocess, sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          p=Path("scripts/guardian_audit_export.py")
+          original=p.read_text()
+          for clause, expected in [
+              ("max(occurred_at) FILTER (WHERE event_kind <> 'broker_readback')", "acknowledged"),
+              ("occurred_at >= :end AND event_kind <> 'broker_readback'", "lost")
+          ]:
+              assert original.count(clause)==1
+              try:
+                  p.write_text(original.replace(clause,clause.split(" FILTER")[0].split(" AND")[0]))
+                  result=subprocess.run([sys.executable,"-m","pytest","-q","tests/test_pro_compliance.py","-k","late_readback","--tb=short","--junitxml=/tmp/mut.xml"])
+                  assert result.returncode==1
+                  cases=ET.parse('/tmp/mut.xml').findall('.//testcase')
+                  assert len(cases)==3 and any(c.get('name').endswith('['+expected+']') and c.find('failure') is not None for c in cases)
+                  print("Mutation caught",expected)
+              finally:
+                  p.write_text(original)
+          PY
+          git diff --exit-code
