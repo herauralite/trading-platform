@@ -1,5 +1,5 @@
-// The account gate, decisions and revision all come from the API. Broker credentials are submitted once from live review.
-globalThis.createProtection = function ({ context, request, show, replay, escape: e, membership }) {
+// The account gate, decisions and revision all come from the API. Demo identity checks and live consent use separate, single-use forms.
+globalThis.createProtection = function ({ context, request, show, replay, escape: e, membership, replaceKey }) {
   const defaults = {breakeven:true,be_at:100,trail:true,trail_at:150,trail_gap:50,
     buffer:true,buffer_usd:100,profit:false,profit_usd:300,giveback_usd:100}
   const labels = {off:'Set up',watching:'Paper watch',paused:'Paused',triggered:'Review exit'}
@@ -17,7 +17,17 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
   const path = a => '/guardian-pro/'+a.id.slice(6)
   const q = s => document.querySelector(s)
   const monitoring = live => live?.status==='active'||live?.status==='review'
-  const canArm = d => d?.live?.eligible===true && !monitoring(d.live) && d.status!=='watching'
+  function reviewed(l){
+    const r=l?.review
+    return typeof r?.scope==='string'&&/^[0-9a-f]{64}$/.test(r.scope)&&
+      Array.isArray(r.positions)&&r.positions.length>0&&r.positions.length<=5&&
+      r.positions.every(x=>x&&['BUY','SELL'].includes(x.side)&&typeof x.symbol==='string'&&x.symbol&&
+        [x.volume,x.open_price].every(v=>typeof v==='string'&&/^\d+(\.\d+)?$/.test(v))&&
+        (x.sl_price===null||typeof x.sl_price==='string'&&/^\d+(\.\d+)?$/.test(x.sl_price)))
+  }
+  // Only an explicit grant and confirmed faster history checks permit account exits.
+  const mayExit = d => d?.live?.review?.allow_exits===true && d.fresh_history===true
+  const canArm = d => d?.live?.eligible===true && reviewed(d.live) && !monitoring(d.live) && d.status!=='watching'
   // Mirror the live worker's stale cutoff and minimum settlement interval.
   const idleMs=45000
   const reviewAt=l=>Date.parse(l.checked_at)+idleMs
@@ -126,7 +136,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     if(value.live?.status==='active'){
       const checked=Date.parse(value.live.checked_at)
       return !cache.failed && Date.parse(value.live.expires_at)>Date.now() && checked>Date.now()-idleMs && checked<=Date.now()+5000?
-        liveLabels.active:'Check live status'
+        (value.live.pending_confirmation?'Confirming with broker':liveLabels.active):'Check live status'
     }
     if(value.status!=='watching' && value.live?.status==='stopped')return liveLabels.stopped
     if(canArm(value))return 'Set up'
@@ -144,7 +154,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     }
     refreshLabel()
     refreshCheck()
-    if(value?.live?.status==='active'&&label()===liveLabels.active){
+    if(value?.live?.status==='active'&&[liveLabels.active,'Confirming with broker'].includes(label())){
       const until=Math.min(Date.parse(value.live.checked_at)+idleMs,Date.parse(value.live.expires_at))
       staleTimer=setTimeout(refreshLabel,Math.max(0,until-Date.now()+1))
     }
@@ -153,6 +163,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const before=p.data
     p.data=d
     if(d.live)p.plan=null
+    if(p.mode==='entry'&&!monitoring(d.live)&&entryGuard(p))return
     if(monitoring(d.live)||d.live?.status==='stopped'&&p.mode==='live'){
       if(p.mode==='live' && before?.live?.status===d.live.status && before.live.revision===d.live.revision){
         updateLive(p)
@@ -164,7 +175,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       else status(p)
       notice(p,'')
     }else if(p.mode==='failed'||p.mode==='live'||before?.live?.revision!==d.live?.revision||
-        before?.live?.eligible!==d.live?.eligible||before?.revision!==d.revision||p.live&&before?.fresh_history!==d.fresh_history){
+        before?.live?.key_check_scope!==d.live?.key_check_scope||before?.live?.eligible!==d.live?.eligible||before?.live?.review?.scope!==d.live?.review?.scope||
+        before?.live?.review?.allow_exits!==d.live?.review?.allow_exits||before?.revision!==d.revision||p.live&&before?.fresh_history!==d.fresh_history){
       start(p)
       notice(p,'Account status changed. Review the latest rules.')
     }
@@ -194,7 +206,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
         }else if(panel.mode==='status'){
           panel.root.querySelector('[data-title]').textContent='Check status'
           notice(panel,'Status unavailable. Refresh to check your paper watch.')
-        }else if(panel.live)uncertain(panel)
+        }else if(panel.mode==='key-check')return open()
+        else if(panel.live)uncertain(panel)
       }
     }
   }
@@ -206,7 +219,10 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     wipe(p)
     p.mode=mode
     p.root.dataset.step=mode
-    p.root.innerHTML='<div class="gpIdentity"><span>'+e(p.name)+'</span><b>'+(p.live?(mode==='live'?'Broker account':'Live setup'):'Paper only')+'</b></div><div role="status" data-stop-check></div>'+body+'<div class="gpError" data-notice role="alert"></div>'
+    if(entryGuard(p)&&['edit','status','live'].includes(mode)&&!monitoring(p.data.live)){
+      body=button('entry','Daily cap & cooldown')+body
+    }
+    p.root.innerHTML='<div class="gpIdentity"><span>'+e(p.name)+'</span><b>'+(mode==='entry'?(p.data?.entry_provider==='e8'?'E8 web guard':'Web guard'):mode==='key-check'?'Demo · Read only':p.live?(mode==='live'?'Broker account':'Live setup'):'Paper only')+'</b></div><div role="status" data-stop-check></div>'+body+'<div class="gpError" data-notice role="alert"></div>'
     refreshCheck()
     const dialog=q('#dialog')
     dialog.scrollTop=0
@@ -255,7 +271,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     p.live=false
     paint(p,'status','<div class="gpLead"><h3 data-title></h3><small>Simulation only. Your broker stops and positions are unchanged.</small></div>'+
       '<div class="gpActions">'+button('pause','Pause paper watch',true)+button('edit','Review rules',true)+button('reload','Refresh')+'</div>'+
-      '<div data-record></div><details><summary>Account rules</summary><div data-summary></div></details>'+planAction(p))
+      accessNote(p)+'<div data-record></div><details><summary>Account rules</summary><div data-summary></div></details>'+planAction(p))
     updateStatus(p)
   }
   function scenario(r,live=false){
@@ -315,9 +331,20 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     p.rules={...(live?p.drafts.live||p.data.live.rules||defaults:p.drafts.paper||p.data.rules)}
     edit(p)
   }
+  function accessNote(p){
+    if(!p.data)return ''
+    const live=p.data.live
+    const firm=String(context()?.account?.firm||p.name||'').toLowerCase().replace(/[^a-z]/g,'')
+    const message=live&&!live.eligible?live.reason:!live?
+      (firm.includes('fundingpips')?'FundingPips live protection requires firm approval for your login. Execution is off.':'Broker execution is off for this account.')+
+      ' Replacing your sync key cannot enable it. Manage stops in Match-Trader.':
+      !reviewed(live)?'Refresh to review your current positions before setup.':''
+    return message?'<details class="gpGuide" data-access><summary>Live setup unavailable</summary><p>'+e(message)+'</p></details>':''
+  }
   function edit(p){
     const r=p.rules
-    const stopsOnly=p.live&&p.data.fresh_history===false
+    const restricted=p.live&&p.data.live?.review?.allow_exits!==true
+    const stopsOnly=p.live&&!mayExit(p.data)
     if(stopsOnly)r.buffer=r.profit=false
     const rows=fields.map(([key,title,help,spec])=>{
       if(p.live){
@@ -331,12 +358,14 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     }).join('')
     const modes=canArm(p.data)?'<div class="gpActions" role="group" aria-label="Choose protection mode">'+
       button('live-mode','Live protection',p.live)+button('paper-mode','Paper mode',!p.live)+'</div>':''
-    const intro=p.live?'Use a separate Match-Trader key to manage up to five open positions. You’ll review real changes before starting.':
+    const intro=p.live?'Use this linked login with a trading key. Review the positions and permissions before you start.':
       p.data?.entitled?'Test these rules against synced positions. Your broker stays read-only.':
       'Free includes Guardian alerts and Intelligence. Pro previews how your rules would act.'
     paint(p,'edit','<div class="gpLead">'+modes+'<h3>Set your guardrails</h3><p>'+intro+'</p></div>'+
-      (p.data?.live&&!p.data.live.eligible?'<p class="protectionOff">Live setup unavailable. '+e(p.data.live.reason)+'</p>':'')+
-      (stopsOnly?'<p class="protectionOff">Account exits need faster history checks. You can still use stop rules.</p>':'')+
+      accessNote(p)+demoButton(p)+
+      (replaceKey&&eligible(context())&&!monitoring(p.data?.live)&&p.data?.status==='off'?button('replace-key','Replace linked API key'):'')+
+      (restricted?'<p class="protectionOff">This login allows stop adjustments only. Guardian cannot close positions.</p>':
+       stopsOnly?'<p class="protectionOff">Account exits need faster history checks. You can still use stop rules.</p>':'')+
       '<div class="gpEditor"><div class="gpGuide"><div data-example>'+scenario(r,p.live)+'</div><small>1R is the distance from entry to the first protective stop Guardian observes. Entry excludes fees.</small></div>'+
       '<div class="gpRules">'+rows+'</div></div><div class="gpActions">'+button('review',p.live?'Review live rules':'Review rules',true)+
         button('replay','Trade replay')+'</div>'+
@@ -379,27 +408,87 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     if(start)start.disabled=true
   }
   const permission=(message)=>'<label class="gpConsent"><input type="checkbox" data-live-consent autocomplete="off"><span>'+message+'</span></label>'
+  function canCheckKey(p){
+    const l=p.data?.live
+    return eligible(context())&&['off','stopped'].includes(l?.status)&&p.data.status!=='watching'&&
+      typeof l.key_check_scope==='string'&&/^[a-f0-9]{64}$/.test(l.key_check_scope)
+  }
+  const demoButton=p=>canCheckKey(p)?button('demo-key','Check demo key'):''
+  function demoKey(p){
+    if(!canCheckKey(p)||!['edit','live'].includes(p.mode))return
+    if(p.mode==='edit'){
+      const draft=readEditor(p)
+      if(!problem(draft))p.rules=draft
+    }
+    p.scope=p.data.live.key_check_scope
+    paint(p,'key-check','<div class="gpLead"><h3>Check demo key</h3>'+
+      '<p>Check the linked Match-Trader login and read open positions. No open trade is required.</p></div>'+
+      '<p>Your sync key stays unchanged. This check cannot start a watch, move stops or confirm trading permissions. Guardian does not save this key.</p>'+
+      '<small>Key checks and watch starts share five attempts per ten minutes. You can always request a stop.</small>'+
+      '<div class="gpOptions"><label>Demo API token<input type="password" data-broker-token autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="4096"></label></div>'+
+      '<div class="gpActions">'+button('check-key','Check login only',true)+button('back-key','Back')+'</div>')
+    observeKey(p)
+  }
+  function observeKey(p){
+    unlockLive(p)
+    p.observer=new MutationObserver(()=>{if(!valid(p))wipe(p)})
+    p.observer.observe(q('#dialog'),{childList:true})
+  }
+  async function checkKey(p){
+    if(p.mode!=='key-check'||!canCheckKey(p)||p.scope!==p.data.live.key_check_scope)return
+    const input=p.root.querySelector('[data-broker-token]')
+    if(!input||!validKey(input))return
+    const body={action:'check_key',consent:true,revision:p.data.live.revision,scope:p.scope,token:input.value.trim()}
+    wipe(p)
+    p.busy=true
+    const seq=++readSeq
+    p.root.querySelectorAll('button,input').forEach(el=>el.disabled=true)
+    notice(p,'Checking the demo login…')
+    const guard=()=>valid(p)&&eligible(context())&&seq===readSeq
+    let matched=false, failure='Check the selected account, key permissions and sync status, then refresh.'
+    try{
+      const r=await request('/guardian-pro/live/'+p.id.slice(6),{token:p.token,method:'PUT',body,timeout:15000,guard})
+      matched=r?.matched===true&&r.write_verified===false&&r.revision===body.revision
+    }catch(err){
+      // Never display a provider message or echoed input.
+      if(err?.status===401)failure='Sign in again before checking the key.'
+      else if(err?.status===429)failure='Too many attempts. Wait ten minutes before checking again.'
+      else if(err?.status===409)failure='Account status changed. Refresh Guardian before checking again.'
+      else if(err?.status>=500||err?.name==='AbortError')failure='Service unavailable. Check your account directly in Match-Trader.'
+    }finally{delete body.token;p.busy=false}
+    if(!valid(p))return
+    if(!guard())return open()
+    paint(p,'key-check','<div class="gpLead"><h3 role="status">'+
+      (matched?'Demo login matched':'Could not verify demo login')+'</h3><p>'+
+      (matched?'Account and position reads passed. Stop update permissions remain unverified.':
+        failure)+'</p></div>'+
+      '<p>This check started no watch and saved no key. Your sync connection is unchanged.</p>'+
+      button('back-key','Back to Guardian',true))
+  }
+  const validKey=input=>/^[A-Za-z0-9._~-]{20,4096}$/.test(input.value.trim())
   function reviewLive(p){
     if(!canArm(p.data)||!eligible(context()))return uncertain(p)
     const r=p.rules,stops=r.breakeven||r.trail,exits=r.buffer||r.profit
+    const review=p.data.live.review
+    p.scope=review.scope
+    if(exits&&!mayExit(p.data))return edit(p)
+    const positions=(review.approval_until?'<small>Approval ends '+e(stamp(review.approval_until))+'</small>':'')+'<h3>Covered positions · '+review.positions.length+'</h3><ul class="gpSummary" data-covered>'+
+      review.positions.map(x=>'<li>'+e(x.symbol)+' · '+e(x.side)+' · '+e(x.volume)+' lots<br>Entry '+e(x.open_price)+' · Stop '+e(x.sl_price||'None')+'</li>').join('')+'</ul>'
     const rights=[stops?'update positions':null,exits?'close positions':null].filter(Boolean).join(' and ')
     paint(p,'live-review','<div class="gpLead"><h3>Review live protection</h3>'+
       '<p>These rules can affect real funds, even while you’re away. Only the positions open when you start are covered (up to five). Access ends within 24 hours.</p></div>'+
-      describe(r,true)+
+      positions+describe(r,true)+
       (stops?'<small>Each position needs an initial stop on the loss side of entry.</small>':'')+
       (exits?'<small>Account exits need verified USD limits, reset data and current trade history.</small>':'')+
-      '<p class="protectionOff">Delays, price gaps and fees can cause losses or limit breaches. Adding or changing a position or losing sync can stop protection. Check your broker regularly.</p>'+
-      '<div class="gpOptions"><label>Separate Match-Trader API token'+
+      '<p class="protectionOff">Delays, price gaps and fees can cause losses or limit breaches. Adding or changing a position or losing sync can stop protection. Stop Guardian and wait for confirmation before editing stops manually. Simultaneous changes can overwrite a tighter stop. Check your broker regularly.</p>'+
+      '<div class="gpOptions"><label>Trading API token for this login'+
       '<input type="password" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="none" maxlength="4096" data-broker-token></label></div>'+
-      '<small>In API Access, create a custom token for the same linked account. Allow reads for platform details, account, summary and positions'+
+      '<small>Guardian uses this key only for this watch. Your read-only sync connection stays separate. In API Access, create a custom token for this login. Allow reads for platform details, account, summary and positions'+
       (stops?', plus symbols and quotes':'')+'. Allow it to '+rights+'. Account access alone does not confirm token permissions. TaliTrade stores the token encrypted while active.</small>'+
       (stops?permission('I authorize Guardian to tighten existing stop losses on this account.'):'')+
       (exits?permission('I authorize Guardian to close covered positions at market, including at a loss.'):'')+
       '<div class="gpActions">'+button('live-arm','Start live protection',true)+button('edit','Edit rules')+'</div>')
-    unlockLive(p)
-    // A close via X, Escape or another dialog removes the root without calling clear().
-    p.observer=new MutationObserver(()=>{if(!valid(p))wipe(p)})
-    p.observer.observe(q('#dialog'),{childList:true})
+    observeKey(p)
   }
   function confirmed(p){
     const boxes=[...p.root.querySelectorAll('[data-live-consent]')]
@@ -408,6 +497,11 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     return boxes.length===required&&boxes.every(b=>b.checked)
   }
   function unlockLive(p){
+    if(p.mode==='key-check'){
+      const submit=p.root.querySelector('[data-pro="check-key"]')
+      if(submit)submit.disabled=p.busy||!validKey(p.root.querySelector('[data-broker-token]'))
+      return
+    }
     const btn=p.root.querySelector('[data-pro="live-arm"],[data-pro="acknowledge"]')
     if(!btn)return
     const input=p.root.querySelector('[data-broker-token]')
@@ -420,6 +514,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const history=l.events.slice(0,15).map(ev=>'<li><time>'+e(stamp(ev.at))+'</time>'+e(ev.message)+'</li>').join('')
     p.root.querySelector('[data-record]').innerHTML='<p>'+e(l.reason)+'</p>'+
       (l.checked_at?'<small>Last check · '+e(stamp(l.checked_at))+'</small>':'')+
+      (l.status==='active'&&l.pending_confirmation===true?'<p class="protectionOff">Waiting for broker confirmation. Check Match-Trader before making changes.</p>':'')+
       (l.status==='active'?'<small>Access ends · '+e(stamp(l.expires_at))+'</small>':'')+
       (l.rules?'<h3>Live rules</h3>'+describe(l.rules,true):'')+
       (history?'<h3>Broker activity</h3><ol class="gpLog">'+history+'</ol>':'')
@@ -431,7 +526,7 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const controls=active?button('stop','Stop live protection',true):
       review?button('acknowledge','Confirm broker review',true):
       ((canArm(p.data)?button('live-mode','Set up again',true):'')+button('paper-mode','Paper mode'))
-    paint(p,'live','<div class="gpLead"><h3 data-title></h3></div>'+
+    paint(p,'live','<div class="gpLead"><h3 data-title></h3></div>'+(l.status==='stopped'?accessNote(p)+demoButton(p):'')+
       (review?'<p class="protectionOff">Live actions are on hold. Check positions, fills and stops directly in Match-Trader before continuing.</p>'+
         (settling?'<small data-wait>Allow 45 seconds for pending requests to settle. Review after '+e(stamp(reviewAt(l)))+'.</small>':'')+
         permission('I reviewed this account in Match-Trader. Clear this warning and leave protection off.'):'')+
@@ -466,7 +561,8 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       if(!p.live||p.mode!=='live-review'||!canArm(p.data)||!eligible(context())||!confirmed(p)||problem(p.rules))return
       const input=p.root.querySelector('[data-broker-token]')
       if(!input||!/^\S{20,4096}$/.test(input.value.trim()))return
-      Object.assign(body,{rules:p.rules,consent:true,token:input.value.trim(),
+      if((!mayExit(p.data)&&(p.rules.buffer||p.rules.profit))||!p.scope||p.scope!==l.review.scope){wipe(p);return open()}
+      Object.assign(body,{scope:p.scope,rules:p.rules,consent:true,token:input.value.trim(),
         permissions:{stops:p.rules.breakeven||p.rules.trail,exits:p.rules.buffer||p.rules.profit}})
       wipe(p)
     }
@@ -535,6 +631,111 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
     const draft=p.mode==='edit'?readEditor(p):p.rules
     membership.present('plan',()=>open(!problem(draft)?draft:null))
   }
+  // Each provider has its own extension and grant. An unknown provider has no panel.
+  const extensionIds={fundingpips:'aigdpcmfcnnjkbdikpnblooomhjlkcao',e8:'hphdoffoflpicfimmmjhogjjinmjlfln'}
+  const entryGuard=p=>p.data?.entry_guard===true&&Object.hasOwn(extensionIds,p.data.entry_provider)?p.data.entry_provider:null
+  const entryLabels={off:'No cap set',unverified:'Data unverified · check the browser banner',daily_cap:'Daily cap reached',
+    cooldown:'30-minute cooldown',two_losses:'Two losses · done for the day',clear:'No pause reported'}
+  function extensionMessage(provider,message){
+    return new Promise((resolve,reject)=>{
+      if(!window.chrome?.runtime?.sendMessage)return reject(Error())
+      const timer=setTimeout(()=>reject(Error()),3000)
+      window.chrome.runtime.sendMessage(extensionIds[provider],message,r=>{
+        clearTimeout(timer)
+        if(window.chrome.runtime.lastError||!r)reject(Error())
+        else resolve(r)
+      })
+    })
+  }
+  async function entryPanel(p,key){
+    const provider=entryGuard(p)
+    if(!valid(p)||p.busy||!eligible(context())||!provider||monitoring(p.data.live))return
+    const isE8=provider==='e8'
+    const save=key==='entry-save'||key==='entry-off',pair=key==='entry-pair'
+    if((save||pair)&&(p.mode!=='entry'||!p.entry||!p.root.querySelector('[data-entry-consent]')?.checked))
+      return notice(p,'Confirm the browser coverage and limits first.')
+    const url='/guardian-pro/entry/'+p.id.slice(6)
+    const guard=()=>valid(p)&&eligible(context())&&entryGuard(p)===provider
+    let options={token:p.token,guard}
+    if(save){
+      const raw=p.root.querySelector('[data-entry-cap]').value.trim()
+      const off=key==='entry-off'
+      if(!off&&(!/^\d{1,7}(?:\.\d{1,2})?$/.test(raw)||Number(raw)<=0||Number(raw)>1000000))
+        return notice(p,'Enter a positive dollar cap up to $1,000,000 with at most two decimal places.')
+      options={...options,method:'PUT',body:{cap_cents:off?0:Math.round(Number(raw)*100),revision:p.entry.revision,consent:true}}
+    }
+    p.busy=true
+    ++readSeq
+    paint(p,'entry','<p role="status">Checking the verified firm day…</p>')
+    try{
+      if(pair){
+        const available=await extensionMessage(provider,{type:'TALI_GUARD_PRESENT'})
+        if(!guard())return
+        if(available.supported!==true)throw Error()
+        options={...options,method:'POST',body:{consent:true}}
+      }
+      const d=await request(url+(pair?'/pair':''),options)
+      if(!guard())return
+      if(!Object.hasOwn(entryLabels,d?.state)||!Number.isSafeInteger(d.revision))throw Error()
+      if(pair){
+        const grant=d.pairing_key
+        delete d.pairing_key
+        if(!/^\d{1,4}$/.test(d.pairing_label)||typeof grant!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(grant))throw Error()
+        const accepted=await extensionMessage(provider,{type:'TALI_GUARD_PAIR',key:grant,label:d.pairing_label})
+        if(!guard())return
+        if(accepted.paired!==true)throw Error()
+      }
+      p.entry=d
+      const active=d.state!=='off'
+      const room=Number.isSafeInteger(d.remaining_cents)?dollars(d.remaining_cents):'Unverified'
+      const proposed=d.next_cap===0?'Turn off at reset':d.next_cap?dollars(d.next_cap)+' from next reset':''
+      if(isE8){
+        const paused=['cooldown','two_losses','daily_cap'].includes(d.state)
+        const actionGrid='<div class="gpActions" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch">'
+        paint(p,'entry','<div class="gpLead"><h3>Daily cap &amp; cooldown</h3>'+
+          '<div role="status" style="border-left:3px solid currentColor;padding:10px 12px;margin:12px 0;border-radius:6px;background:var(--bg);color:'+
+          (paused?'var(--amber)': 'var(--text)')+'"><strong>'+(paused?'PAUSE · ':'')+entryLabels[d.state]+'</strong></div></div>'+
+          (active?'<div class="gpGuide" style="position:static;margin-bottom:12px"><strong>'+dollars(d.cap_cents)+' daily cap · '+room+' remaining</strong>'+
+            (d.until?'<p>Paused until '+e(stamp(d.until))+' at the earliest.</p>':'')+
+            (d.reset?'<p>Firm reset · '+e(stamp(d.reset))+'</p>':'')+
+            (proposed?'<p>'+e(proposed)+'</p>':'')+'<small>Snapshot only. Refresh to check again.</small></div>':'')+
+          '<div class="gpOptions"><label>Daily loss cap (USD)<input data-entry-cap type="text" inputmode="decimal" maxlength="10" placeholder="Enter amount" value="'+
+          (Number.isSafeInteger(d.cap_cents)?(d.cap_cents/100).toFixed(2):'')+'"></label></div>'+
+          '<p>Guardian uses the tighter of your cap and E8’s limits, including open losses. Lowering your cap takes effect now. Raising it or turning it off waits until reset.</p>'+
+          '<details><summary>When entries pause</summary><ul class="gpSummary"><li>One loss → pause for 30 minutes.</li><li>Two losses in a row or the cap → stop until reset. Only a win clears the streak.</li><li>Entries within five seconds count together until a position closes. A loss counts as soon as it closes, even with another position open.</li></ul></details>'+
+          '<p class="protectionOff"><strong>Browser only</strong> · Pair a dedicated profile and check the E8 banner. Guardian pauses recognized entry buttons. Removing the pairing, turning off the extension, private windows, other browsers, apps, shortcuts, external charts and pending orders all bypass it. Verify exits and stop edits before use. Open positions and sync delays can take losses past your cap. A brief dip between readings can be missed.</p>'+
+          '<small><strong>Temporary pilot limit:</strong> in a paired browser, entries stay paused while any position is open. E8 equity cannot yet be read often enough to check them safely. Exits and stop edits are not paused. Fast monitoring must be running. Stale data, login mismatches and reset also pause entries. Verify the next day and pair again to resume.</small>'+
+          '<details><summary>How pairing works</summary><p>The extension receives a status-only key and the last four digits of the account. It checks the full login locally. Pairing replaces this profile’s previous guard. The pause applies to every E8 tab here. Embedded E8 frames stay paused. Remove pairing in the extension.</p></details>'+
+          '<label class="gpConsent"><input type="checkbox" data-entry-consent><span>I understand this is a browser restriction and authorize the selected change.</span></label>'+
+          '<div class="gpActions">'+button('entry-save',active?'Update cap':'Save cap',true)+'</div>'+
+          actionGrid+(active?button('entry-pair','Pair this browser')+button('entry-off','Turn off at reset'):'')+
+          button('entry','Refresh')+button('reload','Back to Guardian')+'</div>')
+      }else{
+        paint(p,'entry','<div class="gpLead"><h3>Daily cap &amp; cooldown</h3><p role="status">'+entryLabels[d.state]+'</p></div>'+
+          (active?'<div class="gpGuide"><strong>'+dollars(d.cap_cents)+' daily cap · '+room+' remaining</strong>'+
+            (d.until?'<p>Paused until '+e(stamp(d.until))+' at the earliest.</p>':'')+
+            (d.reset?'<p>Firm reset · '+e(stamp(d.reset))+'</p>':'')+
+            (proposed?'<p>'+e(proposed)+'</p>':'')+'<small>Snapshot only. Refresh to check again.</small></div>':'')+
+          '<div class="gpOptions"><label>Daily loss cap (USD)<input data-entry-cap type="text" inputmode="decimal" maxlength="10" placeholder="Enter amount" value="'+
+          (Number.isSafeInteger(d.cap_cents)?(d.cap_cents/100).toFixed(2):'')+'"></label></div>'+
+          '<p>Uses equity from the verified daily reference, including open P&amp;L. The tighter firm limit applies. Reductions apply now. Increases and turning off wait for the next verified reset.</p>'+
+          '<ul class="gpSummary"><li>One losing attempt pauses new entries for 30 minutes.</li><li>Two consecutive losses or the cap pause entries until reset. A win resets the streak, a scratch does not.</li><li>Positions opened together within five seconds count once. A loss counts as soon as it closes, even with another position open. A new entry after a close starts a new attempt.</li></ul>'+
+          '<p class="protectionOff"><strong>Browser only</strong> · Pair the extension to block recognized new-order buttons in every FundingPips web tab of this browser profile. Use a dedicated profile for this account. Removing the pairing, turning off the extension, private windows, other browsers, apps, shortcuts, external charts and pending orders all bypass it. Exits and stop edits stay available. Delayed data, gaps and open trades can take losses past the cap.</p>'+
+          '<small>Pairing lasts 24 hours. Fast monitoring must be running. Missing or stale data pauses recognized entries. If equity goes unread for 75 seconds with a position open, they stay paused until the next verified reset. Re-pair after expiry. The extension receives a status-only credential and the last four login digits. It checks the full visible demo login locally before allowing recognized entries. A missing or different login keeps entries paused. Pairing replaces the previous guard in this profile. Confirm its banner in FundingPips.</small>'+
+          '<label class="gpConsent"><input type="checkbox" data-entry-consent><span>I understand this is a browser restriction and authorize the selected change.</span></label>'+
+          '<div class="gpActions">'+button('entry-save',active?'Update cap':'Save cap',true)+
+          (active?button('entry-pair','Pair this browser')+button('entry-off','Turn off at reset'):'')+
+          button('entry','Refresh')+button('reload','Back to Guardian')+'</div>')
+      }
+      if(pair)notice(p,'Pairing sent. Verify the Guardian web banner in your '+(isE8?'E8 Match-Trader':'FundingPips')+' tab.')
+      else if(save)notice(p,'Settings saved. Browser blocking requires a paired extension.')
+    }catch{
+      if(!valid(p))return
+      paint(p,'entry','<p role="alert">'+(pair?'Pairing unconfirmed. Check the TaliTrade '+(isE8?'E8 ':'')+'extension and refresh.':
+        'Could not confirm settings. Check the demo login, firm reset, loss rules and that fast monitoring is running.')+
+        ' Verify your broker directly.</p>'+button('entry','Refresh')+button('reload','Back to Guardian'))
+    }finally{p.busy=false}
+  }
   async function open(draft=null){
     const a=context()
     if(!a)return
@@ -558,6 +759,14 @@ globalThis.createProtection = function ({ context, request, show, replay, escape
       const key=event.target.closest('button')?.dataset.pro
       if(!key||!valid(p)||p.busy)return
       event.stopPropagation()
+      if(key==='entry'||key==='entry-save'||key==='entry-pair'||key==='entry-off')return entryPanel(p,key)
+      if(key==='demo-key')return demoKey(p)
+      if(key==='check-key')return checkKey(p)
+      if(key==='back-key'&&p.mode==='key-check')return p.data.live.status==='stopped'?liveStatus(p):edit(p)
+      if(key==='replace-key'&&replaceKey&&eligible(context())&&!monitoring(p.data?.live)&&p.data?.status==='off'){
+        wipe(p)
+        return replaceKey(p.id)
+      }
       if(key==='live-mode'||key==='paper-mode')return chooseMode(p,key==='live-mode')
       if(key==='live-arm'||key==='stop'||key==='acknowledge')return writeLive(p,key==='live-arm'?'arm':key)
       if(key==='live-refresh')return sync(true)
