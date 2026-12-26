@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-25 Pacific · Guardian audit integrity after partial restore
+
+**HOLD.** The founder relayed Claude's re-review of [#339](https://github.com/herauralite/trading-platform/pull/339) at `0a6fa733a81303ca7109983226515ea3ccea9379`. The earlier interval cases passed. Claude requested changes because a missing or rewound live watch could make an incomplete journal look complete.
+
+- Codex reproduced the three reported cases and a fourth involving a reused revision on both PostgreSQL 16 and 18 with Python 3.13.18. [Before correction](https://github.com/herauralite/trading-platform/actions/runs/51885511767) all four synthetic tests reached an incorrect complete verdict on both versions.
+- [Draft #340](https://github.com/herauralite/trading-platform/pull/340) at `c0d1e8c62135966f619d81c254133b968c93045f` adds a per-connection watch consistency check, regression tests and audit policy wording. A journal can establish that a number is missing without establishing the event time. Treat a watch conflict as incomplete across all intervals for that connection. Consistent loss of both journal and watch history remains undetectable by comparing them.
+- Evidence for the next reviewer is in the [targeted suites](https://github.com/herauralite/trading-platform/actions/runs/51885672493) and [PR checks](https://github.com/herauralite/trading-platform/pull/340/checks). Re-review only this difference against #339 for the export finding. Keep the worker cancellation blocker, independent review of the wider candidate and final combined regression open. No production or provider actions.
+
 ### 2026-12-25 Pacific · Guardian regression outcome and review blockers
 
 **Changes needed before live testing.** The [#338 comparison](https://github.com/herauralite/trading-platform/pull/338) covers #337 at `d24fc0e1430e03af7d7395087f90ddb24d32a8b6`. It is not approval of a later head. Nothing merged or activated.
