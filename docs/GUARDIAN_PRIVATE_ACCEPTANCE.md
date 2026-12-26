@@ -1,8 +1,26 @@
 # Guardian private acceptance runbook
 
-**Not approved to run.** This prepares a founder-only exercise of [#334](https://github.com/herauralite/trading-platform/pull/334) on accounts the owner names. It authorizes no merge, deployment, flag, spending or trade.
+**Not approved to run.** This prepares a founder-only exercise of [#349](https://github.com/herauralite/trading-platform/pull/349) at `27411d36111a56d6a943f68437d59ee452940312` on accounts the owner names. It authorizes no merge, deployment, flag, spending or trade.
 
 Roles: the **owner** approves, holds credentials and performs every action at a provider. The **operator** configures the private service and records results. No agent places, closes or edits an order, or enters a token.
+
+## Rehearsal and handoff
+
+**Offline rehearsal.** From a full checkout of [#348](https://github.com/herauralite/trading-platform/pull/348) at `3732a5388010498b45e4ce5826de6fce3ad28f77`, run `bash qa/guardian-offline/run.sh` on a Docker host. It reads committed files and pins the #346 backend. Building uses network access. The disposable runtime has no external network. Expect both relay rounds, the 59/60/71-second ledger check and the status-only extension build to pass. [Linux evidence](https://github.com/herauralite/trading-platform/actions/runs/51899877526). No provider, real login or live bot is part of this check.
+
+The [combined regression](https://github.com/herauralite/trading-platform/pull/347) passed on the earlier #346 commit. See [#350](https://github.com/herauralite/trading-platform/pull/350) for the #349 comparison. Claude cleared the #341 and #346 changes individually. The full review and private acceptance decisions remain separate.
+
+| Phase | What to demonstrate | Stop condition |
+|---|---|---|
+| Offline only | Use the synthetic rehearsal below. No real identifiers, bot, provider sessions, credentials or external runtime traffic. | Any skipped step, a live worker, unexpected origin or additional account. |
+| Private service with no linked accounts | After authorization, verify the selected QA resources, origin, private access controls and bot identity before connecting the bot. Confirm a second identity cannot access the service. | Production reference, wrong bot, unapproved network access or mixed secrets. |
+| One approved read-only account | Owner links only after the checks in section 1. Verify timestamps for positions, summary, ledgers and trade history separately. Check slow, fast, restart, off and disconnect while flat. | Any execution permission, stale evidence reported as verified or continued polling after revocation beyond an in-flight read. |
+| Browser test | Separate written browser approval, reviewed private build and account-specific pairing. Follow section 5. | Any blocked exit or wrong account. |
+| Stop tightening | Separate consent, confirmed program, approved time window and section 6. Keep account exits off. | Ambiguous broker outcome, unexpected change or incomplete audit. Stop and reconcile before another attempt. |
+
+Keep optional market polling off. A healthy process or fast status is insufficient for entry clearance. In the #346 forced-outage rehearsal fast monitoring stayed operational while ledger age reached 63.7 seconds, beyond the 60-second boundary. Record both the status and the four observed ages. Never lower a freshness requirement to get a pass.
+
+Use a private evidence sheet for each approved session. Record UTC start and end, head, reviewer, operator, provider permission reference, account alias, allowed actions, budget, checks, observed outcomes and cleanup. Keep identifying details and raw logs out of GitHub. At the end verify the QA worker stopped, the QA bot stopped receiving updates, any test-only pairing is removed, dedicated access has been revoked and audit evidence is preserved. Never revoke unrelated keys.
 
 ## 1. Before starting
 
@@ -38,16 +56,25 @@ Provider permission, trader consent, technical readiness and production authoriz
 
 ## 3. Configure
 
-Set on the private service only, one provider at a time.
+Use only the approved private service and one provider at a time. Start with no linked accounts. Keep both entry guards off through initial setup. For monitoring, leave `TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED` and `TALITRADE_GUARDIAN_PRO_EXECUTION_ACCOUNTS` unset and explicitly set `TALITRADE_GUARDIAN_PRO_HALT=true`. Section 6 requires separate authorization.
+
+Set `APP_BASE_URL` to the private service before configuring a dedicated QA bot. The default points to production and normal app startup attempts webhook registration. Never attach production credentials. A loopback relay needs a separate launcher that prevents webhook registration while allowing the monitoring worker to run. The existing background-disabled launcher and synthetic ticket build cannot perform live acceptance.
 
 | Variable | Value |
 |---|---|
 | `TALITRADE_MT_API_ENABLED`, `TALITRADE_MT_API_WORKER_ENABLED` | `true` |
 | `TALITRADE_ACCOUNT_SETUP_ENABLED`, `TALITRADE_GUARDIAN_PRO_PAPER_ENABLED` | `true` |
 | `TALITRADE_GUARDIAN_OWNER` | The founder's numeric user ID, never `true` |
+| `TALITRADE_MT_API_PILOT_USER_IDS` | Founder ID only. Keep global `TALITRADE_MT_API_CONNECT_ENABLED` unset. |
+| `TALITRADE_MT_TOKEN_KEYS`, `TALITRADE_MT_TOKEN_KEY_ACTIVE` | Private QA key map and its active version. Generate a dedicated random 32-byte key, base64 encoded. Keep the same secret across restarts. |
 | `TALITRADE_FIRM_RESET_PILOT` | FundingPips only: `connection:user` |
-| `TALITRADE_GUARDIAN_ENTRY_DEMO` | FundingPips only: `true` |
+| `TALITRADE_GUARDIAN_ENTRY_DEMO` | FundingPips browser test only, after written clearance and pairing approval |
+| `TALITRADE_GUARDIAN_ENTRY_CLEARANCE` | Required with the FundingPips browser flag set to `true`. Leave both unset otherwise. |
 | `TALITRADE_E8_TRIAL_GUARD` | E8 only: the one-day trial record |
+
+Confirm the founder alone can add a connection. The pilot list controls connection creation, not general site access. Keep the service private. Check that the sync worker, Guardian alerts and paper tasks run and the live worker is absent. The [offline startup check](https://github.com/herauralite/trading-platform/actions/runs/51891961367) exercises those tasks and connection readiness on an empty database. It neither tests real authentication nor registers a bot.
+
+For an approved FundingPips browser trial, the clearance is a private JSON object keyed by connection number as a string. Each record needs the same numeric `id`, exact `broker_name` and `platform_host`, `account_type` of `DEMO`, `firm` of `fundingpips`, matching saved `program` of `evaluation` or `master`, `monthly_competition` false, `browser_entry_pauses` true, a nonempty private `reference` and a future ISO 8601 `expires_at` with timezone within the authorized window. A DEMO label alone proves no program eligibility. Recheck after relinking. Do not copy simulated clearance from tests.
 
 Leave `TALITRADE_DISCIPLINE` unset. The guard does not need it, and production Discipline has its own release gate.
 
@@ -55,12 +82,13 @@ Leave the sync intervals and request budget at their defaults. Never change a fr
 
 ## 4. Fast monitoring first
 
-The guard cannot be activated or report clear without it.
+This read-only procedure applies to #349. Install only after review and authorization. The #348 rehearsal pins #346 and cannot validate the new switch. Use the [monitor-only scenarios](https://github.com/herauralite/trading-platform/actions/runs/51904405678) for synthetic data. A nonempty monitor-only setting disables execution. It does not replace the explicit halt.
 
 1. In the private bot, send `/guardian_on`, then `/guardian_fast`. `/guardian_status` should show *Fast*.
 2. Wait until any history import finishes. Imports suspend fast mode.
-3. Run `TALITRADE_REPORT_USER=<id> python -m scripts.guardian_telemetry_report <connection> 1`. Expect `monitoring_operational: true`.
-4. Send `/guardian_slow`. The guard must show *Data unverified* and refuse a new pairing. Send `/guardian_fast` and confirm it recovers.
+3. For an approved FundingPips DEMO connection only, keep the browser, execution and market flags off. Set `TALITRADE_GUARDIAN_MONITOR_ONLY` to the numeric connection ID on the private service, with the matching owner and firm-reset pair in section 3. Restart while flat. The setting selects the faster schedule. Both browser flags and clearance records must remain unset. It supplies no eligibility, consent, entry pause, pairing or write permission.
+4. Run `TALITRADE_REPORT_USER=<id> python -m scripts.guardian_telemetry_report <connection> 1` from the private backend. Require both `fast_polling` and `monitoring_operational` true. Record every age in `reading_age_s`. Missing, future, failed or overdue readings fail the check. No report means no pass. Repeat through at least one full routine history cycle. Use the worst sample per account. The report measures freshness only. It does not establish reconciliation, permission or browser coverage.
+5. Send `/guardian_slow`. Re-run the report and require both booleans false. Send `/guardian_fast` and verify recovery. With guards off there must be no pairing or browser panel. Unset the monitor-only setting after the session. Check pairing only in the separately approved browser phase.
 
 **Temporary E8 pilot limitation.** Entries stay paused while any E8 position is open. The guard needs equity under 8 seconds old while exposed, and monitoring reads it about every 33 seconds. The account request budget cannot support the faster rate. Lift this only when E8 or Match-Trader confirms a higher allowance, or another equity feed is approved, and the faster cadence has been measured. Never raise the 8 second limit instead.
 
@@ -71,7 +99,9 @@ The guard cannot be activated or report clear without it.
 | E8 equity and trades while flat | 40 s | At most 31.0 s on the same cadence, using FundingPips test accounts |
 | E8 equity with a position open | 8 s | Cannot be met, so entries stay paused |
 
-**Requests, capacity and data age.** Measured December 24 on `bfa68da3` with the real worker, limiter and PostgreSQL, synthetic FundingPips accounts and a 0.35 second broker delay. Silent accounts never answer. *Rough* means replies of 0.1 to 3 seconds, some 429 and 503 answers, changing positions and a busy database. Results cover the healthy accounts after a 20 second start.
+**Historical browser-enabled monitoring evidence.** See [#347](https://github.com/herauralite/trading-platform/pull/347) for the combined #346 run. Use the [updated QA harness](https://github.com/herauralite/trading-platform/pull/345) on a disposable synthetic database only. The earlier harness could report results without reaching the protected schedule after browser clearance became mandatory. The monitoring percentage samples freshness and availability. It cannot establish actual browser coverage or execution.
+
+**Historical requests, capacity and data age.** Measured December 24 on `bfa68da3` with the real worker, limiter and PostgreSQL, synthetic FundingPips accounts and a 0.35 second broker delay. Silent accounts never answer. *Rough* means replies of 0.1 to 3 seconds, some 429 and 503 answers, changing positions and a busy database. Results cover the healthy accounts after a 20 second start.
 
 | Accounts | Position | Conditions | Oldest equity | Oldest trades | Oldest ledgers | Oldest positions read | Operational | Requests per account per minute, average / peak |
 |---|---|---|---|---|---|---|---|---|
@@ -103,13 +133,13 @@ In the rough run, ledgers and positions passed their limits for a time after ref
 | Provider stops answering for one account | That account pauses. Others are unaffected |
 | Request budget used up | Same as above for that account only. Live charts give way first |
 | Service restarts cleanly | Fast reads resume within 6 s |
-| Service is killed mid-read | That account waits up to 20 s for its lease to expire. In a test, monitoring was back 17 s after the kill, including 5 s with no worker |
+| Service is killed mid-read | A guard or configured monitor pilot uses 20 s leases. With neither, leases can last 90 s. Lease duration is not a recovery deadline. Keep monitoring unverified until all four readings recover. |
 | Equity unread for 75 s with a position open (E8 45 s) | Entries pause until the next verified reset |
 | Any of the above | Close, reduce, cancel and stop edits are never blocked |
 
 ## 5. Browser entry guard: acceptance steps
 
-**FundingPips column blocked** until FundingPips allows browser entry pauses in writing. **E8 column blocked** until E8 gives its own permission. The guard pauses buttons in one paired browser. It is not a broker-wide limit. On `bfa68da3` it does not reject competition accounts, so name only Evaluation or Master accounts. [#335](https://github.com/herauralite/trading-platform/pull/335) rejects them and also needs `TALITRADE_GUARDIAN_ENTRY_CLEARANCE`, a record of the provider's written answer. Leave it unset until that answer exists.
+**FundingPips column blocked** until FundingPips allows browser entry pauses in writing. **E8 column blocked** until E8 gives its own permission. The guard pauses buttons in one paired browser. It is not a broker-wide limit. Labelled competition accounts are refused. Match-Trader does not establish the actual program, so the provider must confirm eligibility.
 
 Record each as Pass, Fail, Blocked or Not applicable, with the time and a redacted screenshot. Use only accounts the provider's permission covers. If a step needs a trade that has not happened, mark it Blocked. Do not trade to complete a checklist.
 
@@ -145,6 +175,8 @@ Equity can already be about 33 seconds old when a restart begins. With a positio
 ## 6. Protective execution pilot
 
 **Blocked. Not approved to run.** This is a separate feature from the entry guard. It runs on the server and changes stops through the Match-Trader API. `TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED` stays unset until every line below is done.
+
+**Concurrency blocker.** A final positions refresh narrows the race. Another writer can still change the stop after that read. Keep execution disabled unless provider-side conditional updates or an equivalent monotonic guarantee are verified and enforced in the adapter. Account for an extra positions request per tightening in the approved budget. No automatic retry.
 
 **Scope.** One Evaluation account that the owner names, one owner, stop tightening only.
 
@@ -189,13 +221,13 @@ The owner enters the token, gives consent and manages any position. Use only a p
 |---|---|---|---|
 | 1 | Before consent, review the screen | ☐ | It lists the right account and positions, and offers stop rules only |
 | 2 | A tightening rule triggers | ☐ | The stop at the broker moves closer, never further. The log shows request and confirmation |
-| 3 | Edit a stop by hand | ☐ | Guardian stops and asks for a new review |
+| 3 | Before a manual edit, press Stop, wait for any in-flight action to settle and reconcile with Match-Trader | ☐ | No outstanding request or active watch remains before the owner edits. Never race a manual edit against automation. |
 | 4 | Press stop | ☐ | It stops at once. The saved token is erased |
 | 5 | Operator sets the emergency halt and restarts | ☐ | Nothing more is sent |
 | 6 | Revoke the token in Match-Trader | ☐ | Guardian reports the failure and does not retry the change |
 | 7 | Compare the log with Match-Trader's history | ☐ | Every automated change matches. No other order exists |
 
-On `bfa68da3`, save the reason shown on screen whenever Guardian stops, because the permanent log leaves it out. [#335](https://github.com/herauralite/trading-platform/pull/335) records it.
+Verify each stop cause in the journal. After any restore, reconcile against provider history and the private operator record. A complete export cannot detect evidence erased entirely by a restore.
 
 ## 7. Stop immediately if
 
@@ -207,7 +239,7 @@ On `bfa68da3`, save the reason shown on screen whenever Guardian stops, because 
 
 ## Rollback
 
-1. Unset `TALITRADE_GUARDIAN_ENTRY_DEMO` and `TALITRADE_E8_TRIAL_GUARD`, then restart. The panel disappears and pairing keys stop working.
+1. Unset `TALITRADE_GUARDIAN_ENTRY_DEMO`, `TALITRADE_GUARDIAN_ENTRY_CLEARANCE` and `TALITRADE_E8_TRIAL_GUARD`, then restart. The panel disappears and pairing keys stop working.
 2. In each paired profile, open the extension and remove the pairing. Until then entries stay paused. Exits still work.
 3. Send `/guardian_slow`, or `/guardian_off` to stop alerts as well.
 4. Restore the previous deployment if the problem is wider than the guard.
