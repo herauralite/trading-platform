@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-25 Pacific · Late readback review cleared and combined #346 verification
+
+**Release and private live testing remain on HOLD.** The founder relayed Claude's independent clearance of the [three-file change in #346](https://github.com/herauralite/trading-platform/pull/346) at `2bad0cd1bb065be72e629bb277253728a19258db` relative to #343 at `7c799f8a`. Claude reported all 250 targeted tests passed on PostgreSQL 16 and the in-flight stop reproduction now distinguishes lost stops from recorded ones before and after acknowledgment. This clears that delta only. It does not confer approval of #335 or the combined release.
+
+- Codex verified the ancestry of #334, #335, #337, #339, #340, #341, #343 and #346 back to main `af1cadd72e82cbcffb552a26f17ad232b424120d`. [Draft #347](https://github.com/herauralite/trading-platform/pull/347) is the combined verification record for the exact reviewed head against an isolated copy of main. See [path-filtered checks](https://github.com/herauralite/trading-platform/pull/347/checks) and [supplemental runs](https://github.com/herauralite/trading-platform/actions/runs/51898241770). The supplemental workflow checks out #346, with only the separate [#345](https://github.com/herauralite/trading-platform/pull/345) synthetic fixture for guarded load tests. Do not merge evidence branches.
+- Deferred diagnostic issue from Claude's review. An interval with a late confirmation but no matching reservation can list an earlier recorded stop as missing. The unmatched confirmation already makes that export incomplete. Check a wider interval and the original journal before concluding the stop was lost. A restore that erases all evidence still requires independent reconciliation.
+- Preserve the [private acceptance gates](docs/GUARDIAN_PRIVATE_ACCEPTANCE.md). No provider contact, real orders, production changes, release PR or paid setup authorized by this review. Record the combined verdict separately and rerun on any changed release head.
+
 ### 2026-12-25 Pacific · Worker review and late broker confirmations
 
 **HOLD for private acceptance and release.** The founder relayed Claude's independent clearance of [#341](https://github.com/herauralite/trading-platform/pull/341) at `d7845f951b8d4a4a6f1e1c1af365eeaada898391`. This covers the account worker cancellation change alone. Claude requested a correction on #343. Neither review changes the underlying approval requirements.
