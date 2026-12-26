@@ -51,6 +51,14 @@ async def test_monitor_report_without_browser(linked, monkeypatch):
             await conn.execute(text("""UPDATE mtapi_sync_state SET last_success_at=CASE
                 WHEN resource=:resource THEN now()-interval '61 seconds' ELSE now() END"""), {"resource": column})
         assert not (await report.measure(OWNER, 1))["monitoring_operational"]
+    async with db.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_sync_state SET last_success_at=now()"))
+        await conn.execute(text("UPDATE mtapi_sync_state SET last_error_code='unavailable' WHERE resource='ledgers'"))
+    assert not (await report.measure(OWNER, 1))["monitoring_operational"]
+    async with db.begin() as conn:
+        await conn.execute(text("""UPDATE mtapi_sync_state SET last_error_code=NULL,
+            last_success_at=now()+interval '5 minutes' WHERE resource='ledgers'"""))
+    assert not (await report.measure(OWNER, 1))["monitoring_operational"]
     for user, cid in ((OWNER, 2), ("2002", 1)):
         with pytest.raises(read_models.NotFound):
             await report.measure(user, cid)
@@ -67,6 +75,8 @@ async def test_schedule_without_browser(linked, monkeypatch):
     account = dict(user_id=OWNER, account_type="DEMO", broker_name="Funding-Pips",
                    platform_host="example.invalid", external_login="12345")
     assert engine._guarded_ledgers(account, 1)
+    monkeypatch.setenv(live.PREFIX + "EXECUTION_ENABLED", "true")
+    assert not live.enabled()
     assert config.lease_seconds() == 20
     assert not engine._guarded_ledgers(account, 2)
     assert not engine._guarded_ledgers(dict(account, user_id="2002"), 1)

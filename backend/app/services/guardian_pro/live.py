@@ -35,7 +35,8 @@ _IDLE = timedelta(seconds=45)
 
 
 def enabled():
-    return store.enabled() and os.getenv(PREFIX + "EXECUTION_ENABLED") == "true"
+    return (store.enabled() and os.getenv(PREFIX + "EXECUTION_ENABLED") == "true"
+            and not os.getenv("TALITRADE_GUARDIAN_MONITOR_ONLY"))
 
 
 def halted():

@@ -60,7 +60,7 @@ async def measure(user, cid, hours=24):
                 SELECT open_time,close_time FROM mtapi_closed_positions WHERE connection_id=:id AND close_time>=:since
                 UNION ALL SELECT open_time,NULL FROM mtapi_positions WHERE connection_id=:id"""), params)).all()]
             limits = {"positions": adapter.MONITOR_AGE, "summary": adapter.fresh(exposed),
-                      "closed_positions": adapter.fresh(False), "ledgers": adapter.fresh(False)}
+                      "closed_positions": adapter.fresh(False), "ledgers": getattr(adapter, "MAX_LEDGER_AGE", adapter.fresh(False))}
             ages = dict.fromkeys(limits)
             healthy = True
             for resource, stamp, error in await conn.execute(text("""SELECT resource,last_success_at,last_error_code
@@ -73,7 +73,7 @@ async def measure(user, cid, hours=24):
             hold = None
             if await conn.scalar(text("SELECT to_regclass('guardian_protection_rules') IS NOT NULL")):
                 hold = await conn.scalar(text(f"""SELECT gap_at IS NOT NULL AND day_end>now()
-                FROM guardian_protection_rules WHERE {entry_guard._KEY}"""), params)
+                    FROM guardian_protection_rules WHERE {entry_guard._KEY}"""), params)
     # Measure from the first reading. Time before the account was linked is not an outage.
     rows = intervals(min(readings), now, readings)[1:] if readings else []
     gaps = sorted(right - left for left, right in rows)
