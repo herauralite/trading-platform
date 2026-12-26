@@ -104,6 +104,12 @@ async function frame(t,top){
   const dom=new JSDOM('<body><iframe title="Order ticket"></iframe></body>',{runScripts:'outside-only'})
   t.after(()=>dom.window.close())
   const w=dom.window.document.querySelector('iframe').contentWindow, sent=[]
+  const page=dom.window.document
+  page.body.insertAdjacentHTML('afterbegin','<button data-testid="active-account-button"><span data-testid="trading-account-name">1002345</span><span data-testid="trading-account-demo-badge">Demo</span></button>')
+  for(const el of page.querySelectorAll('[data-testid]')){
+    el.getClientRects=()=>[{}]
+    Object.defineProperty(el,'innerText',{get(){return this.textContent}})
+  }
   w.document.body.innerHTML='<button>Buy market</button><button>Buy</button><button>Close position</button>'
   w.chrome={storage:{local:{get:async()=>({tali_guard_lease:'stub'})},onChanged:{addListener(){}}},
     runtime:{id:'self',onMessage:{addListener(){}},sendMessage:async m=>{sent.push(m);return top}}}
@@ -176,4 +182,16 @@ test('cancelling, stop edits and closing a panel are not exits',async t=>{
     assert.equal(send(el),true)
     assert.equal(send(buttons[0]),true)
   }
+})
+
+test('a frame discards clearance immediately when the selected demo changes',async t=>{
+  const {w,buttons,click,sent}=await frame(t,{state:'clear',left:1500})
+  const label=w.top.document.querySelector('[data-testid="trading-account-name"]')
+  assert.equal(click(buttons[0]),true)
+  label.textContent='2002345'
+  assert.equal(click(buttons[0]),false)
+  label.textContent='1002345'
+  assert.equal(click(buttons[0]),false)
+  assert.equal(click(buttons[2]),true)
+  assert.ok(sent.every(m=>!('login' in m)))
 })
