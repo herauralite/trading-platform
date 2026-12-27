@@ -1269,15 +1269,17 @@ test('returning traders can fill a missing reset directly, preserving their save
  }
 })
 
-test('FundingPips conflicting winter countdown is opt-in and never applied across logins',async()=>{
+test('FundingPips suggests the published winter clock only on a matched login and allows a dashboard override',async()=>{
  for(const masked_login of ['…1234','…4321']){
   const {w,puts}=await openSetup({detected:{...fpDetected,masked_login}})
   try{
    tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="1"]');tap(w,'[data-size="50000"]')
    const f=q(w,'#linkRules');f.requestSubmit();await until(()=>title(w)==='Set your limits')
-   assert.equal(f.elements.reset.value,'')
+   assert.equal(f.elements.reset.value,masked_login==='…1234'?'00:00':'')
    if(masked_login==='…1234'){
-    click(w,'[data-use-clock]')
+    assert.equal(f.elements.zone.value,'Europe/Athens')
+    assert.equal(f.elements.mode.value,'static')
+    click(w,'[data-dashboard-clock]')
     assert.equal(f.elements.reset.value,'20:00');assert.equal(f.elements.zone.value,'UTC')
    }else assert.equal(q(w,'[data-use-clock]'),null)
    assert.equal(puts.length,0)

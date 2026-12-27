@@ -413,3 +413,13 @@ def test_only_the_previous_talitrade_shortcut_is_migrated(url, replace):
         assert call.kwargs["data"]["chat_id"] == "1234"
         assert json.loads(call.kwargs["data"]["menu_button"])["web_app"]["url"] == "https://www.talitrade.com/app"
 
+
+
+def test_account_blocks_use_telegram_utf16_offsets():
+    message = menu.message("1234", "TaliTrade · Accounts\n\n🟢 Test · ••0001\nEquity: 12.50 USD\n◷  12:00 UTC")
+    raw = message["text"].encode("utf-16-le")
+    spans = [(item["type"], raw[item["offset"]*2:(item["offset"]+item["length"])*2].decode("utf-16-le"))
+             for item in message["entities"]]
+    assert spans == [("bold", "TaliTrade · Accounts"), ("bold", "🟢 Test · ••0001"),
+                     ("code", "Equity: 12.50 USD"), ("italic", "◷  12:00 UTC")]
+    assert "Never paste" in menu.GUIDE

@@ -122,7 +122,11 @@ async def review(uid, view, page=1):
                 result = day(report, now) if view == "review" else guardian(report, row["id"], now)
         except (ValueError, KeyError, TypeError, AttributeError, OverflowError, ArithmeticError):
             pass
-        lines.append(f"{broker} · ••{ending}\n{result}")
+        if view == "guardian":
+            badge = "🟢" if result.startswith("Within daily loss limit") else "⚠️" if result.startswith("⚠️") else "🟠"
+            lines.append(f"{badge} {broker} · ••{ending}\n{result}")
+        else:
+            lines.append(f"{broker} · ••{ending}\n{result}")
     lines.append("Partial closes count separately." if view == "review" else
                  "Snapshot only. Check firm rules before trading.")
     return "\n\n".join(lines), len(rows) > PAGE

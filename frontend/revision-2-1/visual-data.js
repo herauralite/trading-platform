@@ -24,7 +24,7 @@ function series(points,trend,scope,unit,rows,days,account){
    const fills=byDate.get(p.label)||[],names=[...new Set(fills)];
    return {v:p.value,t:p.label,d:trend?p.value-(points[i-1]?.value||0):p.value,c:fills.length,s:names.slice(0,2).join(' · ')+(names.length>2?` +${names.length-2}`:'')};
  });
- const word=trend?'Cumulative P&L':'Daily P&L';
+ const word=trend?(points[0].label.length>10?'Cumulative P&L · By close':'Cumulative P&L'):'Daily P&L';
  return `<section class="trace" data-trend="${trend}" data-unit="${unit}" data-tag="${account}-${scope}-${days}-${trend}" data-list="${esc(JSON.stringify(data))}">
  <div class="traceTitle"><span>${word} · ${unit}</span><small><span class="mouseCopy">Hover to inspect · Click to pin</span><span class="touchCopy">Drag to inspect</span></small></div>
  <div class="tracePad" role="slider" tabindex="0" aria-label="Inspect ${word}" aria-valuemin="1" aria-valuemax="${data.length}" aria-valuenow="${data.length}"><div class="plotBase"></div>
@@ -233,11 +233,13 @@ function mount(){
     const grouped=values(assets).sort((a,b)=>Math.abs(b.value)-Math.abs(a.value));
     let running=0;
     const times=new Map();
-    if(dates.length===1)for(const row of rows){
+    for(const row of rows){
       const t=new Date(row.at).toISOString();
       times.set(t,(times.get(t)||0)+Math.round(row.pnl*100));
     }
-    const totals=(dates.length===1?values(times):dates).map(p=>({label:p.label,value:running+=p.value}));
+    // Collapse only simultaneous fills. Daily stays grouped by UTC day.
+    const closes=times.size>dates.length?values(times).sort((a,b)=>a.label.localeCompare(b.label)):dates;
+    const totals=closes.map(p=>({label:p.label,value:running+=p.value}));
     const views={
       trend:['Trend','Cumulative realized P&L',totals,()=>series(totals,true,scope,account.currency,rows,days,account.id)],
       daily:['Daily','Realized P&L by day',dates,()=>series(dates,false,scope,account.currency,rows,days,account.id)],

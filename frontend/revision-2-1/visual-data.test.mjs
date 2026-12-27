@@ -52,3 +52,31 @@ test('Only supported chart topics resolve',()=>{
   for(const [q,key] of [['Best asset?','assets'],['My win rate','outcomes'],['Daily P&L','daily'],['Cumulative P&L','trend'],['Predict tomorrow',null]])assert.equal(api.route(q),key)
  }finally{w.close()}
 })
+
+test('23 fills on two dates retain the intraday path and reconcile to Daily',()=>{
+ const {w,show,account}=setup()
+ try{
+  account.closed=Array.from({length:23},(_,i)=>({symbol:'A',pnl:i===22?-146.01:i%2?10:-10,
+   closeTime:new Date(Date.UTC(2026,11,i<19?16:17,0,i)).toISOString()})).reverse()
+  show()
+  const list=k=>JSON.parse(w.document.querySelector('.tv-'+k+' .trace').dataset.list)
+  const trend=list('trend')
+  assert.equal(trend.length,23)
+  assert.deepEqual(trend.slice(0,3).map(p=>p.v),[-1000,0,-1000])
+  assert.equal(trend.at(-1).v,-14601)
+  assert.deepEqual(list('daily').map(p=>p.v),[-1000,-13601])
+ }finally{w.close()}
+})
+
+test('saved percentages remain visible without inventing measured room or alerts',()=>{
+ const {w}=setup()
+ try{
+  const card={id:1,account_key:'mtapi:1',status:'active',currency:'USD'}
+  const profile={status:'saved',type:'evaluation',firmRules:{dailyLoss:{unit:'percent',value:'3'},overall:{unit:'percent',value:'6'},overallMode:'static'}}
+  const a=w.TaliRevisionData.fromApi(card,profile,null,null,now)
+  assert.match(a.ruleTerms['Daily loss'],/^3%.*Reset unconfirmed/)
+  assert.match(a.ruleTerms['Overall drawdown'],/^6%.*Fixed/)
+  assert.ok(a.rules.every(r=>r.remaining===null&&r.status==='unknown'))
+  assert.equal(a.limitAlerts,false)
+ }finally{w.close()}
+})

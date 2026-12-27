@@ -334,13 +334,14 @@ async def accounts(user_id):
             for row in (await conn.execute(text(query), {"u":user_id})).mappings():
                 label = row["label"]
                 if row["equity"] is None or not row["fetched_at"] or not row["currency"]:
-                    rows.append(label + " · Waiting for account data")
+                    rows.append("⚪ " + label + "\nWaiting for the first sync")
                     continue
                 fresh = 0 <= row["age"].total_seconds() <= 90
                 stamp = row["fetched_at"].astimezone(timezone.utc).strftime("%d %b %H:%M UTC")
                 prefix = "Equity" if fresh else "Last recorded equity"
-                rows.append(f"{label}\n{prefix}: {row['equity']:,.2f} {row['currency']} · {stamp}")
-    return ("Your connected accounts\n" + "\n".join(rows))[:4000] if rows else "Connect an account on talitrade.com/app using this Telegram login."
+                badge = "🟢" if fresh else "🟠"
+                rows.append(f"{badge} {label}\n{prefix}: {row['equity']:,.2f} {row['currency']}\n◷  {stamp}")
+    return (f"Your connected accounts · {len(rows)}\n\n" + "\n\n".join(rows)) if rows else "Connect an account on talitrade.com/app using this Telegram login."
 
 
 async def market_alert(key, title, detail, caption=None, section="Market update"):
