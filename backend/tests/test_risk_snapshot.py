@@ -41,7 +41,8 @@ async def test_independent_read_only_estimates():
     conn = db(-100, -50)
     got = await risk.snapshot(conn, 17, f)
     assert got["daily"] == "180.00" and got["overall"] == "480.00"
-    assert [c["at"][11:16] for c in got["clocks"]] == ["20:00", "22:00"]
+    assert [c["at"][11:16] for c in got["clocks"]] == ["22:00"]
+    assert got["multiple_windows"] and got["daily_valid_until"] == "2026-12-27T20:00:00Z"
     assert all(a.args[1]["id"] == 17 for a in conn.execute.call_args_list)
     assert "dailyReset" not in f.profile["firmRules"]
     f.closed.gaps = [(p.ms(NOW - timedelta(hours=2)), p.ms(NOW))]
@@ -149,3 +150,73 @@ async def test_postgres_scoped_fills_and_overnight_equity():
             assert (await risk.snapshot(conn, 17, f))["daily"] == "-20.00"
     finally:
         await engine.dispose()
+
+
+def test_one_published_clock_across_seasons_and_midnight():
+    f = facts()
+    for month, day, hour, expected in (
+        (12, 27, 20, "2026-12-27T22:00:00Z"),
+        (12, 27, 22, "2026-12-28T22:00:00Z"),
+        (7, 12, 20, "2026-07-12T21:00:00Z"),
+        (3, 20, 11, None),
+        (10, 28, 11, None),
+    ):
+        f.now = datetime(2026, month, day, hour, tzinfo=timezone.utc)
+        assert [c["at"] for c in risk.display_clock(f)] == ([expected] if expected else [])
+
+
+def late_funded():
+    f = facts()
+    f.profile.pop("preset")
+    f.profile["firmRules"].update(overallMode="static", overallRef="equity")
+    f.profile["firmRules"]["overall"]["base"] = "starting"
+    f.balance = f.equity = Decimal("9904.99")
+    f.cash = [{"id": "initial", "at": NOW - timedelta(days=5),
+               "type": "DEPOSIT", "amount": Decimal("10000")}]
+    f.first_trade_open = NOW - timedelta(days=4)
+    f.all_trades = {"entries": 25, "last": NOW - timedelta(days=3),
+                    "net": Decimal("-95.01"), "unvalued": 0}
+    for cov in (f.closed, f.ledgers):
+        cov.earliest_ms = p.ms(f.account_created_at)
+    return f
+
+
+@pytest.mark.asyncio
+async def test_reconcile_late_credit_for_display_only():
+    f = late_funded()
+    f.profile["firmRules"].update(dailyReset="12:00", dailyResetZone="America/Los_Angeles")
+    view = await risk.snapshot(db(0, 0), 17, f)
+    assert view["overall"] == "504.99" and view["reconciled_start"]
+    assert view["daily"] == "297.15" and len(view["clocks"]) == 1
+    assert view["clocks"][0]["at"] == "2026-12-27T22:00:00Z"
+    assert f.profile["firmRules"]["dailyReset"] == "12:00"
+    assert p.cash_of(f, Decimal("10000")).ambiguous_opening is not None
+    for equity, expected in (("9910", "504.99"), ("9399", "-1.00")):
+        f.equity = Decimal(equity)
+        assert (await risk.snapshot(db(0, 0), 17, f))["overall"] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["withdrawal", "deposit", "different_size", "late", "net", "gap",
+                                   "unknown", "missing", "other", "trailing", "incorrect_time"])
+async def test_amount_match_alone_cannot_unlock_fixed_floor(case):
+    f = late_funded()
+    if case in ("withdrawal", "deposit", "unknown"):
+        f.cash.append({"id": "other", "at": NOW - timedelta(days=2), "type": case.upper(), "amount": Decimal(10)})
+    elif case == "different_size":
+        f.cash[0]["amount"] += 1
+    elif case == "late":
+        f.first_trade_open = f.cash[0]["at"]
+    elif case == "net":
+        f.balance += Decimal("0.01")
+    elif case == "gap":
+        f.closed.gaps.append((p.ms(f.account_created_at), p.ms(f.first_trade_open)))
+    elif case == "missing":
+        f.all_trades["unvalued"] = 1
+    elif case == "other":
+        f.broker_name = "Example"
+    elif case == "trailing":
+        f.profile["firmRules"]["overallMode"] = "trailing"
+    elif case == "incorrect_time":
+        f.all_trades["last"] = NOW + timedelta(seconds=1)
+    assert (await risk.snapshot(db(0, 0), 17, f))["overall"] is None

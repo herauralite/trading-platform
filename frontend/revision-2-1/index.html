@@ -2095,8 +2095,8 @@ function rule(a,r){
  const view=a.riskSnapshot,daily=r.name==='Daily loss';
  const amount=daily?view?.daily:view?.overall;
  if(r.status==='unknown'&&a.freshness==='fresh'&&a.validUntil>Date.now()&&Number.isFinite(amount)&&
-    (!daily||view.clocks.length&&view.clocks.every(c=>c.end>Date.now()))){
-   const detail=daily?(view.clocks.length>1?'Lower estimate across possible resets.':'Based on the reconstructed opening value.'):view.dynamic?'Based on the highest closed balance.':'Fixed floor from starting size. Assumes no other deposits or withdrawals.';
+    (!daily||view.dailyUntil>Date.now())){
+   const detail=daily?(view.multipleWindows||view.clocks.length>1?'Conservative estimate while dashboard timing differs.':'Based on the reconstructed opening value.'):view.reconciledStart?'Fixed floor based on starting size and reconciled closed results.':view.dynamic?'Based on the highest closed balance.':'Fixed floor from starting size. Assumes no other deposits or withdrawals.';
    return '<div class="rule"><div class="row"><h3>'+esc(r.name)+' remaining</h3>'+pill('Estimate','amber')+
     '</div><div class="value num '+(amount<=0?'red':'amber')+'">'+money(Math.abs(amount),a.currency)+(amount<0?' past limit':' left')+
     '</div><p class="small muted">'+detail+' Check with your firm. No alerts from estimates.</p></div>';
@@ -2113,7 +2113,8 @@ function resetTime(end,now=Date.now()){
  return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(v=>String(v).padStart(2,'0')).join(':');
 }
 function resetClocks(a){
- if(!a?.riskSnapshot?.clocks.length||a.freshness!=='fresh'||!(a.validUntil>Date.now()))return '';
+ if(!a?.riskSnapshot||a.freshness!=='fresh'||!(a.validUntil>Date.now()))return '';
+ if(a.riskSnapshot.clockUncertain)return '<p class="small muted">FundingPips reset time uncertain during the clock change.</p>';
  return a.riskSnapshot.clocks.map(c=>'<div class="row apart small muted"><span>'+esc(c.label)+' · '+new Date(c.end).toISOString().slice(11,16)+' UTC</span><b class="num" data-risk-end="'+c.end+'">'+resetTime(c.end)+'</b></div>').join('');
 }
 function phaseProgress(a){
@@ -2131,7 +2132,7 @@ function dashboardOffer(a){
     a.connectionStatus!=='active'||a.freshness!=='fresh'||!(a.validUntil>Date.now()))return '';
  return '<div class="note"><b>FundingPips · Daily threshold</b><p>'+
    (day.manual?'Equity compared with your entered floor of '+money(day.floor,a.currency)+'. ':'Use the two figures under Maximum Daily Loss. ')+
-   'Expires at 20:00 UTC on '+esc(day.dashboardDay)+'. Confirm again after 22:00 UTC while reset times disagree.</p>'+
+   (day.manual?'Entered figures expire at 20:00 UTC on '+esc(day.dashboardDay)+'.':'Optional comparison with your firm’s dashboard.')+'</p>'+
    btn(day.manual?'Update daily figures':'Enter daily figures','data-dashboard-day="'+esc(a.id)+'"')+'</div>';
 }
 function reviewDashboardDay(id){
@@ -5352,6 +5353,10 @@ setInterval(()=>{
   if(token!==acceptedToken){invalidateWorkspace(token);refreshWorkspace();return;}
   let changed=false;
   const expire=a=>{
+    if(a.riskSnapshot?.daily!=null&&a.riskSnapshot.dailyUntil<=Date.now()){
+      changed=true;
+      a={...a,riskSnapshot:{...a.riskSnapshot,daily:null}};
+    }
     if(a.riskSnapshot?.clocks.some(c=>c.end<=Date.now())){
       changed=true;
       a={...a,riskSnapshot:{...a.riskSnapshot,clocks:[],daily:null}};
