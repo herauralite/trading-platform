@@ -444,3 +444,24 @@ test('entered daily threshold expires independently and never passes for automat
    assert.equal(b.rules[0].remaining,null)
  }
 })
+
+test('automatic display is scoped, expires at reset and never authorizes an alert',()=>{
+ const ctx=vm.createContext({esc:String,pill:String,money:String,Date:class extends Date{static now(){return now}}})
+ vm.runInContext(html.slice(html.indexOf('function rule(a,r)'),html.indexOf('function phaseProgress(')),ctx)
+ const view={connection_id:7,server_time:stamp,currency:'USD',daily:'53.50',overall:'-20',clocks:[{label:'Account reset',at:new Date(now+61000).toISOString()}]}
+ const read=(v,rows=[])=>D.fromApi(card,profile,{...snap,risk_snapshot:v,guardian_progress:{...snap.guardian_progress,rows}},closed,now)
+ const a=read(view)
+ assert.match(ctx.resetClocks(a),/00:01:01/)
+ assert.match(ctx.rule(a,a.rules[0]),/53.5 left/)
+ assert.match(ctx.rule(a,a.rules[1]),/20 past limit/)
+ assert.equal(a.rules[0].remaining,null)
+ assert.ok(!a.limitAlerts)
+ assert.equal(D.staleAccount(a).riskSnapshot,null)
+ for(const change of [{connection_id:9},{currency:'GBP'},{server_time:'wrong'}])assert.equal(read({...view,...change}).riskSnapshot,null)
+ assert.equal(read({...view,clocks:[{label:'Reset',at:stamp}]}).riskSnapshot.daily,null)
+ const trial=D.fromApi(card,{...profile,type:'trial'},{...snap,risk_snapshot:{...view,dynamic:true}},closed,now)
+ assert.match(ctx.rule(trial,trial.rules[1]),/highest closed balance/)
+ assert.ok(!trial.limitAlerts)
+ const verified=read(view,snap.guardian_progress.rows)
+ assert.match(ctx.rule(verified,verified.rules[0]),/100 left/)
+})
