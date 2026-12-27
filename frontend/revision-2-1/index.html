@@ -2096,10 +2096,10 @@ function rule(a,r){
  const amount=daily?view?.daily:view?.overall;
  if(r.status==='unknown'&&a.freshness==='fresh'&&a.validUntil>Date.now()&&Number.isFinite(amount)&&
     (!daily||view.dailyUntil>Date.now())){
-   const detail=daily?(view.multipleWindows||view.clocks.length>1?'Conservative estimate while dashboard timing differs.':'Based on the reconstructed opening value.'):view.reconciledStart?'Fixed floor based on starting size and reconciled closed results.':view.dynamic?'Based on the highest closed balance.':'Fixed floor from starting size. Assumes no other deposits or withdrawals.';
+   const detail=daily?(view.multipleWindows||view.clocks.length>1?'Lower estimate across saved and published reset times.':'Based on the reconstructed opening value.'):view.reconciledStart?'Fixed floor based on starting size and reconciled closed results.':view.dynamic?'Based on the highest closed balance.':'Fixed floor from starting size. Assumes no other deposits or withdrawals.';
    return '<div class="rule"><div class="row"><h3>'+esc(r.name)+' remaining</h3>'+pill('Estimate','amber')+
     '</div><div class="value num '+(amount<=0?'red':'amber')+'">'+money(Math.abs(amount),a.currency)+(amount<0?' past limit':' left')+
-    '</div><p class="small muted">'+detail+' Check with your firm. No alerts from estimates.</p></div>';
+    '</div><p class="small muted">'+detail+' Check account status with your firm. Estimates do not confirm trading eligibility or trigger alerts.</p></div>';
  }
  const stale=a.freshness!=='fresh',available=a.freshness!=='disconnected'&&r.remaining!==null&&r.status!=='unknown';const tone=!available?'neutral':r.status==='breached'||r.status==='reached'?'red':stale?'amber':r.status==='caution'?'amber':'green';return `<div class="rule"><div class="row"><h3>${esc(r.name)}${r.manual?' · entered threshold':' allowance'}</h3>${pill(!available?'Not measured':stale?'Last known':({within:'Within limit',caution:'Close to limit',breached:'Breached',reached:'Reached'}[r.status]||'Unknown'),tone)}</div><div class="value num ${tone}">${!available&&a.ruleTerms?.[r.name]&&a.connectionStatus==='active'?esc(a.ruleTerms[r.name].split(' · ')[0].replace(/%$/,'% rule')):!available?'—':r.remaining<0?money(-r.remaining,a.currency)+' past limit':money(r.remaining,a.currency)+' left'}</div>${savedRule(a,r)}${available?`<div class="bar ${tone}"><i style="width:${Math.max(0,Math.min(100,(1-r.remaining/r.limit)*100))}%"></i></div><p class="small muted">${money(r.manual?r.used:Math.max(0,r.limit-r.remaining),a.currency)} used of ${money(r.limit,a.currency)}${stale?' · Last known':''}</p>`:'<p class="small muted">'+esc(!stale&&r.note?r.note:'No verified measurement available.')+'</p>'}</div>`}
 function savedRule(a,r){
@@ -4548,7 +4548,7 @@ function firmClock(v,ctx,now=Date.now()){
  if(broker==='e8'&&selectedE8(v,card.currency,ctx)?.daily)
    return {reset:'00:00',zone:'Europe/Athens',basis:'starting',fromRef:'sod_balance',label:'Midnight server time · UTC+2 this winter',source:'https://help.e8markets.com/en/articles/10305202-server-time'};
  if(broker==='fp'&&TaliRevisionEntry.setup.presetMatches(v,card.currency))
-   return {reset:'00:00',zone:'Europe/Athens',confirm:true,basis:'sod_higher',label:'Published midnight · 22:00 UTC this winter. Some dashboards show 20:00 UTC',source:TaliRevisionEntry.setup.presetProgram(v).source};
+   return {reset:'00:00',zone:'Europe/Athens',confirm:true,basis:'sod_higher',label:'Midnight platform time · 22:00 UTC winter / 21:00 UTC summer',source:TaliRevisionEntry.setup.presetProgram(v).source};
  return null;
 }
 function paintTicket(flow,currency){
@@ -4724,7 +4724,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     guide.innerHTML='<b>Daily reset</b><p class="small muted">'+esc(clock.label)+
       (clock.confirm?'. Check your account countdown before saving. The suggested time cannot verify today’s allowance.':'. Check your agreement before saving.')+
       ' <a href="'+clock.source+'" target="_blank" rel="noopener noreferrer">Firm guide ↗</a></p>'+
-      (same&&clock.confirm?'<button type="button" class="btn link" data-dashboard-clock>Dashboard shows 20:00 UTC</button>':same?'':!v.reset&&!v.zone?'<button type="button" class="btn link" data-use-clock>Use '+clock.reset+' '+clock.zone+'</button>':'<small>Your reset is different. Your entries are kept.</small>');
+      (same?'':!v.reset&&!v.zone?'<button type="button" class="btn link" data-use-clock>Use '+clock.reset+' '+clock.zone+'</button>':'<small>Your reset is different. Your entries are kept.</small>');
   }
   function choose(changes){
     const v={...collect(),...changes};
@@ -4848,13 +4848,6 @@ function runSetupFlow(ctx,{edit=false}={}){
   };
   flow.addEventListener('click',e=>{
     if(saving)return;
-    if(e.target.closest('[data-dashboard-clock]')){
-      const c=firmClock(collect(),ctx);
-      if(c?.confirm&&value('reset')===c.reset&&value('zone')===c.zone){
-        setValues({reset:'20:00',zone:'UTC'});update();flow.querySelector('#advancedRules').open=true;
-      }
-      return;
-    }
     if(e.target.closest('[data-use-clock]')){
       const v=collect(),clock=firmClock(v,ctx);
       if(clock&&!v.reset&&!v.zone){setValues({reset:clock.reset,zone:clock.zone});update();flow.querySelector('#advancedRules').open=true}

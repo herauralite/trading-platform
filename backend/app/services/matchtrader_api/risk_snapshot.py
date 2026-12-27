@@ -21,10 +21,18 @@ def firm(name):
 
 def clocks(f, key, rules):
     options = [(rules.get("dailyReset"), rules.get("dailyResetZone"), "Account reset")]
-    if key == "fundingpips" and p._observed_program(f) and not any(
-        f.now.astimezone(p.zone(z)).dst() for z in ("Europe/Athens", "America/New_York")
-    ):
-        options.append((p.FUNDINGPIPS_DASHBOARD_RESET_UTC, "UTC", "Observed winter reset"))
+    # The Dec 27 Match-Trader 2 Step Pro dashboards and published schedule
+    # agree on 22:00 UTC in winter. Retire the older 20:00 hint for these
+    # displays, without rewriting account settings or changing alert gates.
+    if (key == "fundingpips" and p._observed_program(f)
+            and (rules.get("overall") or {}).get("unit") == "percent"
+            and p.D((rules.get("overall") or {}).get("value")) == 6):
+        saved, zone = options[0][:2]
+        if (saved and p.zone(zone) and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", saved)
+                and p.last_reset(f.now, p.zone(zone), saved)[0]
+                == p.last_reset(f.now, p.zone("UTC"), p.FUNDINGPIPS_DASHBOARD_RESET_UTC)[0]
+                and not any(f.now.astimezone(p.zone(z)).dst() for z in ("Europe/Athens", "America/New_York"))):
+            options.clear()
     if key in ("fundingpips", "e8"):
         options.append(("00:00", "Europe/Athens", "Estimated platform reset"))
     if key == "pipster":
@@ -224,7 +232,7 @@ async def snapshot(conn, cid, f):
         ref = "sod_higher"
     if not term or not windows or ref not in ("sod_balance", "sod_equity", "sod_higher"):
         return out
-    # A disagreement produces two clocks. Show only the smaller buffer and
+    # Other custom schedules may still differ. Use the smaller buffer and
     # only when both windows can be measured. Never roll forward an old day.
     amounts = []
     for start in dict.fromkeys(start for start, end in windows):

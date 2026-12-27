@@ -42,7 +42,7 @@ async def test_independent_read_only_estimates():
     got = await risk.snapshot(conn, 17, f)
     assert got["daily"] == "180.00" and got["overall"] == "480.00"
     assert [c["at"][11:16] for c in got["clocks"]] == ["22:00"]
-    assert got["multiple_windows"] and got["daily_valid_until"] == "2026-12-27T20:00:00Z"
+    assert not got["multiple_windows"] and got["daily_valid_until"] == "2026-12-27T22:00:00Z"
     assert all(a.args[1]["id"] == 17 for a in conn.execute.call_args_list)
     assert "dailyReset" not in f.profile["firmRules"]
     f.closed.gaps = [(p.ms(NOW - timedelta(hours=2)), p.ms(NOW))]
@@ -189,6 +189,8 @@ async def test_reconcile_late_credit_for_display_only():
     assert view["overall"] == "504.99" and view["reconciled_start"]
     assert view["daily"] == "297.15" and len(view["clocks"]) == 1
     assert view["clocks"][0]["at"] == "2026-12-27T22:00:00Z"
+    assert view["daily_valid_until"] == view["clocks"][0]["at"]
+    assert not view["multiple_windows"]
     assert f.profile["firmRules"]["dailyReset"] == "12:00"
     assert p.cash_of(f, Decimal("10000")).ambiguous_opening is not None
     for equity, expected in (("9910", "504.99"), ("9399", "-1.00")):
@@ -220,3 +222,17 @@ async def test_amount_match_alone_cannot_unlock_fixed_floor(case):
     elif case == "incorrect_time":
         f.all_trades["last"] = NOW + timedelta(seconds=1)
     assert (await risk.snapshot(db(0, 0), 17, f))["overall"] is None
+
+
+@pytest.mark.asyncio
+async def test_previous_winter_hint_does_not_restart_the_day_at_20_utc():
+    f = late_funded()
+    f.now = f.summary_at = NOW.replace(hour=21)
+    f.ledgers.synced_at = f.closed.synced_at = f.now
+    f.profile["firmRules"].update(dailyReset="20:00", dailyResetZone="UTC")
+    conn = db("-95.01")
+    result = await risk.snapshot(conn, 17, f)
+    assert conn.execute.await_count == 1
+    assert conn.execute.await_args.args[1]["start"] == NOW.replace(hour=22) - timedelta(days=1)
+    assert result["daily"] == "204.99"
+    assert result["daily_valid_until"] == "2026-12-27T22:00:00Z"
