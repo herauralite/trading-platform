@@ -1,6 +1,12 @@
 # FundingPips daily reset — evidence, limits and the support question
 
-## Observations (read-only, owner's own FundingPips dashboard)
+## 2026-12-27 update · current 2 Step Pro countdown
+
+Two signed-in Match-Trader 2 Step Pro Phase 1 dashboards (one ongoing, one archived) counted down to 22:00 UTC on December 28. At 23:25:21 UTC on December 27 the ongoing evaluation displayed 22:34:39 remaining. Repeated readings agreed within one second, matching the [published winter schedule](https://help.fundingpips.com/hc/en-us/articles/34502027344017). The daily and fixed-floor amounts on the ongoing evaluation agreed to the cent with the reconstructed display case. No provider writes or account identifiers in this record.
+
+PR #355 uses one published countdown in the Risk Center and retires the historical 20:00 UTC hint for these winter estimates. It does not rewrite saved overrides, change the verified reference policy, authorize alerts or enable execution. A countdown does not demonstrate the precise instant the provider takes its equity sample. Check both sides of rollover before using that as evidence for automated actions. Summer switch dates, other platforms and Standard accounts were not independently verified in this observation.
+
+## Historical observations (read-only, owner's own FundingPips dashboard)
 
 | Date (UTC) | Account | Platform | Dashboard said | Next reset |
 |---|---|---|---|---|
@@ -12,7 +18,7 @@ Browser time zone was America/Los_Angeles (20:00 UTC = 12:00 there), so this is 
 FundingPips' help article for 2-Step Standard says the reset is 00:00 "platform time", UTC+2 in winter and UTC+3
 in summer — 22:00 UTC in winter, two hours later than the dashboard.
 
-## What this does and does not prove
+## What the earlier readings did and did not prove
 
 - Proves: on these dates the dashboard countdown for these two programs on Match-Trader ended at 20:00 UTC.
 - Does not prove: that "Today's Starting Equity" is taken at that instant; anything about summer; anything about
