@@ -1,0 +1,56 @@
+name: Offline tablet login and focus
+on:
+  push:
+    branches: [test/workspace-widget-dec27-b]
+permissions:
+  contents: read
+jobs:
+  tablet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 05c771b2d933bfacb66e1b4d4bff82ee60f98ae6
+      - run: |
+          pip install playwright==1.51.0 pillow
+          python -m playwright install --with-deps chromium webkit
+      - working-directory: frontend/revision-2-1
+        run: |
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          from urllib.parse import urlparse
+          from PIL import Image
+          from io import BytesIO
+          site='www.talitrade.com'
+          def route(r):
+              u=urlparse(r.request.url)
+              if u.hostname==site and u.path=='/app':
+                  return r.fulfill(path='index.html',content_type='text/html')
+              if u.hostname==site and u.path.endswith('.js') and Path(u.path).name in ('workspace-data.js','entry-data.js','membership.js','protection.js','visual-data.js','review-data.js'):
+                  return r.fulfill(path=Path(u.path).name,content_type='application/javascript')
+              if u.hostname=='api.talitrade.com' and u.path=='/auth/telegram/config':
+                  return r.fulfill(headers={'access-control-allow-origin':'*'},json=dict(loginDomain=site,canonicalLoginDomain=site,authMode='legacy_widget',botUsername='TaliTradeBot',canonicalBotUsername='TaliTradeBot',hasBotToken=True))
+              if u.hostname=='oauth.telegram.org':
+                  return r.fulfill(content_type='text/html',body="""<body style="margin:0;background:white"><div style="background:#54a9ed;width:225px;height:40px;border-radius:10px"></div><script>parent.postMessage({event:'resize',width:225,height:44},'*')</script>""")
+              return r.abort()
+          with sync_playwright() as pw:
+              for engine in (pw.chromium,pw.webkit):
+                  b=engine.launch()
+                  for width,height in [(1180,820),(390,844)]:
+                      p=b.new_page(viewport=dict(width=width,height=height),has_touch=True,service_workers="block")
+                      p.route("**/*",route)
+                      p.goto("https://"+site+"/app")
+                      p.wait_for_function("""()=>document.querySelector('#telegramWidget iframe')?.style.width==='225px'""",timeout=8000)
+                      im=Image.open(BytesIO(p.locator('#telegramWidget iframe').screenshot())).convert('RGB')
+                      assert 190<=im.size[0]<=226 and im.size[1]>=44, im.size
+                      assert not any(min(pixel)>235 for pixel in im.getdata()),'white frame visible'
+                      p.evaluate('welcomeAfterLogin(false)')
+                      assert p.evaluate("document.activeElement.id==='entryGreeting'"),p.evaluate('document.activeElement.tagName')
+                      p.keyboard.press("Tab" if engine.name=="chromium" else "Alt+Tab")
+                      assert p.evaluate("document.activeElement===document.querySelector('#entryWelcome button')")
+                      print("PASS",engine.name,width,"widget, initial dialog focus and keyboard navigation")
+                      p.close()
+                  b.close()
+          PY
