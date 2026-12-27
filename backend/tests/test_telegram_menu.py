@@ -219,7 +219,7 @@ def test_keyboard_navigation_and_signed_launch():
     assert press("accounts")["text"].endswith("Linked")
     bot.accounts.assert_awaited_once_with("1234")
     assert keys(press("back")) == keys(command("menu"))
-    assert keys(press("help")) == [menu.LABELS[k] for k in ("channel", "hide", "back")]
+    assert keys(press("help")) == [menu.LABELS[k] for k in ("dashboard", "accounts", "guardian", "reports", "alerts", "channel", "hide", "back")]
     assert bot.CHANNEL in press("channel")["text"]
     assert press("hide")["reply_markup"] == {"remove_keyboard": True}
     assert len(keys(command("menu"))) == 6

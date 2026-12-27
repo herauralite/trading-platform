@@ -658,11 +658,14 @@ test('a novice can save only phase, target, daily loss and maximum loss: saved a
   assert.equal(puts[0].profile.preset,undefined)
  }finally{w.close()}
 })
-test('published Pro rules with no advanced details: provenance kept, still unverified, card says so',async()=>{
+test('published Pro rules after clearing the suggested clock: provenance kept, still unverified, card says so',async()=>{
  const {w,puts}=await openSetup()
  try{
   tap(w,'[data-program="2step_pro"]');tap(w,'[data-stage="2"]');tap(w,'[data-size="50000"]')
   q(w,'#linkRules').requestSubmit();await until(()=>title(w)==='Set your limits')
+  const fields=q(w,'#linkRules').elements
+  assert.equal(fields.reset.value,'00:00')
+  fields.reset.value='';fields.zone.value=''
   q(w,'#linkRules').requestSubmit();await until(()=>title(w)==='Review account')
   assert.match(q(w,'.unverifiedNote').textContent,/Daily reset pending.*daily loss room.*alerts stay off/s)
   const f=q(w,'#linkRules');f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
@@ -1068,7 +1071,8 @@ test('Pipster program suggestions use the selected phase and never write Funding
    assert.equal(p.firmRules.dailyReset,'17:00')
    assert.equal(p.firmRules.dailyResetZone,'America/New_York')
    assert.equal(p.firmRules.dailyLoss.base,'sod_equity')
-   assert.equal(p.firmRules.overallMode,undefined)
+   assert.equal(p.firmRules.overallMode,['pipInstant','pipEntry'].includes(program)?'trailing':'static')
+   assert.equal(p.firmRules.overallRef,'equity')
    if(stage==='funded'){
     assert.deepEqual(p.master.firmMin,{unit:'amount',value:'100'})
     const S=w.TaliRevisionEntry.setup,v=S.values(p,'USD')
@@ -1115,7 +1119,7 @@ test('Entry evaluations round-trip without a fictitious daily rule or reset',asy
    f.elements.confirmRules.checked=true;f.requestSubmit();await until(()=>puts.length===1)
    const profile=puts[0].profile
    assert.deepEqual(profile.programChoice,{firm:'pipster',program:'pipEntry',edition})
-   assert.deepEqual(profile.firmRules,{overall:{unit:'percent',value:'6'}})
+   assert.deepEqual(profile.firmRules,{overall:{unit:'percent',value:'6',base:'starting'},overallMode:'static',overallRef:'equity'})
    assert.equal(w.TaliRevisionEntry.setup.noDaily(w.TaliRevisionEntry.setup.values(profile,'USD')),true)
   }finally{w.close()}
  }
