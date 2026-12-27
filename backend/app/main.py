@@ -2990,13 +2990,7 @@ async def _telegram_keyboard(uid, action, number, page=1):
     if action == "dashboard":
         return menu.launch(uid, founder=founder)
     if action == "help":
-        return menu.message(uid, "TaliTrade · Getting started\n\n"
-                            "1  Open TaliTrade and link an account from Profile.\n"
-                            "2  Check Accounts for your last equity update.\n"
-                            "3  Open Guardian for daily limits or Reports for a UTC day review.\n\n"
-                            + menu.PRO_GUIDE + "\n\n"
-                            "Alerts are optional. Send /stop to unsubscribe. For older connections, try /status legacy.",
-                            "help")
+        return menu.message(uid, menu.GUIDE, "help")
     if action == "channel":
         return menu.message(uid, "TaliTrade · Official channel\n" + community_bot.CHANNEL, "help")
     if action == "reports":

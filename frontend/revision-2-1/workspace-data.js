@@ -143,7 +143,18 @@
     const choice=profile.programChoice;
     const noDaily=choice?.program==='e8NoDaily'||(choice?.program==='pipEntry'&&profile.type==='evaluation');
     const referenceOnly=['e8One4','e8One6'].includes(choice?.program);
-    return {dailyConfigured:daily,setupDetail:(daily||noDaily)&&(overall||referenceOnly)?'complete':'unverified'};
+    // Keep configured terms distinct from broker measurements and alert eligibility.
+    const ruleTerms={};
+    const percent=x=>x?.unit==='percent'&&number(x.value)>0&&number(x.value)<=100?number(x.value)+'%':'';
+    const reset=/^([01]\d|2[0-3]):[0-5]\d$/.test(fr?.dailyReset)&&typeof fr.dailyResetZone==='string'&&fr.dailyResetZone
+      ?'Reset '+fr.dailyReset+' '+fr.dailyResetZone:'Reset unconfirmed';
+    const bases={starting:'Starting size',sod_higher:'Higher opening balance or equity',sod_balance:'Opening balance',sod_equity:'Opening equity'};
+    if(noDaily)ruleTerms['Daily loss']='No daily limit · Selected program';
+    else if(percent(d))ruleTerms['Daily loss']=[percent(d),Object.hasOwn(bases,d.base)?bases[d.base]:'Basis unconfirmed',reset].join(' · ');
+    const mode=referenceOnly?'Dynamic · Highest closed balance':fr?.overallMode==='static'?'Fixed · Starting size':
+      fr?.overallMode==='trailing'?'Trailing · High water mark':'Method unconfirmed';
+    if(percent(o))ruleTerms['Overall drawdown']=percent(o)+' · '+mode;
+    return {ruleTerms,dailyConfigured:daily,setupDetail:(daily||noDaily)&&(overall||referenceOnly)?'complete':'unverified'};
   }
   // Trade history and deposits can have different start dates.
   function historyRecovery(s,p,now){

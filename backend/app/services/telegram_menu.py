@@ -11,8 +11,13 @@ from app.services import community_bot
 
 log = logging.getLogger(__name__)
 DASHBOARD = {"type": "web_app", "text": "Dashboard", "web_app": {"url": "https://www.talitrade.com/app"}}
-PRO_GUIDE = ("Home → Guardian Pro opens a paper replay. Try a trailing stop or an early exit near a loss limit. "
-             "The replay cannot change your real positions.")
+PRO_GUIDE = "🎯 Practice in Guardian Pro\nHome → Guardian Pro opens a paper replay. Your real positions stay unchanged."
+GUIDE = ("TaliTrade · Getting started\n\n"
+         "①  Connect your account\nDashboard → Profile → Add account. Link a read-only key in the app. Never paste it here.\n\n"
+         "②  Check your sync\nTap Accounts. Match the last four digits and check the equity timestamp.\n\n"
+         "③  Review your limits\nTap Guardian before trading. If a limit is unconfirmed, compare it with your firm’s dashboard.\n\n"
+         "④  Wrap up the day\nReports → Day review shows your closed trades in UTC.\n\n"
+         + PRO_GUIDE + "\n\n/stop mutes alerts · /status legacy checks older accounts.")
 HOME = "TaliTrade · Trading desk\nCheck your accounts, review today’s trades or open Guardian.\n\nSend menu anytime to bring the buttons back."
 REPORTS = {"status": "Status", "today": "Today", "journal": "Journal", "summary": "Daily recap",
            "week": "Week", "payout": "Payout", "news": "News"}
@@ -138,7 +143,7 @@ LABELS = {
 ROUTES = {v: k for labels in (_PREVIOUS, LABELS) for k, v in labels.items()}
 HOME_ROWS = (("accounts", "reports", "alerts"), ("guardian", "help"), ("dashboard",))
 REPORT_ROWS = (("status", "today", "week"), ("journal", "review"), ("news", "payout"), ("back",))
-HELP_ROWS = (("channel", "hide"), ("back",))
+HELP_ROWS = (("dashboard",), ("accounts", "guardian"), ("reports", "alerts"), ("channel", "hide"), ("back",))
 
 
 def route(label):
@@ -193,8 +198,21 @@ def message(uid, text, view="home", **options):
     if len(text) > 4050:
         text = text[:3980].rpartition("\n")[0] + "\nOpen TaliTrade for the full report."
     header = text.split("\n", 1)[0]
+    def units(value):
+        return len(value.encode("utf-16-le")) // 2
+
+    entities = [{"type": "bold", "offset": 0, "length": units(header)}]
+    offset = 0
+    for line in text.split("\n"):
+        if offset and line.startswith(("🟢 ", "🟠 ", "⚪ ", "🛡 ", "① ", "② ", "③ ", "④ ", "🎯 ")):
+            entities.append({"type": "bold", "offset": offset, "length": units(line)})
+        elif line.startswith(("Equity: ", "Last recorded equity: ")):
+            entities.append({"type": "code", "offset": offset, "length": units(line)})
+        elif line.startswith("◷ "):
+            entities.append({"type": "italic", "offset": offset, "length": units(line)})
+        offset += units(line) + 1
     return {"method": "sendMessage", "chat_id": uid, "text": text,
-            "entities": [{"type": "bold", "offset": 0, "length": len(header.encode("utf-16-le")) // 2}],
+            "entities": entities[:90],
             "reply_markup": reply_keyboard(view, **options)}
 
 
@@ -271,8 +289,15 @@ async def settings(uid, action, number):
         result = await guardian_alerts.command(uid, command, number)
         enabled = await guardian_enabled(uid)
         note = result or "No change."
-        if not enabled and command == "/guardian_status":
-            note = "Check-ins are off. Enable them for future trading activity."
-        return message(uid, "TaliTrade · Guardian\n" + note + "\nAccount and market alerts are separate.",
+        if command == "/guardian_status":
+            if not enabled:
+                note = "⚪ Check-ins are off\nEnable them for future trading activity."
+            elif (result or "").startswith("Guardian · on\n"):
+                note = ("🟢 Check-ins are on\n" +
+                        ("Fast monitoring selected." if "\nFast ·" in result else "Standard monitoring selected.") +
+                        "\n\nWatch for alerts after a close. Check-ins cannot block trades.\n/guardian_status for timing details.")
+            else:
+                note = "🟠 Check-ins enabled · Monitoring unavailable\nCheck /guardian_status before relying on alerts."
+        return message(uid, "TaliTrade · Guardian\n\n" + note + "\n\nAccount and market alerts are separate.",
                        "checkins", enabled=enabled)
     return {"ok": True}

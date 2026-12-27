@@ -2091,7 +2091,12 @@ document.addEventListener('click',e=>{
   (manageLink(a)?row('settings','Manage account',canRemove(a)?'Archive or disconnect this login':'Archive or restore this login',`data-manage="${key}"`):''));
 });
 function accountList(list){return list.length?`<div class="accountgrid">${list.map(accountCard).join('')}</div>`:'<div class="empty">No accounts match this filter.</div>'}
-function rule(a,r){const stale=a.freshness!=='fresh',available=a.freshness!=='disconnected'&&r.remaining!==null&&r.status!=='unknown';const tone=!available?'neutral':r.status==='breached'||r.status==='reached'?'red':stale?'amber':r.status==='caution'?'amber':'green';return `<div class="rule"><div class="row"><h3>${esc(r.name)}${r.manual?' · entered threshold':' allowance'}</h3>${pill(!available?'Not measured':stale?'Last known':({within:'Within limit',caution:'Close to limit',breached:'Breached',reached:'Reached'}[r.status]||'Unknown'),tone)}</div><div class="value num ${tone}">${!available?'—':r.remaining<0?money(-r.remaining,a.currency)+' past limit':money(r.remaining,a.currency)+' left'}</div>${available?`<div class="bar ${tone}"><i style="width:${Math.max(0,Math.min(100,(1-r.remaining/r.limit)*100))}%"></i></div><p class="small muted">${money(r.manual?r.used:Math.max(0,r.limit-r.remaining),a.currency)} used of ${money(r.limit,a.currency)}${stale?' · Last known':''}</p>`:'<p class="small muted">'+esc(!stale&&r.note?r.note:'No verified measurement available.')+'</p>'}</div>`}
+function rule(a,r){const stale=a.freshness!=='fresh',available=a.freshness!=='disconnected'&&r.remaining!==null&&r.status!=='unknown';const tone=!available?'neutral':r.status==='breached'||r.status==='reached'?'red':stale?'amber':r.status==='caution'?'amber':'green';return `<div class="rule"><div class="row"><h3>${esc(r.name)}${r.manual?' · entered threshold':' allowance'}</h3>${pill(!available?'Not measured':stale?'Last known':({within:'Within limit',caution:'Close to limit',breached:'Breached',reached:'Reached'}[r.status]||'Unknown'),tone)}</div><div class="value num ${tone}">${!available&&a.ruleTerms?.[r.name]&&a.connectionStatus==='active'?esc(a.ruleTerms[r.name].split(' · ')[0].replace(/%$/,'% rule')):!available?'—':r.remaining<0?money(-r.remaining,a.currency)+' past limit':money(r.remaining,a.currency)+' left'}</div>${savedRule(a,r)}${available?`<div class="bar ${tone}"><i style="width:${Math.max(0,Math.min(100,(1-r.remaining/r.limit)*100))}%"></i></div><p class="small muted">${money(r.manual?r.used:Math.max(0,r.limit-r.remaining),a.currency)} used of ${money(r.limit,a.currency)}${stale?' · Last known':''}</p>`:'<p class="small muted">'+esc(!stale&&r.note?r.note:'No verified measurement available.')+'</p>'}</div>`}
+function savedRule(a,r){
+ const term=a.ruleTerms?.[r.name];
+ if(!term||a.connectionStatus!=='active')return '';
+ return '<div class="small muted">Saved rule · '+esc(r.status==='unknown'?term.split(' · ').slice(1).join(' · ')||'Amount remaining unverified':term)+'</div>';
+}
 function phaseProgress(a){
  const t=a?.phaseTarget;
  if(!founderPilot||!t||a.freshness!=='fresh'||!(a.validUntil>Date.now()))return '';
@@ -3229,9 +3234,15 @@ function welcomeAfterLogin(first,acknowledge=null,hasBilling=false){
  };
  gate.addEventListener('animationend',e=>{if(e.target===gate&&e.animationName==='gateOut'&&!e.pseudoElement)finish()});
  gate.addEventListener('cancel',e=>{e.preventDefault();finish()});
+ // Start on the non-interactive title. Tab still reaches Continue with its visible focus ring.
+ const heading=gate.querySelector('#entryGreeting');
+ heading.tabIndex=-1;
+ heading.setAttribute('autofocus','');
+ heading.style.outline='none';
  gate.querySelector('button').onclick=finish;
  document.body.append(gate);
  try{gate.showModal()}catch{gate.remove();return}
+ heading.focus({preventScroll:true});
  if(!acknowledge)gate.exitTimer=setTimeout(unlock,1600);
 }
 function revealSavedHome(){
@@ -4121,7 +4132,9 @@ async function startSignIn(){
     url.search=new URLSearchParams({origin:location.origin,return_to:location.origin+'/app',size:'large',radius:'10',request_access:'write'}).toString();
     const frame=document.createElement('iframe');
     frame.title='Log in with Telegram';frame.referrerPolicy='no-referrer';
-    frame.style.cssText='display:block;border:0;max-width:100%;width:100%;height:50px';
+    frame.style.cssText='display:block;border:0;max-width:100%;width:100%;height:44px;color-scheme:only light;background:transparent;clip-path:inset(0 0 4px round 10px)';
+    // Telegram's large button is 40px tall with a 4px transparent baseline.
+    // Keep its entire viewport for taller authorization prompts.
     const active=()=>epoch===entryEpoch&&frame.isConnected&&frame.parentElement===host&&!storedToken()&&!loginBusy;
     const timeout=setTimeout(()=>{
       if(active()){notice.textContent='If the Telegram button is missing, retry or open this page in your browser.';$('#portalAction [data-sign-in]').hidden=false}
@@ -4138,7 +4151,10 @@ async function startSignIn(){
       if(typeof data==='string'){try{data=JSON.parse(data)}catch{return}}
       if(data?.event==='resize'){
         if(Number.isFinite(data.width)&&data.width>0)frame.style.width=Math.min(380,data.width)+'px';
-        if(Number.isFinite(data.height))frame.style.height=Math.min(120,Math.max(44,data.height))+'px';
+        if(Number.isFinite(data.height)){
+          frame.style.height=Math.min(120,Math.max(44,data.height))+'px';
+          frame.style.clipPath=data.height<=44?'inset(0 0 4px round 10px)':'inset(0 round 10px)';
+        }
         notice.textContent='';clearTimeout(timeout);return;
       }
       if(data?.event==='unauthorized'){cleanup();showSignInRequired('Sign-in cancelled. You can try again.');return}
@@ -4392,7 +4408,7 @@ function showSavedSetup(ctx){
     verifiedCard(ctx.card,ctx.detected)+summaryMarkup(v,ctx.card.currency,false)+ruleEvidence(v,ctx.card.currency,ctx)+
     '<p class="small muted">'+freshness(accounts.find(a=>a.id===ctx.key))+' Account sync does not depend on these limits.</p>'+
     (TaliRevisionEntry.setup.noDaily(v)?'<p class="small muted">No daily limit applies.</p>':'')+
-    (unv.length?'<p class="unverifiedNote" role="note"><b>Limit details needed</b>'+esc(unvText(unv))+' Only measured limits are shown. Limit alerts are unavailable.</p>':
+    (unv.length?'<p class="unverifiedNote" role="note"><b>Limit details needed</b>'+esc(unvText(unv))+' Saved percentages are shown separately from measured room. Limit alerts are unavailable.</p>':
       '<p class="small muted">Saving rules does not enable limit alerts.</p>')+
     '<div class="row linkFoot">'+btn(complete?'Edit rules':'Add limit details','data-setup-edit','primary')+btn('View accounts','data-page="accounts"')+reviewLink(accounts.find(a=>a.id===ctx.key))+'</div>');
   const edit=$('#dialog [data-setup-edit]');
@@ -4512,7 +4528,7 @@ function firmClock(v,ctx,now=Date.now()){
  if(broker==='e8'&&selectedE8(v,card.currency,ctx)?.daily)
    return {reset:'00:00',zone:'Europe/Athens',basis:'starting',fromRef:'sod_balance',label:'Midnight server time · UTC+2 this winter',source:'https://help.e8markets.com/en/articles/10305202-server-time'};
  if(broker==='fp'&&TaliRevisionEntry.setup.presetMatches(v,card.currency))
-   return {reset:'20:00',zone:'UTC',confirm:true,label:'Winter dashboard countdown · 20:00 UTC',source:TaliRevisionEntry.setup.presetProgram(v).source};
+   return {reset:'00:00',zone:'Europe/Athens',confirm:true,basis:'sod_higher',label:'Published midnight · 22:00 UTC this winter. Some dashboards show 20:00 UTC',source:TaliRevisionEntry.setup.presetProgram(v).source};
  return null;
 }
 function paintTicket(flow,currency){
@@ -4663,7 +4679,18 @@ function runSetupFlow(ctx,{edit=false}={}){
   function setValues(next){for(const k of S.fields)if(k in next)input(k).value=next[k]??'';}
   function suggestClock(){
     const v=collect(),clock=firmClock(v,ctx);
-    if(!clock||clock.confirm)return;
+    if(!ownerAccess)return;
+    const firm=firmFromBroker(card.broker_name);
+    if(card.status!=='active'||!card.masked_login||card.masked_login!==ctx.detected?.masked_login||
+       card.currency!=='USD'||ctx.detected.currency!==card.currency||firm!==firmFromBroker(ctx.detected.broker))return;
+    const e=firm==='e8'&&selectedE8(v,card.currency,ctx);
+    const t=firm==='pip'&&pipTerms(v,card.currency);
+    if(!customRules&&!v.mode&&!v.ref){
+      if(e&&!v.program.startsWith('e8One')&&!(v.program==='e8Pro'&&v.stage==='funded'))
+        setValues({mode:'static',ref:'lower'});
+      if(t)setValues({mode:t.trailing?'trailing':'static',ref:'equity'});
+    }
+    if(!clock)return;
     if((!v.reset||v.reset===clock.reset)&&(!v.zone||v.zone===clock.zone))
       setValues({reset:clock.reset,zone:clock.zone});
     if(!v.basis&&!v.fromRef)setValues({basis:clock.basis,fromRef:clock.fromRef||''});
@@ -4675,9 +4702,9 @@ function runSetupFlow(ctx,{edit=false}={}){
     if(!clock){guide.replaceChildren();return}
     const same=v.reset===clock.reset&&v.zone===clock.zone;
     guide.innerHTML='<b>Daily reset</b><p class="small muted">'+esc(clock.label)+
-      (clock.confirm?'. Published hours differ. Check your dashboard before confirming.':'. Check your agreement before saving.')+
+      (clock.confirm?'. Check your account countdown before saving. The suggested time cannot verify today’s allowance.':'. Check your agreement before saving.')+
       ' <a href="'+clock.source+'" target="_blank" rel="noopener noreferrer">Firm guide ↗</a></p>'+
-      (same?'':!v.reset&&!v.zone?'<button type="button" class="btn link" data-use-clock>Use '+clock.reset+' '+clock.zone+'</button>':'<small>Your reset is different. Your entries are kept.</small>');
+      (same&&clock.confirm?'<button type="button" class="btn link" data-dashboard-clock>Dashboard shows 20:00 UTC</button>':same?'':!v.reset&&!v.zone?'<button type="button" class="btn link" data-use-clock>Use '+clock.reset+' '+clock.zone+'</button>':'<small>Your reset is different. Your entries are kept.</small>');
   }
   function choose(changes){
     const v={...collect(),...changes};
@@ -4801,6 +4828,13 @@ function runSetupFlow(ctx,{edit=false}={}){
   };
   flow.addEventListener('click',e=>{
     if(saving)return;
+    if(e.target.closest('[data-dashboard-clock]')){
+      const c=firmClock(collect(),ctx);
+      if(c?.confirm&&value('reset')===c.reset&&value('zone')===c.zone){
+        setValues({reset:'20:00',zone:'UTC'});update();flow.querySelector('#advancedRules').open=true;
+      }
+      return;
+    }
     if(e.target.closest('[data-use-clock]')){
       const v=collect(),clock=firmClock(v,ctx);
       if(clock&&!v.reset&&!v.zone){setValues({reset:clock.reset,zone:clock.zone});update();flow.querySelector('#advancedRules').open=true}
@@ -4875,7 +4909,7 @@ function runSetupFlow(ctx,{edit=false}={}){
   function invalidateRules(){
     // Reject even a completed response queued before this write.
     workspaceGeneration++;workspaceController?.abort();workspaceController=null;workspaceBusy=false;
-    accounts=accounts.map(a=>a.id===key?{...a,phaseTarget:null,setupDetail:'unverified',rules:a.rules.map(r=>({name:r.name,status:'unknown',remaining:null,limit:null}))}:a);
+    accounts=accounts.map(a=>a.id===key?{...a,phaseTarget:null,ruleTerms:null,setupDetail:'unverified',rules:a.rules.map(r=>({name:r.name,status:'unknown',remaining:null,limit:null}))}:a);
     workspaceRetryAt=0;
   }
   defer.onclick=async()=>{
