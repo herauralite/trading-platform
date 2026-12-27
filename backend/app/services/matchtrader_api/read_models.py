@@ -274,6 +274,8 @@ class ReadModels:
                 coverage = await telegram_limits.coverage(conn,user_id,connection_id,guardian["guardian_progress"],now)
                 if coverage is not None:
                     guardian["account_alerts"] = coverage
+                from app.services.matchtrader_api import risk_snapshot
+                guardian["risk_snapshot"] = await risk_snapshot.snapshot(conn, connection_id, facts)
         return {
             **guardian,
             "sync_request": public_sync_request(dict(request) if request else None),
