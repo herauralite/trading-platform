@@ -164,6 +164,16 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-27 Pacific · Automatic Risk Center
+
+[Draft #354](https://github.com/herauralite/trading-platform/pull/354) at `c424053405af3159b28f1d41b8f509828a26b5fa` is based on deployed #352. Codex owns the read model and workspace. Keep this independent of the frozen Guardian stack. No merge or deployment authorized here.
+
+- Goal is daily loss remaining, overall drawdown remaining and reset countdowns for each linked account without daily input. On Home and Risk Center use the current owned snapshot. Keep existing measured amounts first. Keep estimates out of verified rows, bot alerts, risk gates and execution. Discard expired amounts at reset, stale reads, disconnect or account changes.
+- Saved account terms and observed broker data support automatic estimates. For a flat reset reconstruct the opening balance from net closes. Require a nearby matching equity sample for carried exposure where equity matters. Compare plausible conflicting reset windows and use the smaller supported daily estimate. Treat server clocks as estimates where seasonal conventions differ. Preserve manual overrides.
+- [FundingPips](https://help.fundingpips.com/hc/en-us/articles/34502027344017) and [E8 daily basis](https://help.e8markets.com/en/articles/11769446-daily-drawdown) differ. [E8 One dynamic limits](https://help.e8markets.com/en/articles/11782996-dynamic-drawdown) need reconciled closed history. Trial displays remain informational. No invented trailing peak or assumed checkout variant.
+- **Outstanding** — Match-Trader fields consumed today lack a program contract and personalized floors. Get account-specific terms from an authorized firm source for accounts missing a setup. Legacy connections lack reliable currency. Missing reset history, distinct payout rules and unsupported trails still need evidence. A static estimate assumes no unobserved cash movements. Never treat it as permission to trade.
+- Local workspace suite passed 32 tests. Before release independently compare the numbers to firm dashboards around a reset, including an overnight position, separate logins and missing data. Recheck hosted workflows on the exact candidate and re-test any Guardian integration separately. Production remains unchanged.
+
 ### 2026-12-27 Pacific · Workspace and bot usability
 
 [Merged #352](https://github.com/herauralite/trading-platform/pull/352) at `05c771b2d933bfacb66e1b4d4bff82ee60f98ae6` was merged into main as `7629a7bb2bae831a16615816c5e783e5ea209db3`. It is separate from #349. Recheck the combined tree before any promotion.
