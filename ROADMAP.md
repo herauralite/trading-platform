@@ -166,13 +166,15 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 ### 2026-12-27 Pacific · Workspace and bot usability
 
-[Draft #352](https://github.com/herauralite/trading-platform/pull/352) at `05c771b2d933bfacb66e1b4d4bff82ee60f98ae6` is scoped to the current main line. It is separate from #349. Recheck the combined tree before any promotion.
+[Merged #352](https://github.com/herauralite/trading-platform/pull/352) at `05c771b2d933bfacb66e1b4d4bff82ee60f98ae6` was merged into main as `7629a7bb2bae831a16615816c5e783e5ea209db3`. It is separate from #349. Recheck the combined tree before any promotion.
 
 - Improve the Telegram sign-in frame and initial welcome focus. Keep the keyboard path to Continue. Trend uses ordered close times with simultaneous fills grouped. Daily remains a UTC day view.
 - Show saved risk terms separately from verified allowance on Home and Risk Center. The existing restricted setup flow can suggest reset and drawdown details for matched supported programs. The provider identity alone cannot establish a purchased program, stage or checkout variant. Preserve manual overrides. A conflicting countdown, missing reference or incomplete ledger must never authorize alerts or turn an estimate into verified room.
 - Private bot messages distinguish connected accounts, separate Guardian diagnostics from check-ins and provide direct navigation in Guide. No change to subscriptions or execution authority.
 - [Tablet and phone rehearsal](https://github.com/herauralite/trading-platform/actions/runs/52175436421) passed at 1180 and 390 CSS pixels in both Chromium and WebKit. The test served an intercepted 225 × 44 widget with white edges and checked the rendered pixels, initial focus and keyboard navigation. An earlier run caught the focus issue. A second run used a WebKit-incompatible wait helper, replaced with a selector while keeping CSP intact. [Candidate checks](https://github.com/herauralite/trading-platform/pull/352/checks) include the 23-fill two-day chart, missing measurements, clock overrides and bot navigation.
-- Open checks include a real iPad Telegram session, account-specific provider evidence, independently reviewed combined behavior and founder release approval. FundingPips' approval for its stated protective scope is recorded. The concurrent stop-edit problem remains a technical hold. No production rollout, public release or broker action.
+- Founder authorized #352 alone. Both Vercel and Railway reported success at the merge commit on December 27. Prior main was `af1cadd7`. Production checks passed for startup, database readiness, Telegram sign-in, welcome focus, saved terms on Home and Risk Center, and close-by-close chart navigation. Saved percentages do not prove remaining allowance. Daily alerts stay paused where measurements are unverified.
+- Telegram accepted webhook registration with HTTP 200. Avatar and private menu verification passed. A live in-chat reply needs separate evidence. No real iPad visual check. No execution allowlist was present and startup skipped live execution. Railway hides flag values. No flag changes or broker actions.
+- This does not approve the Guardian stack, automated execution or a public release. The stop-edit race remains open. Roll back the scoped merge through a revert PR and recheck both deployments. No migration. Preserve saved account rules.
 
 ### 2026-12-26 Pacific · Read-only review and #349 rehearsal
 
