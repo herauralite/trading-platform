@@ -102,12 +102,46 @@ async def opening(conn, cid, f, start, need_equity):
     return None
 
 
+async def dynamic_remaining(conn, cid, f, size, term, cash):
+    """E8 One. The closed-balance high moves the floor up to the initial size."""
+    limit = allowance(term, size)
+    start = f.account_created_at
+    if (not start or start > f.summary_at or not limit or limit > size or cash.flows
+            or any(c["amount"] != 0 and c["type"] not in p.CHARGES for c in cash.unknown)
+            or (cash.funding and cash.funding["amount"] != size)
+            or any(not p._current_history(f, cov) or cov.covers(start, f.summary_at) != "verified"
+                   for cov in (f.closed, f.ledgers))):
+        return None
+    # A mixture of wins and losses sharing a timestamp has no known ordering.
+    row = (await conn.execute(text("""
+        WITH fills AS (
+            SELECT close_time, SUM(net_profit) AS net,
+                   COUNT(net_profit) <> COUNT(*) OR
+                   (MIN(net_profit) < 0 AND MAX(net_profit) > 0) AS ambiguous
+            FROM mtapi_closed_positions WHERE connection_id = :id AND close_time <= :cut
+            GROUP BY close_time
+        ), running AS (
+            SELECT net, ambiguous, SUM(net) OVER (ORDER BY close_time) AS gain FROM fills
+        )
+        SELECT BOOL_OR(ambiguous) AS ambiguous, COALESCE(SUM(net),0) AS total,
+               GREATEST(0, MAX(gain)) AS peak FROM running
+    """), {"id": cid, "cut": f.summary_at})).mappings().one()
+    if row["ambiguous"] or size + p.D(row["total"]) != f.balance:
+        return None
+    floor = min(size, size + p.D(row["peak"]) - limit)
+    return p.money(min(f.balance, f.equity) - floor)
+
+
 async def snapshot(conn, cid, f):
     profile = f.profile if (f.profile or {}).get("status") == "saved" else {}
     rules = profile.get("firmRules") or {}
     key = firm(f.broker_name)
     choice = profile.get("programChoice") or profile.get("preset") or {}
     program = choice.get("program") if key and choice.get("firm") == key else None
+    trial = key == "e8" and profile.get("type") == "trial" and bool(profile.get("trial"))
+    if trial:
+        rules = {"dailyLoss": {"unit": "percent", "value": profile["trial"].get("daily")},
+                 "overall": {"unit": "percent", "value": profile["trial"].get("overall")}}
     no_daily = program == "e8NoDaily" or (program == "pipEntry" and profile.get("type") == "evaluation")
     windows = {} if no_daily else clocks(f, key, rules)
     out = {"connection_id": cid, "server_time": p.iso(f.now), "currency": f.currency,
@@ -115,7 +149,7 @@ async def snapshot(conn, cid, f):
     issued = profile.get("size") or {}
     size = p.D(issued.get("amount"))
     if (not f.currency or issued.get("currency") != f.currency or not size or not size.is_finite() or size <= 0
-            or profile.get("type") not in ("master", "evaluation") or not f.floor_inputs_fresh
+            or (not trial and profile.get("type") not in ("master", "evaluation")) or not f.floor_inputs_fresh
             or f.summary_stale or not f.summary_at or not timedelta(0) <= f.now - f.summary_at < timedelta(seconds=60)
             or f.balance is None or f.equity is None or f.cash_truncated):
         return out
@@ -126,13 +160,18 @@ async def snapshot(conn, cid, f):
         program == "e8Pro" and profile["type"] == "evaluation")
     if program in ("pip1", "pip2") or (program == "pipEntry" and profile["type"] == "evaluation"):
         rules = {"overallMode": "static", "overallRef": "equity", **rules}
-    if program not in ("e8One4", "e8One6", "pipInstant") and not (
+    if trial or program in ("e8One4", "e8One6"):
+        out["dynamic"] = True
+        out["overall"] = await dynamic_remaining(conn, cid, f, size, rules.get("overall") or {}, cash)
+    elif program != "pipInstant" and not (
         profile["type"] == "master" and program in ("pipEntry", "e8Pro")
     ):
         out["overall"] = static_remaining(f, rules, size, standard, cash)
     term = rules.get("dailyLoss") or {}
     base = term.get("base") or {"fundingpips": "sod_higher", "e8": "starting", "pipster": "sod_equity"}.get(key)
     ref = base if base != "starting" else rules.get("dailyFrom") or ("sod_balance" if key == "e8" else None)
+    if program == "e8Classic" and base == "starting":
+        ref = "sod_higher"
     if not term or not windows or ref not in ("sod_balance", "sod_equity", "sod_higher"):
         return out
     # A disagreement produces two clocks. Show only the smaller buffer and
@@ -150,7 +189,7 @@ async def snapshot(conn, cid, f):
         limit = allowance(term, size if base == "starting" else anchor)
         if not limit:
             return out
-        current = min(f.equity, f.balance) if key == "fundingpips" else f.equity
+        current = min(f.equity, f.balance) if key in ("fundingpips", "e8") else f.equity
         amounts.append(current - (anchor - limit))
     out["daily"] = p.money(min(amounts))
     return out

@@ -89,3 +89,63 @@ async def test_e8_starting_size_and_no_daily():
     f.profile["programChoice"]["program"] = "e8NoDaily"
     view = await risk.snapshot(db(), 17, f)
     assert view["daily"] is None and not view["clocks"]
+
+
+@pytest.mark.asyncio
+async def test_trial_needs_reconciled_closed_peak_for_overall_only():
+    f = facts()
+    f.broker_name = "E8 Markets"
+    f.profile = {"status": "saved", "type": "trial", "size": {"currency": "USD", "amount": "10000"},
+                 "trial": {"daily": "4", "overall": "6"}}
+    view = await risk.snapshot(db(-100), 17, f)
+    assert view["daily"] == "280.00" and view["overall"] is None
+    for cov in (f.closed, f.ledgers):
+        cov.earliest_ms = p.ms(f.account_created_at)
+    for peak, expected in ((200, "280.00"), (900, "-120.00")):
+        conn = db()
+        high, day = MagicMock(), MagicMock()
+        high.mappings.return_value.one.return_value = {"total": -100, "peak": peak, "ambiguous": False}
+        day.mappings.return_value.one.return_value = {"net": -100, "carried": 0, "missing": 0}
+        conn.execute.side_effect = [high, day]
+        view = await risk.snapshot(conn, 17, f)
+        assert view["overall"] == expected and view["dynamic"]
+
+
+@pytest.mark.asyncio
+async def test_postgres_scoped_fills_and_overnight_equity():
+    import os
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    url = os.getenv("TALITRADE_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Needs isolated test PostgreSQL")
+    engine = create_async_engine(url.replace("postgresql://", "postgresql+asyncpg://", 1))
+    f = facts()
+    f.broker_name = "E8 Markets"
+    f.profile.pop("preset")
+    f.profile["programChoice"] = {"firm": "e8", "program": "e8One6"}
+    for cov in (f.closed, f.ledgers):
+        cov.earliest_ms = p.ms(f.account_created_at)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("""CREATE TEMP TABLE mtapi_closed_positions (
+                connection_id bigint, open_time timestamptz, close_time timestamptz, net_profit numeric
+            ) ON COMMIT DROP"""))
+            await conn.execute(text("""CREATE TEMP TABLE mtapi_balance_samples (
+                connection_id bigint, observed_at timestamptz, balance numeric, equity numeric, open_positions int
+            ) ON COMMIT DROP"""))
+            await conn.execute(text("""INSERT INTO mtapi_closed_positions VALUES
+                (17, '2026-12-26 10:00Z', '2026-12-26 11:00Z', 100),
+                (17, '2026-12-26 21:00Z', '2026-12-27 01:00Z', -200),
+                (18, '2026-12-26 20:00Z', '2026-12-27 01:00Z', 2000)"""))
+            view = await risk.snapshot(conn, 17, f)
+            assert view["daily"] == "80.00" and view["overall"] == "380.00"
+            f.profile["programChoice"]["program"] = "e8Classic"
+            assert (await risk.snapshot(conn, 17, f))["daily"] is None
+            await conn.execute(text("""INSERT INTO mtapi_balance_samples VALUES
+                (17, '2026-12-26 21:59:50Z', 10100, 10200, 1),
+                (18, '2026-12-26 21:59:59Z', 10100, 11000, 1)"""))
+            assert (await risk.snapshot(conn, 17, f))["daily"] == "-20.00"
+    finally:
+        await engine.dispose()

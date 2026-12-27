@@ -2096,7 +2096,7 @@ function rule(a,r){
  const amount=daily?view?.daily:view?.overall;
  if(r.status==='unknown'&&a.freshness==='fresh'&&a.validUntil>Date.now()&&Number.isFinite(amount)&&
     (!daily||view.clocks.length&&view.clocks.every(c=>c.end>Date.now()))){
-   const detail=daily?(view.clocks.length>1?'Lower estimate across possible resets.':'Based on the reconstructed opening value.'):'Fixed floor from starting size. Assumes no other deposits or withdrawals.';
+   const detail=daily?(view.clocks.length>1?'Lower estimate across possible resets.':'Based on the reconstructed opening value.'):view.dynamic?'Based on the highest closed balance.':'Fixed floor from starting size. Assumes no other deposits or withdrawals.';
    return '<div class="rule"><div class="row"><h3>'+esc(r.name)+' remaining</h3>'+pill('Estimate','amber')+
     '</div><div class="value num '+(amount<=0?'red':'amber')+'">'+money(Math.abs(amount),a.currency)+(amount<0?' past limit':' left')+
     '</div><p class="small muted">'+detail+' Check with your firm. No alerts from estimates.</p></div>';
@@ -2221,7 +2221,7 @@ document.addEventListener('click',e=>{
  if(button&&button.isConnected)reviewHistoryImport(button.dataset.historyOffer);
 });
 function guardianCard(a,full=false){
- if(a?.type==='Free trial')return '<section class="card riskPanel '+(full?'span8':'span5')+'">'+section('Risk & limits')+resetClocks(a)+'<h3>E8 free trial</h3><p class="muted">Practice account · Check E8 for live limits. Trial alerts and payouts are off.</p>'+setupActions(a)+'</section>';
+ if(a?.type==='Free trial')return '<section class="card riskPanel '+(full?'span8':'span5')+'">'+section('Risk & limits')+resetClocks(a)+'<h3>E8 free trial</h3><p class="muted">Practice account · Check E8 for live limits. Trial alerts and payouts are off.</p>'+(a.riskSnapshot?.dynamic?a.rules.map(r=>rule(a,r)).join(''):'')+setupActions(a)+'</section>';
  if(!a)return `<section class="card"><div class="empty">Connect an account to view rule information.</div></section>`;const g=guardianState(a);return `<section class="card riskPanel ${full?'span8':'span5'}">${section('Risk & limits',pill(g.label,g.tone))}<p class="small muted">${esc(g.detail)}</p>${resetClocks(a)}${phaseProgress(a)}${a.rules.map(r=>rule(a,r)).join('')}${full?dashboardOffer(a)+historyOffer(a):''}<div class="note">${telegramLabel(a)||'Alert coverage unconfirmed.'} Alerts cannot block trades.</div>${!full?btn('View risk details '+icon('arrow'),'data-page="guardian"','link'):''}</section>`}
 // In-memory observations of the selected position set. Never infer pre-session prices.
 let openTrace=null;
