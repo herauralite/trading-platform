@@ -166,6 +166,13 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 ### 2026-12-27 Pacific · Automatic Risk Center
 
+**Follow-up [#355](https://github.com/herauralite/trading-platform/pull/355)** · Candidate `54465c82b8b178c9b1b3d9e5a78236efbebf0da5` based on #354. Codex owns the display change. This is separate from the Guardian stack. No release or execution approval.
+
+- Display an estimated static buffer only when a late first deposit matches the issued size, precedes trading, and closed results reconcile to the balance with full coverage and no other capital changes. Keep the verified ledger and alert checks unchanged.
+- Use a single [published FundingPips platform schedule](https://help.fundingpips.com/hc/en-us/articles/34502027344017) when seasonal conventions agree. Suppress the countdown when they differ. [Earlier dashboard evidence](docs/FUNDINGPIPS_RESET_EVIDENCE.md) remains unresolved. Calculate over both openings and retire the daily estimate at the earliest boundary. Do not label the published time a verified account rollover.
+- Local workspace suite 33/33 and synthetic late-funding checks passed. Confirm actual reset by comparing the loss-level rollover against the firm dashboard. Check live account output only after approval to deploy. No profile changes, alerts or broker writes.
+
+
 [Merged #354](https://github.com/herauralite/trading-platform/pull/354) at `c424053405af3159b28f1d41b8f509828a26b5fa` was the only PR authorized for this production deployment. Vercel and Railway both reported success at `f87788f607b1660296e72ade8cc2cc882ec498ff` after #352. No execution or flag changes. The required Guardian execution account list was absent. Railway redacts switch values.
 
 - Goal is daily loss remaining, overall drawdown remaining and reset countdowns for each linked account without daily input. On Home and Risk Center use the current owned snapshot. Keep existing measured amounts first. Keep estimates out of verified rows, bot alerts, risk gates and execution. Discard expired amounts at reset, stale reads, disconnect or account changes.
