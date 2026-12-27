@@ -164,6 +164,16 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-27 Pacific · Workspace and bot usability
+
+[Draft #352](https://github.com/herauralite/trading-platform/pull/352) at `05c771b2d933bfacb66e1b4d4bff82ee60f98ae6` is scoped to the current main line. It is separate from #349. Recheck the combined tree before any promotion.
+
+- Improve the Telegram sign-in frame and initial welcome focus. Keep the keyboard path to Continue. Trend uses ordered close times with simultaneous fills grouped. Daily remains a UTC day view.
+- Show saved risk terms separately from verified allowance on Home and Risk Center. The existing restricted setup flow can suggest reset and drawdown details for matched supported programs. The provider identity alone cannot establish a purchased program, stage or checkout variant. Preserve manual overrides. A conflicting countdown, missing reference or incomplete ledger must never authorize alerts or turn an estimate into verified room.
+- Private bot messages distinguish connected accounts, separate Guardian diagnostics from check-ins and provide direct navigation in Guide. No change to subscriptions or execution authority.
+- Regression coverage includes a 23-fill, two-day chart, missing measurements, matched and mismatched logins, manual reset overrides and Telegram formatting. Check [the candidate checks](https://github.com/herauralite/trading-platform/pull/352/checks) and the [intercepted browser rehearsal](https://github.com/herauralite/trading-platform/actions/runs/52175224920) before acceptance. The first browser probe found that focusing the dialog still selected Continue, prompting explicit heading focus.
+- Open checks include a real iPad Telegram session, account-specific provider evidence, independently reviewed combined behavior and founder release approval. FundingPips' approval for its stated protective scope is recorded. The concurrent stop-edit problem remains a technical hold. No production rollout, public release or broker action.
+
 ### 2026-12-26 Pacific · Read-only review and #349 rehearsal
 
 **HOLD.** Claude's follow-up cleared the [#349](https://github.com/herauralite/trading-platform/pull/349) read-only delta at `27411d36` for engineering. R1, R2 and S2 passed the review. Independent review of earlier Claude-authored code remains open. The combined release and private session have no authorization.
