@@ -3234,11 +3234,15 @@ function welcomeAfterLogin(first,acknowledge=null,hasBilling=false){
  };
  gate.addEventListener('animationend',e=>{if(e.target===gate&&e.animationName==='gateOut'&&!e.pseudoElement)finish()});
  gate.addEventListener('cancel',e=>{e.preventDefault();finish()});
- // Give the dialog initial focus without activating the keyboard ring on Continue.
- gate.setAttribute('autofocus','');
+ // Start on the non-interactive title. Tab still reaches Continue with its visible focus ring.
+ const heading=gate.querySelector('#entryGreeting');
+ heading.tabIndex=-1;
+ heading.setAttribute('autofocus','');
+ heading.style.outline='none';
  gate.querySelector('button').onclick=finish;
  document.body.append(gate);
  try{gate.showModal()}catch{gate.remove();return}
+ heading.focus({preventScroll:true});
  if(!acknowledge)gate.exitTimer=setTimeout(unlock,1600);
 }
 function revealSavedHome(){
