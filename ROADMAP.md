@@ -166,6 +166,12 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 ### 2026-12-27 Pacific · Automatic Risk Center
 
+**Private daily loss advisories [#356](https://github.com/herauralite/trading-platform/pull/356)** · Codex · `67bbcd451db5fcb464f5e870969f3d4128984a2c`. Owner approved #356 alone after five successful workflows. PostgreSQL passed 1,335 tests with two skips. An earlier verified scan regression was fixed. The browser history expiry test passed on rerun at the same head. Railway and Vercel deployed merge `0c75a7f1995701f714e9c7ddcb0075ea0d906ab7`. Signed-in Home and Risk Center showed estimated daily loss warnings on for the ongoing evaluation. The required execution account list remains absent.
+
+- Existing verified and manually entered thresholds take precedence. The account-specific Telegram subscription and private rollout still apply. Matching FundingPips 2 Step Pro Phase 1 USD evaluations can receive estimated warnings at 70%, 90% and 100% used. The app keeps verified coverage separate.
+- Require a reconciled deposit, balance and full history, an agreed winter window, a fresh account reading and no positions carried through reset. A close can pause warnings until history catches up. A synced login does not establish eligibility. No alerts guaranteed between samples. No trading authority or Guardian execution changes.
+- Local synthetic checks passed 43 backend and 34 workspace tests, plus 750 comparisons of realized and floating results. Telegram was mocked. Real alert delivery through a threshold crossing remains unverified.
+
 **Deployed [#355](https://github.com/herauralite/trading-platform/pull/355)** · Candidate `bca9c666b28ba32014016f348156278be937b309` based on #354. Codex owns the display change. This is separate from the Guardian stack. The owner approved #355 alone. Railway and Vercel deployed `443efff7840557b20849c7a45c333f3f8496f0a8` to production. The required execution account list remains absent. No execution approval.
 
 - Display an estimated static buffer only when a late first deposit matches the issued size, precedes trading, and closed results reconcile to the balance with full coverage and no other capital changes. Keep the verified ledger and alert checks unchanged.
