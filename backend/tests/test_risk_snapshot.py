@@ -1,4 +1,4 @@
-"""Synthetic, owner-scoped display snapshots. No live broker, writes or alerts."""
+"""Synthetic, owner-scoped snapshots and warnings. No live broker or Telegram."""
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
@@ -236,3 +236,198 @@ async def test_previous_winter_hint_does_not_restart_the_day_at_20_utc():
     assert conn.execute.await_args.args[1]["start"] == NOW.replace(hour=22) - timedelta(days=1)
     assert result["daily"] == "204.99"
     assert result["daily_valid_until"] == "2026-12-27T22:00:00Z"
+
+
+def advisory_facts():
+    f = late_funded()
+    f.setup_enabled = True
+    f.profile["evaluation"]["currentPhase"] = 1
+    f.profile["firmRules"]["dailyLoss"]["base"] = "sod_higher"
+    f.profile["firmRules"].update(dailyReset="12:00", dailyResetZone="America/Los_Angeles")
+    return f
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("left,level", [("297.15",0),("89.15",0),("89.14",1),("29.72",1),("29.71",2),("0",3),("-1",3)])
+async def test_private_daily_advisory(monkeypatch, left, level):
+    from app.services import telegram_limits as alerts
+    monkeypatch.setenv(alerts.FLAG, "123")
+    f = advisory_facts()
+    f.equity = Decimal("9607.84") + Decimal(left)
+    f.positions = [{"open_time": NOW - timedelta(minutes=2)}]
+    report = {"connection_id":17,"currency":"USD","setup":"saved","server_time":p.iso(NOW)}
+    w = await alerts.daily_watch(db(0),"123",17,report,NOW,f)
+    assert w.source == "advisory" and w.level == level and w.remaining == Decimal(left)
+    assert w.expires == NOW + timedelta(seconds=60)
+    assert "Estimate" in w.notice("…1234","USD").caption
+    assert alerts.watch(report,17,NOW) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["stale","history","rollover","wrong","public","carried","closed_carry",
+                                  "unbalanced","conflict","withdrawal","phase","manual","failed","wrong_rate"])
+async def test_advisory_fails_closed(monkeypatch, case):
+    from app.services import telegram_limits as alerts
+    monkeypatch.setenv(alerts.FLAG, "all" if case=="public" else "123")
+    f, conn = advisory_facts(), db(0)
+    if case=="stale": f.summary_at -= timedelta(seconds=60)
+    if case=="history": f.closed.stale = True
+    if case=="rollover": f.summary_at -= timedelta(hours=15)
+    if case=="carried": f.positions = [{"open_time": NOW-timedelta(days=1)}]
+    if case=="closed_carry":
+        row = MagicMock()
+        row.mappings.return_value.one.return_value = {"net":0,"carried":1}
+        conn.execute = AsyncMock(return_value=row)
+    if case=="unbalanced": f.balance += 1
+    if case=="conflict": f.profile["firmRules"].update(dailyReset="18:00",dailyResetZone="UTC")
+    if case=="withdrawal": f.cash.append(dict(id="x",type="WITHDRAWAL",at=NOW,amount=Decimal(-1)))
+    if case=="phase": f.profile["evaluation"]["currentPhase"]=2
+    if case=="manual": f.dashboard_entry = {"amount":100}
+    if case=="failed": f.floor_inputs_fresh=False
+    if case=="wrong_rate": f.profile["firmRules"]["dailyLoss"]["value"]="4"
+    assert await alerts.daily_watch(conn,"124" if case=="wrong" else "123",17,
+                                   {"connection_id":17,"currency":"USD","setup":"saved","server_time":p.iso(NOW)},NOW,f) is None
+
+
+@pytest.mark.asyncio
+async def test_advisory_subscription_delivery_and_dedup(monkeypatch):
+    from app.services import telegram_limits as alerts
+    monkeypatch.setenv(alerts.FLAG, "123")
+    monkeypatch.setattr(alerts,"running",lambda uid: True)
+    f = advisory_facts()
+    f.equity -= Decimal("275")
+    f.positions = [{"open_time": NOW-timedelta(minutes=5)}]
+    report = {"connection_id":17,"currency":"USD","setup":"saved","server_time":p.iso(NOW)}
+    conn = db(0,0)
+    conn.scalar = AsyncMock(side_effect=[False,True,None])
+    assert await alerts._coverage(conn,"123",17,report,NOW,f) == {"state":"off"}
+    conn.execute.assert_not_awaited()
+    assert (await alerts._coverage(conn,"123",17,report,NOW,f))["state"]=="advisory"
+    w = await alerts.daily_watch(conn,"123",17,report,NOW,f)
+    assert w.level == 2
+    bot = MagicMock()
+    tx = bot.engine.begin.return_value.__aenter__.return_value
+    tx.scalar = AsyncMock(side_effect=["1111234", None, NOW, "1111234", w.prefix(17)+"2:sent:0", NOW])
+    tx.execute = AsyncMock()
+    send = AsyncMock(return_value={"chat":{"id":123,"type":"private"},"message_id":4})
+    monkeypatch.setattr(alerts.cards,"send",send)
+    monkeypatch.setattr(alerts.httpx,"AsyncClient",MagicMock())
+    await alerts.dispatch(bot,"123",17,1,w,"USD")
+    await alerts.dispatch(bot,"123",17,1,w,"USD")
+    send.assert_awaited_once()
+    assert "Estimate" in send.await_args.args[-1].caption
+    assert "1111234" not in send.await_args.args[-1].caption
+    monkeypatch.setenv(alerts.FLAG,"all")
+    assert not await alerts.dispatch(bot,"123",17,1,w,"USD")
+
+
+@pytest.mark.asyncio
+async def test_realized_loss_and_reset_cutoff(monkeypatch):
+    from app.services import telegram_limits as alerts
+    monkeypatch.setenv(alerts.FLAG,"123")
+    f = advisory_facts()
+    f.now = f.summary_at = NOW.replace(hour=21,minute=59,second=50)
+    f.closed.synced_at = f.ledgers.synced_at = f.now
+    f.balance = f.equity = Decimal("9654.99")
+    f.all_trades.update(net=Decimal("-345.01"),last=f.now-timedelta(minutes=5))
+    report = {"connection_id":17,"currency":"USD","setup":"saved","server_time":p.iso(f.now)}
+    w = await alerts.daily_watch(db(-250),"123",17,report,f.now,f)
+    assert w.remaining == Decimal("47.15") and w.level == 1
+    assert w.expires == NOW.replace(hour=22)
+    assert await alerts.daily_watch(db(-250),"123",17,report,w.expires,f) is None
+
+
+@pytest.mark.asyncio
+async def test_postgres_advisory_to_private_receipt(monkeypatch):
+    """Exercise the real SQL, including the subscription check and delivery claim."""
+    import os
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from app.services import telegram_limits as alerts
+
+    url = os.getenv("TALITRADE_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Needs isolated test PostgreSQL")
+    engine = create_async_engine(url.replace("postgresql://", "postgresql+asyncpg://", 1),
+                                 pool_size=1, max_overflow=0)
+    monkeypatch.setenv(alerts.FLAG, "123")
+    monkeypatch.setattr(alerts, "running", lambda uid: True)
+    bot = MagicMock(engine=engine)
+    send = AsyncMock(return_value={"chat":{"id":123,"type":"private"},"message_id":4})
+    monkeypatch.setattr(alerts.cards, "send", send)
+    monkeypatch.setattr(alerts.httpx, "AsyncClient", MagicMock())
+    try:
+        async with engine.begin() as conn:
+            for schema in (
+                "mtapi_closed_positions(connection_id bigint, open_time timestamptz, close_time timestamptz, net_profit numeric)",
+                "mtapi_connections(id bigint, user_id text, generation int, external_login text, account_currency text, status text, disconnected_at timestamptz)",
+                "mtapi_account_summary(connection_id bigint, fetched_at timestamptz)",
+                "telegram_alert_preferences(user_id text)",
+                "telegram_alert_receipts(user_id text, event_key text, unique(user_id,event_key))",
+            ):
+                await conn.execute(text("CREATE TEMP TABLE " + schema))
+            await conn.execute(text("INSERT INTO mtapi_connections VALUES (17,'123',1,'1111234','USD','active',NULL)"))
+            await conn.execute(text("INSERT INTO telegram_alert_preferences VALUES ('123')"))
+            await conn.execute(text("""INSERT INTO mtapi_closed_positions VALUES
+                (17,'2026-12-27 03:00Z','2026-12-27 04:00Z',-250),
+                (18,'2026-12-24 00:00Z','2026-12-27 02:00Z',-5000)"""))
+            f = advisory_facts()
+            f.balance = f.equity = Decimal("9654.99")
+            f.all_trades.update(net=Decimal("-345.01"), last=NOW-timedelta(hours=8), positions=25)
+            f.day = dict(date=NOW.date(), start=NOW.replace(hour=0), end=NOW.replace(hour=0)+timedelta(days=1),
+                         entries=1, positions=1, net=Decimal("-250"), unvalued=0, last=NOW-timedelta(hours=8))
+            f.firm_day = dict(f.day, start=NOW.replace(hour=20)-timedelta(days=1), cut=NOW)
+            report = {"connection_id":17, **p.build(f,"UTC")}
+            w = await alerts.daily_watch(conn,"123",17,report,NOW,f)
+            assert w.level == 1 and w.remaining == Decimal("47.15")
+            assert (await alerts._coverage(conn,"123",17,report,NOW,f))["state"] == "advisory"
+            await conn.execute(text("UPDATE mtapi_closed_positions SET open_time='2026-12-26 21:59Z' WHERE connection_id=17"))
+            assert await alerts.daily_watch(conn,"123",17,report,NOW,f) is None
+
+            # Rebase only the synthetic dispatch fixture to the database clock.
+            from dataclasses import replace
+            stamp = await conn.scalar(text("SELECT clock_timestamp()"))
+            w = replace(w, equity_at=stamp, expires=stamp+timedelta(seconds=60))
+            await conn.execute(text("INSERT INTO mtapi_account_summary VALUES (17,:stamp)"), {"stamp":stamp})
+        await alerts.dispatch(bot,"123",17,1,w,"USD")
+        await alerts.dispatch(bot,"123",17,1,w,"USD")
+        send.assert_awaited_once()
+        async with engine.begin() as conn:
+            assert await conn.scalar(text("SELECT event_key FROM telegram_alert_receipts")) == w.prefix(17)+"1:sent:0"
+            await conn.execute(text("DELETE FROM pg_temp.telegram_alert_preferences"))
+        await alerts.dispatch(bot,"123",17,1,replace(w,level=2),"USD")
+        send.assert_awaited_once()
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_worker_reads_advisory_in_progress_transaction(monkeypatch):
+    import sys
+    from app import services
+    from app.services import telegram_limits as alerts
+    bot = MagicMock()
+    bot.account_pass = AsyncMock()
+    monkeypatch.setitem(sys.modules, "app.services.community_bot", bot)
+    monkeypatch.setattr(services, "community_bot", bot, raising=False)
+    monkeypatch.setenv(alerts.FLAG, "123")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "fixture")
+    monkeypatch.setattr(alerts.setup,"enabled",lambda: True)
+    monkeypatch.setattr(alerts.config,"worker_enabled",lambda: True)
+    conn = bot.engine.connect.return_value.__aenter__.return_value
+    rows = MagicMock()
+    rows.all.return_value = [(17,"123",2)]
+    conn.execute = AsyncMock(side_effect=[rows, await db(0).execute()])
+    conn.scalar = AsyncMock(return_value=NOW)
+    f = advisory_facts()
+    f.equity = Decimal("9620")
+    f.positions = [{"open_time": NOW-timedelta(minutes=10)}]
+    monkeypatch.setattr(p,"gather",AsyncMock(return_value=f))
+    monkeypatch.setattr(p,"build",lambda facts,tz: {"setup":"saved","currency":"USD","server_time":p.iso(NOW)})
+    dispatch = AsyncMock()
+    monkeypatch.setattr(alerts,"dispatch",dispatch)
+    await alerts.check()
+    dispatch.assert_awaited_once()
+    assert dispatch.await_args.args[4].source == "advisory"
+    assert dispatch.await_args.args[4].level == 2
+    conn.execution_options.assert_awaited_once_with(isolation_level="REPEATABLE READ")

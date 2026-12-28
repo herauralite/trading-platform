@@ -271,7 +271,7 @@ class ReadModels:
                 # transaction. Do not use a separate read_owned_progress() transaction here.
                 guardian = {"guardian_progress": {"connection_id": connection_id, **progress.build(facts, guardian_tz)}}
                 from app.services import telegram_limits
-                coverage = await telegram_limits.coverage(conn,user_id,connection_id,guardian["guardian_progress"],now)
+                coverage = await telegram_limits.coverage(conn,user_id,connection_id,guardian["guardian_progress"],now,facts)
                 if coverage is not None:
                     guardian["account_alerts"] = coverage
                 from app.services.matchtrader_api import risk_snapshot
@@ -427,7 +427,8 @@ class ReadModels:
             "not_derived": ["account equity history", "drawdown", "original risk", "MAE/MFE", "challenge or payout compliance"],
         }
 
-    async def read_owned_progress(self, connection_id: int, user_id: str, *, tz: str, setup_enabled: bool) -> dict:
+    async def read_owned_progress(self, connection_id: int, user_id: str, *, tz: str, setup_enabled: bool,
+                                  on_snapshot: Callable | None = None) -> dict:
         """Daily P&L, the Challenge / payout headline and the progress rows (see progress.py),
         from one repeatable-read snapshot of the stored data and the saved setup profile."""
         from app.services.matchtrader_api import progress
@@ -438,10 +439,13 @@ class ReadModels:
         async with engine.connect() as conn:
             await conn.execution_options(isolation_level="REPEATABLE READ")
             facts = await progress.gather(conn, self, connection_id, user_id, tz=zone, setup_enabled=setup_enabled)
-        if facts is None:
-            raise NotFound()
-        # Read-only: the daily reference is recorded by the sync worker (reference.record_after_pass), not here.
-        return {"connection_id": connection_id, **progress.build(facts, tz)}
+            if facts is None:
+                raise NotFound()
+            report = {"connection_id": connection_id, **progress.build(facts, tz)}
+            # Optional internal reader. Never serialize the alert decision in the public report.
+            if on_snapshot is not None:
+                await on_snapshot(conn, facts, report)
+            return report
 
     async def read_owned_closed_trades(self, connection_id: int, user_id: str, *, limit: int, cursor: str | None) -> dict:
         """Keyset page over imported closed entries (newest first). This pages TaliTrade's database,

@@ -211,11 +211,13 @@
       multipleWindows:view.multiple_windows===true,clockUncertain:view.clock_uncertain===true,
       clocks:liveClock?clocks:[],dailyUntil,daily:displayReady&&dailyUntil>now?number(view.daily):null,
       overall:displayReady?number(view.overall):null}:null;
-    const alertCoverage=limitAlerts?state:state==='off'?'off':state?'waiting':null;
+    const advisory=Boolean(checked&&stage==='Evaluation'&&state==='advisory'&&Number.isFinite(riskSnapshot?.daily)&&
+      !riskSnapshot.multipleWindows&&until>now&&until<=dailyUntil&&until<=summaryUntil);
+    const alertCoverage=advisory?'advisory':limitAlerts?state:state==='off'?'off':state?'waiting':null;
     return {id:card.account_key,connectionStatus:card.status,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
       phaseTarget,starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,
       ...(profile?.status==='saved'?measuredRules(profile.firmRules,profile):{setupDetail:null,dailyConfigured:false}),setupStatus:profile?.status==='saved'?'saved':profile?.status==='in_progress'?'in_progress':'none',limitAlerts,alertCoverage,freshness:card.status!=='active'?'disconnected':fresh?'fresh':'delayed',lastSync:lastSync(s?.summary?.fetched_at),age:age(s?.summary?.fetched_at||card.last_synced_at,now),
-      riskSnapshot,validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd,measured[0].expiry??Infinity,limitAlerts?until:Infinity):summaryUntil,rules:measured,historyRecovery:checked?historyRecovery(s,p,now):null,positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
+      riskSnapshot,validUntil:dayEnd>now?Math.min(summaryUntil,dayEnd,measured[0].expiry??Infinity,(advisory||limitAlerts)?until:Infinity):summaryUntil,rules:measured,historyRecovery:checked?historyRecovery(s,p,now):null,positions:fresh&&resources(s,'positions',now)?trades(s.positions,'open'):null,pending:fresh&&resources(s,'pending_orders',now)?trades(s.pending_orders,'pending'):null,
       pendingUntil:fresh&&resources(s,'pending_orders',now)?Date.parse(s.freshness.pending_orders.last_success_at)+60000:0,
       positionsUntil:fresh&&resources(s,'positions',now)?Date.parse(s.freshness.positions.last_success_at)+60000:0,
       historyUntil:available?Date.parse(s.freshness.closed_positions.last_success_at)+historyTTL(s):0,

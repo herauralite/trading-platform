@@ -466,6 +466,21 @@ test('automatic display is scoped, expires at reset and never authorizes an aler
  assert.match(ctx.rule(verified,verified.rules[0]),/100 left/)
 })
 
+test('advisory coverage requires explicit current server evidence and never verifies a limit',()=>{
+ const at=new Date(now+50000).toISOString()
+ const risk_snapshot={connection_id:7,server_time:stamp,currency:'USD',daily:'10',clocks:[{label:'Reset',at}]}
+ const read=(over={},expires=at)=>D.fromApi(card,{...profile,type:'evaluation'},{...snap,
+   account_alerts:{state:'advisory',expires},risk_snapshot:{...risk_snapshot,...over},
+   guardian_progress:{...snap.guardian_progress,rows:[]}},closed,now)
+ const a=read()
+ assert.equal(a.alertCoverage,'advisory')
+ assert.equal(a.limitAlerts,false)
+ assert.equal(a.rules[0].remaining,null)
+ assert.equal(D.staleAccount(a).alertCoverage,'waiting')
+ for(const x of [{connection_id:8},{daily:null},{multiple_windows:true}])assert.equal(read(x).alertCoverage,'waiting')
+ assert.equal(read({},stamp).alertCoverage,'waiting')
+})
+
 test('one published clock survives the earlier daily estimate expiry',()=>{
  const ctx=vm.createContext({esc:String,pill:String,money:String,Date:class extends Date{static now(){return now}}})
  vm.runInContext(html.slice(html.indexOf('function rule(a,r)'),html.indexOf('function phaseProgress(')),ctx)

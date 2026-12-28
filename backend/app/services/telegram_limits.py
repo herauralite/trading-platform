@@ -109,6 +109,10 @@ class Watch:
         edge = "your floor" if self.source == "personal" else "daily limit"
         reason = (f"{amount} left" if self.remaining>0 else
                   f"{amount} past {edge}" if self.remaining<0 else f"At {edge}")
+        if self.source == "advisory":
+            return cards.Notice(("near","near","critical","limit")[self.level], reason,
+                f"Estimate · {suffix}",
+                f"{self.equity_at:%H:%M UTC} · Estimated daily loss. Check FundingPips. No orders blocked.")
         return cards.Notice(("near","near","critical","limit")[self.level], reason,
             f"{edge.capitalize()} · {suffix}",
             f"{self.equity_at:%H:%M UTC} · Check your account. No orders blocked.")
@@ -188,21 +192,92 @@ def running(uid):
                 and os.getenv("TELEGRAM_BOT_TOKEN","").strip())
 
 
-async def coverage(conn, uid, cid, report, now):
+async def daily_watch(conn, uid, cid, report, now, facts):
+    """Prefer existing verified/personal watches. Never consume client display values."""
+    w = watch(report, cid, now)
+    if (w or facts is None or cohort() != str(uid) or not released(uid)
+            or report.get("connection_id") != cid or report.get("currency") != "USD"
+            or report.get("setup") != "saved" or report.get("server_time") != progress.iso(facts.now)
+            or facts.firm_reset_enabled or facts.dashboard_entry or not facts.setup_enabled):
+        return w
+    from app.services.matchtrader_api import risk_snapshot as risk
+    f = facts
+    profile = f.profile or {}
+    rules = profile.get("firmRules") or {}
+    daily, overall = rules.get("dailyLoss") or {}, rules.get("overall") or {}
+    size = profile.get("size") or {}
+    initial = progress.D(size.get("amount"))
+    if (profile.get("status") != "saved" or f.currency != "USD" or size.get("currency") != "USD"
+            or not initial or not initial.is_finite() or initial <= 0
+            or risk.firm(f.broker_name) != "fundingpips" or not progress._observed_program(f)
+            or profile["evaluation"].get("currentPhase") != 1
+            or any(choice and (choice.get("firm"), choice.get("program")) != ("fundingpips","2step_pro")
+                   for choice in (profile.get("programChoice"), profile.get("preset")))
+            or daily.get("unit") != "percent" or daily.get("base") != "sod_higher"
+            or progress.D(daily.get("value")) != 3 or progress.D(overall.get("value")) != 6
+            or overall.get("unit") != "percent" or overall.get("base") != "starting"
+            or rules.get("overallMode") != "static" or not f.floor_inputs_fresh
+            or f.summary_stale or not f.summary_at or f.balance is None or f.equity is None
+            or not f.balance.is_finite() or not f.equity.is_finite() or f.positions is None):
+        return None
+
+    # Require agreement on both edges of the day. Only winter has been observed.
+    start, end = progress.last_reset(now, timezone.utc, "22:00")
+    if (set(risk.clocks(f, "fundingpips", rules)) != {(start,end)}
+            or any(progress.last_reset(now, progress.zone(z), at) != (start,end)
+                   for at,z in progress.FUNDINGPIPS_RESET_CANDIDATES)
+            or not start <= f.summary_at <= f.now <= now < f.summary_at + timedelta(seconds=60)
+            or any(not pos.get("open_time") or pos["open_time"] < start for pos in f.positions)):
+        return None
+
+    # Require the full account to balance independently. A nearby equity
+    # sample cannot establish an overnight high, so skip carried positions.
+    cash = progress.cash_of(f, initial)
+    deposit = cash.ambiguous_opening or cash.funding
+    if (not deposit or not deposit.get("at") or deposit["at"] >= start or f.cash_truncated
+            or any(c["type"] in progress.CHARGES and c["amount"] and c["at"] >= start for c in f.cash)):
+        return None
+    if not risk.reconciled_deposit(f, initial, cash, deposit):
+        return None
+    expires = min(end, f.summary_at + timedelta(seconds=60),
+                  *(cov.synced_at + timedelta(seconds=f.history_interval + progress.HISTORY_LAG_GRACE)
+                    for cov in (f.closed, f.ledgers)))
+    if expires <= now or any(cov.synced_at < start for cov in (f.closed, f.ledgers)):
+        return None
+    row = (await conn.execute(text("""
+        SELECT COALESCE(SUM(net_profit),0) AS net, COUNT(*) FILTER (
+            WHERE open_time IS NULL OR open_time < :start OR net_profit IS NULL
+        ) AS carried FROM mtapi_closed_positions
+        WHERE connection_id=:cid AND close_time >= :start AND close_time <= :cut
+    """), dict(cid=cid, start=start, cut=f.summary_at))).mappings().one()
+    opening = f.balance - progress.D(row["net"])
+    if row["carried"] or opening <= 0:
+        return None
+    floor = progress.dashboard_floor(opening)
+    limit = opening - floor
+    if limit <= 0:
+        return None
+    left = min(f.balance, f.equity) - floor
+    level = (3 if left <= 0 else 2 if left <= limit * Decimal("0.10")
+             else 1 if left <= limit * (1-progress.NEAR_LIMIT) else 0)
+    return Watch("advisory", start, expires, level, left, f.summary_at, opening, limit)
+
+
+async def coverage(conn, uid, cid, report, now, facts=None):
     if not running(uid):
         return None
     try:
         async with conn.begin_nested():
-            return await _coverage(conn,uid,cid,report,now)
+            return await _coverage(conn,uid,cid,report,now,facts)
     except Exception as exc:
         log.warning("Coverage unavailable (%s)",type(exc).__name__)
         return {"state":"waiting"}
 
 
-async def _coverage(conn,uid,cid,report,now):
+async def _coverage(conn,uid,cid,report,now,facts=None):
     if not await subscribed(conn,uid,cid):
         return {"state":"off"}
-    w=watch(report,cid,now)
+    w=await daily_watch(conn,uid,cid,report,now,facts)
     if not w or (w.source=="verified" and not config.firm_reset_enabled(cid,uid)):
         return {"state":"waiting"}
     state=await _last(conn,uid,w.prefix(cid))
@@ -230,6 +305,8 @@ async def _finish(bot,uid,key,outcome):
 async def dispatch(bot, uid, cid, generation, w, currency):
     if not w or not w.level or not running(uid):
         return False
+    if w.source=="advisory" and cohort()!=str(uid):
+        return False
     if w.source=="verified" and not config.firm_reset_enabled(cid,uid):
         return False
     # Highest level wins per exact rule. Claim uncertainty before network I/O.
@@ -246,7 +323,7 @@ async def dispatch(bot, uid, cid, generation, w, currency):
             return False
         state=await _last(conn,uid,prefix)
         now=await conn.scalar(text("SELECT clock_timestamp()"))
-        if now>=w.expires or not running(uid):
+        if now>=w.expires or not running(uid) or (w.source=="advisory" and cohort()!=str(uid)):
             return False
         if state and (state[0]>w.level or (state[0]==w.level and
                 (state[1]!="retry" or now.timestamp()<state[2]))):
@@ -403,10 +480,21 @@ async def check():
         if not running(uid):
             continue
         try:
-            report=await reader.read_owned_progress(cid,uid,tz="UTC",setup_enabled=True)
+            advisory = None
+
+            async def inspect_snapshot(conn, facts, report):
+                nonlocal advisory
+                candidate = await daily_watch(conn, uid, cid, report, facts.now, facts)
+                if candidate and candidate.source == "advisory":
+                    advisory = candidate
+
+            report=await reader.read_owned_progress(cid,uid,tz="UTC",setup_enabled=True,
+                                                    on_snapshot=inspect_snapshot)
             async with bot.engine.connect() as conn:
                 now=await conn.scalar(text("SELECT clock_timestamp()"))
             w=watch(report,cid,now)
+            if not w and advisory and advisory.equity_at <= now < advisory.expires:
+                w=advisory
             if w and w.level:
                 await dispatch(bot,uid,cid,generation,w,report["currency"])
         except Exception as exc:

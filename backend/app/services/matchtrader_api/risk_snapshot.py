@@ -58,12 +58,15 @@ def display_clock(f):
 
 
 def reconciled_start(f, size, cash):
-    """Display only. An isolated initial deposit can arrive long after signup.
+    return reconciled_deposit(f, size, cash, cash.ambiguous_opening)
+
+
+def reconciled_deposit(f, size, cash, deposit):
+    """An isolated initial deposit can arrive long after signup.
 
     Require the complete balance bridge and reject other capital changes.
-    Keep ledger classification and all verification / alert decisions intact.
+    Reconciliation alone never verifies an opening or authorizes a warning.
     """
-    deposit = cash.ambiguous_opening
     t = f.all_trades
     start, cut = f.account_created_at, f.summary_at
     if (not deposit or not deposit.get("id") or deposit["type"] != "DEPOSIT"

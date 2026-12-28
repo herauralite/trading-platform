@@ -1946,6 +1946,7 @@ icons.refresh='<path d="M4 10a8 8 0 0 1 14-4l2 3m0-6v6h-6M20 14a8 8 0 0 1-14 4l-
 
 function telegramLabel(a){
  if(a?.alertCoverage==='off')return 'Account alerts off. Turn them on in the TaliTrade bot.'
+ if(a?.alertCoverage==='advisory')return a.validUntil>Date.now()?'Telegram warnings on for estimated daily loss. Check FundingPips for your official limit.':'Daily loss warnings paused until the next sync.'
  if(a?.alertCoverage==='waiting')return 'Daily loss alerts paused. Check your account data and daily limit.'
  if(a?.limitAlerts===true&&a.alertCoverage==='personal')return 'Telegram alerts on for your entered floor only. Reconfirm after reset.'
  if(a?.limitAlerts===true&&a.alertCoverage==='verified')return 'Telegram daily loss alerts on.'
@@ -2099,7 +2100,7 @@ function rule(a,r){
    const detail=daily?(view.multipleWindows||view.clocks.length>1?'Lower estimate across saved and published reset times.':'Based on the reconstructed opening value.'):view.reconciledStart?'Fixed floor based on starting size and reconciled closed results.':view.dynamic?'Based on the highest closed balance.':'Fixed floor from starting size. Assumes no other deposits or withdrawals.';
    return '<div class="rule"><div class="row"><h3>'+esc(r.name)+' remaining</h3>'+pill('Estimate','amber')+
     '</div><div class="value num '+(amount<=0?'red':'amber')+'">'+money(Math.abs(amount),a.currency)+(amount<0?' past limit':' left')+
-    '</div><p class="small muted">'+detail+' Check account status with your firm. Estimates do not confirm trading eligibility or trigger alerts.</p></div>';
+    '</div><p class="small muted">'+detail+' Check account status with your firm. Estimates do not confirm trading eligibility.</p></div>';
  }
  const stale=a.freshness!=='fresh',available=a.freshness!=='disconnected'&&r.remaining!==null&&r.status!=='unknown';const tone=!available?'neutral':r.status==='breached'||r.status==='reached'?'red':stale?'amber':r.status==='caution'?'amber':'green';return `<div class="rule"><div class="row"><h3>${esc(r.name)}${r.manual?' · entered threshold':' allowance'}</h3>${pill(!available?'Not measured':stale?'Last known':({within:'Within limit',caution:'Close to limit',breached:'Breached',reached:'Reached'}[r.status]||'Unknown'),tone)}</div><div class="value num ${tone}">${!available&&a.ruleTerms?.[r.name]&&a.connectionStatus==='active'?esc(a.ruleTerms[r.name].split(' · ')[0].replace(/%$/,'% rule')):!available?'—':r.remaining<0?money(-r.remaining,a.currency)+' past limit':money(r.remaining,a.currency)+' left'}</div>${savedRule(a,r)}${available?`<div class="bar ${tone}"><i style="width:${Math.max(0,Math.min(100,(1-r.remaining/r.limit)*100))}%"></i></div><p class="small muted">${money(r.manual?r.used:Math.max(0,r.limit-r.remaining),a.currency)} used of ${money(r.limit,a.currency)}${stale?' · Last known':''}</p>`:'<p class="small muted">'+esc(!stale&&r.note?r.note:'No verified measurement available.')+'</p>'}</div>`}
 function savedRule(a,r){
