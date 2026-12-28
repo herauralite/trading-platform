@@ -19,7 +19,8 @@ from types import SimpleNamespace
 import httpx
 
 from app.services.guardian_pro import broker as adapter, policy
-from app.services.matchtrader_api import client as reader, ratelimit, read_models
+from app.services.matchtrader_api import client as reader, config, monitor_schedule, ratelimit, read_models
+from scripts.guardian_capacity_model import INTERVALS, live_interval
 from tests.mt_fakes import position
 from tests.test_pro_broker import SimulatedBroker
 
@@ -27,7 +28,6 @@ POS, SUMMARY, PENDING, CLOSED, LEDGERS = ratelimit.MONITOR_ROUND
 EPOCH = 1_800_000_000
 LIMITS = {"US30": (Decimal("0.25"), Decimal("2"))}
 RULES = dict(policy.DEFAULTS, buffer=False, profit=False)
-SHARED = hasattr(ratelimit.AccountRateBudget, "plan_adjustment")
 
 
 class VirtualLoop(asyncio.SelectorEventLoop):
@@ -221,8 +221,9 @@ async def run_account(acc, minutes, out):
         return attempt()
 
     async def worker():
-        last = {SUMMARY: 0.0, CLOSED: 0.0, LEDGERS: 0.0}
-        routine, polled = loop.time() + rnd.uniform(0, 120), None
+        last = {SUMMARY: float("-inf"), CLOSED: float("-inf"), LEDGERS: float("-inf")}
+        every = config.history_interval_seconds() if not imports else monitor_schedule.backlog_seconds(True)
+        routine, polled, failing = loop.time() + rnd.uniform(0, every), None, False
         async with reader.MatchTraderApiClient(acc.token, budget=budget, transport=httpx.MockTransport(acc.handle)) as api:
             async def poll():
                 nonlocal polled
@@ -237,26 +238,37 @@ async def run_account(acc, minutes, out):
                             out["worst_clean_gap"] = max(out["worst_clean_gap"], round(gap, 1))
                     polled = began
 
+            def publish():
+                budget.set_schedule(monitor_schedule.MonitorSchedule.current(
+                    not slow, catchup=imports, watching=True, routine_at=routine, equity_failing=failing))
+
             while loop.time() < end:
                 began = loop.time()
                 if not slow:
                     budget.set_fast_monitor(True, catchup=imports, shadow=True)
-                due = [poll()]
-                if began - last[SUMMARY] >= 29:
-                    last[SUMMARY] = began
-                    due += [ask(api.account_summary), ask(api.pending_orders)]
-                pass_due = began >= routine
-                routine = began + 120 if pass_due else routine
-                if pass_due or began - last[CLOSED] >= (15 if budget.has_room() else 29):
+                publish()
+                manual = refreshes and rnd.random() < 0.02
+                full = slow or manual or began - last[SUMMARY] >= config.fast_full_seconds()
+                # engine.live_pass: equity, positions and orders leave together, in that order.
+                reads = [ask(api.account_summary)] if full else []
+                answers = await asyncio.gather(*reads, poll(), *([ask(api.pending_orders)] if full else []))
+                if full:
+                    failing = answers[0] is None
+                    last[SUMMARY] = last[SUMMARY] if failing else began
+                    publish()
+                history = began >= routine
+                if history:
+                    routine = began + every + rnd.uniform(0, 1.5)
+                if history or not slow and began - last[CLOSED] >= (15 if budget.has_room() else 29):
                     last[CLOSED] = began
-                    due.append(ask(lambda: api.closed_positions(1, 2)))
-                if pass_due or began - last[LEDGERS] >= 29:
+                    await ask(lambda: api.closed_positions(1, 2))
+                if history or not slow and began - last[LEDGERS] >= 29:
                     last[LEDGERS] = began
-                    due.append(ask(lambda: api.ledgers(1, 2)))
+                    await ask(lambda: api.ledgers(1, 2))
+                publish()
+                step = config.live_interval_seconds() if slow else 4.4
                 if refreshes and rnd.random() < 0.02:
-                    due.append(poll())          # a manual refresh beside the routine one
-                await asyncio.gather(*due)
-                step = 30 if slow else 4.4
+                    step = rnd.uniform(0.2, step)       # somebody presses refresh
                 await asyncio.sleep(max(0.05, step + rnd.uniform(0, 0.3) - (loop.time() - began)))
 
     async def optional():
@@ -283,8 +295,7 @@ async def run_account(acc, minutes, out):
                 continue
             if snap["rows"] is None or snap["at"] <= awaiting or now - snap["at"] > 60:
                 continue
-            if SHARED:
-                budget.watch_execution(near=True)
+            budget.watch_execution(near=True)
             taken, rows = snap["at"], snap["rows"]
             if memory and (len(memory) != len(rows) or any(
                     p.id not in memory or p.slPrice is None or read_models._money(p.slPrice) != memory[p.id]["stop"]
@@ -315,7 +326,7 @@ async def run_account(acc, minutes, out):
                 wanted = None
                 continue
             wanted = wanted or now
-            mode = budget.plan_adjustment(1) if SHARED else budget.stop_capacity(1)[1] and "direct"
+            mode = budget.plan_adjustment(1)
             out["checks"] += 1
             if not mode:
                 out["waiting"] += 1
@@ -324,6 +335,8 @@ async def run_account(acc, minutes, out):
                     out["gave_up"] += 1
                     state, wait_until, wanted = "paused", now + 30, None
                 continue
+            if mode == "shared":
+                budget.claim_adjustment()
             _, target_position, target = max(actions, key=lambda a: a[0])
             state = "paused"
             wait_until = now + 45
@@ -342,13 +355,13 @@ async def run_account(acc, minutes, out):
                     assert not (revoke and loop.time() - 0.001 >= revoke), "sent after revocation was visible"
                     # Anything a delivered list already showed must have stopped this write.
                     edited = acc.edited.get(target_position.id, 0)
-                    assert not edited > taken or edited > acc.newest_list or not SHARED, "ignored a visible edit"
+                    assert not edited > taken or edited > acc.newest_list, "ignored a visible edit"
                     sent.append(request)
                 elif mode == "shared":
                     assert request.url.path != POS, "extra position read"
                 return await acc.handle(request)
 
-            extra = dict(shared=True, exits=False) if mode == "shared" else {}
+            extra = dict(shared=True, claimed=True, exits=False) if mode == "shared" else {}
             out["dispatched"] += 1
             began = loop.time()
             try:
@@ -381,11 +394,13 @@ def run(seed, minutes, conditional):
     loop, out = VirtualLoop(), Counter()
     clock = SimpleNamespace(monotonic=loop.time, time=lambda: EPOCH + loop.time())
     old, adapter.time = adapter.time, clock
+    interval = random.Random(f"interval:{seed}").choice(INTERVALS)
     try:
         async def everything():
             await asyncio.gather(*(run_account(Account(n, seed, loop, conditional), minutes, out) for n in range(3)))
         asyncio.set_event_loop(loop)
-        loop.run_until_complete(everything())
+        with live_interval(interval):
+            loop.run_until_complete(everything())
     finally:
         adapter.time = old
         asyncio.set_event_loop(None)
@@ -407,4 +422,4 @@ if __name__ == "__main__":
     seeds, minutes = int(sys.argv[1]) if len(sys.argv) > 1 else 50, int(sys.argv[2]) if len(sys.argv) > 2 else 30
     mode = sys.argv[3] if len(sys.argv) > 3 else "unconditional"
     for key, value in sorted(stress(seeds, minutes, mode == "conditional").items()):
-        print(f"{key:38}{round(value, 1)}")
+        print(f"{key:46}{round(value, 1)}")

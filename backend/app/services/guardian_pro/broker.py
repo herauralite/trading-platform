@@ -139,8 +139,9 @@ class Broker:
         return False
 
     def __init__(self, token: str, *, budget=None, limits=None, guard=None, transport=None,
-                 shared=False, exits=True):
-        """``shared`` takes positions from the worker's polls. ``exits=False`` refuses every close at send."""
+                 shared=False, claimed=False, exits=True):
+        """``shared`` takes positions from the worker's polls. ``claimed`` means the budget was already
+        charged for identity and one change. ``exits=False`` refuses every close at send."""
         _require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._~-]{20,4096}", token),
                  "Invalid Match-Trader token.")
         self._http = httpx.AsyncClient(
@@ -159,6 +160,8 @@ class Broker:
         if shared:
             _require(budget is not None and exits is False)
             self._feed = budget.feed
+        _require(shared or not claimed)
+        self._claimed = Counter(ratelimit.STOP_IDENTITY[:2]) if claimed else None
         self._since = 0.0
         self._batch = None
         self._credits = Counter()
@@ -209,7 +212,8 @@ class Broker:
         requested = Counter(ratelimit.STOP_SHARED)
         self._check_capacity(requested + Counter(ratelimit.MONITOR_ROUND))
         try:
-            self._budget.reserve_shared()
+            if self._claimed is None:
+                self._budget.reserve_shared()
         except ratelimit.BudgetExhausted:
             self._halted = True
             raise BrokerError("Broker request budget cannot cover all positions.") from None
@@ -254,6 +258,12 @@ class Broker:
             self._check_capacity(self._credits)
             _require(self._credits[path] > 0, "Broker request budget reached. Review the account.")
             self._credits[path] -= 1
+            return
+        if self._claimed and self._claimed[path] > 0:
+            now = self._budget._clock()
+            _require(all(self._budget._blocked_until.get(k, 0) <= now for k in (path, "*")),
+                     "Broker request budget reached. Review the account.")
+            self._claimed[path] -= 1
             return
         try:
             self._budget.reserve(path)

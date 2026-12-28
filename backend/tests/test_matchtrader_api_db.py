@@ -1494,3 +1494,91 @@ def test_live_stop_watch_keeps_fast_polls_during_an_import(ctx, monkeypatch, wat
         assert (float(wait) < 7) is watching and budget.fast_polling() is watching
 
     run_db(c, scenario)
+
+
+def test_published_schedule_is_what_the_worker_does(ctx, monkeypatch):
+    """The capacity forecast replays this schedule, so every due time in it has to be the worker's own."""
+    from datetime import datetime, timedelta, timezone
+    from app.services.matchtrader_api import config, engine as engine_module, ratelimit, store as store_module
+    c, ages, catchup = ctx, dict(summary=0.0, trades=0.0, ledgers=0.0), [False]
+    monkeypatch.setenv("TALITRADE_MT_API_LIVE_INTERVAL_SECONDS", "18")
+    monkeypatch.setattr(engine_module, "_guarded_ledgers", lambda *_: True)
+
+    async def state(store, opened):
+        now = datetime.now(timezone.utc)
+        ago = lambda name: now - timedelta(seconds=ages[name])
+        return dict(observed=now, catchup=catchup[0], shadow_priority=False, sizes={},
+                    summary_at=ago("summary"), history_at=ago("trades"), ledgers_at=ago("ledgers"))
+
+    async def scenario():
+        cid = (await connect(c)).json()["connection"]["id"]
+        monkeypatch.setattr(store_module, "guardian_state", state)
+        key, = await q(c, "SELECT platform_host||'|'||external_login FROM mtapi_connections WHERE id=:id", id=cid)
+        budget = ratelimit.budget_for(key[0])
+
+        async def run(**kind):
+            budget._calls.clear()
+            budget.watch_execution()
+            broker.requests.clear()
+            await engine_module.sync_connection(c.store, cid, client_factory=c.factory, schedule=True, **kind)
+            return sorted(path[4:] for _, path, _, _ in broker.requests), budget._schedule
+
+        broker = c.broker
+        full = ["account-summary", "pending-orders", "positions"]
+        assert set(full) <= set((await run(live=True, history=False))[0])       # first pass in this process
+        every = budget._schedule
+        assert (every.fast, every.step, every.equity_every) == (True, config.FAST_OPEN_SECONDS, 17)
+        assert (every.trades_every, every.extra_every, every.ledgers_every) == (29, 15, 29)
+        # Just before and just after each published due time.
+        for name, limit, reads in (("summary", every.equity_every, ["account-summary", "pending-orders"]),
+                                   ("trades", every.extra_every, ["closed-positions"]),
+                                   ("ledgers", every.ledgers_every, ["ledgers"])):
+            for late in (-0.5, 0.5):
+                ages.update(summary=0.0, trades=0.0, ledgers=0.0)
+                ages[name] = limit + late
+                got, _ = await run(live=True, history=False)
+                assert got == sorted(["positions"] + (reads if late > 0 else [])), (name, late)
+        ages.update(summary=0.0, trades=0.0, ledgers=0.0)
+
+        # A failing equity read repeats with every poll, and the forecast knows until it works again.
+        ages["summary"] = 60.0
+        broker.fail["/v1/account-summary"] = (500, {})
+        assert (await run(live=True, history=False))[1].equity_failing is True
+        del broker.fail["/v1/account-summary"]
+        assert (await run(live=True, history=False))[1].equity_failing is False
+        ages["summary"] = 0.0
+
+        # Around a daily reset every poll reads equity, and the forecast expects exactly that.
+        now = datetime.now(timezone.utc)
+        for minutes, sampling in ((-14, True), (-16, False)):
+            before = now + timedelta(minutes=minutes)
+            monkeypatch.setattr(engine_module, "equity_reset_bounds", lambda *_, b=before: (b, b + timedelta(days=1)))
+            got, plan = await run(live=True, history=False)
+            assert (got == full) is sampling and plan.equity_each_poll(budget._clock()) is sampling
+        monkeypatch.setattr(engine_module, "equity_reset_bounds", lambda *_: None)
+
+        # The next routine pass, with and without an import, on the shared clock.
+        for queued, watching, expected in ((False, True, 120), (True, True, 60), (True, False, 20)):
+            await q(c, "SELECT 1")
+            async with c.db.begin() as conn:
+                await conn.execute(text("DELETE FROM mtapi_history_intervals WHERE connection_id=:id"), {"id": cid})
+            catchup[0] = queued
+            monkeypatch.setattr(c.store, "has_queued_intervals", lambda _, queued=queued: _result(queued))
+            budget._calls.clear()
+            budget.watch_execution()
+            if not watching:
+                budget._execution_until = 0.0
+            await engine_module.sync_connection(c.store, cid, client_factory=c.factory, schedule=True, live=False, history=True)
+            assert budget._schedule.routine_at <= budget._clock()                # this pass itself was due
+            if watching:
+                _, after = await run(live=True, history=False)
+                assert after.routine_every == expected
+                assert expected - 3 < after.routine_at - budget._clock() < expected + 3
+            else:
+                (wait,), = await q(c, "SELECT extract(epoch FROM next_history_sync_at-now()) FROM mtapi_connections WHERE id=:id", id=cid)
+                assert expected - 1 < float(wait) < expected + 3
+
+    async def _result(value):
+        return value
+
+    run_db(c, scenario)

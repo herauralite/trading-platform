@@ -20,6 +20,7 @@ import time
 from collections import Counter, defaultdict, deque
 
 from app.services.matchtrader_api import config
+from app.services.matchtrader_api.monitor_schedule import MonitorSchedule, WAKE_SECONDS
 from app.services.matchtrader_api.position_feed import PositionFeed
 
 ENDPOINT_LIMITS_PER_MINUTE = {
@@ -44,6 +45,7 @@ HISTORY_READS = ("/v1/closed-positions", "/v1/ledgers")
 MARKET_READS = ("/v1/symbols", "/v1/quotes", "/v1/candles")
 MONITOR_ROUND = ("/v1/positions", "/v1/account-summary", "/v1/pending-orders",
                  "/v1/closed-positions", "/v1/ledgers")
+POSITIONS = MONITOR_ROUND[0]
 GLOBAL_PER_MINUTE_ENV = "TALITRADE_MT_API_GLOBAL_PER_MINUTE"
 DEFAULT_GLOBAL_PER_MINUTE = 30   # the real account-wide ceiling is not published: stay well under the endpoint sum (120)
 HEADROOM = 0.7          # use at most 70% of a documented endpoint budget
@@ -53,10 +55,50 @@ WINDOW_SECONDS = 60.0
 EXECUTION_SECONDS = 15.0        # a live watch renews this every few seconds; it lapses by itself
 
 
+CLAIM_SECONDS = 9.0             # a claimed change waits for a poll, so its requests can leave this much later
+
+
+def _stamp(calls: deque, at: float) -> None:
+    """Keep the window in time order, although a claim is charged for a moment still to come."""
+    i = len(calls)
+    while i and calls[i - 1] > at:
+        i -= 1
+    calls.insert(i, at)
+
+
 class BudgetExhausted(Exception):
     def __init__(self, path: str, retry_in: float):
         super().__init__(f"rate budget exhausted for {path}")
         self.path, self.retry_in = path, retry_in
+
+
+class _Window:
+    """A copy of the sliding counters to try calls against, in time order."""
+    def __init__(self, budget, now):
+        self._calls = {key: deque(t for t in calls if now - t < WINDOW_SECONDS) for key, calls in budget._calls.items()}
+        self._now = now
+        self._blocked, self._total, self.spare = budget._blocked_until, global_limit_per_minute(), 0
+
+    def used(self, key, at) -> int:
+        calls = self._calls.setdefault(key, deque())
+        while calls and at - calls[0] >= WINDOW_SECONDS:
+            calls.popleft()
+        return len(calls)
+
+    def take(self, path, at, sent=None) -> bool:
+        """One request admitted at ``at``. ``sent`` is when it may really leave, if later."""
+        if max(self._blocked.get(path, 0.0), self._blocked.get("*", 0.0)) > at:
+            return False
+        usable = max(1, int(ENDPOINT_LIMITS_PER_MINUTE.get(path, 10) * HEADROOM))
+        if self.used(path, at) >= usable or self.used("*", at) + self.spare >= self._total:
+            return False
+        for key in (path, "*"):
+            _stamp(self._calls[key], at if sent is None else sent)
+        return True
+
+    def take_change(self, calls, held) -> bool:
+        at = self._now
+        return all(self.take(path, at) for path in calls) and all(self.take(path, at, at + CLAIM_SECONDS) for path in held)
 
 
 class AccountRateBudget:
@@ -69,6 +111,9 @@ class AccountRateBudget:
         self._blocked_until: dict[str, float] = {}
         self._remaining: dict[str, tuple[float, int]] = {}      # last provider count, and when
         self._execution_until = self._wanted_until = self._near_until = 0.0
+        self._primary_at: dict[str, float] = {}     # last admitted monitoring read of each kind
+        self._schedule: MonitorSchedule | None = None
+        self._born = clock()
         self.feed = PositionFeed(clock)
 
     def set_fast_monitor(self, active: bool, *, catchup=False, shadow=False) -> None:
@@ -83,7 +128,7 @@ class AccountRateBudget:
             calls.popleft()
         return calls
 
-    def reserve(self, path: str, *, low_priority: bool = False, live: bool = False) -> None:
+    def reserve(self, path: str, *, low_priority: bool = False, live: bool = False, later: float = 0.0) -> None:
         """Count one request against the endpoint AND account-wide budgets, or raise BudgetExhausted.
         Failed requests count too. ``live`` (a chart someone is watching) sits between account sync
         and background work: it may use LIVE_SHARE of each budget, never all of it."""
@@ -92,19 +137,25 @@ class AccountRateBudget:
             until = self._blocked_until.get(key, 0.0)
             if until > now:
                 raise BudgetExhausted(path, until - now)
-        if (low_priority or live) and now < self._execution_until:
-            # A live stop watch comes before charts and imports. They wait while an adjustment is
-            # waiting for room, and otherwise may only use what the coming minute of polls leaves.
-            # Close to a trigger they also leave the whole next adjustment free.
-            if now < self._wanted_until:
-                raise BudgetExhausted(path, self._wanted_until - now)
-            held = HISTORY_READS + (STOP_IDENTITY[:2] + STOP_SHARED if now < self._near_until else ())
-            if now < self._fast_until and not self._monitoring_fits((path,) + held):
+        if (low_priority or live) and self.fast_polling():
+            # Charts only get what the coming minute of monitoring leaves. Imports are held to half the budget
+            # below and make the schedule busier while queued, so without a live watch they only have to spare
+            # the position polls. Waiting for the whole schedule could keep them queued for ever.
+            spare = ()
+            if self.watching():
+                # Behind a live stop watch they also wait while a change is waiting for room, and close
+                # to a trigger they leave the whole next change free.
+                if now < self._wanted_until:
+                    raise BudgetExhausted(path, self._wanted_until - now)
+                spare = HISTORY_READS + (STOP_IDENTITY[:2] + STOP_SHARED if now < self._near_until else ())
+            whole = self.watching() or self._schedule is not None and path in MARKET_READS
+            if not (self._polls_fit((path,)) and (not whole or self._monitoring_fits((path,) + spare))):
                 raise BudgetExhausted(path, config.FAST_OPEN_SECONDS)
-        elif path in HISTORY_READS and now < min(self._execution_until, self._fast_until):
-            # Routine history can wait one poll. A position poll cannot.
-            if not self._monitoring_fits((path,), ("/v1/positions",)):
-                raise BudgetExhausted(path, config.FAST_OPEN_SECONDS)
+        elif (low_priority or live) and now < min(self._execution_until, self._wanted_until):
+            raise BudgetExhausted(path, self._wanted_until - now)
+        elif path != POSITIONS and not later and self.watching() and not self._polls_fit((path,)):
+            # During a live watch equity, orders, history and the change itself give way as well.
+            raise BudgetExhausted(path, config.FAST_OPEN_SECONDS)
         calls = self._trim(path, now)
         everything = self._trim("*", now)
         usable = max(1, int(ENDPOINT_LIMITS_PER_MINUTE.get(path, 10) * HEADROOM))
@@ -149,8 +200,10 @@ class AccountRateBudget:
         global_allowed = max(1, int(global_limit_per_minute() * share))
         if len(everything) >= global_allowed:
             raise BudgetExhausted(path, WINDOW_SECONDS - (now - everything[0]))
-        calls.append(now)
-        everything.append(now)
+        _stamp(calls, now + later)
+        _stamp(everything, now + later)
+        if not (low_priority or live):
+            self._primary_at[path] = now
         if history is not None:
             history.append(now)
 
@@ -184,53 +237,114 @@ class AccountRateBudget:
             return None
         if self.fast_polling():
             calls, mode = STOP_IDENTITY[:2] + STOP_SHARED, "shared"
-            fits = (count == 1 and self.feed.newest() is not None and self._monitoring_fits(calls)
+            fits = (count == 1 and self.feed.newest() is not None and self._settled()
+                    and self._change_fits(STOP_IDENTITY[:2], STOP_SHARED)
                     # The final check and the readback are two coming polls.
                     and self._provider_allows(calls + ("/v1/positions",) * 2))
         else:
             calls, mode = STOP_IDENTITY + STOP_TICKET * count, "direct"
-            fits = self.stop_capacity(count)[1] and self._provider_allows(calls)
+            fits = self.stop_capacity(count)[1] and self._change_fits(calls) and self._provider_allows(calls)
         if fits:
             self._wanted_until = 0.0
             return mode
         self._wanted_until = self._clock() + EXECUTION_SECONDS
         return None
 
+    def claim_adjustment(self) -> None:
+        """Charge a planned shared change, identity reads included, in the same step as the decision.
+        Nothing can take the room in between, so a change is either claimed whole or still waiting."""
+        for path in STOP_IDENTITY[:2]:
+            self.reserve(path)
+        for path in STOP_SHARED:
+            self.reserve(path, later=CLAIM_SECONDS)
+
     def reserve_shared(self) -> None:
         """Charge the three requests of one shared change at once, or none of them."""
-        calls = STOP_SHARED
-        if not (self.fast_polling() and self._monitoring_fits(calls)
-                and self._provider_allows(calls + ("/v1/positions",) * 2)):
+        if not (self.fast_polling() and self._settled() and self._change_fits((), STOP_SHARED)
+                and self._provider_allows(STOP_SHARED + ("/v1/positions",) * 2)):
             raise BudgetExhausted("*", config.FAST_OPEN_SECONDS)
-        for path in calls:
-            self.reserve(path)
+        for path in STOP_SHARED:
+            self.reserve(path, later=CLAIM_SECONDS)
 
-    def _monitoring_fits(self, calls, routes=MONITOR_ROUND) -> bool:
+    def set_schedule(self, schedule: MonitorSchedule) -> None:
+        self._schedule = schedule
+
+    def _upcoming(self) -> MonitorSchedule:
+        """The worker's published schedule, or the busiest one for this mode if it has none yet."""
+        if self._schedule is None or self._schedule.fast != self.fast_polling():
+            return MonitorSchedule.current(self.fast_polling(), catchup=self._clock() < self._catchup_until,
+                                           watching=self.watching())
+        return self._schedule
+
+    def _polls_fit(self, calls, held=()) -> bool:
+        """Whether every position poll of the next minute survives ``calls`` plus one unscheduled poll.
+
+        Independent of the rest of the schedule, so a wrong guess there cannot cost a position poll.
+        The spare covers a manual refresh or a poll brought forward to a reset.
+        """
+        now, step = self._clock(), self._upcoming().step
+        window = _Window(self, now)
+        if not window.take_change(calls, held):
+            return False
+        window.spare = 1
+        if window.used("*", now) >= global_limit_per_minute():
+            return False            # the unscheduled poll could be this very moment
+        at = max(now, self._primary_at.get(POSITIONS, float("-inf")) + step)
+        while at <= now + WINDOW_SECONDS + (CLAIM_SECONDS if held else 0):
+            if not window.take(POSITIONS, at):
+                return False
+            at += step
+        return True
+
+    def _monitoring_fits(self, calls, held=()) -> bool:
         """Whether every monitoring read of the next minute is still admitted after ``calls``.
 
-        Replays the open-position schedule at its fastest against a copy of the real counters.
-        History is assumed due at the first poll, which covers any phase of the routine pass.
+        Replays the published schedule as engine.live_pass runs it, against a copy of the real counters.
         """
-        trial, now = deepcopy(self), self._clock()
-        trial._clock = lambda: now
-        trial._execution_until = 0.0        # count only, without asking this question again
-        step, full = config.FAST_OPEN_SECONDS, config.FAST_FULL_SECONDS
-        last = {path: (trial._calls[path] or (0.0,))[-1] for path in MONITOR_ROUND}
-        last["/v1/closed-positions"] = last["/v1/ledgers"] = float("-inf")
-        end, polls = now + WINDOW_SECONDS, max(now, last["/v1/positions"] + step)
-        try:
-            for path in calls:
-                trial.reserve(path)
-            while polls <= end:
-                now = polls             # moves the copy's clock, never the real one
-                for path in routes:
-                    if path == "/v1/positions" or now - last[path] >= full:
-                        trial.reserve(path)
-                        last[path] = now
-                polls += step
-        except BudgetExhausted:
+        plan = self._upcoming()
+        # Which poll takes a due read depends on how late the worker wakes. Every case has to fit.
+        return all(self._replay(calls, held, plan, plan.step + late) for late in WAKE_SECONDS[:3 if plan.fast else 1])
+
+    def _replay(self, calls, held, plan, step) -> bool:
+        now = self._clock()
+        window = _Window(self, now)
+        window.spare = 1            # _polls_fit keeps one request free from everything but position polls
+        if not window.take_change(calls, held):
             return False
+        summary, pending, trades, ledgers = MONITOR_ROUND[1:]
+        equity = (summary, pending) if plan.pending else (summary,)
+        last = {path: self._primary_at.get(path, float("-inf")) for path in MONITOR_ROUND}
+        poll, routine = max(now, last[POSITIONS] + step), max(now, plan.routine_at)
+        full = False
+        while min(poll, routine) <= now + WINDOW_SECONDS + (CLAIM_SECONDS if held else 0):
+            if poll <= routine:
+                at, reads = poll, (POSITIONS,)
+                if full or plan.equity_each_poll(at) or at - last[summary] >= plan.equity_every:
+                    reads = (summary, POSITIONS) + equity[1:]
+                room = window.used("*", at) + len(reads) < int(global_limit_per_minute() * LIVE_SHARE)
+                for path, every in ((trades, plan.extra_every if plan.extra_every and room else plan.trades_every),
+                                    (ledgers, plan.ledgers_every)):
+                    if every is not None and at - last[path] >= every:
+                        reads += (path,)
+                poll, full = at + step, False
+            else:
+                at, reads = routine, (trades, ledgers)
+                # A poll that falls due before this pass ends reads equity too, whatever its age.
+                full = poll - at < plan.routine_lasts
+                routine = at + plan.routine_every
+            for path in reads:
+                window.spare = int(path != POSITIONS)
+                if not window.take(path, at):
+                    return False
+                last[path] = at
         return True
+
+    def _settled(self) -> bool:
+        """A new process has not seen what the last one spent. That is gone after one window."""
+        return self._clock() - self._born >= WINDOW_SECONDS
+
+    def _change_fits(self, calls, held=()) -> bool:
+        return self._monitoring_fits(calls, held) and self._polls_fit(calls, held)
 
     def _provider_allows(self, calls) -> bool:
         """Last reported provider counts, less our calls since. They can only refuse, never grant.

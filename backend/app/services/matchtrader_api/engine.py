@@ -29,9 +29,11 @@ import time
 import uuid
 from collections import deque
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Any, Callable
 
 from app.services.matchtrader_api import backfill, client as api, config, crypto, ratelimit, read_models
+from app.services.matchtrader_api.monitor_schedule import MonitorSchedule, backlog_seconds
 from app.services.matchtrader_api.store import HISTORY_RESOURCES, SqlStore, StaleWriter, now_utc
 
 logger = logging.getLogger("app.matchtrader_api")
@@ -109,6 +111,17 @@ class _Stop(Exception):
 
 
 _REQUEST_STATES = {"ok": "completed", "partial": "partial"}
+
+
+def equity_sample_in(rules, observed_at):
+    """Seconds until fast polls start and stop reading equity every time, around the nearest reset."""
+    from app.services.matchtrader_api.progress import ESTIMATE_WINDOW
+    bounds = equity_reset_bounds(rules, observed_at)
+    if not bounds:
+        return None
+    before, after = bounds
+    reset = before if observed_at - before <= ESTIMATE_WINDOW else after
+    return tuple((edge - observed_at).total_seconds() for edge in (reset - ESTIMATE_WINDOW, reset + ESTIMATE_WINDOW))
 
 
 def _error_code(exc: Exception) -> str:
@@ -337,6 +350,16 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 if fast:
                     # A restart can cut this pass short. Resume at the fast cadence, not the routine one.
                     live_interval = config.FAST_FLAT_SECONDS
+                clock = budget._clock()
+                sample = equity_sample_in(opened.get("daily_rules"), now_utc())
+                until_routine = 0.0 if history else float(opened.get("history_due_in") or 0.0)
+                plan = MonitorSchedule.current(
+                    bool(fast), catchup=catchup, watching=budget.watching(), pending=capabilities.get("pending_orders", True),
+                    guarded=bool(fast) and _guarded(opened, connection_id),
+                    ledgers=bool(fast) and _guarded_ledgers(opened, connection_id),
+                    routine_at=clock + until_routine,
+                    **({"sample": tuple(clock + edge for edge in sample)} if sample else {}))
+                budget.set_schedule(plan)
             urgent = ()             # history resources to read incrementally in this pass
 
             async def live_pass(into: dict, *, final: bool) -> None:
@@ -349,7 +372,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 # Preserve complete manual, reset-window and periodic account reads.
                 # The first pass in a process reads everything: a restart has already aged the equity reading.
                 if fast and live and final and not request and connection_id in _resumed and fast["summary_at"] and (
-                    0 <= (fast["observed"] - fast["summary_at"]).total_seconds() < config.fast_full_seconds()
+                    0 <= (fast["observed"] - fast["summary_at"]).total_seconds() < plan.equity_every
                     and not needs_equity_sample(opened.get("daily_rules"), now_utc())
                 ):
                     wanted = [("positions", client.positions)]
@@ -385,6 +408,9 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                         values.pop("summary", None)
                         fetched_at["summary"] = now_utc()
                         record("summary", *await asyncio.gather(client.account_summary(), return_exceptions=True))
+                if schedule and "summary" in into:
+                    # Repeated with every poll until it works. A local refusal sent nothing and counts as due.
+                    budget.set_schedule(replace(plan, equity_failing=into["summary"] not in ("ok", "rate_limited")))
                 if "unauthorized" in into.values():
                     await store.set_status(connection_id, "needs_reauth", "unauthorized", only_from=("active",), cancel_requests=False)
                     verdict = _request_verdict(into)
@@ -399,12 +425,11 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                     opened.get("daily_rules"), fetched_at["positions"], interval)
                 if fast and live and final and "positions" in values:
                     # Catch round trips completed entirely between two snapshots.
-                    due = lambda at, limit=config.FAST_FULL_SECONDS: not at or (fast["observed"]-at).total_seconds() >= limit
+                    due = lambda at, limit: not at or (fast["observed"]-at).total_seconds() >= limit
                     # The earlier read is an extra. It gives way when a chart or an import uses the budget.
-                    extra = _guarded(opened, connection_id) and budget.has_room()
-                    trades = config.FAST_TRADES_SECONDS if extra else config.FAST_FULL_SECONDS
+                    trades = plan.extra_every if plan.extra_every and budget.has_room() else plan.trades_every
                     urgent = ("closed_positions",) if reduced or due(fast["history_at"], trades) else ()
-                    if due(fast["ledgers_at"]) and _guarded_ledgers(opened, connection_id):
+                    if plan.ledgers_every and due(fast["ledgers_at"], plan.ledgers_every):
                         urgent += ("ledgers",)
                     if urgent:
                         final = False  # retain the same lease through the incremental history read
@@ -452,7 +477,8 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
         if not released:
             history_in = None
             if schedule and history:
-                wait = config.history_backlog_interval_seconds() if metrics.get("history_backlog") else config.history_interval_seconds()
+                watching = ratelimit.budget_for(account_key(opened)).watching()
+                wait = backlog_seconds(watching) if metrics.get("history_backlog") else config.history_interval_seconds()
                 history_in = wait + live_jitter
             try:
                 await store.close_pass(connection_id, owner, live_in=next_live_in(), history_in=history_in, pass_seconds=time.monotonic() - pass_started,

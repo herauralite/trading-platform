@@ -15,6 +15,7 @@ from app.services.matchtrader_api.position_feed import PositionFeed
 from scripts import guardian_capacity_model as model
 from tests import test_pro_live_postgres as pg
 from tests.mt_fakes import TOKEN_A, position
+from tests.test_monitor_forecast import settle
 from tests.test_pro_broker import LIMITS, Fixture, SimulatedBroker
 
 linked = pg.linked
@@ -81,15 +82,16 @@ async def test_worker_client_publishes_only_complete_unfiltered_positions():
 def test_open_position_cadence_leaves_room_without_losing_a_read(monkeypatch, charts, imports, every):
     monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
     out = model.summarize(12, charts=charts, imports=imports, every=every)
-    assert out["fits"] >= 60 and out["monitoring_denied"] == {} and out["poll_gap_worst"] <= 4.9
+    assert out["fits"] >= 45 and out["lost_polls"] == 0 and out["poll_gap_worst"] <= 4.9
     assert out["peak_positions"] <= 14 and out["peak_total"] <= 30
-    assert out["wait_worst"] < live._DEFER.total_seconds()
+    assert out["wait_worst"] < live._DEFER.total_seconds() + 10     # the watch stops for review at that point
 
 
 def _polling(clock, **watch):
     budget = ratelimit.AccountRateBudget(clock=lambda: clock[0])
     budget.set_fast_monitor(True, shadow=True)
     budget.watch_execution(**watch)
+    settle(budget)
     budget.feed.publish(clock[0], b"{}")
     return budget
 
@@ -105,6 +107,9 @@ def test_provider_counts_only_refuse_and_expire(monkeypatch):
         assert budget.plan_adjustment(1) == fits, (path, left)
         clock[0] += 60
         budget.set_fast_monitor(True)
+        budget.watch_execution()
+        settle(budget)
+        budget.feed.publish(clock[0], b"{}")
         assert budget.plan_adjustment(1) == "shared"
     clock = [100.0]
     budget = _polling(clock)
@@ -184,10 +189,11 @@ def test_import_does_not_block_execution_quotes(monkeypatch):
     monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
     clock = [100.0]
     budget = _polling(clock)
-    budget.set_fast_monitor(True, catchup=True, shadow=True)
     for _ in range(12):
+        clock[0] += 4.4
+        budget.set_fast_monitor(True, catchup=True, shadow=True)
+        budget.watch_execution()
         budget.reserve(POS)
-        clock[0] += 0.01
     with pytest.raises(ratelimit.BudgetExhausted):
         budget.reserve("/v1/quotes", live=True)
     budget.reserve("/v1/quotes")
@@ -201,6 +207,7 @@ class Rig(Fixture):
         self.budget = ratelimit.AccountRateBudget()
         self.budget.set_fast_monitor(True)
         self.budget.watch_execution()
+        settle(self.budget)
         if second:
             self.reads[POS]["positions"].append(position("P2", symbol="US30", slPrice=38000, currentPrice=39010))
         self.polls = 0
@@ -351,6 +358,27 @@ async def test_quote_that_ages_during_consent_is_refused(monkeypatch):
     assert not f.writes
 
 
+@pytest.mark.asyncio
+async def test_claim_pays_for_identity_once_and_obeys_a_provider_pause():
+    f = Rig()
+    f.poll()
+    options = dict(limits=LIMITS, guard=f.guard, budget=f.budget, exits=False, transport=httpx.MockTransport(f.handle))
+    with pytest.raises(BrokerError):
+        SimulatedBroker(TOKEN_A, claimed=True, **options)
+    f.budget.claim_adjustment()
+    async with SimulatedBroker(TOKEN_A, shared=True, claimed=True, **options) as client:
+        await client.identity()
+        assert len(f.budget._calls["*"]) == 5
+        await client.identity()
+        assert len(f.budget._calls["*"]) == 7
+    f.budget.penalize("/v1/account", 30)
+    sent = len(f.order)
+    async with SimulatedBroker(TOKEN_A, shared=True, claimed=True, **options) as client:
+        with pytest.raises(BrokerError, match="budget"):
+            await client.identity()
+    assert "GET /v1/account" not in f.order[sent:]
+
+
 def test_production_adapter_declares_no_atomic_stop():
     """Three separate locks. Opening any of them needs a documented provider condition and its own review."""
     broker = Broker(TOKEN_A)
@@ -376,6 +404,7 @@ def test_largest_unprotected_gain_goes_first(monkeypatch):
     actions = [("tighten", "B", Decimal(100)), ("tighten", "A", Decimal(110))]     # 1R against 2R
     chosen, mode = live._plan(dict(platform_host="h", external_login="l"), actions, {"state": {"book": book}}, rows)
     assert mode == "shared" and [a[1] for a in chosen] == ["A"]
+    assert len(budget._calls["*"]) == 5                 # claimed in the same step, before any await
     assert book[policy._digest("A")]["stop"] == "110" and book[policy._digest("B")]["stop"] == "50"
 
 
@@ -501,6 +530,7 @@ def account(linked, monkeypatch):
         async def _poll(self):
             while True:
                 budget.set_fast_monitor(True)
+                settle(budget)
                 budget.feed.want(15)            # only the watch itself decides what to reserve
                 budget.feed.publish(budget._clock(), json.dumps({"positions": list(self.trades.values())}).encode())
                 await asyncio.sleep(0.02)

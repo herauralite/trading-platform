@@ -83,9 +83,11 @@ stay at 14 positions and 30 total requests a minute, and the cadence is unchange
   poll, write, next poll. The final poll must be under five seconds old at the write.
   The quote now falls between the final read and the write, so that gap is one quote
   reply longer than with a separate read.
-- Before a change, the real limiter replays the next minute of monitoring at its
-  fastest. If any read would be refused, the change waits. The broker's stop stays,
-  no request is sent, and the watch stops for review after 90 seconds of waiting.
+- Before a change, the limiter replays the worker's own published schedule for the next
+  minute. If any read would be refused, the change waits. The broker's stop stays, no
+  request is sent, and the watch stops for review after 90 seconds of waiting.
+- All five requests are claimed in the same step as that decision. Three can leave up to
+  nine seconds later, so they count for that much longer.
 - One change at a time, largest unprotected gain first. Unsent stops are never recorded.
 - Optional reads give way. From 80% of the way to the first trigger, charts and imports
   leave the next change free. While a change waits, they pause.
@@ -95,15 +97,50 @@ stay at 14 positions and 30 total requests a minute, and the cadence is unchange
   and shadow is always off while execution is on.
 - A session approved for tightening only refuses every close at the network boundary.
 
-Reproduce from `backend` with `python scripts/guardian_capacity_model.py 300` and
+## Forecast and position priority
+
+Codex found that the first forecast assumed equity every 29 seconds, while the worker
+follows `TALITRADE_MT_API_LIVE_INTERVAL_SECONDS`. At 18 seconds one change displaced a
+poll and left a 9.1-second gap. Two separate rules replace it.
+
+1. **Forecast.** `monitor_schedule.py` holds one schedule. The worker takes its due times
+   from it and the forecast replays it: equity with orders at the configured age, trades
+   at 15 seconds with room and 29 without, ledgers, the routine history pass and its
+   sooner repeat during an import, a full poll inside that pass, reset-window samples,
+   repeated failed equity reads, and polls up to half a second late.
+2. **Priority.** Position polls no longer depend on that forecast. During a live watch any
+   other request is refused if the next minute of polls, plus one unscheduled poll, would
+   not fit. Charts and imports follow the same rule on every fast account.
+
+A new process waits a minute before its first change, because it cannot see what the last
+one spent. During a live watch queued history repeats every 60 seconds instead of 20. The
+separate-read path for slower polling uses the same forecast.
+
+| Live interval | Changes made / abandoned after 90 s | Median wait |
+|---|---|---|
+| 10, 15, 18 s | 0 / 290 | none fit |
+| 20 s | 150 / 158 | 43 s |
+| 25 s | 372 / 34 | 31 s |
+| 29 s | 469 / 2 | 17 s |
+| 30 s (default), 60 s | 470 / 2 | 12 s |
+
+100 quiet ten-minute schedules each. No position poll was lost, and the longest gap was 4.9
+seconds, at every interval, with or without charts and imports. **Keep the interval at 29
+seconds or more for a pilot.** Below 20, monitoring alone nearly fills 30 requests.
+
+Reproduce from `backend` with `python scripts/guardian_capacity_model.py 100` and
 `python -m tests.stress_shared_stop 250 30`. Both are offline models with the real
 limiter. They do not measure the provider, which has not been contacted.
 
-**Limits.** At 30 total requests, about one change a minute fits. Several positions or
-a fast trend queue, 60 seconds typical and 75 worst in the model. Close to a trigger,
-charts and imports almost stop. The account-wide provider limit is unpublished. The
-founder can read it in the account's API access view, and a higher confirmed value is
-the way to shorten the queue. Counters and shared polls live in one process.
+**Limits.** At 30 total requests, about two changes every three minutes fit. A constant
+queue waits 66 seconds typically, and about 5% reach the 90-second limit and stop the watch
+for review. For 15 minutes either side of a daily equity reset every poll reads equity, so
+changes do not fit. A change occasionally delays a ledger or orders read, about 3 in
+100. Close to a trigger, charts and imports almost stop. A manual refresh can still displace
+a poll through the 14-a-minute positions ceiling, with or without a change. The account-wide
+provider limit is unpublished. The founder can read it in the account's API access view, and
+a higher confirmed value is the way to shorten the queue. Counters, the schedule and shared
+polls live in one process.
 
 **This does not make a write safe.** A manual edit after the final poll is still
 overwritten by an unconditional update. Automatic stop changes stay blocked by three

@@ -487,7 +487,8 @@ def test_fast_monitor_market_headroom_is_temporary_and_scoped(monkeypatch):
     monkeypatch.setenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE","30")
     seconds = 0
     budget = ratelimit.AccountRateBudget(clock=lambda:seconds)
-    for _ in range(8):
+    for i in range(8):
+        seconds = i*4.4         # spaced like real polls: a burst would leave no room for the next ones
         budget.reserve("/v1/positions")
         budget.reserve("/v1/closed-positions")
     with pytest.raises(ratelimit.BudgetExhausted):
@@ -496,7 +497,7 @@ def test_fast_monitor_market_headroom_is_temporary_and_scoped(monkeypatch):
     budget.reserve("/v1/symbols",low_priority=True)
     with pytest.raises(ratelimit.BudgetExhausted):
         budget.reserve("/v1/ledgers",low_priority=True)
-    seconds = 11
+    seconds += 11
     with pytest.raises(ratelimit.BudgetExhausted):
         budget.reserve("/v1/symbols",low_priority=True)
 

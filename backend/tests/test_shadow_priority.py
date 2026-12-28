@@ -48,10 +48,14 @@ def test_paper_moves_are_not_manual_edits():
 def test_catchup_progress_and_reserve(monkeypatch):
     monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
     for active, extra in [(False, 0), (True, 2)]:
-        b = ratelimit.AccountRateBudget(clock=lambda: 100)
-        b.set_fast_monitor(active, catchup=True, shadow=active)
-        for i in range(19):
-            b.reserve("/v1/positions" if i < 10 else "/v1/account-summary")
+        now = [100.0]
+        b = ratelimit.AccountRateBudget(clock=lambda: now[0])
+        for i in range(10):             # spaced like real polls: a burst would leave no room for the next ones
+            now[0] = 100 + i * 4.4
+            b.set_fast_monitor(active, catchup=True, shadow=active)
+            b.reserve("/v1/positions")
+            if i:
+                b.reserve("/v1/account-summary")
         for _ in range(extra):
             b.reserve("/v1/ledgers", low_priority=True)
         with pytest.raises(ratelimit.BudgetExhausted):

@@ -409,6 +409,7 @@ class FastOps:
                 RETURNING q.request_id, q.attempts)
             SELECT c.*, {rules} AS daily_rules, cr.ciphertext, cr.generation AS credential_generation,
                    (SELECT request_id FROM r) AS request_id, (SELECT attempts FROM r) AS request_attempts,
+                   EXTRACT(EPOCH FROM c.next_history_sync_at - NOW()) AS history_due_in,
                    EXTRACT(EPOCH FROM c.next_live_sync_at - NOW()) AS live_due_in     -- on the database clock: no app/database clock skew
             FROM c LEFT JOIN mtapi_credentials cr ON cr.connection_id = c.id
         """, {"id": connection_id, "o": owner, "ttl": ttl_seconds, "claim": claim_request})

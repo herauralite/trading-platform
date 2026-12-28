@@ -313,10 +313,10 @@ def _aad(context, rules, expires):
     return json.dumps([context, rules, expires.timestamp()], sort_keys=True).encode()
 
 
-def _broker(token, account, approval, guard=None, shared=False):
+def _broker(token, account, approval, guard=None, shared=False, claimed=False):
     # A shared session only tightens stops. An approval without exits can never send a close.
     return Broker(token, limits=approval.limits, budget=ratelimit.budget_for(mt.account_key(account)), guard=guard,
-                  shared=shared, exits=approval.allow_exits and not shared)
+                  shared=shared, claimed=claimed, exits=approval.allow_exits and not shared)
 
 
 def _plan(account, actions, result, rows):
@@ -334,6 +334,8 @@ def _plan(account, actions, result, rows):
     for attempt in (1,) if budget.fast_polling() else range(len(ranked), 0, -1):
         mode = budget.plan_adjustment(attempt)
         if mode:
+            if mode == "shared":
+                budget.claim_adjustment()       # no await since the plan, so this cannot be refused
             count = attempt
             break
     for _, ticket, _ in ranked[count:]:
@@ -508,7 +510,7 @@ async def _dispatch(params, row, account, approval, snapshot, result, shared=Fal
     token = _vault.decrypt(secret[:12], secret[12:], _aad(row["context"], rules, row["expires_at"])).decode()
     closing = result["status"] == "triggered"
     messages = []
-    async with _broker(token, account, approval, guard, shared) as client:
+    async with _broker(token, account, approval, guard, shared, claimed=shared) as client:
         positions = await _verify(client, account, snapshot["positions"])
         if closing:
             trigger_at = time.monotonic()
