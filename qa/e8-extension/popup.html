@@ -1,0 +1,22 @@
+ 
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { width: 250px; padding: 16px; font-family: monospace; background: #0d1117; color: #c9d1d9; }
+    h3 { color: #58a6ff; margin: 0 0 12px 0; }
+    .status { color: #7ee787; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h3>Guardian · E8 trial</h3>
+  <div id="status" class="status">Checking pairing…</div>
+  <section id="entry" hidden>
+    <h4 id="account"></h4>
+    <p>Removing this pairing stops browser entry blocking immediately. Your account rules stay saved. Existing orders and positions stay at the broker.</p>
+    <label><input id="confirm" type="checkbox"> I understand browser blocking will stop.</label>
+    <p><button type="button" id="unpair" disabled>Remove browser pairing</button></p>
+  </section>
+  <script src="popup.js"></script>
+</body>
+</html>
