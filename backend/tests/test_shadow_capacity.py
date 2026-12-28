@@ -38,3 +38,18 @@ def test_shadow_reservation_never_spends_credits(monkeypatch):
         assert {k:list(v) for k,v in budget._calls.items()} == before
         budget.observe_headers("/v1/positions", 0, 1)
         assert budget.shadow_sample()[-1] == 0
+
+
+def test_monitor_margin_distinct_from_raw_fit(monkeypatch):
+    monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
+    for positions, total, expected in [(9,16,(1,1)), (10,16,(1,0)), (9,17,(1,0)), (11,17,(0,0))]:
+        budget = ratelimit.AccountRateBudget(clock=lambda: 100.)
+        budget.shadow_sample()
+        path = "/v1/positions"
+        for _ in range(positions):
+            budget.reserve(path)
+        for _ in range(total-positions):
+            budget.reserve("/v1/account-summary")
+        budget.observe_headers(path, 10, 250)
+        assert budget.shadow_sample(include_monitor=True)[-2:] == expected
+        assert len(budget._calls["*"]) == total

@@ -503,7 +503,8 @@ async def test_stop_update_requires_matching_broker_readback(linked, monkeypatch
         return httpx.Response(204)
 
     monkeypatch.setattr(live.ratelimit, "_budgets", {})
-    class ReadbackFixture(Broker):
+    from tests.test_pro_broker import SimulatedBroker
+    class ReadbackFixture(SimulatedBroker):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs, transport=httpx.MockTransport(handle))
 

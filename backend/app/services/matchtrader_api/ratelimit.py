@@ -32,6 +32,8 @@ ENDPOINT_LIMITS_PER_MINUTE = {
     "/v1/quotes": 60,
     "/v1/candles": 20,
 }
+MONITOR_ROUND = ("/v1/positions", "/v1/account-summary", "/v1/pending-orders",
+                 "/v1/closed-positions", "/v1/ledgers")
 GLOBAL_PER_MINUTE_ENV = "TALITRADE_MT_API_GLOBAL_PER_MINUTE"
 DEFAULT_GLOBAL_PER_MINUTE = 30   # the real account-wide ceiling is not published: stay well under the endpoint sum (120)
 HEADROOM = 0.7          # use at most 70% of a documented endpoint budget
@@ -125,7 +127,7 @@ class AccountRateBudget:
         if remaining_global is not None and remaining_global <= 1:
             self._blocked_until["*"] = max(self._blocked_until.get("*", 0.0), now + WINDOW_SECONDS / 2)
 
-    def shadow_sample(self):
+    def shadow_sample(self, *, include_monitor=False):
         """Called only after a fresh, owner-bound shadow scan. No real reservations.
 
         Re-arm a short observation window for the next regular positions response.
@@ -153,8 +155,17 @@ class AccountRateBudget:
             fits = True
         except BudgetExhausted:
             fits = False
-        return (int(now - self._sample_start >= WINDOW_SECONDS), positions, requests,
-                endpoint, total, int(fits))
+        sample = (int(now - self._sample_start >= WINDOW_SECONDS), positions, requests,
+                  endpoint, total, int(fits))
+        if not include_monitor:
+            return sample
+        if fits:
+            try:
+                for path in MONITOR_ROUND:
+                    trial.reserve(path)
+            except BudgetExhausted:
+                fits = False
+        return (*sample, int(fits))
 
     def penalize(self, path: str, retry_after_seconds: float | None, *, global_scope: bool = False) -> float:
         """Record a 429. Returns the pause applied (Retry-After plus jitter)."""

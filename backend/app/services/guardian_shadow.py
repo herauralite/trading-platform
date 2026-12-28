@@ -164,11 +164,11 @@ async def scan(conn, uid, fresh, active):
         try:
             from app.services.matchtrader_api import ratelimit
             key = f"{scope['platform_host']}|{scope['external_login']}"
-            sample = ratelimit.budget_for(key).shadow_sample()
+            sample = ratelimit.budget_for(key).shadow_sample(include_monitor=True)
             if sample:
                 logging.getLogger(__name__).info(
                     "Shadow capacity warm=%d positions=%d total=%d "
-                    "remaining_positions=%s remaining_global=%s local_fit=%d", *sample)
+                    "remaining_positions=%s remaining_global=%s local_fit=%d local_with_monitor=%d", *sample)
         except Exception:
             logging.getLogger(__name__).warning("Shadow capacity unavailable")
     old = {} if first else previous["book"]

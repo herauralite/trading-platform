@@ -95,6 +95,16 @@ class Broker:
     def supports_atomic_stop():
         return False
 
+    def _stop_request(self, position, stop):
+        # Fail closed even if someone enables the capability prematurely.
+        # A future implementation must bind the reviewed position revision
+        # here. Never fall back to an unconditional stop change.
+        raise BrokerError("Stop changes unavailable. No conditional request contract.")
+
+    def _verified_condition(self, request):
+        # Independent send-time check for the actual serialized precondition.
+        return False
+
     def __init__(self, token: str, *, budget=None, limits=None, guard=None, transport=None):
         _require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._~-]{20,4096}", token),
                  "Invalid Match-Trader token.")
@@ -132,11 +142,16 @@ class Broker:
         costs = ["/v1/positions", "/v1/positions"]
         costs += ["/v1/positions/{id}/close"] if closing else ["/v1/symbols", "/v1/quotes", "/v1/positions", "/v1/positions/{id}"]
         requested = Counter(costs * count)
-        self._check_capacity(requested)
+        # Check headroom for a full monitoring round without spending it.
+        # This is an admission check, not a guarantee against other callers.
+        margin = () if closing else ratelimit.MONITOR_ROUND
+        self._check_capacity(requested + Counter(margin))
         try:
-            for limiter in (deepcopy(self._budget), self._budget):
-                for path in costs * count:
-                    limiter.reserve(path)
+            trial = deepcopy(self._budget)
+            for path in costs * count + list(margin):
+                trial.reserve(path)
+            for path in costs * count:
+                self._budget.reserve(path)
         except ratelimit.BudgetExhausted:
             self._halted = True
             raise BrokerError("Broker request budget cannot cover all positions.") from None
@@ -193,7 +208,7 @@ class Broker:
         _require(url.scheme == "https" and url.host == "trader-api.match-trader.com" and url.port is None)
         if write:
             if request.method == "PATCH":
-                _require(self.supports_atomic_stop() is True,
+                _require(self.supports_atomic_stop() is True and self._verified_condition(request) is True,
                          "Stop changes unavailable. Broker cannot verify the previous stop.")
             _require(self._acting and self._identified and self._guard is not None and not url.query
                      and _permitted(request))
@@ -325,8 +340,6 @@ class Broker:
                      (current.slPrice < stop < current.currentPrice if current.side == "BUY"
                       else current.slPrice > stop > current.currentPrice), _STOP)
             bucket = "/v1/positions/{id}"
-            request = self._http.build_request("PATCH", path, headers={"Content-Type": "application/json"},
-                                               content=('{"slPrice":' + format(stop, "f") + '}').encode())
         else:
             _require(type(key) is UUID and key.int > 0)
             bucket = "/v1/positions/{id}/close"
@@ -347,6 +360,9 @@ class Broker:
         _require(time.monotonic() - started < 5, _CHANGED)
         if quote_time is not None:
             _require(0 <= int(time.time()*1000) - quote_time < 5000, _STOP)
+        if stop is not None:
+            request = self._stop_request(position, stop)
+            _require(request.method == "PATCH" and request.url.path == path, _STOP)
         await self._exchange(request, bucket, write=True)
         if self._inventory is not None:
             if stop is None:
