@@ -131,6 +131,13 @@ async def rearm(conn, uid, fresh, active, number, sent):
     return bool(changed)
 
 
+def pause_message(suffix):
+    return (f"🛡 Guardian · SIMULATION ONLY · •{suffix}\n\n"
+            "Stop setting changed. Proposals paused for this account.\n"
+            "Monitoring continues. Review your stops, then send /guardian_rearm "
+            "to resume proposals. No trades changed.")
+
+
 async def scan(conn, uid, fresh, active):
     suffix, start = active
     args = dict(u=uid, suffix=suffix, start=start)
@@ -186,10 +193,7 @@ async def scan(conn, uid, fresh, active):
         observed=excluded.observed,book=excluded.book"""),
         dict(args, binding=binding, stamp=stamp, book=json.dumps(book)))
     if paused:
-        return (f"🛡 Guardian · SIMULATION ONLY · •{suffix}\n\n"
-                "Stop setting changed. Proposals paused for this account.\n"
-                "Monitoring continues. Review your stops, then send /guardian_rearm "
-                "to resume proposals. No trades changed."), stamp, binding
+        return pause_message(suffix), stamp, binding
     if first or lines:
         body = "\n\n".join(lines[:12])
         if len(lines) > 12:

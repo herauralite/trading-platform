@@ -2949,10 +2949,15 @@ async def telegram_webhook(request: Request):
     if founder:
         # Match qualified opt-outs, even with extra whitespace or trailing text.
         actions = ("/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test",
-                   "/guardian_fast", "/guardian_slow", "/guardian_probe", "/guardian_rearm", "/guardian_review_test", "/stop")
+                   "/guardian_fast", "/guardian_slow", "/guardian_probe", "/guardian_rearm", "/guardian_pause_test", "/guardian_review_test", "/stop")
         pilot_command = next((a for a in actions if telegram_command_matches(command, a)), cmd)
         if payload and pilot_command in actions and pilot_command not in {"/stop", "/guardian_off", "/guardian_slow"}:
             return reply("No change. Send the command on its own.")
+    if founder and tg_uid == guardian_alerts.owner() and pilot_command in {"/guardian_pause_test", "/guardian_rearm"}:
+        from app.services import guardian_pause_drill
+        drill = guardian_pause_drill.handle(tg_uid, pilot_command, message)
+        if drill is not None:
+            return drill
     if tg_uid == guardian_alerts.owner() and pilot_command == "/guardian_review_test":
         from app.services import guardian_review
         return await guardian_review.rehearse(tg_uid, message.get("message_id"))
