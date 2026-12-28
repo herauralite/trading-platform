@@ -4,6 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
+import {createHmac,webcrypto} from 'node:crypto'
 
 const SOURCE = fs.readFileSync(new URL('./background.js', import.meta.url), 'utf8')
 const PAGE = { id: 'self-extension-id', tab: { id: 7 }, url: 'https://mtr-platform.fundingpips.com/dashboard/123' }
@@ -15,7 +16,7 @@ function loadWorker({ storage = { tali_ingest_token: SECRET_INGEST, tali_session
   let onMessage = null
   const sandbox = {
     console: { log() {}, warn() {}, error() {} },
-    URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
+    crypto:webcrypto, TextEncoder, URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
     chrome: {
       runtime: {
         id: 'self-extension-id',
@@ -120,4 +121,68 @@ test('expired sign-in, network failure and timeout are reported, not swallowed',
   assert.equal(plain(await slow.send({ type: 'TALI_API', op: 'data', payload: { a: 1 } })).error, 'timeout')
   const garbled = loadWorker({ reply: () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('bad json') } }) })
   assert.deepEqual(plain(await garbled.send({ type: 'TALI_API', op: 'data', payload: { a: 1 } })), { ok: true, status: 200, body: null })
+})
+
+test('entry guard grant cannot authorize arbitrary URLs or leak through a content response',async()=>{
+  const lease='j'.repeat(43)
+  const login='1002345'
+  const binding=createHmac('sha256',lease).update('guardian-demo-v1/'+login).digest('hex')
+  const w=loadWorker({storage:{tali_guard_lease:lease},reply:async()=>({ok:true,json:async()=>({state:'clear',ttl:5,binding,secret:lease})})})
+  assert.equal(await w.send({type:'TALI_GUARD_READ'},{...PAGE,url:'https://example.invalid'}),undefined)
+  const [r,other,missing]=await Promise.all([
+    w.send({type:'TALI_GUARD_READ',login,url:'https://example.invalid'}),
+    w.send({type:'TALI_GUARD_READ',login:'2002345'}),
+    w.send({type:'TALI_GUARD_READ'})])
+  assert.equal(other.state,'account')
+  assert.equal(missing.state,'account')
+  assert.ok(!JSON.stringify(w.requests).includes(login))
+  assert.deepEqual(plain(r),{state:'clear',ttl:5})
+  assert.equal(w.requests.length,1)
+  assert.equal(w.requests[0].url,'https://api.talitrade.com/guardian-pro/entry/browser/state')
+  assert.equal(w.requests[0].init.headers.Authorization,'Guardian '+lease)
+  assert.equal(w.requests[0].init.redirect,'error')
+  const unknown=loadWorker({storage:{tali_guard_lease:lease},reply:async()=>({ok:true,json:async()=>({state:'clear',ttl:55})})})
+  assert.equal((await unknown.send({type:'TALI_GUARD_READ'})).state,'unverified')
+})
+
+// ── audit F-02 / F-04 ──
+function guardWorker(file,answer){
+  let onMessage,now=1_000_000
+  const key='k'.repeat(43), toTabs=[], e8=file.includes('e8')
+  const box={console,crypto:webcrypto,TextEncoder,URL,URLSearchParams,AbortController,setTimeout,clearTimeout,
+    Date:class extends Date{static now(){return now}},
+    chrome:{runtime:{id:'self-extension-id',onInstalled:{addListener(){}},onMessageExternal:{addListener(){}},onMessage:{addListener(fn){onMessage=fn}}},
+      tabs:{query:async()=>[{id:7},{id:8}],sendMessage:async(id,m,o)=>{toTabs.push([id,m,o]);if(m.type==='TALI_GUARD_STATE')return {state:'clear',left:900,extra:'x'}}},
+      storage:{local:{get:async()=>({tali_guard_lease:key})}}},
+    fetch:async()=>({ok:true,json:async()=>answer(createHmac('sha256',key).update((e8?'guardian-e8-trial-v1/':'guardian-demo-v1/')+'1002345').digest('hex'))})}
+  vm.createContext(box)
+  vm.runInContext(fs.readFileSync(new URL(file,import.meta.url),'utf8'),box)
+  const page={id:'self-extension-id',tab:{id:7},frameId:0,origin:'https://x',url:e8?'https://mtr.e8markets.com/a':'https://mtr-platform.fundingpips.com/a'}
+  const send=(m,sender=page)=>new Promise(r=>{if(onMessage(m,sender,v=>r(v&&plain(v)))===false)setImmediate(()=>r(undefined))})
+  return {send,page,toTabs,at:ms=>{now=ms}}
+}
+for(const file of ['./background.js','../qa/e8-extension/background.js']){
+  test(file+' accepts a clearance only from readings made after the last exit',async()=>{
+    let age=1
+    const w=guardWorker(file,binding=>({state:'clear',ttl:4,age,binding}))
+    const read=()=>w.send({type:'TALI_GUARD_READ',login:'1002345'})
+    assert.deepEqual(await read(),{state:'clear',ttl:4})
+    await w.send({type:'TALI_GUARD_EXIT'})
+    await new Promise(r=>setImmediate(r))
+    assert.deepEqual(w.toTabs.map(([id,m])=>[id,m.type]),[[7,'TALI_GUARD_HOLD'],[8,'TALI_GUARD_HOLD']])
+    assert.deepEqual(await read(),{state:'settling'})
+    w.at(1_002_000);assert.deepEqual(await read(),{state:'settling'})        // read 1 s after the exit
+    w.at(1_010_000);age=9;assert.deepEqual(await read(),{state:'settling'})
+    age=undefined;assert.deepEqual(await read(),{state:'settling'})
+    age=8;assert.deepEqual(await read(),{state:'clear',ttl:4})
+  })
+}
+test('a frame can only relay to its own page and never reads a decision itself',async()=>{
+  const w=guardWorker('./background.js',binding=>({state:'clear',ttl:4,age:0,binding}))
+  const framed={...w.page,frameId:5,url:'about:blank'}
+  assert.deepEqual(await w.send({type:'TALI_GUARD_FRAME'},framed),{state:'clear',left:900})
+  assert.deepEqual(w.toTabs.map(([id,m,o])=>[id,m.type,plain(o)]),[[7,'TALI_GUARD_STATE',{frameId:0}]])
+  assert.equal(await w.send({type:'TALI_GUARD_FRAME'}),undefined)
+  assert.equal(await w.send({type:'TALI_GUARD_FRAME'},{...framed,id:'other'}),undefined)
+  assert.equal(await w.send({type:'TALI_GUARD_READ',login:'1002345'},{...w.page,frameId:5}),undefined)
 })

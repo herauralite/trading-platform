@@ -12,8 +12,11 @@ permissions:
 jobs:
   contracts:
     runs-on: ubuntu-24.04
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -34,14 +37,31 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install isolated browser test dependencies
+        timeout-minutes: 7
         run: |
-          python -m pip install playwright==1.51.0
-          python -m playwright install --with-deps chromium webkit
+          # Keep the existing version and both browser engines. Avoid unbounded
+          # apt and CDN installs on the runner. All test requests are intercepted.
+          docker pull mcr.microsoft.com/playwright/python:v1.51.0-noble
+          mkdir -p "$RUNNER_TEMP/guard-wheels"
+          python -m pip download --only-binary=:all: --dest "$RUNNER_TEMP/guard-wheels" playwright==1.51.0
+          cat > "$RUNNER_TEMP/browser-check" <<'CHECK'
+          set -eu
+          # Chromium and WebKit require a normal interface and default route to
+          # exercise the online state. Intercept all browser requests in fixtures,
+          # disable external DNS and resolve first-party names to loopback only.
+          docker run --rm --network bridge --dns 127.0.0.1 --shm-size 1g \
+            --add-host www.talitrade.com:127.0.0.1 --add-host api.talitrade.com:127.0.0.1 \
+            --add-host talitrade.com:127.0.0.1 --add-host oauth.telegram.org:127.0.0.1 \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/frontend,target=/work/frontend,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/guard-wheels,target=/wheels,readonly" \
+            --workdir /work mcr.microsoft.com/playwright/python:v1.51.0-noble \
+            bash -ec 'python -m pip install --no-index --find-links=/wheels playwright==1.51.0 && exec python "$1"' guard "$1"
+          CHECK
       - name: Real Chromium replacement acceptance (intercepted synthetic network)
-        run: python frontend/revision-2-1/chromium-acceptance.py
+        run: bash "$RUNNER_TEMP/browser-check" frontend/revision-2-1/chromium-acceptance.py
       - name: Founder onboarding and recovery (intercepted Chromium and WebKit)
-        run: python frontend/revision-2-1/onboarding-acceptance.py
+        run: bash "$RUNNER_TEMP/browser-check" frontend/revision-2-1/onboarding-acceptance.py
       - name: Original Guardian Pro in the signed workspace (intercepted Chromium and WebKit)
-        run: python frontend/revision-2-1/guardian-pro-acceptance.py
+        run: bash "$RUNNER_TEMP/browser-check" frontend/revision-2-1/guardian-pro-acceptance.py
       - name: Verify isolated build without publishing it
         run: node frontend/revision-2-1/build-offline-review.mjs "$RUNNER_TEMP/revision-2-1-review.html"

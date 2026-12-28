@@ -147,6 +147,8 @@ def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch, 
         monkeypatch.setattr(main, name, stub(name))
     monkeypatch.setattr(main.ingest_auth, "ensure_integration_tokens_table", stub("tokens"))
     monkeypatch.setattr(main.auth_rate_limit, "ensure_schema", stub("auth_rate_limit_schema"))
+    monkeypatch.setattr(main.pro_live, "reconcile_disabled", stub("live_reconciliation"))
+    monkeypatch.setattr(main.pro_audit, "startup", stub("guardian_pro_control_audit"))
     monkeypatch.setattr(main.telegram_webapp_auth, "ensure_schema", stub("telegram_webapp_auth_schema"))
     monkeypatch.setattr(main.WorkspacePrefsStore, "ensure_schema", stub("account_workspace_prefs_schema"))
     monkeypatch.setattr(main.mt_api_config, "api_enabled", lambda: False)
@@ -184,6 +186,7 @@ def test_lifespan_runs_every_step_marks_ready_and_shuts_tasks_down(monkeypatch, 
     asyncio.run(_run())
     assert calls[:5] == ["config", "lock:acquire", "ensure_trades_table", "ensure_users_tables", "ensure_connector_tables"]
     # Every schema step runs inside the cross-instance lock; the Telegram webhook call runs after it.
+    assert calls.index("live_reconciliation") < calls.index("lock:release")
     assert calls.index("community_bot_setup") < calls.index("lock:release")
     assert ("setup_telegram_webhook" in calls) == jobs_enabled
     if jobs_enabled:

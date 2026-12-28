@@ -15,6 +15,22 @@ pytestmark = pytest.mark.asyncio
 LIMITS = {"US30": (Decimal("0.25"), Decimal("2"))}
 
 
+class SimulatedBroker(Broker):
+    """Retain the protocol test suite against an intercepted transport only."""
+    def supports_atomic_stop(self):
+        return isinstance(self._http._transport, httpx.MockTransport)
+
+
+    def _stop_request(self, position, stop):
+        assert isinstance(self._http._transport, httpx.MockTransport)
+        return self._http.build_request("PATCH", f"/v1/positions/{position.id}",
+                                        headers={"Content-Type": "application/json"},
+                                        content=('{"slPrice":' + format(stop, "f") + '}').encode())
+
+    def _verified_condition(self, request):
+        return isinstance(self._http._transport, httpx.MockTransport)
+
+
 class Fixture:
     def __init__(self, side="BUY"):
         self.position = position("P1", side=side, slPrice=38990 if side == "BUY" else 39010,
@@ -61,7 +77,7 @@ class Fixture:
         return httpx.Response(204)
 
     def broker(self, **opts):
-        return Broker(TOKEN_A, transport=httpx.MockTransport(self.handle),
+        return SimulatedBroker(TOKEN_A, transport=httpx.MockTransport(self.handle),
                       **dict({"limits": LIMITS, "guard": self.guard}, **opts))
 
 
@@ -323,3 +339,114 @@ async def test_new_ticket_during_preflight_prevents_batch():
         with pytest.raises(BrokerError):
             await b.close(f.expected, uuid.uuid4())
     assert f.writes == []
+
+
+@pytest.mark.parametrize("side,manual", [("BUY", 39006), ("SELL", 38994)])
+@pytest.mark.parametrize("late_edit", [False, True])
+async def test_real_adapter_blocks_unconditional_stop(side, manual, late_edit):
+    f = Fixture(side)
+    checks = 0
+
+    async def guard():
+        nonlocal checks
+        checks += 1
+        if late_edit and checks == 2:
+            f.position["slPrice"] = manual
+        return True
+
+    original = f.position["slPrice"]
+    async with Broker(TOKEN_A, limits=LIMITS, guard=guard,
+                      transport=httpx.MockTransport(f.handle)) as client:
+        await client.identity()
+        position, = await client.positions()
+        with pytest.raises(BrokerError, match="Stop changes unavailable"):
+            await client.tighten(position, Decimal("39000"))
+    assert checks == 2
+    assert not f.writes
+    assert f.position["slPrice"] == (manual if late_edit else original)
+
+
+async def test_capability_flag_alone_cannot_enable_a_position_write(monkeypatch):
+    f = Fixture()
+    monkeypatch.setattr(Broker, "supports_atomic_stop", staticmethod(lambda: True))
+    async with Broker(TOKEN_A, limits=LIMITS, guard=f.guard,
+                      transport=httpx.MockTransport(f.handle)) as client:
+        await client.identity()
+        position, = await client.positions()
+        with pytest.raises(BrokerError, match="No conditional request"):
+            await client.tighten(position, Decimal("39000"))
+    assert f.writes == []
+
+
+async def test_unconditional_request_rejected_even_with_a_builder(monkeypatch):
+    f = Fixture()
+    monkeypatch.setattr(Broker, "supports_atomic_stop", staticmethod(lambda: True))
+    monkeypatch.setattr(Broker, "_stop_request", SimulatedBroker._stop_request)
+    async with Broker(TOKEN_A, limits=LIMITS, guard=f.guard,
+                      transport=httpx.MockTransport(f.handle)) as client:
+        await client.identity()
+        position, = await client.positions()
+        with pytest.raises(BrokerError, match="Stop changes unavailable"):
+            await client.tighten(position, Decimal("39000"))
+    assert f.writes == []
+
+
+@pytest.mark.parametrize("prior,allowed", [(10, True), (11, False)])
+async def test_stop_batch_leaves_monitoring_room(prior, allowed, monkeypatch):
+    monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
+    f, budget = Fixture(), ratelimit.AccountRateBudget()
+    for _ in range(prior):
+        budget.reserve("/v1/positions")
+    async with f.broker(budget=budget) as client:
+        await client.identity()
+        await client.positions()
+        before = len(budget._calls["*"])
+        if allowed:
+            client.reserve_batch(1, closing=False)
+            assert len(budget._calls["*"]) == before + 5
+        else:
+            with pytest.raises(BrokerError, match="budget"):
+                client.reserve_batch(1, closing=False)
+            assert len(budget._calls["*"]) == before
+        for path in ratelimit.MONITOR_ROUND:
+            budget.reserve(path)
+        assert not f.writes
+
+
+@pytest.mark.parametrize("side,edit", [("BUY", 39006), ("SELL", 38994)])
+@pytest.mark.parametrize("changed", [False, True])
+async def test_reserved_stop_reuses_inventory_but_rechecks_after_consent(side, edit, changed):
+    f = Fixture(side)
+    budget = ratelimit.AccountRateBudget()
+
+    async def authorize():
+        await f.guard()
+        if changed:
+            f.position["slPrice"] = edit
+
+    async with SimulatedBroker(TOKEN_A, limits=LIMITS, budget=budget, guard=authorize,
+                               transport=httpx.MockTransport(f.handle)) as client:
+        await client.identity()
+        row, = await client.positions()
+        client.reserve_batch(1, closing=False)
+        if changed:
+            with pytest.raises(BrokerError):
+                await client.tighten(row, Decimal("39000"))
+            assert not f.writes and f.position["slPrice"] == edit
+            assert f.order[-2:] == ["guard", "GET /v1/positions"]
+        else:
+            await client.tighten(row, Decimal("39000"))
+            assert f.order[-5:] == ["guard", "GET /v1/positions", "guard",
+                                    "PATCH /v1/positions/P1", "GET /v1/positions"]
+            assert len(f.writes) == 1 and f.order.count("GET /v1/positions") == 3
+            assert sum(client._credits.values()) == 0
+            assert len(budget._calls["*"]) == 8
+
+
+async def test_stop_batch_requires_initial_inventory():
+    f = Fixture()
+    async with f.broker(budget=ratelimit.AccountRateBudget()) as client:
+        await client.identity()
+        with pytest.raises(BrokerError):
+            client.reserve_batch(1, closing=False)
+    assert not f.writes

@@ -28,5 +28,9 @@ def test_three_intervals_only():
                  [trade(-400,-315),*seq[1:]], [trade(-310,-260,symbol="OTHER"),*seq[1:]],
                  [dict(seq[0],volume=None),*seq[1:]]):
         assert not g.detect(data,now,since)
+    # Another instrument closed at the same instant is not ambiguous. A repeated fill of one position is.
+    assert g.detect([*seq,trade(-300,-10,"5","OTHER")],now,since)==[("INDEX",seq[-1]["close_time"])]
+    assert not g.detect([*seq,seq[-1]],now,since)
+    assert not g.detect([trade(-7000-i,-6990-i,"1") for i in range(g.MAX_FILLS)]+seq,now,since)
     assert not g.detect(seq,now+timedelta(minutes=4),since)
     assert not g.detect(seq,now,seq[1]["open_time"])

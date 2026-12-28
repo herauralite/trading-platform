@@ -32,6 +32,12 @@ ENDPOINT_LIMITS_PER_MINUTE = {
     "/v1/quotes": 60,
     "/v1/candles": 20,
 }
+STOP_IDENTITY = ("/v1/platform-details", "/v1/account", "/v1/positions")
+STOP_TICKET = ("/v1/symbols", "/v1/quotes", "/v1/positions/{id}",
+               "/v1/positions", "/v1/positions")
+MARKET_READS = ("/v1/symbols", "/v1/quotes", "/v1/candles")
+MONITOR_ROUND = ("/v1/positions", "/v1/account-summary", "/v1/pending-orders",
+                 "/v1/closed-positions", "/v1/ledgers")
 GLOBAL_PER_MINUTE_ENV = "TALITRADE_MT_API_GLOBAL_PER_MINUTE"
 DEFAULT_GLOBAL_PER_MINUTE = 30   # the real account-wide ceiling is not published: stay well under the endpoint sum (120)
 HEADROOM = 0.7          # use at most 70% of a documented endpoint budget
@@ -86,7 +92,7 @@ class AccountRateBudget:
         # Fast position traffic alone can consume the background share. Allow
         # market reads the live global share only for that account. Keep stricter
         # per-endpoint limits, retry headers and the full sync reserve intact.
-        if low_priority and path in ("/v1/symbols", "/v1/quotes", "/v1/candles") and now < self._fast_until:
+        if low_priority and path in MARKET_READS and now < self._fast_until:
             share = LIVE_SHARE
         # Only the scoped shadow session keeps fast polling during catch-up.
         # Ordinary background share (15/min by default) is below fast traffic.
@@ -101,9 +107,21 @@ class AccountRateBudget:
             history = self._trim("shadow_history", now)
             if len(history) >= 2:
                 raise BudgetExhausted(path, WINDOW_SECONDS - (now - history[0]))
-        if now < self._catchup_until and path in ("/v1/symbols", "/v1/quotes", "/v1/candles"):
+        if now < self._catchup_until and path in MARKET_READS:
             # Leave backfill room even if the user is watching a live chart.
             share = min(share, 0.4)
+        if now < self._shadow_until and (low_priority or live) and path in MARKET_READS:
+            # A cold chart can spend its whole share before the first minute
+            # of position polls. Count all three routes together across the
+            # shadow start boundary. Never apply this to execution reads.
+            # 14 polls, 2 full syncs (4 additional reads each), 2 backfills.
+            # Catch-up can add 3 incremental history reads in the same window.
+            protected = 24 + (3 if now < self._catchup_until else 0)
+            slots = max(0, global_limit_per_minute() - protected)
+            recent = sorted(t for route in MARKET_READS for t in self._trim(route, now))
+            if slots == 0 or len(recent) >= slots:
+                delay = WINDOW_SECONDS - (now - recent[-slots]) if slots else self._shadow_until - now
+                raise BudgetExhausted(path, delay)
         global_allowed = max(1, int(global_limit_per_minute() * share))
         if len(everything) >= global_allowed:
             raise BudgetExhausted(path, WINDOW_SECONDS - (now - everything[0]))
@@ -111,6 +129,10 @@ class AccountRateBudget:
         everything.append(now)
         if history is not None:
             history.append(now)
+
+    def has_room(self) -> bool:
+        """Whether an optional account read still leaves the last fifth for the required ones."""
+        return len(self._trim("*", self._clock())) < int(global_limit_per_minute() * LIVE_SHARE)
 
     def observe_headers(self, path: str, remaining_endpoint: int | None, remaining_global: int | None) -> None:
         now = self._clock()
@@ -121,7 +143,24 @@ class AccountRateBudget:
         if remaining_global is not None and remaining_global <= 1:
             self._blocked_until["*"] = max(self._blocked_until.get("*", 0.0), now + WINDOW_SECONDS / 2)
 
-    def shadow_sample(self):
+    def stop_capacity(self, count):
+        """Dry-run identity, the complete batch and one further monitoring round."""
+        if type(count) is not int or not 1 <= count <= 5:
+            return False, False
+        trial = deepcopy(self)
+        try:
+            for path in STOP_IDENTITY + STOP_TICKET * count:
+                trial.reserve(path)
+        except BudgetExhausted:
+            return False, False
+        try:
+            for path in MONITOR_ROUND:
+                trial.reserve(path)
+        except BudgetExhausted:
+            return True, False
+        return True, True
+
+    def shadow_sample(self, *, include_monitor=False):
         """Called only after a fresh, owner-bound shadow scan. No real reservations.
 
         Re-arm a short observation window for the next regular positions response.
@@ -139,18 +178,10 @@ class AccountRateBudget:
         trial = deepcopy(self)
         positions = len(trial._trim("/v1/positions", now))
         requests = len(trial._trim("*", now))
-        # One #349 stop, including identity, initial inventory and reconciliation.
-        paths = ("/v1/platform-details", "/v1/account", "/v1/positions",
-                 "/v1/positions", "/v1/positions", "/v1/symbols", "/v1/quotes",
-                 "/v1/positions", "/v1/positions/{id}")
-        try:
-            for path in paths:
-                trial.reserve(path)
-            fits = True
-        except BudgetExhausted:
-            fits = False
-        return (int(now - self._sample_start >= WINDOW_SECONDS), positions, requests,
-                endpoint, total, int(fits))
+        fits, margin = trial.stop_capacity(1)
+        sample = (int(now - self._sample_start >= WINDOW_SECONDS), positions, requests,
+                  endpoint, total, int(fits))
+        return (*sample, int(margin)) if include_monitor else sample
 
     def penalize(self, path: str, retry_after_seconds: float | None, *, global_scope: bool = False) -> float:
         """Record a 429. Returns the pause applied (Retry-After plus jitter)."""
