@@ -206,7 +206,11 @@
     const clocks=coherent&&Array.isArray(view.clocks)?view.clocks.map(c=>({label:text(c?.label),end:Date.parse(c?.at)})):null;
     const liveClock=clocks?.length&&clocks.every(c=>c.label&&c.end>now&&c.end<=now+26*3600000);
     const displayReady=checked||Boolean(dayEnd>now&&stage==='Free trial'&&view?.dynamic===true);
-    const riskSnapshot=coherent?{dynamic:view.dynamic===true,clocks:liveClock?clocks:[],daily:displayReady&&liveClock?number(view.daily):null,overall:displayReady?number(view.overall):null}:null;
+    const dailyUntil=liveClock?Math.min(...clocks.map(c=>c.end),view.daily_valid_until===undefined?Infinity:Date.parse(view.daily_valid_until)):0;
+    const riskSnapshot=coherent?{dynamic:view.dynamic===true,reconciledStart:view.reconciled_start===true,
+      multipleWindows:view.multiple_windows===true,clockUncertain:view.clock_uncertain===true,
+      clocks:liveClock?clocks:[],dailyUntil,daily:displayReady&&dailyUntil>now?number(view.daily):null,
+      overall:displayReady?number(view.overall):null}:null;
     const alertCoverage=limitAlerts?state:state==='off'?'off':state?'waiting':null;
     return {id:card.account_key,connectionStatus:card.status,number:text(card.masked_login),name:text(card.broker_name,'Match-Trader'),firm:text(card.broker_name,'Match-Trader'),type:stage||'Unclassified',classification:stage?'Saved account profile':'Stage not confirmed',newsRule:'unknown',provider:'Match-Trader API',currency:cur,
       phaseTarget,starting:size>0?size:null,balance:number(s?.summary?.balance),equity:number(s?.summary?.equity),net:available?number(s.history?.period_stats?.net_profit):null,today:validDay?number(day.value):null,

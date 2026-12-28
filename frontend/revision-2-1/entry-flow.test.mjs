@@ -1283,7 +1283,9 @@ test('FundingPips suggests the published winter clock only on a matched login an
    if(masked_login==='…1234'){
     assert.equal(f.elements.zone.value,'Europe/Athens')
     assert.equal(f.elements.mode.value,'static')
-    click(w,'[data-dashboard-clock]')
+    assert.equal(q(w,'[data-dashboard-clock]'),null)
+    f.elements.reset.value='20:00';f.elements.zone.value='UTC'
+    f.elements.zone.dispatchEvent(new w.Event('input',{bubbles:true}))
     assert.equal(f.elements.reset.value,'20:00');assert.equal(f.elements.zone.value,'UTC')
    }else assert.equal(q(w,'[data-use-clock]'),null)
    assert.equal(puts.length,0)

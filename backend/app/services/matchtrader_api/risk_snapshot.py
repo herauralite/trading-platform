@@ -21,10 +21,18 @@ def firm(name):
 
 def clocks(f, key, rules):
     options = [(rules.get("dailyReset"), rules.get("dailyResetZone"), "Account reset")]
-    if key == "fundingpips" and p._observed_program(f) and not any(
-        f.now.astimezone(p.zone(z)).dst() for z in ("Europe/Athens", "America/New_York")
-    ):
-        options.append((p.FUNDINGPIPS_DASHBOARD_RESET_UTC, "UTC", "Observed winter reset"))
+    # The Dec 27 Match-Trader 2 Step Pro dashboards and published schedule
+    # agree on 22:00 UTC in winter. Retire the older 20:00 hint for these
+    # displays, without rewriting account settings or changing alert gates.
+    if (key == "fundingpips" and p._observed_program(f)
+            and (rules.get("overall") or {}).get("unit") == "percent"
+            and p.D((rules.get("overall") or {}).get("value")) == 6):
+        saved, zone = options[0][:2]
+        if (saved and p.zone(zone) and re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", saved)
+                and p.last_reset(f.now, p.zone(zone), saved)[0]
+                == p.last_reset(f.now, p.zone("UTC"), p.FUNDINGPIPS_DASHBOARD_RESET_UTC)[0]
+                and not any(f.now.astimezone(p.zone(z)).dst() for z in ("Europe/Athens", "America/New_York"))):
+            options.clear()
     if key in ("fundingpips", "e8"):
         options.append(("00:00", "Europe/Athens", "Estimated platform reset"))
     if key == "pipster":
@@ -36,6 +44,42 @@ def clocks(f, key, rules):
         start, end = p.last_reset(f.now, p.zone(tz), at)
         windows.setdefault((start, end), {"label": label, "at": p.iso(end)})
     return windows
+
+
+def display_clock(f):
+    # Published midnight is a rule schedule, not evidence of an observed
+    # change in a particular account's loss level. Neither season convention
+    # identifies the changeover date, so never guess during disagreement.
+    ends = {p.last_reset(f.now, p.zone(zone), time)[1]
+            for time, zone in p.FUNDINGPIPS_RESET_CANDIDATES}
+    if len(ends) != 1:
+        return []
+    return [{"label": "FundingPips published reset", "at": p.iso(ends.pop())}]
+
+
+def reconciled_start(f, size, cash):
+    """Display only. An isolated initial deposit can arrive long after signup.
+
+    Require the complete balance bridge and reject other capital changes.
+    Keep ledger classification and all verification / alert decisions intact.
+    """
+    deposit = cash.ambiguous_opening
+    t = f.all_trades
+    start, cut = f.account_created_at, f.summary_at
+    if (not deposit or not deposit.get("id") or deposit["type"] != "DEPOSIT"
+            or deposit["amount"] != size or cash.flows or cash.duplicates or cash.truncated
+            or not start or not cut or not deposit.get("at") or not f.first_trade_open
+            or not t.get("entries") or not t.get("last") or t.get("unvalued") != 0
+            or t.get("net") is None or size + t["net"] != f.balance
+            or not start <= deposit["at"] < f.first_trade_open <= t["last"] <= cut
+            or f.positions is None or any(not pos.get("open_time") or
+                not deposit["at"] < pos["open_time"] <= cut for pos in f.positions)):
+        return False
+    if any(c is not deposit and (c["type"] not in p.CHARGES or c["amount"] is None
+                                 or not deposit["at"] < c["at"] <= cut) for c in cash.unknown):
+        return False
+    return all(cov.covers(start, cut) == "verified" and p._current_history(f, cov, since=t["last"])
+               for cov in (f.closed, f.ledgers))
 
 
 def allowance(term, base):
@@ -55,7 +99,12 @@ def static_remaining(f, rules, size, standard, cash):
     term = rules.get("overall") or {}
     if mode != "static" or term.get("base") not in (None, "starting") or cash.flows:
         return None
-    if any(c["amount"] != 0 and c["type"] not in p.CHARGES for c in cash.unknown):
+    if cash.ambiguous_opening:
+        if not (firm(f.broker_name) == "fundingpips" and p._observed_program(f)
+                and reconciled_start(f, size, cash)):
+            return None
+        ref = "lower"
+    elif any(c["amount"] != 0 and c["type"] not in p.CHARGES for c in cash.unknown):
         return None
     if cash.funding and cash.funding["amount"] != size:
         return None
@@ -146,6 +195,11 @@ async def snapshot(conn, cid, f):
     windows = {} if no_daily else clocks(f, key, rules)
     out = {"connection_id": cid, "server_time": p.iso(f.now), "currency": f.currency,
            "clocks": list(windows.values()), "daily": None, "overall": None}
+    if key == "fundingpips" and windows:
+        out["clocks"] = display_clock(f)
+        out["clock_uncertain"] = not out["clocks"]
+        out["multiple_windows"] = len(windows) > 1
+        out["daily_valid_until"] = p.iso(min(end for start, end in windows))
     issued = profile.get("size") or {}
     size = p.D(issued.get("amount"))
     if (not f.currency or issued.get("currency") != f.currency or not size or not size.is_finite() or size <= 0
@@ -167,6 +221,10 @@ async def snapshot(conn, cid, f):
         profile["type"] == "master" and program in ("pipEntry", "e8Pro")
     ):
         out["overall"] = static_remaining(f, rules, size, standard, cash)
+        if out["overall"] is not None and cash.ambiguous_opening:
+            out["reconciled_start"] = True
+    if out.get("clock_uncertain"):
+        return out
     term = rules.get("dailyLoss") or {}
     base = term.get("base") or {"fundingpips": "sod_higher", "e8": "starting", "pipster": "sod_equity"}.get(key)
     ref = base if base != "starting" else rules.get("dailyFrom") or ("sod_balance" if key == "e8" else None)
@@ -174,7 +232,7 @@ async def snapshot(conn, cid, f):
         ref = "sod_higher"
     if not term or not windows or ref not in ("sod_balance", "sod_equity", "sod_higher"):
         return out
-    # A disagreement produces two clocks. Show only the smaller buffer and
+    # Other custom schedules may still differ. Use the smaller buffer and
     # only when both windows can be measured. Never roll forward an old day.
     amounts = []
     for start in dict.fromkeys(start for start, end in windows):

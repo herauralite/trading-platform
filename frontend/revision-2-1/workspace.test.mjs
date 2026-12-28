@@ -465,3 +465,23 @@ test('automatic display is scoped, expires at reset and never authorizes an aler
  const verified=read(view,snap.guardian_progress.rows)
  assert.match(ctx.rule(verified,verified.rules[0]),/100 left/)
 })
+
+test('one published clock survives the earlier daily estimate expiry',()=>{
+ const ctx=vm.createContext({esc:String,pill:String,money:String,Date:class extends Date{static now(){return now}}})
+ vm.runInContext(html.slice(html.indexOf('function rule(a,r)'),html.indexOf('function phaseProgress(')),ctx)
+ const view={connection_id:7,currency:'USD',server_time:stamp,daily:'297.15',overall:'504.99',
+   reconciled_start:true,multiple_windows:true,clocks:[{label:'FundingPips published reset',at:'2026-12-14T22:00:00Z'}]}
+ const read=end=>D.fromApi(card,profile,{...snap,risk_snapshot:{...view,daily_valid_until:end},
+   guardian_progress:{...snap.guardian_progress,rows:[]}},closed,now)
+ const a=read('2026-12-14T20:00:00Z')
+ assert.match(ctx.rule(a,a.rules[0]),/297.15 left/)
+ assert.match(ctx.rule(a,a.rules[1]),/504.99 left.*reconciled/)
+ assert.equal((ctx.resetClocks(a).match(/data-risk-end/g)||[]).length,1)
+ assert.doesNotMatch(ctx.resetClocks(a),/20:00 UTC/)
+ for(const end of [stamp,'invalid',new Date(now).toISOString()]){
+   const expired=read(end)
+   assert.equal(expired.riskSnapshot.daily,null)
+   assert.equal(expired.riskSnapshot.overall,504.99)
+   assert.match(ctx.resetClocks(expired),/22:00 UTC/)
+ }
+})
