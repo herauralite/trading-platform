@@ -60,6 +60,11 @@ async def setup(conn):
         ADD COLUMN IF NOT EXISTS profit_ms INTEGER"""))
 
 
+    if os.getenv("TALITRADE_GUARDIAN_SHADOW"):
+        from app.services import guardian_shadow
+        await guardian_shadow.setup(conn)
+
+
 def detect(rows, now, since):
     """Mirror #253 per symbol. Require the latest completed interval to be the trigger."""
     groups = defaultdict(list)
@@ -274,6 +279,9 @@ async def check():
             if getattr(exc.orig, "sqlstate", None) != "40001":
                 raise
     await monitor_open(uid)
+    if os.getenv("TALITRADE_GUARDIAN_SHADOW"):
+        from app.services import guardian_shadow
+        await guardian_shadow.run(bot.engine, uid, _FRESH, _deliver, log)
 
 
 async def notify(uid, scope, symbol, end):
