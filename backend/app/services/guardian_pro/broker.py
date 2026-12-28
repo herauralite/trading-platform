@@ -139,6 +139,9 @@ class Broker:
         _require(self._identified and self._guard is not None and self._budget is not None
                  and self._batch is None and not self._halted and not self._acting
                  and type(count) is int and 1 <= count <= 5 and type(closing) is bool)
+        if not closing:
+            # A stop batch uses the inventory fetched by account verification.
+            _require(self._inventory is not None, _CHANGED)
         costs = (("/v1/positions", "/v1/positions", "/v1/positions/{id}/close")
                  if closing else ratelimit.STOP_TICKET)
         requested = Counter(costs * count)
@@ -331,7 +334,12 @@ class Broker:
         _require(self._identified and self._guard is not None, "Broker authorization is required.")
         _require(isinstance(position, schemas.OpenPosition) and _TICKET.fullmatch(position.id))
         started = time.monotonic()
-        current = await self._current(position.id)
+        # Reuse only the initial comparison in a verified, prepaid stop batch.
+        # Never substitute this for the final inventory check or reconciliation.
+        if stop is not None and self._batch:
+            current = self._inventory.get(position.id)
+        else:
+            current = await self._current(position.id)
         _matches(position, current, position.slPrice)
         path = f"/v1/positions/{position.id}"
         if stop is not None:
@@ -356,6 +364,7 @@ class Broker:
             latest = await self._current(position.id)
             _matches(position, latest, position.slPrice)
             _require(stop < latest.currentPrice if latest.side == "BUY" else stop > latest.currentPrice, _STOP)
+            current = latest
             _require(await self._guard() is not False, "Broker authorization is required.")
         _require(time.monotonic() - started < 5, _CHANGED)
         if quote_time is not None:

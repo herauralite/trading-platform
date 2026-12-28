@@ -33,8 +33,8 @@ ENDPOINT_LIMITS_PER_MINUTE = {
     "/v1/candles": 20,
 }
 STOP_IDENTITY = ("/v1/platform-details", "/v1/account", "/v1/positions")
-STOP_TICKET = ("/v1/positions", "/v1/positions", "/v1/symbols", "/v1/quotes",
-               "/v1/positions", "/v1/positions/{id}")
+STOP_TICKET = ("/v1/symbols", "/v1/quotes", "/v1/positions/{id}",
+               "/v1/positions", "/v1/positions")
 MONITOR_ROUND = ("/v1/positions", "/v1/account-summary", "/v1/pending-orders",
                  "/v1/closed-positions", "/v1/ledgers")
 GLOBAL_PER_MINUTE_ENV = "TALITRADE_MT_API_GLOBAL_PER_MINUTE"

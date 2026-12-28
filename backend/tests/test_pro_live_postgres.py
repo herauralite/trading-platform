@@ -841,7 +841,7 @@ async def test_stop_pressure_halts_before_even_identity_reads(linked, monkeypatc
     await _arm()
     await _move(db, fake)
     budget = live.ratelimit.AccountRateBudget()
-    for _ in range(10):
+    for _ in range(11):
         budget.reserve("/v1/positions")
     monkeypatch.setattr(live.ratelimit, "budget_for", lambda _: budget)
     monkeypatch.setattr(live, "_broker", lambda *a, **kw: pytest.fail("broker contacted"))
@@ -849,7 +849,7 @@ async def test_stop_pressure_halts_before_even_identity_reads(linked, monkeypatc
     state = await live.read(OWNER, 1)
     assert state["status"] == "stopped" and "crowd out monitoring" in state["reason"]
     assert not fake.writes and await _secret(db) is None
-    assert len(budget._calls["*"]) == 10
+    assert len(budget._calls["*"]) == 11
 
 
 async def test_unavailable_stop_only_watch_is_not_advertised(linked, monkeypatch):

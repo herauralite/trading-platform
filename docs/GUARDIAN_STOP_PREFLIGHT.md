@@ -37,10 +37,12 @@ headers on a linked account.
   The margin is checked without charging it. Other callers can consume it later.
   A stale read, throttle, timeout, rejection or uncertain readback must never
   cause a blind retry. Reconcile before rearming.
-- One ticket needs three setup requests and six more for the adjustment and
-  readback. Four of the nine read positions. One full monitoring round adds five
+- One ticket needs three setup requests and five more for the adjustment and
+  readback. Three of the eight read positions. A verified batch reuses the initial inventory
+  for the preliminary comparison. It still validates the full inventory after
+  authorization, checks consent again and reconciles with a new positions read. One full monitoring round adds five
   requests including one positions read. Under local ceilings of 14 positions
-  and 30 total, more than nine prior positions reads or 16 prior total requests
+  and 30 total, more than ten prior positions reads or 17 prior total requests
   fails the margin test. Endpoint penalties can refuse a smaller batch too.
   Shadow telemetry reports local_fit for the batch and local_with_monitor for
   the batch plus margin. Neither proves provider admission.

@@ -22,7 +22,7 @@ def test_only_armed_fresh_samples():
 
 def test_shadow_reservation_never_spends_credits(monkeypatch):
     monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
-    for positions, total, fits in ((10,21,1),(11,21,0),(10,22,0),(14,26,0)):
+    for positions, total, fits in ((11,22,1),(12,22,0),(11,23,0),(14,26,0)):
         clock = [100.]
         budget = ratelimit.AccountRateBudget(clock=lambda: clock[0])
         for _ in range(6):
@@ -42,7 +42,7 @@ def test_shadow_reservation_never_spends_credits(monkeypatch):
 
 def test_monitor_margin_distinct_from_raw_fit(monkeypatch):
     monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
-    for positions, total, expected in [(9,16,(1,1)), (10,16,(1,0)), (9,17,(1,0)), (11,17,(0,0))]:
+    for positions, total, expected in [(10,17,(1,1)), (11,17,(1,0)), (10,18,(1,0)), (12,18,(0,0))]:
         budget = ratelimit.AccountRateBudget(clock=lambda: 100.)
         budget.shadow_sample()
         path = "/v1/positions"
@@ -72,8 +72,8 @@ def test_recheck_penalties_and_multi_ticket_cost(monkeypatch):
     monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
     budget = ratelimit.AccountRateBudget(clock=lambda: 100.)
     assert budget.stop_capacity(3) == (True, True)
-    assert budget.stop_capacity(4) == (True, False)
-    assert budget.stop_capacity(5) == (False, False)
+    assert budget.stop_capacity(4) == (True, True)
+    assert budget.stop_capacity(5) == (True, False)
     assert not budget._calls
     budget.penalize("/v1/quotes", 30)
     assert budget.stop_capacity(1) == (False, False)
