@@ -480,13 +480,21 @@ async def check():
         if not running(uid):
             continue
         try:
+            advisory = None
+
+            async def inspect_snapshot(conn, facts, report):
+                nonlocal advisory
+                candidate = await daily_watch(conn, uid, cid, report, facts.now, facts)
+                if candidate and candidate.source == "advisory":
+                    advisory = candidate
+
+            report=await reader.read_owned_progress(cid,uid,tz="UTC",setup_enabled=True,
+                                                    on_snapshot=inspect_snapshot)
             async with bot.engine.connect() as conn:
-                await conn.execution_options(isolation_level="REPEATABLE READ")
-                facts=await progress.gather(conn,reader,cid,uid,tz=progress.zone("UTC"),setup_enabled=True)
-                if facts is None:
-                    continue
-                report={"connection_id":cid, **progress.build(facts,"UTC")}
-                w=await daily_watch(conn,uid,cid,report,facts.now,facts)
+                now=await conn.scalar(text("SELECT clock_timestamp()"))
+            w=watch(report,cid,now)
+            if not w and advisory and advisory.equity_at <= now < advisory.expires:
+                w=advisory
             if w and w.level:
                 await dispatch(bot,uid,cid,generation,w,report["currency"])
         except Exception as exc:

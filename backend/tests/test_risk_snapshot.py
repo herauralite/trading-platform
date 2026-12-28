@@ -399,3 +399,35 @@ async def test_postgres_advisory_to_private_receipt(monkeypatch):
         send.assert_awaited_once()
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_worker_reads_advisory_in_progress_transaction(monkeypatch):
+    import sys
+    from app import services
+    from app.services import telegram_limits as alerts
+    bot = MagicMock()
+    bot.account_pass = AsyncMock()
+    monkeypatch.setitem(sys.modules, "app.services.community_bot", bot)
+    monkeypatch.setattr(services, "community_bot", bot, raising=False)
+    monkeypatch.setenv(alerts.FLAG, "123")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "fixture")
+    monkeypatch.setattr(alerts.setup,"enabled",lambda: True)
+    monkeypatch.setattr(alerts.config,"worker_enabled",lambda: True)
+    conn = bot.engine.connect.return_value.__aenter__.return_value
+    rows = MagicMock()
+    rows.all.return_value = [(17,"123",2)]
+    conn.execute = AsyncMock(side_effect=[rows, await db(0).execute()])
+    conn.scalar = AsyncMock(return_value=NOW)
+    f = advisory_facts()
+    f.equity = Decimal("9620")
+    f.positions = [{"open_time": NOW-timedelta(minutes=10)}]
+    monkeypatch.setattr(p,"gather",AsyncMock(return_value=f))
+    monkeypatch.setattr(p,"build",lambda facts,tz: {"setup":"saved","currency":"USD","server_time":p.iso(NOW)})
+    dispatch = AsyncMock()
+    monkeypatch.setattr(alerts,"dispatch",dispatch)
+    await alerts.check()
+    dispatch.assert_awaited_once()
+    assert dispatch.await_args.args[4].source == "advisory"
+    assert dispatch.await_args.args[4].level == 2
+    conn.execution_options.assert_awaited_once_with(isolation_level="REPEATABLE READ")
