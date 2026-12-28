@@ -423,3 +423,28 @@ def test_account_blocks_use_telegram_utf16_offsets():
     assert spans == [("bold", "TaliTrade · Accounts"), ("bold", "🟢 Test · ••0001"),
                      ("code", "Equity: 12.50 USD"), ("italic", "◷  12:00 UTC")]
     assert "Never paste" in menu.GUIDE
+
+
+def test_pause_drill_private_reply_never_rearms_account(monkeypatch):
+    from types import SimpleNamespace
+    from app.services import guardian_pause_drill as drill
+    clock = [1000.5]
+    monkeypatch.setattr(drill, "time", SimpleNamespace(time=lambda: clock[0]))
+    monkeypatch.setattr(drill, "_pending", None)
+    monkeypatch.setattr(drill.shadow, "session", lambda: ("9999", 950))
+    monkeypatch.setattr(guardian_alerts, "rearm", AsyncMock(return_value="normal rearm"))
+    base = {"chat": {"type": "private", "id": 1234}, "from": {"id": 1234},
+            "message_id": 20, "date": 1000, "text": "/guardian_pause_test"}
+    assert webhook({"message": dict(base, chat={"type": "group", "id": 1234})}) == {"ok": True}
+    assert drill._pending is None
+    alert = webhook({"message": base})
+    assert alert["method"] == "sendMessage" and "TEST ONLY" in alert["text"]
+    clock[0] += 2
+    request = dict(base, message_id=22, date=1002, text="/guardian_rearm")
+    assert "No change" in webhook({"message": request})["text"]
+    request["reply_to_message"] = {"from": {"is_bot": True}, "message_id": 21, "text": alert["text"]}
+    assert "Simulated 110" in webhook({"message": request})["text"]
+    assert "No matching" in webhook({"message": request})["text"]
+    guardian_alerts.rearm.assert_not_awaited()
+    command("/guardian_rearm")
+    guardian_alerts.rearm.assert_awaited_once()
