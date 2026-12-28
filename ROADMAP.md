@@ -164,6 +164,16 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-28 UTC · Guardian stop change capacity
+
+**HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `26ced6ffccd7b0c43bcd1aa89f7364b8db6fc019`, based on #364 at `715b0529`. Backend and docs only. Needs a non-Claude review. No merge, deployment, activation or provider contact.
+
+- **Request capacity: solved in synthetic tests, one change at a time.** Stop changes reuse the worker's position polls. A change costs five requests and no positions reads (was eight and three). Ceilings, cadence and freshness limits are unchanged. In 1,200 seeded ten-minute schedules #364 admitted 0 of 206,556 checks and charts displaced 34 position polls. #365 admitted 6,576 changes, waited 32 s at worst and displaced none. A constant backlog moves about one change a minute, 76 s at worst.
+- **Simultaneous stop edits: blocked.** The pages reviewed document no conditional update, revision, tighten-only rule or event stream. The platform's trailing stop has no documented Trader API field. In 375 simulated account-hours, unconditional writes overwrote a tighter manual stop 3 times in 1,267. An invented compare-and-set brought that to 0. Three adapter locks still refuse every production stop change.
+- Also fixed: imports refused execution's own quotes, live watches lost fast polling during imports, and a full budget ended the watch at once.
+- Checks on that commit: six hosted workflows and Vercel passed. PostgreSQL 16 and 18 each passed 1,867 with two skips. Local PostgreSQL 16 also passed on Python 3.13. 44 of 44 targeted mutants were caught.
+- **Remaining:** independent review of #365. The founder reviews and sends the [drafted provider inquiry](https://github.com/herauralite/trading-platform/blob/26ced6ffccd7b0c43bcd1aa89f7364b8db6fc019/docs/GUARDIAN_PROVIDER_INQUIRY.md) and reads the account-wide request limit in the API access view. Private stop-tightening acceptance stays NO-GO until a server-side guarantee is demonstrated.
+
 ### 2026-12-27 Pacific · Automatic Risk Center
 
 **Private daily loss advisories [#356](https://github.com/herauralite/trading-platform/pull/356)** · Codex · `67bbcd451db5fcb464f5e870969f3d4128984a2c`. Owner approved #356 alone after five successful workflows. PostgreSQL passed 1,335 tests with two skips. An earlier verified scan regression was fixed. The browser history expiry test passed on rerun at the same head. Railway and Vercel deployed merge `0c75a7f1995701f714e9c7ddcb0075ea0d906ab7`. Signed-in Home and Risk Center showed estimated daily loss warnings on for the ongoing evaluation. The required execution account list remains absent.
