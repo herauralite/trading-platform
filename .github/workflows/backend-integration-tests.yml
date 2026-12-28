@@ -12,11 +12,17 @@ permissions:
 
 jobs:
   pytest-postgres:
+    # 16 keeps the original check name. 18 is the major version production runs on.
+    name: pytest-postgres${{ matrix.postgres != '16' && format('-{0}', matrix.postgres) || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "18"]
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
