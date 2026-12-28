@@ -15,6 +15,12 @@ pytestmark = pytest.mark.asyncio
 LIMITS = {"US30": (Decimal("0.25"), Decimal("2"))}
 
 
+class SimulatedBroker(Broker):
+    """Retain the protocol test suite against an intercepted transport only."""
+    def supports_atomic_stop(self):
+        return isinstance(self._http._transport, httpx.MockTransport)
+
+
 class Fixture:
     def __init__(self, side="BUY"):
         self.position = position("P1", side=side, slPrice=38990 if side == "BUY" else 39010,
@@ -61,7 +67,7 @@ class Fixture:
         return httpx.Response(204)
 
     def broker(self, **opts):
-        return Broker(TOKEN_A, transport=httpx.MockTransport(self.handle),
+        return SimulatedBroker(TOKEN_A, transport=httpx.MockTransport(self.handle),
                       **dict({"limits": LIMITS, "guard": self.guard}, **opts))
 
 
@@ -323,3 +329,28 @@ async def test_new_ticket_during_preflight_prevents_batch():
         with pytest.raises(BrokerError):
             await b.close(f.expected, uuid.uuid4())
     assert f.writes == []
+
+
+@pytest.mark.parametrize("side,manual", [("BUY", 39006), ("SELL", 38994)])
+@pytest.mark.parametrize("late_edit", [False, True])
+async def test_real_adapter_blocks_unconditional_stop(side, manual, late_edit):
+    f = Fixture(side)
+    checks = 0
+
+    async def guard():
+        nonlocal checks
+        checks += 1
+        if late_edit and checks == 2:
+            f.position["slPrice"] = manual
+        return True
+
+    original = f.position["slPrice"]
+    async with Broker(TOKEN_A, limits=LIMITS, guard=guard,
+                      transport=httpx.MockTransport(f.handle)) as client:
+        await client.identity()
+        position, = await client.positions()
+        with pytest.raises(BrokerError, match="Stop changes unavailable"):
+            await client.tighten(position, Decimal("39000"))
+    assert checks == 2
+    assert not f.writes
+    assert f.position["slPrice"] == (manual if late_edit else original)

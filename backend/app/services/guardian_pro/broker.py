@@ -88,6 +88,13 @@ def _matches(a, b, stop):
 
 
 class Broker:
+    # No deploy flag or account approval can make an unconditional PATCH safe.
+    # A future provider implementation must validate the actual outgoing request
+    # against a documented atomic precondition before enabling this capability.
+    @staticmethod
+    def supports_atomic_stop():
+        return False
+
     def __init__(self, token: str, *, budget=None, limits=None, guard=None, transport=None):
         _require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._~-]{20,4096}", token),
                  "Invalid Match-Trader token.")
@@ -185,6 +192,9 @@ class Broker:
         url = request.url
         _require(url.scheme == "https" and url.host == "trader-api.match-trader.com" and url.port is None)
         if write:
+            if request.method == "PATCH":
+                _require(self.supports_atomic_stop() is True,
+                         "Stop changes unavailable. Broker cannot verify the previous stop.")
             _require(self._acting and self._identified and self._guard is not None and not url.query
                      and _permitted(request))
         else:
