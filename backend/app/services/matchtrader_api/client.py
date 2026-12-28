@@ -120,6 +120,7 @@ class MatchTraderApiClient:
             raise ValueError(f"path not allowed: {path}")
         if self._budget is not None:
             self._budget.reserve(path, low_priority=low_priority and not live, live=live)  # counts failures too
+            asked = self._budget._clock()       # before the request leaves
         request = self._http.build_request("GET", path, params=params, headers={"Authorization": f"Bearer {self.__token.reveal()}"})
         started = time.monotonic()
         try:
@@ -144,9 +145,12 @@ class MatchTraderApiClient:
         status = response.status_code
         if status == 200:
             try:
-                return json.loads(body.decode("utf-8"))
+                parsed = json.loads(body.decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 raise ContractError(path, status, "invalid_json") from None
+            if path == "/v1/positions" and not params and self._budget is not None:
+                self._budget.feed.publish(asked, bytes(body))
+            return parsed
         problem_type = None
         try:  # RFC 9457 problem details: branch on status + stable ``type``, never on ``detail`` prose
             parsed = json.loads(body.decode("utf-8"))

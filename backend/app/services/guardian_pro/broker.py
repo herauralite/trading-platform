@@ -30,6 +30,8 @@ _CHANGED = "The position changed. Review the account before restarting."
 _UNKNOWN = "Action unconfirmed. Check the position in Match-Trader before restarting."
 _INVALID = "Could not verify the latest broker data."
 _STOP = "Could not verify a tighter stop at the current quote."
+# Longest wait for a worker poll: before a write (nothing sent yet), and to confirm one.
+_POLL_WAIT, _READBACK_WAIT = 8.0, 12.0
 _TICKET = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _READS = frozenset(("/v1/platform-details", "/v1/account", "/v1/account-summary",
                     "/v1/positions", "/v1/symbols", "/v1/quotes"))
@@ -80,6 +82,37 @@ def _permitted(request):
         return False
 
 
+def _decode(raw):
+    data = json.loads(raw, parse_float=Decimal, object_pairs_hook=_unique,
+                      parse_constant=lambda _: _require(False))
+    _require(isinstance(data, dict))
+    return data
+
+
+def _open_positions(data):
+    rows = data.get("positions")
+    _require(isinstance(rows, list))
+    ids = set()
+    for row in rows:
+        _require(isinstance(row, dict))
+        ticket, symbol = row.get("id"), row.get("symbol")
+        _require(isinstance(ticket, str) and _TICKET.fullmatch(ticket) and ticket not in ids)
+        ids.add(ticket)
+        _require(isinstance(symbol, str) and 0 < len(symbol) <= 128 and symbol.strip() == symbol
+                 and symbol.isprintable() and row.get("side") in ("BUY", "SELL")
+                 and type(row.get("openTime")) is int and 0 < row["openTime"] <= int(time.time()*1000))
+        for key in ("volume", "openPrice", "currentPrice"):
+            _amount(row.get(key))
+        for key in ("slPrice", "tpPrice", "trailingDistance"):
+            _require(key in row)
+            if row[key] is not None:
+                _amount(row[key], zero=True)
+    try:
+        return schemas.parse_envelope(data, "positions", schemas.OpenPosition)
+    except schemas.ContractViolation:
+        raise BrokerError(_INVALID) from None
+
+
 def _matches(a, b, stop):
     _require(b is not None and a.id == b.id and a.symbol == b.symbol and a.side == b.side
              and a.openTime == b.openTime and a.openPrice == b.openPrice and a.volume == b.volume
@@ -105,7 +138,9 @@ class Broker:
         # Independent send-time check for the actual serialized precondition.
         return False
 
-    def __init__(self, token: str, *, budget=None, limits=None, guard=None, transport=None):
+    def __init__(self, token: str, *, budget=None, limits=None, guard=None, transport=None,
+                 shared=False, exits=True):
+        """``shared`` takes positions from the worker's polls. ``exits=False`` refuses every close at send."""
         _require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._~-]{20,4096}", token),
                  "Invalid Match-Trader token.")
         self._http = httpx.AsyncClient(
@@ -119,6 +154,12 @@ class Broker:
         self._guard = guard
         self._identified = False
         self._halted = self._acting = False
+        self._exits = exits is True
+        self._feed = None
+        if shared:
+            _require(budget is not None and exits is False)
+            self._feed = budget.feed
+        self._since = 0.0
         self._batch = None
         self._credits = Counter()
         self._available = {}
@@ -142,6 +183,9 @@ class Broker:
         if not closing:
             # A stop batch uses the inventory fetched by account verification.
             _require(self._inventory is not None, _CHANGED)
+        if self._feed is not None:
+            _require(count == 1 and not closing)
+            return self._reserve_shared()
         costs = (("/v1/positions", "/v1/positions", "/v1/positions/{id}/close")
                  if closing else ratelimit.STOP_TICKET)
         requested = Counter(costs * count)
@@ -160,6 +204,18 @@ class Broker:
             raise BrokerError("Broker request budget cannot cover all positions.") from None
         self._credits = requested
         self._batch = (closing, time.monotonic())
+
+    def _reserve_shared(self):
+        requested = Counter(ratelimit.STOP_SHARED)
+        self._check_capacity(requested + Counter(ratelimit.MONITOR_ROUND))
+        try:
+            self._budget.reserve_shared()
+        except ratelimit.BudgetExhausted:
+            self._halted = True
+            raise BrokerError("Broker request budget cannot cover all positions.") from None
+        self._credits = requested
+        self._batch = (False, time.monotonic())
+        self._since = self._budget._clock()
 
     @contextmanager
     def _attempt(self, *, closing):
@@ -213,6 +269,8 @@ class Broker:
             if request.method == "PATCH":
                 _require(self.supports_atomic_stop() is True and self._verified_condition(request) is True,
                          "Stop changes unavailable. Broker cannot verify the previous stop.")
+            else:
+                _require(self._exits, "This session can only tighten stops.")
             _require(self._acting and self._identified and self._guard is not None and not url.query
                      and _permitted(request))
         else:
@@ -244,10 +302,7 @@ class Broker:
                 async for chunk in response.aiter_bytes():
                     raw.extend(chunk)
                     _require(len(raw) <= client.MAX_RESPONSE_BYTES)
-                data = json.loads(raw, parse_float=Decimal, object_pairs_hook=_unique,
-                                  parse_constant=lambda _: _require(False))
-                _require(isinstance(data, dict))
-                return data
+                return _decode(raw)
         except BrokerError:
             raise
         except Exception:
@@ -294,36 +349,38 @@ class Broker:
             raise BrokerError(_INVALID) from None
 
     async def positions(self) -> list[schemas.OpenPosition]:
-        positions = await self._positions(reserved=False)
+        if self._feed is not None:
+            # One recent poll. The final check below never reuses it.
+            positions = (await self._poll(self._budget._clock() - _POLL_WAIT, _POLL_WAIT))[1]
+        else:
+            positions = await self._positions(reserved=False)
         self._inventory = {p.id: p for p in positions}
         return positions
 
     async def _positions(self, *, reserved):
         data = await self._get("/v1/positions", reserved=reserved)
-        rows = data.get("positions")
-        _require(isinstance(rows, list))
-        ids = set()
-        for row in rows:
-            _require(isinstance(row, dict))
-            ticket, symbol = row.get("id"), row.get("symbol")
-            _require(isinstance(ticket, str) and _TICKET.fullmatch(ticket) and ticket not in ids)
-            ids.add(ticket)
-            _require(isinstance(symbol, str) and 0 < len(symbol) <= 128 and symbol.strip() == symbol
-                     and symbol.isprintable() and row.get("side") in ("BUY", "SELL")
-                     and type(row.get("openTime")) is int and 0 < row["openTime"] <= int(time.time()*1000))
-            for key in ("volume", "openPrice", "currentPrice"):
-                _amount(row.get(key))
-            for key in ("slPrice", "tpPrice", "trailingDistance"):
-                _require(key in row)
-                if row[key] is not None:
-                    _amount(row[key], zero=True)
+        return _open_positions(data)
+
+    async def _poll(self, moment, wait):
         try:
-            return schemas.parse_envelope(data, "positions", schemas.OpenPosition)
-        except schemas.ContractViolation:
+            reading = await self._feed.after(moment, wait)
+        except TimeoutError:
+            raise BrokerError(_INVALID) from None
+        return reading, self._read(reading)
+
+    @staticmethod
+    def _read(reading):
+        try:
+            return _open_positions(_decode(reading.body))
+        except (ValueError, TypeError, RecursionError):
             raise BrokerError(_INVALID) from None
 
     async def _current(self, ticket, *, reserved=False):
-        actual = {p.id: p for p in await self._positions(reserved=reserved)}
+        return self._unchanged(ticket, await self._positions(reserved=reserved))
+
+    def _unchanged(self, ticket, positions):
+        """The whole inventory must still match, not only the ticket being changed."""
+        actual = {p.id: p for p in positions}
         if self._inventory is not None:
             _require(actual.keys() == self._inventory.keys(), _CHANGED)
             for key, prior in self._inventory.items():
@@ -395,18 +452,72 @@ class Broker:
     async def tighten(self, position: schemas.OpenPosition, stop: Decimal) -> Decimal:
         """Round toward tighter protection. Tick and minimum distance are approved price units."""
         with self._attempt(closing=False):
+            if self._feed is not None:
+                _require(self._batch is not None)
+                return await self._tighten_shared(position, stop)
             rounded, stamp = await self._target(position, stop)
             await self._apply(position, stop=rounded, quote_time=stamp)
             return rounded
 
+    async def _tighten_shared(self, position, stop):
+        """The same checks as _apply, with the worker's polls as final inventory and readback.
+
+        The final poll must start after this change was authorized and charged.
+        Quote and consent come after that poll, so the wait never ages them.
+        """
+        clock = self._budget._clock
+        rules = await self._instrument(position)
+        reading, rows = await self._poll(self._since, _POLL_WAIT)
+        latest = self._unchanged(position.id, rows)
+        _matches(position, latest, position.slPrice)
+        target, stamp = await self._quoted(position, stop, rules)
+
+        def tightens(row):
+            _require(row.slPrice and row.slPrice > 0 and not row.trailingDistance and
+                     (row.slPrice < target < row.currentPrice if row.side == "BUY"
+                      else row.slPrice > target > row.currentPrice), _STOP)
+
+        tightens(latest)
+        bucket = "/v1/positions/{id}"
+        self._reserve(bucket)
+        _require(await self._guard() is not False, "Broker authorization is required.")
+        newer = self._feed.newest()
+        if newer is not None and newer.started > reading.started:
+            # Another poll landed during the quote or consent check. It costs nothing to respect it.
+            reading = newer
+            latest = self._unchanged(position.id, self._read(newer))
+            _matches(position, latest, position.slPrice)
+            tightens(latest)
+        _require(0 <= clock() - reading.started < 5, _CHANGED)
+        _require(0 <= int(time.time()*1000) - stamp < 5000, _STOP)
+        request = self._stop_request(position, target)
+        _require(request.method == "PATCH" and request.url.path == f"/v1/positions/{position.id}", _STOP)
+        await self._exchange(request, bucket, write=True)
+        written = clock()
+        self._inventory[position.id] = latest.model_copy(update={"slPrice": target})
+        try:
+            _, rows = await self._poll(written, _READBACK_WAIT)
+            self._unchanged(position.id, rows)      # compares against the target recorded above
+        except BrokerError:
+            raise BrokerError(_UNKNOWN) from None
+        return target
+
     async def _target(self, position, stop):
-        _require(isinstance(position, schemas.OpenPosition) and type(stop) is Decimal)
+        _require(type(stop) is Decimal)
+        return await self._quoted(position, stop, await self._instrument(position))
+
+    async def _instrument(self, position):
+        _require(isinstance(position, schemas.OpenPosition))
+        spec = self._limits.get(position.symbol)
+        _require(isinstance(spec, tuple) and len(spec) == 2 and all(type(d) is Decimal for d in spec), _STOP)
+        return _one(await self._get("/v1/symbols", position.symbol), "symbols", position.symbol)
+
+    async def _quoted(self, position, stop, rules):
+        _require(type(stop) is Decimal)
         _amount(stop)
         symbol = position.symbol
-        spec = self._limits.get(symbol)
-        _require(isinstance(spec, tuple) and len(spec) == 2 and all(type(d) is Decimal for d in spec), _STOP)
+        spec = self._limits[symbol]
         tick, distance = _amount(spec[0]), _amount(spec[1], zero=True)
-        rules = _one(await self._get("/v1/symbols", symbol), "symbols", symbol)
         precision = rules.get("pricePrecision")
         _require(type(precision) is int and 0 <= precision <= 12 and rules.get("sessionOpen") is True, _STOP)
         quote = _one(await self._get("/v1/quotes", symbol), "quotes", symbol)

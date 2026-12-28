@@ -1470,3 +1470,27 @@ def test_guardian_immediate_close(ctx, monkeypatch):
         assert "Both re-entries took 90s or less" in sent[0] and "No orders blocked" in sent[0]
 
     run_db(ctx, scenario)
+
+
+@pytest.mark.parametrize("watching", [False, True])
+def test_live_stop_watch_keeps_fast_polls_during_an_import(ctx, monkeypatch, watching):
+    from datetime import datetime, timezone
+    from app.services.matchtrader_api import ratelimit, store as store_module
+    c = ctx
+
+    async def state(store, opened):
+        return dict(observed=datetime.now(timezone.utc), catchup=True, shadow_priority=False, sizes={},
+                    summary_at=None, history_at=None, ledgers_at=None)
+
+    async def scenario():
+        cid = (await connect(c)).json()["connection"]["id"]
+        monkeypatch.setattr(store_module, "guardian_state", state)
+        key, = await q(c, "SELECT platform_host||'|'||external_login FROM mtapi_connections WHERE id=:id", id=cid)
+        budget = ratelimit.budget_for(key[0])
+        if watching:
+            budget.watch_execution()
+        await worker.run_due_once(c.store, client_factory=c.factory)
+        (wait,), = await q(c, "SELECT extract(epoch FROM next_live_sync_at-now()) FROM mtapi_connections WHERE id=:id", id=cid)
+        assert (float(wait) < 7) is watching and budget.fast_polling() is watching
+
+    run_db(c, scenario)

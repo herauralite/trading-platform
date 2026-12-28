@@ -17,7 +17,10 @@ from copy import deepcopy
 import os
 import random
 import time
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
+
+from app.services.matchtrader_api import config
+from app.services.matchtrader_api.position_feed import PositionFeed
 
 ENDPOINT_LIMITS_PER_MINUTE = {
     "/v1/platform-details": 10,
@@ -35,6 +38,9 @@ ENDPOINT_LIMITS_PER_MINUTE = {
 STOP_IDENTITY = ("/v1/platform-details", "/v1/account", "/v1/positions")
 STOP_TICKET = ("/v1/symbols", "/v1/quotes", "/v1/positions/{id}",
                "/v1/positions", "/v1/positions")
+# With the worker's own position polls as inventory, final check and readback.
+STOP_SHARED = STOP_TICKET[:3]
+HISTORY_READS = ("/v1/closed-positions", "/v1/ledgers")
 MARKET_READS = ("/v1/symbols", "/v1/quotes", "/v1/candles")
 MONITOR_ROUND = ("/v1/positions", "/v1/account-summary", "/v1/pending-orders",
                  "/v1/closed-positions", "/v1/ledgers")
@@ -44,6 +50,7 @@ HEADROOM = 0.7          # use at most 70% of a documented endpoint budget
 BACKFILL_SHARE = 0.5    # low-priority callers may use at most half of the usable budget
 LIVE_SHARE = 0.8        # a live chart feed may use up to 80%: account sync always keeps the last fifth
 WINDOW_SECONDS = 60.0
+EXECUTION_SECONDS = 15.0        # a live watch renews this every few seconds; it lapses by itself
 
 
 class BudgetExhausted(Exception):
@@ -60,6 +67,9 @@ class AccountRateBudget:
         self._fast_until = self._catchup_until = self._shadow_until = 0.0
         self._calls: dict[str, deque] = defaultdict(deque)
         self._blocked_until: dict[str, float] = {}
+        self._remaining: dict[str, tuple[float, int]] = {}      # last provider count, and when
+        self._execution_until = self._wanted_until = self._near_until = 0.0
+        self.feed = PositionFeed(clock)
 
     def set_fast_monitor(self, active: bool, *, catchup=False, shadow=False) -> None:
         # Expires automatically if polling stops, including disconnect or revocation.
@@ -82,6 +92,19 @@ class AccountRateBudget:
             until = self._blocked_until.get(key, 0.0)
             if until > now:
                 raise BudgetExhausted(path, until - now)
+        if (low_priority or live) and now < self._execution_until:
+            # A live stop watch comes before charts and imports. They wait while an adjustment is
+            # waiting for room, and otherwise may only use what the coming minute of polls leaves.
+            # Close to a trigger they also leave the whole next adjustment free.
+            if now < self._wanted_until:
+                raise BudgetExhausted(path, self._wanted_until - now)
+            held = HISTORY_READS + (STOP_IDENTITY[:2] + STOP_SHARED if now < self._near_until else ())
+            if now < self._fast_until and not self._monitoring_fits((path,) + held):
+                raise BudgetExhausted(path, config.FAST_OPEN_SECONDS)
+        elif path in HISTORY_READS and now < min(self._execution_until, self._fast_until):
+            # Routine history can wait one poll. A position poll cannot.
+            if not self._monitoring_fits((path,), ("/v1/positions",)):
+                raise BudgetExhausted(path, config.FAST_OPEN_SECONDS)
         calls = self._trim(path, now)
         everything = self._trim("*", now)
         usable = max(1, int(ENDPOINT_LIMITS_PER_MINUTE.get(path, 10) * HEADROOM))
@@ -107,8 +130,9 @@ class AccountRateBudget:
             history = self._trim("shadow_history", now)
             if len(history) >= 2:
                 raise BudgetExhausted(path, WINDOW_SECONDS - (now - history[0]))
-        if now < self._catchup_until and path in MARKET_READS:
-            # Leave backfill room even if the user is watching a live chart.
+        if now < self._catchup_until and (low_priority or live) and path in MARKET_READS:
+            # Leave backfill room even if the user is watching a live chart. Execution reads are not
+            # charts: capping them here refused every stop change for as long as an import ran.
             share = min(share, 0.4)
         if now < self._shadow_until and (low_priority or live) and path in MARKET_READS:
             # A cold chart can spend its whole share before the first minute
@@ -132,10 +156,100 @@ class AccountRateBudget:
 
     def has_room(self) -> bool:
         """Whether an optional account read still leaves the last fifth for the required ones."""
-        return len(self._trim("*", self._clock())) < int(global_limit_per_minute() * LIVE_SHARE)
+        now = self._clock()
+        return now >= self._wanted_until and len(self._trim("*", now)) < int(global_limit_per_minute() * LIVE_SHARE)
+
+    # ── live stop watch: capacity without extra position reads ───────────────
+    def watch_execution(self, *, near: bool = False) -> None:
+        """Called by an active stop watch. Shares position polls and puts optional reads behind it.
+        ``near`` also reserves the next adjustment, because a trade is close to moving its stop."""
+        self._execution_until = self._clock() + EXECUTION_SECONDS
+        self._near_until = self._execution_until if near else 0.0
+        self.feed.want(EXECUTION_SECONDS)
+
+    def watching(self) -> bool:
+        return self._clock() < self._execution_until
+
+    def fast_polling(self) -> bool:
+        return self._clock() < self._fast_until
+
+    def plan_adjustment(self, count: int) -> str | None:
+        """How ``count`` stop changes fit now without costing a monitoring read, or None to wait.
+        Shared polls carry one change at a time.
+
+        ``shared`` uses the worker's fast polls. At that cadence a separate position read never fits.
+        ``direct`` is the original batch with its own three position reads, for slower polling.
+        """
+        if type(count) is not int or not 1 <= count <= 5:
+            return None
+        if self.fast_polling():
+            calls, mode = STOP_IDENTITY[:2] + STOP_SHARED, "shared"
+            fits = (count == 1 and self.feed.newest() is not None and self._monitoring_fits(calls)
+                    # The final check and the readback are two coming polls.
+                    and self._provider_allows(calls + ("/v1/positions",) * 2))
+        else:
+            calls, mode = STOP_IDENTITY + STOP_TICKET * count, "direct"
+            fits = self.stop_capacity(count)[1] and self._provider_allows(calls)
+        if fits:
+            self._wanted_until = 0.0
+            return mode
+        self._wanted_until = self._clock() + EXECUTION_SECONDS
+        return None
+
+    def reserve_shared(self) -> None:
+        """Charge the three requests of one shared change at once, or none of them."""
+        calls = STOP_SHARED
+        if not (self.fast_polling() and self._monitoring_fits(calls)
+                and self._provider_allows(calls + ("/v1/positions",) * 2)):
+            raise BudgetExhausted("*", config.FAST_OPEN_SECONDS)
+        for path in calls:
+            self.reserve(path)
+
+    def _monitoring_fits(self, calls, routes=MONITOR_ROUND) -> bool:
+        """Whether every monitoring read of the next minute is still admitted after ``calls``.
+
+        Replays the open-position schedule at its fastest against a copy of the real counters.
+        History is assumed due at the first poll, which covers any phase of the routine pass.
+        """
+        trial, now = deepcopy(self), self._clock()
+        trial._clock = lambda: now
+        trial._execution_until = 0.0        # count only, without asking this question again
+        step, full = config.FAST_OPEN_SECONDS, config.FAST_FULL_SECONDS
+        last = {path: (trial._calls[path] or (0.0,))[-1] for path in MONITOR_ROUND}
+        last["/v1/closed-positions"] = last["/v1/ledgers"] = float("-inf")
+        end, polls = now + WINDOW_SECONDS, max(now, last["/v1/positions"] + step)
+        try:
+            for path in calls:
+                trial.reserve(path)
+            while polls <= end:
+                now = polls             # moves the copy's clock, never the real one
+                for path in routes:
+                    if path == "/v1/positions" or now - last[path] >= full:
+                        trial.reserve(path)
+                        last[path] = now
+                polls += step
+        except BudgetExhausted:
+            return False
+        return True
+
+    def _provider_allows(self, calls) -> bool:
+        """Last reported provider counts, less our calls since. They can only refuse, never grant.
+
+        Other clients of the same account spend these too. No report means nothing is known.
+        """
+        now, needs = self._clock(), Counter(calls)
+        needs["*"] = len(calls) + len(MONITOR_ROUND)
+        for key, need in needs.items():
+            at, left = self._remaining.get(key, (float("-inf"), 0))
+            if now - at < WINDOW_SECONDS and left - sum(t > at for t in self._calls[key]) < need:
+                return False
+        return True
 
     def observe_headers(self, path: str, remaining_endpoint: int | None, remaining_global: int | None) -> None:
         now = self._clock()
+        for key, left in ((path, remaining_endpoint), ("*", remaining_global)):
+            if left is not None:
+                self._remaining[key] = (now, left)
         if path == "/v1/positions" and now < self._sample_until:
             self._position_headers = (now, remaining_endpoint, remaining_global)
         if remaining_endpoint is not None and remaining_endpoint <= 0:

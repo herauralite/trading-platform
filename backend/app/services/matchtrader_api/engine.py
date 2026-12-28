@@ -325,9 +325,12 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
             fast = await guardian_state(store, opened) if schedule else None
             if schedule:
                 catchup = bool(fast and fast["catchup"])
-                if catchup and not fast.get("shadow_priority"):
+                # A live stop watch needs the same protected polling as a shadow session, which is always
+                # off while execution is on. Routine polls during an import would starve it of samples.
+                priority = bool(fast and (fast.get("shadow_priority") or budget.watching()))
+                if catchup and not priority:
                     fast = None
-                if fast and fast.get("shadow_priority"):
+                if fast and priority:
                     budget.set_fast_monitor(True, catchup=catchup, shadow=True)
                 else:
                     budget.set_fast_monitor(bool(fast), catchup=catchup)

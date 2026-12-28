@@ -1,0 +1,410 @@
+"""Randomized stop-change stress in virtual time. No network, database, credentials or real accounts.
+
+    cd backend && python -m tests.stress_shared_stop [seeds] [minutes] [unconditional|conditional]
+
+The real limiter, read client and execution adapter run against a stateful simulated broker that enforces its
+own sliding limits. Prices move, a person edits stops and take-profits, replies are slow, overlap, fail or
+arrive after a timeout, other clients spend the same account's requests, and charts and imports compete.
+``conditional`` adds an INVENTED compare-and-set header to show what a provider guarantee would change.
+Match-Trader documents no such header. Several accounts share each run to check isolation.
+"""
+import asyncio
+from collections import Counter, deque
+from decimal import Decimal
+import json
+import random
+import sys
+from types import SimpleNamespace
+
+import httpx
+
+from app.services.guardian_pro import broker as adapter, policy
+from app.services.matchtrader_api import client as reader, ratelimit, read_models
+from tests.mt_fakes import position
+from tests.test_pro_broker import SimulatedBroker
+
+POS, SUMMARY, PENDING, CLOSED, LEDGERS = ratelimit.MONITOR_ROUND
+EPOCH = 1_800_000_000
+LIMITS = {"US30": (Decimal("0.25"), Decimal("2"))}
+RULES = dict(policy.DEFAULTS, buffer=False, profit=False)
+SHARED = hasattr(ratelimit.AccountRateBudget, "plan_adjustment")
+
+
+class VirtualLoop(asyncio.SelectorEventLoop):
+    """Jumps to the next timer instead of sleeping."""
+    def __init__(self):
+        super().__init__()
+        self.now, select = 1000.0, self._selector.select
+
+        def jump(timeout=None):
+            events = select(0)
+            if not events:
+                if timeout is None:
+                    raise RuntimeError("deadlock: nothing left to wait for")
+                self.now += max(timeout, 0)
+            return events
+
+        self._selector.select = jump
+
+    def time(self):
+        return self.now
+
+
+class Account:
+    """The broker's side. A list or change takes effect halfway through its latency."""
+    def __init__(self, number, seed, loop, conditional):
+        self.rnd, self.loop, self.conditional = random.Random(seed * 101 + number), loop, conditional
+        self.token = f"synthetic-account-{number}-token"
+        self.number, self.opened, self.trades, self.edited = number, 0, {}, {}
+        self.price, self.drift = 39000.0, self.rnd.uniform(-4, 4)
+        self.calls, self.stats, self.external = {}, Counter(), self.rnd.choice((0, 0, 0, 6))
+        self.faulty = self.rnd.random() < 0.5
+        self.total_limit = self.rnd.choice((40, 60, 120))
+        self.writes, self.newest_list, self.revoked_at = [], 0.0, None
+
+    def _count(self, path):
+        now = self.loop.time()
+        bucket = "PATCH" if path.startswith("/v1/positions/") else path
+        limit = 60 if bucket == "PATCH" else ratelimit.ENDPOINT_LIMITS_PER_MINUTE.get(bucket, 60)
+        for key, cap in ((bucket, limit), ("*", self.total_limit)):
+            calls = self.calls.setdefault(key, deque())
+            while calls and now - calls[0] >= 60:
+                calls.popleft()
+            if len(calls) >= cap:
+                return None, 60 - (now - calls[0])
+        self.calls[bucket].append(now)
+        self.calls["*"].append(now)
+        return {"X-RateLimit-Remaining-Endpoint": str(limit - len(self.calls[bucket])),
+                "X-RateLimit-Remaining-Global": str(self.total_limit - len(self.calls["*"]))}, 0
+
+    async def handle(self, request):
+        assert request.headers["Authorization"] == "Bearer " + self.token
+        path, rnd = request.url.path, self.rnd
+        delay = rnd.uniform(0.05, 0.6)
+        if self.faulty and rnd.random() < 0.05:
+            delay = rnd.uniform(1, 9)
+        await asyncio.sleep(delay / 2)
+        headers, retry = self._count(path)
+        if headers is None:
+            self.stats["provider_429"] += 1
+            return httpx.Response(429, headers={"Retry-After": str(int(retry) + 1), "X-RateLimit-Remaining-Endpoint": "0"})
+        if self.faulty and rnd.random() < 0.03:
+            fault = rnd.choice((500, 503, "lost", "lost", 403 if request.method == "PATCH" else 500))
+            self.stats["faults"] += 1
+            if fault == "lost" and request.method == "PATCH":
+                # The change can still land after the caller has given up.
+                self.loop.call_later(rnd.uniform(0, 8), self._apply, request)
+            if fault == "lost":
+                await asyncio.sleep(3)
+                raise httpx.ReadTimeout("synthetic")
+            return httpx.Response(fault, headers=headers)
+        if request.method == "GET":
+            body = self._read(path)
+            at = self.loop.time()
+            await asyncio.sleep(delay / 2)
+            if path == POS:
+                self.newest_list = max(self.newest_list, at)
+            return httpx.Response(200, json=body, headers=headers)
+        status = self._apply(request)
+        await asyncio.sleep(delay / 2)
+        return httpx.Response(status, headers=headers)
+
+    def _read(self, path):
+        now = self.loop.time()
+        return {
+            POS: {"positions": [dict(t) for t in self.trades.values()]},
+            "/v1/platform-details": dict(platformUrl="https://example.invalid", brokerName="Synthetic"),
+            "/v1/account": dict(login="1", accessRight="FULL", accountType="DEMO", currency="USD"),
+            SUMMARY: dict(balance=1, equity=1), PENDING: dict(pendingOrders=[]), CLOSED: dict(closedPositions=[]),
+            LEDGERS: dict(ledgers=[]), "/v1/candles": dict(candles=[]),
+            "/v1/symbols": dict(symbols=[dict(symbol="US30", pricePrecision=2, sessionOpen=True)]),
+            "/v1/quotes": dict(quotes=[dict(symbol="US30", timestamp=int((EPOCH + now) * 1000), bid=self.price, ask=self.price)]),
+        }[path]
+
+    def _apply(self, request):
+        assert request.method == "PATCH" and set(json.loads(request.content)) == {"slPrice"}, "only a stop may change"
+        ticket = request.url.path.rsplit("/", 1)[1]
+        assert ticket.startswith(self.token.replace("synthetic-account-", "A").replace("-token", "T")), "wrong account"
+        trade = self.trades.get(ticket)
+        if trade is None:
+            return 404
+        new, old = json.loads(request.content)["slPrice"], trade["slPrice"]
+        if self.conditional and request.headers["X-Synthetic-Expected-Stop"] != str(old):
+            self.stats["conflicts_refused"] += 1
+            return 409
+        self.stats["applied"] += 1
+        if old is None or (new < old if trade["side"] == "BUY" else new > old):
+            self.stats["tighter_stop_overwritten"] += 1
+        trade["slPrice"] = new
+        return 204
+
+    def reopen(self):
+        """The trader opens one to five fresh trades with 100 points of risk. Mostly with the trend."""
+        self.drift = self.rnd.choice((-1, 1)) * self.rnd.uniform(1, 5)
+        for _ in range(self.rnd.randint(1, 5)):
+            side = "BUY" if (self.drift > 0) == (self.rnd.random() < 0.8) else "SELL"
+            at, self.opened = round(self.price, 2), self.opened + 1
+            ticket = f"A{self.number}T{self.opened}"
+            self.trades[ticket] = position(ticket, side=side, openPrice=at, currentPrice=at, tpPrice=None,
+                                           slPrice=round(at - (100 if side == "BUY" else -100), 2),
+                                           openTime=EPOCH * 1000 - 60_000)
+
+    def edit(self):
+        """A person at the terminal. Mostly tightens, sometimes widens, removes, closes or moves the target."""
+        if not self.trades:
+            return
+        ticket, trade = self.rnd.choice(sorted(self.trades.items()))
+        what = self.rnd.random()
+        sign = 1 if trade["side"] == "BUY" else -1
+        if what < 0.75:
+            trade["slPrice"] = round(self.price - sign * self.rnd.uniform(3, 60), 2)
+        elif what < 0.85:
+            trade["tpPrice"] = round(self.price + sign * 500, 2)
+        elif what < 0.92:
+            trade["slPrice"] = None
+        else:
+            del self.trades[ticket]
+        self.edited[ticket] = self.loop.time()
+        self.stats["manual_edits"] += 1
+
+
+class Guarded(SimulatedBroker):
+    """Test-only write path. ``expected`` stands in for a provider condition that does not exist."""
+    def _stop_request(self, position, stop):
+        request = super()._stop_request(position, stop)
+        request.headers["X-Synthetic-Expected-Stop"] = str(float(position.slPrice))
+        return request
+
+
+async def run_account(acc, minutes, out):
+    loop, rnd = acc.loop, acc.rnd
+    budget = ratelimit.AccountRateBudget(clock=lambda: loop.time())     # a bound method would copy the loop
+    end = loop.time() + 60 * minutes
+    snap = dict(at=0.0, rows=None)
+    charts, imports, slow = rnd.random() < 0.5, rnd.random() < 0.4, rnd.random() < 0.2
+    refreshes = rnd.random() < 0.3
+    # Accounts where every request is ours and every reply is clean. Nothing may be lost there.
+    clean = not (acc.faulty or acc.external or refreshes or slow)
+    out["clean_accounts"] += clean
+    out["accounts"] += 1
+
+    async def market():
+        while loop.time() < end:
+            acc.price = max(1000.0, acc.price + acc.drift / 4 + rnd.gauss(0, 3))
+            for ticket, t in list(acc.trades.items()):
+                t["currentPrice"] = round(acc.price, 2)
+                sign = 1 if t["side"] == "BUY" else -1
+                if t["slPrice"] is not None and sign * (acc.price - t["slPrice"]) <= 0:
+                    del acc.trades[ticket]
+            if not acc.trades and rnd.random() < 0.05:
+                acc.reopen()
+            await asyncio.sleep(0.5)
+
+    async def person():
+        while loop.time() < end:
+            await asyncio.sleep(rnd.expovariate(1 / 120))
+            acc.edit()
+
+    async def outsider():
+        while loop.time() < end and acc.external:
+            await asyncio.sleep(60 / acc.external)
+            acc._count(rnd.choice((POS, "/v1/quotes")))
+
+    def ask(call):
+        async def attempt():
+            try:
+                return await call()
+            except ratelimit.BudgetExhausted as exc:
+                out[("clean" if clean else "other") + " monitoring refused " + exc.path] += 1
+            except reader.MatchTraderApiError:
+                out["monitor_errors"] += 1
+        return attempt()
+
+    async def worker():
+        last = {SUMMARY: 0.0, CLOSED: 0.0, LEDGERS: 0.0}
+        routine, polled = loop.time() + rnd.uniform(0, 120), None
+        async with reader.MatchTraderApiClient(acc.token, budget=budget, transport=httpx.MockTransport(acc.handle)) as api:
+            async def poll():
+                nonlocal polled
+                began = loop.time()
+                rows = await ask(api.positions)
+                if rows is not None and began > snap["at"]:
+                    snap.update(at=began, rows=rows)
+                    if polled:
+                        out["polls"] += 1
+                        gap = began - polled
+                        if clean:
+                            out["worst_clean_gap"] = max(out["worst_clean_gap"], round(gap, 1))
+                    polled = began
+
+            while loop.time() < end:
+                began = loop.time()
+                if not slow:
+                    budget.set_fast_monitor(True, catchup=imports, shadow=True)
+                due = [poll()]
+                if began - last[SUMMARY] >= 29:
+                    last[SUMMARY] = began
+                    due += [ask(api.account_summary), ask(api.pending_orders)]
+                pass_due = began >= routine
+                routine = began + 120 if pass_due else routine
+                if pass_due or began - last[CLOSED] >= (15 if budget.has_room() else 29):
+                    last[CLOSED] = began
+                    due.append(ask(lambda: api.closed_positions(1, 2)))
+                if pass_due or began - last[LEDGERS] >= 29:
+                    last[LEDGERS] = began
+                    due.append(ask(lambda: api.ledgers(1, 2)))
+                if refreshes and rnd.random() < 0.02:
+                    due.append(poll())          # a manual refresh beside the routine one
+                await asyncio.gather(*due)
+                step = 30 if slow else 4.4
+                await asyncio.sleep(max(0.05, step + rnd.uniform(0, 0.3) - (loop.time() - began)))
+
+    async def optional():
+        async with reader.MatchTraderApiClient(acc.token, budget=budget, transport=httpx.MockTransport(acc.handle)) as api:
+            while loop.time() < end:
+                await asyncio.sleep(rnd.uniform(1, 3))
+                for on, call in ((charts, lambda: api.quotes(["US30"], live=True)),
+                                 (imports, lambda: api.ledgers(1, 2, low_priority=True))):
+                    if on:
+                        try:
+                            await call()
+                            out["optional_reads"] += 1
+                        except (ratelimit.BudgetExhausted, reader.MatchTraderApiError):
+                            out["optional_refused"] += 1
+
+    async def watch():
+        memory, state, wait_until, awaiting, wanted = {}, "active", 0.0, 0.0, None
+        while loop.time() < end:
+            await asyncio.sleep(rnd.uniform(2, 4))
+            now = loop.time()
+            if state == "paused":
+                if now >= wait_until:
+                    memory, state, awaiting = {}, "active", now     # an explicit owner re-arm
+                continue
+            if snap["rows"] is None or snap["at"] <= awaiting or now - snap["at"] > 60:
+                continue
+            if SHARED:
+                budget.watch_execution(near=True)
+            taken, rows = snap["at"], snap["rows"]
+            if memory and (len(memory) != len(rows) or any(
+                    p.id not in memory or p.slPrice is None or read_models._money(p.slPrice) != memory[p.id]["stop"]
+                    for p in rows)):
+                out["paused_on_change"] += 1
+                state, wait_until, wanted = "paused", now + 30, None
+                continue
+            actions = []
+            try:
+                fresh = {}
+                for p in rows:
+                    row = dict(symbol=p.symbol, side=p.side, open_price=read_models._money(p.openPrice),
+                               current_price=read_models._money(p.currentPrice),
+                               sl_price=None if p.slPrice is None else read_models._money(p.slPrice))
+                    _, book = policy._follow(row, memory.get(p.id, {}), RULES, [])
+                    if not book.get("stop") or book.get("stopped"):
+                        raise policy._Pause
+                    target = Decimal(book["stop"])
+                    if abs(target - p.slPrice) >= LIMITS["US30"][0]:
+                        actions.append((abs(target - p.slPrice) / Decimal(book["risk"]), p, target))
+                        book = dict(book, stop=read_models._money(p.slPrice))
+                    fresh[p.id] = book
+            except policy._Pause:
+                state, wait_until, wanted = "paused", now + 30, None
+                continue
+            memory = fresh
+            if not actions:
+                wanted = None
+                continue
+            wanted = wanted or now
+            mode = budget.plan_adjustment(1) if SHARED else budget.stop_capacity(1)[1] and "direct"
+            out["checks"] += 1
+            if not mode:
+                out["waiting"] += 1
+                out["longest_wait"] = max(out["longest_wait"], round(now - wanted))
+                if now - wanted > 90:
+                    out["gave_up"] += 1
+                    state, wait_until, wanted = "paused", now + 30, None
+                continue
+            _, target_position, target = max(actions, key=lambda a: a[0])
+            state = "paused"
+            wait_until = now + 45
+            revoke = now + rnd.uniform(0, 12) if rnd.random() < 0.1 else None
+
+            async def guard():
+                await asyncio.sleep(rnd.uniform(0.005, 0.05))
+                if revoke and loop.time() >= revoke:
+                    out["revoked"] += 1
+                    return False
+
+            sent = []
+
+            async def send(request):
+                if request.method == "PATCH":
+                    assert not (revoke and loop.time() - 0.001 >= revoke), "sent after revocation was visible"
+                    # Anything a delivered list already showed must have stopped this write.
+                    edited = acc.edited.get(target_position.id, 0)
+                    assert not edited > taken or edited > acc.newest_list or not SHARED, "ignored a visible edit"
+                    sent.append(request)
+                elif mode == "shared":
+                    assert request.url.path != POS, "extra position read"
+                return await acc.handle(request)
+
+            extra = dict(shared=True, exits=False) if mode == "shared" else {}
+            out["dispatched"] += 1
+            began = loop.time()
+            try:
+                async with asyncio.timeout(35), Guarded(acc.token, limits=LIMITS, budget=budget, guard=guard,
+                                                        transport=httpx.MockTransport(send), **extra) as client:
+                    await client.identity()
+                    current = {p.id: p for p in await client.positions()}
+                    adapter._matches(target_position, current.get(target_position.id), target_position.slPrice)
+                    client.reserve_batch(1, closing=False)
+                    stop = await client.tighten(current[target_position.id], target)
+                assert len(sent) == 1
+                out["confirmed " + mode] += 1
+                memory[target_position.id]["stop"] = read_models._money(stop)
+                state, awaiting = "active", loop.time()
+                out["wait_total"] += now - wanted
+                out["worst_dispatch"] = max(out["worst_dispatch"], round(loop.time() - began, 1))
+                wanted = None
+            except (adapter.BrokerError, TimeoutError):
+                assert len(sent) <= 1
+                out["sent_unconfirmed" if sent else "stopped_before_sending"] += 1
+                wanted = None
+
+    tasks = [asyncio.create_task(t()) for t in (market, person, outsider, worker, optional, watch)]
+    await asyncio.gather(*tasks)
+    out.update(acc.stats)
+    out["provider_429_without_other_clients"] += acc.stats["provider_429"] if not acc.external else 0
+
+
+def run(seed, minutes, conditional):
+    loop, out = VirtualLoop(), Counter()
+    clock = SimpleNamespace(monotonic=loop.time, time=lambda: EPOCH + loop.time())
+    old, adapter.time = adapter.time, clock
+    try:
+        async def everything():
+            await asyncio.gather(*(run_account(Account(n, seed, loop, conditional), minutes, out) for n in range(3)))
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(everything())
+    finally:
+        adapter.time = old
+        asyncio.set_event_loop(None)
+        loop.close()
+    return out
+
+
+def stress(seeds, minutes, conditional=False, start=0):
+    total = Counter()
+    for seed in range(start, start + seeds):
+        one = run(seed, minutes, conditional)
+        for key in ("worst_clean_gap", "worst_dispatch", "longest_wait"):
+            total[key] = max(total[key], one.pop(key, 0))
+        total.update(one)
+    return total
+
+
+if __name__ == "__main__":
+    seeds, minutes = int(sys.argv[1]) if len(sys.argv) > 1 else 50, int(sys.argv[2]) if len(sys.argv) > 2 else 30
+    mode = sys.argv[3] if len(sys.argv) > 3 else "unconditional"
+    for key, value in sorted(stress(seeds, minutes, mode == "conditional").items()):
+        print(f"{key:38}{round(value, 1)}")

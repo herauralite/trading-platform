@@ -32,6 +32,8 @@ _BUSY = ("active", "dispatching", "review")
 _UNKNOWN = "Action unconfirmed. Check positions and stops in Match-Trader before continuing."
 _AUDIT_GAP = "Watch halted. Audit incomplete. Check broker actions before acknowledging."
 _IDLE = timedelta(seconds=45)
+_CROWDED = "Stop adjustment would crowd out monitoring. Review the account."
+_DEFER = timedelta(seconds=90)      # the existing broker stop stays in place while a change waits
 
 
 def enabled():
@@ -311,8 +313,45 @@ def _aad(context, rules, expires):
     return json.dumps([context, rules, expires.timestamp()], sort_keys=True).encode()
 
 
-def _broker(token, account, approval, guard=None):
-    return Broker(token, limits=approval.limits, budget=ratelimit.budget_for(mt.account_key(account)), guard=guard)
+def _broker(token, account, approval, guard=None, shared=False):
+    # A shared session only tightens stops. An approval without exits can never send a close.
+    return Broker(token, limits=approval.limits, budget=ratelimit.budget_for(mt.account_key(account)), guard=guard,
+                  shared=shared, exits=approval.allow_exits and not shared)
+
+
+def _plan(account, actions, result, rows):
+    """Fit as many stop changes as the request budget allows. The rest are proposed again next time."""
+    budget = ratelimit.budget_for(mt.account_key(account))
+    book = result["state"]["book"]
+    current = {r["id"]: r for r in rows}
+
+    def gain(action):       # unprotected profit in units of the original risk
+        row = current[action[1]]
+        return abs(action[2] - Decimal(row["sl_price"])) / Decimal(book[policy._digest(row["id"])]["risk"])
+
+    ranked = sorted(actions, key=gain, reverse=True)
+    count, mode = 0, None
+    for attempt in (1,) if budget.fast_polling() else range(len(ranked), 0, -1):
+        mode = budget.plan_adjustment(attempt)
+        if mode:
+            count = attempt
+            break
+    for _, ticket, _ in ranked[count:]:
+        # Never record a stop that was not sent.
+        book[policy._digest(ticket)]["stop"] = current[ticket]["sl_price"]
+    return ranked[:count], mode
+
+
+def _near(result, rows, rules):
+    """Whether a trade has covered 80% of the way to its first change, or is past it."""
+    first = min(rules[k] for on, k in (("breakeven", "be_at"), ("trail", "trail_at")) if rules[on])
+
+    def reached(row):
+        risk = result["state"]["book"][policy._digest(row["id"])].get("risk")
+        gain = Decimal(row["current_price"] or 0) - Decimal(row["open_price"])
+        return risk and gain * (1 if row["side"] == "BUY" else -1) * 125 >= Decimal(risk) * first
+
+    return result["state"] is not None and any(reached(r) for r in rows if r["current_price"])
 
 
 async def _verify_identity(client, account):
@@ -403,7 +442,12 @@ async def change(user, cid, action, revision, *, rules=None, token=None, scope=N
     review = _review(account, approval, revision, snapshot, max(now, policy.tris._at(snapshot["server_time"])))
     require(isinstance(scope, str) and scope == review["scope"],
             "The account, positions or stops changed. Review again before starting.")
-    async with asyncio.timeout(8), _broker(token, account, approval) as client:
+    # During fast polling a separate position read would displace one. Wait for the next poll instead.
+    budget = ratelimit.budget_for(mt.account_key(account))
+    shared = budget.fast_polling() and not (rules["profit"] or rules["buffer"])
+    if shared:
+        budget.watch_execution()
+    async with asyncio.timeout(12 if shared else 8), _broker(token, account, approval, shared=shared) as client:
         await _verify(client, account, snapshot["positions"])
         if rules["profit"] or rules["buffer"]:
             summary = await client.summary()
@@ -443,7 +487,7 @@ async def _paper_active(conn, params):
         WHERE user_id=:u AND connection_id=:id AND status='watching')"""), params)
 
 
-async def _dispatch(params, row, account, approval, snapshot, result):
+async def _dispatch(params, row, account, approval, snapshot, result, shared=False):
     """The reservation was committed before entering. Never resume/retry a partial batch."""
     rules = row["rules"]
     until = deadline(snapshot, rules, row["expires_at"])
@@ -464,7 +508,7 @@ async def _dispatch(params, row, account, approval, snapshot, result):
     token = _vault.decrypt(secret[:12], secret[12:], _aad(row["context"], rules, row["expires_at"])).decode()
     closing = result["status"] == "triggered"
     messages = []
-    async with _broker(token, account, approval, guard) as client:
+    async with _broker(token, account, approval, guard, shared) as client:
         positions = await _verify(client, account, snapshot["positions"])
         if closing:
             trigger_at = time.monotonic()
@@ -527,13 +571,22 @@ async def _tick(params, revision, checked):
                 return
             del memory["awaiting"]
         result, actions = evaluate(snapshot, params["id"], now, row["rules"], approval, memory)
+        if row["rules"]["breakeven"] or row["rules"]["trail"]:
+            ratelimit.budget_for(mt.account_key(account)).watch_execution(
+                near=_near(result, snapshot["positions"], row["rules"]))
+        mode = None
+        if actions and result["status"] != "triggered":
+            # Spend nothing, not even the identity reads, until the change and the following minute
+            # of monitoring both fit. Charts and imports give way meanwhile. Recheck in Broker.
+            actions, mode = _plan(account, actions, result, snapshot["positions"])
+            if not actions:
+                since = memory.setdefault("deferred", now.isoformat())
+                require(now - policy.tris._at(since) < _DEFER, _CROWDED)
+                memory["state"] = result["state"]       # keep the sample clock running while it waits
+                await _save(conn, params, row, now, "active", row["reason"], record=False)
+                return
+        memory.pop("deferred", None)
         if actions:
-            if result["status"] != "triggered":
-                # Do not spend even the identity and inventory reads when
-                # the stop batch would crowd out monitoring. Recheck in Broker.
-                budget = ratelimit.budget_for(mt.account_key(account))
-                require(budget.stop_capacity(len(actions))[1],
-                        "Stop adjustment would crowd out monitoring. Review the account.")
             row["pending"] = [dict(ticket=ticket, kind=kind, stop=str(stop) if stop else None, key=str(uuid4()))
                               for kind, ticket, stop in actions]
             # This transaction must commit before any broker mutation. The opaque action
@@ -550,7 +603,7 @@ async def _tick(params, revision, checked):
             await _save(conn, params, row, now, "active", row["reason"], record=False)
     if actions:
         try:
-            await _dispatch(params, row, account, approval, snapshot, result)
+            await _dispatch(params, row, account, approval, snapshot, result, mode == "shared")
         except Exception as exc:
             await _fail(params, row["revision"], _UNKNOWN, _cause(exc))
     elif advanced:

@@ -761,8 +761,8 @@ async def test_demo_check_real_adapter_only_reads(linked, monkeypatch, case):
                     await _arm()
         return httpx.Response(200, json=payload[req.url.path])
 
-    def adapter(token, *, limits, budget, guard):
-        assert guard is None
+    def adapter(token, *, limits, budget, guard, shared, exits):
+        assert guard is None and not shared
         return Broker(token, limits=limits, transport=httpx.MockTransport(respond))
 
     monkeypatch.setattr(live, "Broker", adapter)
@@ -836,7 +836,7 @@ async def test_lost_stop_capability_disarms_before_dispatch(linked, monkeypatch)
     assert (await live.read(OWNER, 1))["status"] == "stopped"
 
 
-async def test_stop_pressure_halts_before_even_identity_reads(linked, monkeypatch):
+async def test_stop_pressure_waits_then_halts_before_even_identity_reads(linked, monkeypatch):
     db, _, fake, _ = linked
     await _arm()
     await _move(db, fake)
@@ -845,6 +845,17 @@ async def test_stop_pressure_halts_before_even_identity_reads(linked, monkeypatc
         budget.reserve("/v1/positions")
     monkeypatch.setattr(live.ratelimit, "budget_for", lambda _: budget)
     monkeypatch.setattr(live, "_broker", lambda *a, **kw: pytest.fail("broker contacted"))
+    await live.sweep()
+    # No room is not evidence of a problem. The broker's stop stays, and nothing is sent or recorded.
+    state = await live.read(OWNER, 1)
+    assert state["status"] == "active" and not state["pending_confirmation"]
+    assert [r.event_kind for r in await _history(db)] == ["owner_consent"]
+    async with db.begin() as conn:
+        memory = await conn.scalar(text("SELECT memory FROM guardian_pro_live"))
+        assert memory["deferred"] and next(iter(memory["state"]["book"].values()))["stop"] == "90"
+        await conn.execute(text("""UPDATE guardian_pro_live SET memory=jsonb_set(memory,'{deferred}',
+            to_jsonb((now()-interval '91 seconds')::text))"""))
+    await _move(db, fake)
     await live.sweep()
     state = await live.read(OWNER, 1)
     assert state["status"] == "stopped" and "crowd out monitoring" in state["reason"]
