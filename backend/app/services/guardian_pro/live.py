@@ -200,7 +200,7 @@ async def _interrupt(conn, params, row, now, reason, *, event="interrupted", cau
 
 def _check_stop_support(rules):
     if rules["breakeven"] or rules["trail"]:
-        require(Broker.supports_atomic_stop() is True,
+        require(getattr(Broker, "supports_atomic_stop", lambda: False)() is True,
                 "Automatic stops unavailable. A manual stop change could be overwritten.")
 
 
@@ -293,6 +293,10 @@ async def read(user, cid):
             scope = _key_scope(account, approval, response["revision"])
             if scope:
                 response["key_check_scope"] = scope
+            if not approval.allow_exits:
+                # Demo identity verification remains read-only and independent.
+                # Do not advertise an armable stop-only watch without support.
+                _check_stop_support({"breakeven": True, "trail": True})
             snapshot = await _snapshot(params)
             response["review"] = _review(account, approval, response["revision"], snapshot,
                                          max(now, policy.tris._at(snapshot["server_time"])))

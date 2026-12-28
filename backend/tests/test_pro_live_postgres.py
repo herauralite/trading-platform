@@ -850,3 +850,17 @@ async def test_stop_pressure_halts_before_even_identity_reads(linked, monkeypatc
     assert state["status"] == "stopped" and "crowd out monitoring" in state["reason"]
     assert not fake.writes and await _secret(db) is None
     assert len(budget._calls["*"]) == 10
+
+
+async def test_unavailable_stop_only_watch_is_not_advertised(linked, monkeypatch):
+    db, _, fake, _ = linked
+    key = live.PREFIX + "EXECUTION_ACCOUNTS"
+    config = json.loads(os.environ[key])
+    config["1"]["firm_clearance"]["actions"] = "tighten_stops"
+    monkeypatch.setenv(key, json.dumps(config))
+    monkeypatch.setattr(fake, "supports_atomic_stop", staticmethod(lambda: False))
+    view = await live.read(OWNER, 1)
+    assert not view["eligible"] and "review" not in view
+    assert "manual stop change" in view["reason"]
+    assert view["key_check_scope"] and not fake.writes
+    assert await _secret(db) is None
