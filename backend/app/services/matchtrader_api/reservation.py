@@ -22,7 +22,7 @@ class Reservation:
     def __init__(self, budget, paths, expires, change=None):
         self._budget, self._held, self.expires, self.change = budget, Counter(paths), expires, change
         self.account = budget.account
-        self._opened = self._closed = False
+        self._opened = False
 
     def open(self) -> None:
         """Hand over to one session. There is no await here, so two tasks cannot both succeed."""
@@ -31,7 +31,7 @@ class Reservation:
         self._opened = True
 
     def _valid(self) -> bool:
-        return (not self._closed and any(r is self for r in self._budget._reservations)
+        return (any(r is self for r in self._budget._reservations)      # close() removes it
                 and self._budget._clock() < self.expires)
 
     def left(self, path) -> int:
@@ -66,6 +66,5 @@ class Reservation:
 
     def close(self) -> None:
         """Give back only what was never handed over. Safe to call twice and at any stage."""
-        self._closed = True
         self._held.clear()
         self._budget._reservations = [r for r in self._budget._reservations if r is not self]

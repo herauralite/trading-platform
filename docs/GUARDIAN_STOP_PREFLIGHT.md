@@ -117,7 +117,8 @@ however slow the commit, identity check, poll, consent or network was.
 - It lasts 35 seconds, the limit of one watch check. After that nothing more is sent, and there is
   no fallback to ordinary requests.
 - Only requests never handed to the HTTP client are given back, when the session ends for any reason.
-- Before a write, its readback must still be covered. A write is never repeated.
+- A write is refused if its result could not be read back, for example while the provider has paused
+  position reads. A write is never repeated.
 
 Worker reads, charts and imports are charged as they leave, with no wait in between. They age from
 departure, not from the reply, because stamping slow replies would refuse the next position poll.

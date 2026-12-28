@@ -17,6 +17,7 @@ import pytest
 from app.services.guardian_pro import broker as adapter, live, policy
 from app.services.guardian_pro.broker import BrokerError
 from app.services.matchtrader_api import ratelimit as rl
+from app.services.matchtrader_api.reservation import ReservationError
 from tests.stress_shared_stop import EPOCH, VirtualLoop
 from tests.test_monitor_forecast import settle
 from tests.test_pro_broker import LIMITS, TOKEN_A, Fixture, SimulatedBroker
@@ -342,6 +343,119 @@ def test_a_provider_pause_during_the_session_stops_the_write(play):
         assert not w.writes and w.counted() == 4
 
     play(scenario)
+
+
+@pytest.mark.parametrize("path", [POS, FIVE[4], "/v1/positions/{id}"])
+def test_no_write_while_its_result_could_not_be_read_back(play, path):
+    """Position reads paused during consent. The write used to leave, with no way left to confirm it."""
+    async def scenario(w):
+        w.delay = {"guard": 1}
+        session = asyncio.create_task(w.change(w.plan()))
+        await w.reach("guard", session)
+        w.budget.penalize(path, 30)
+        if path == FIVE[4]:                         # not a budget key, so nothing is paused
+            await session
+            return
+        with pytest.raises(BrokerError, match="budget"):
+            await session
+        assert not w.writes and w.counted() == 4
+
+    play(scenario)
+
+
+def test_a_provider_pause_before_the_session_sends_nothing(play):
+    async def scenario(w):
+        held = w.plan()
+        w.budget.penalize(POS, 30, global_scope=True)
+        with pytest.raises(BrokerError, match="budget"):
+            await w.change(held)
+        assert not w.sent and w.counted() == 0
+
+    play(scenario)
+
+
+def test_a_direct_write_needs_its_own_readback_held(play):
+    async def scenario(w):
+        async with SimulatedBroker(TOKEN_A, guard=w.guard, budget=w.budget) as client:
+            for paths, enough in (((FIVE[2],), False), (("/v1/positions/{id}",), False), (("/v1/positions/{id}", POS), True)):
+                client._held = w.budget.hold(paths)
+                client._held.open()
+                if enough:
+                    client._confirmable("/v1/positions/{id}")
+                else:
+                    with pytest.raises(BrokerError, match="budget"):
+                        client._confirmable("/v1/positions/{id}")
+                client._held.close()
+
+    play(scenario)
+
+
+def test_nothing_is_sent_through_a_reservation_nobody_opened(play):
+    async def scenario(w):
+        held = w.plan()
+        with pytest.raises(ReservationError):
+            with held.send(FIVE[0]):
+                raise AssertionError("sent")
+        assert w.counted() == 5
+
+    play(scenario)
+
+
+def test_one_change_at_a_time_even_with_room_for_two(play, monkeypatch):
+    async def scenario(w):
+        monkeypatch.setenv(rl.GLOBAL_PER_MINUTE_ENV, "200")
+        held = w.plan()
+        assert w.budget.plan_adjustment(1) is None
+        held.close()
+        assert w.budget.plan_adjustment(1) == "shared"
+
+    play(scenario)
+
+
+def test_held_requests_count_against_each_endpoint_and_the_provider_report():
+    clock = [1000.0]
+    budget = rl.AccountRateBudget(clock=lambda: clock[0])
+    held = budget.hold((FIVE[0],) * 5)
+    budget.reserve(FIVE[0])
+    budget.reserve(FIVE[0])
+    with pytest.raises(rl.BudgetExhausted):         # 7 of the published 10, five of them not yet sent
+        budget.reserve(FIVE[0])
+    budget.observe_headers("/v1/quotes", None, 12)
+    assert not budget._provider_allows((FIVE[1],) * 3)          # 12 left, 5 promised, 3 + 5 wanted
+    held.close()
+    assert budget._provider_allows((FIVE[1],) * 3)
+
+
+def test_direct_batch_is_bound_to_the_account_the_key_answers_for(play):
+    async def scenario(w):
+        other = rl.AccountRateBudget(clock=lambda: w.loop.time(), account="example.test|999")
+        w.reads[POS]["positions"] = []
+        async with SimulatedBroker(TOKEN_A, limits=LIMITS, guard=w.guard, budget=other,
+                                   transport=httpx.MockTransport(w.reply)) as client:
+            await client.identity()
+            await client.positions()
+            with pytest.raises(BrokerError, match="budget"):
+                client.reserve_batch(1, closing=False)
+        assert not other._reservations
+
+    play(scenario)
+
+
+@pytest.mark.asyncio
+async def test_a_reply_is_stamped_before_its_own_remaining_count():
+    """The provider's count already includes that request. Stamped later, it would be subtracted twice."""
+    from tests.test_shared_stop import Rig
+    f = Rig()
+    handle = f.handle
+
+    def counted(request):
+        reply = handle(request)
+        reply.headers["X-RateLimit-Remaining-Global"] = "25"
+        return reply
+
+    f.handle = counted
+    await f.run()
+    assert f.budget._calls["*"][-1] <= f.budget._remaining["*"][0]
 
 
 # ── everything at once, against an independent count ────────────────────────

@@ -336,7 +336,7 @@ class AccountRateBudget:
         if window.used("*", now) >= global_limit_per_minute():
             return False            # the unscheduled poll could be this very moment
         at = max(now, self._primary_at.get(POSITIONS, float("-inf")) + step)
-        while at <= now + WINDOW_SECONDS + (DISPATCH_SECONDS if held else 0):
+        while at <= now + WINDOW_SECONDS:
             if not window.take(POSITIONS, at):
                 return False
             at += step

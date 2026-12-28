@@ -280,10 +280,15 @@ class Broker:
             if held is not self._held:
                 held.close()
 
-    def _covers(self, *paths):
-        """Refuse before a write that could not be sent or confirmed any more. Spends nothing."""
-        if self._budget is not None:
-            _require(self._held is not None and not Counter(paths) - self._held.remaining(), _BUDGET)
+    def _confirmable(self, write):
+        """Refuse a write whose result could not be read back: no request left for it, or position reads
+        paused by the provider. The last step before sending, so nothing can change in between."""
+        if self._budget is None:
+            return
+        needs = Counter((write,) if self._feed is not None else (write, "/v1/positions"))
+        now, blocked = self._budget._clock(), self._budget._blocked_until
+        _require(self._held is not None and not needs - self._held.remaining()
+                 and all(blocked.get(key, 0.0) <= now for key in (write, "/v1/positions", "*")), _BUDGET)
 
     async def _exchange(self, request, bucket, *, write):
         # Guard the outbound origin and route again at the network boundary.
@@ -297,6 +302,7 @@ class Broker:
                 _require(self._exits, "This session can only tighten stops.")
             _require(self._acting and self._identified and self._guard is not None and not url.query
                      and _permitted(request))
+            self._confirmable(bucket)
         else:
             _require(request.method == "GET" and url.path in _READS)
         # Stream only successful GETs. Never expose broker error text or redirect targets.
@@ -439,8 +445,6 @@ class Broker:
             request = self._http.build_request("POST", path + "/close", headers={"Idempotency-Key": str(key)})
         if quote_time is not None:
             _require(0 <= int(time.time()*1000) - quote_time < 5000, _STOP)
-        # Budget for reconciliation before writing so a local limit cannot strand the action.
-        self._covers(bucket, *("/v1/positions",) * (2 if stop is not None else 1))
         _require(await self._guard() is not False, "Broker authorization is required.")
         if stop is not None:
             # Catch manual edits during authorization. This is still not an atomic
@@ -506,7 +510,6 @@ class Broker:
 
         tightens(latest)
         bucket = "/v1/positions/{id}"
-        self._covers(bucket)
         _require(await self._guard() is not False, "Broker authorization is required.")
         newer = self._feed.newest()
         if newer is not None and newer.started > reading.started:
