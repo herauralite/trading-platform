@@ -22,3 +22,34 @@ for (const relPath of STATIC_GATE_FILES) {
     assert.equal(html.includes("setGateTelegramError('Authentication failed. Please try again.')"), true)
   })
 }
+
+for (const relPath of STATIC_GATE_FILES) {
+  test(`static OIDC clears failed callbacks and issues one concurrent attempt in ${relPath}`, async () => {
+    const html = await readFile(new URL(`../${relPath}`, import.meta.url), 'utf8')
+    const start = html.indexOf('let telegramOidcStarting')
+    const flow = html.slice(start, html.indexOf('window.onTelegramAuth =', start))
+    const { runInNewContext } = await import('node:vm')
+    const saved = new Map()
+    const calls = []
+    const context = {
+      TALI_AUTH_STATE_KEY: 's', TALI_AUTH_NONCE_KEY: 'n', TALI_AUTH_ATTEMPT_KEY: 'a', TALI_AUTH_FLOW_KEY: 'f',
+      sessionStorage: { getItem: key => saved.get(key), removeItem: key => saved.delete(key) },
+      window: { location: { hash: '#error=cancelled' } }, history: { replaceState() {} },
+      URLSearchParams, taliStep2RenderedMode: 'oidc', getBaseApiUrl: () => '',
+      clearGateTelegramError() {}, setGateTelegramError() {},
+      fetch: async path => { calls.push(path); return {ok:false, json:async()=>({})} },
+    }
+    runInNewContext(flow, context)
+    for (const hash of ['#error=cancelled', '#id_token=test&state=x']) {
+      context.window.location.hash = hash
+      saved.set('s', 'x')
+      saved.set('n', 'nonce')
+      if (hash.includes('error')) saved.set('a', 'attempt')
+      await context.maybeCompleteTelegramOidcCallback()
+      assert.equal(saved.size, 0)
+    }
+    assert.equal(calls.length, 0)
+    await Promise.all([context.startTelegramOidcFlow(), context.startTelegramOidcFlow()])
+    assert.deepEqual(calls, ['/auth/telegram/oidc/start'])
+  })
+}
