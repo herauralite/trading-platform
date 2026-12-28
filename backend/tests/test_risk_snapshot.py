@@ -335,3 +335,67 @@ async def test_realized_loss_and_reset_cutoff(monkeypatch):
     assert w.remaining == Decimal("47.15") and w.level == 1
     assert w.expires == NOW.replace(hour=22)
     assert await alerts.daily_watch(db(-250),"123",17,report,w.expires,f) is None
+
+
+@pytest.mark.asyncio
+async def test_postgres_advisory_to_private_receipt(monkeypatch):
+    """Exercise the real SQL, including the subscription check and delivery claim."""
+    import os
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from app.services import telegram_limits as alerts
+
+    url = os.getenv("TALITRADE_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Needs isolated test PostgreSQL")
+    engine = create_async_engine(url.replace("postgresql://", "postgresql+asyncpg://", 1),
+                                 pool_size=1, max_overflow=0)
+    monkeypatch.setenv(alerts.FLAG, "123")
+    monkeypatch.setattr(alerts, "running", lambda uid: True)
+    bot = MagicMock(engine=engine)
+    send = AsyncMock(return_value={"chat":{"id":123,"type":"private"},"message_id":4})
+    monkeypatch.setattr(alerts.cards, "send", send)
+    monkeypatch.setattr(alerts.httpx, "AsyncClient", MagicMock())
+    try:
+        async with engine.begin() as conn:
+            for schema in (
+                "mtapi_closed_positions(connection_id bigint, open_time timestamptz, close_time timestamptz, net_profit numeric)",
+                "mtapi_connections(id bigint, user_id text, generation int, external_login text, account_currency text, status text, disconnected_at timestamptz)",
+                "mtapi_account_summary(connection_id bigint, fetched_at timestamptz)",
+                "telegram_alert_preferences(user_id text)",
+                "telegram_alert_receipts(user_id text, event_key text, unique(user_id,event_key))",
+            ):
+                await conn.execute(text("CREATE TEMP TABLE " + schema))
+            await conn.execute(text("INSERT INTO mtapi_connections VALUES (17,'123',1,'1111234','USD','active',NULL)"))
+            await conn.execute(text("INSERT INTO telegram_alert_preferences VALUES ('123')"))
+            await conn.execute(text("""INSERT INTO mtapi_closed_positions VALUES
+                (17,'2026-12-27 03:00Z','2026-12-27 04:00Z',-250),
+                (18,'2026-12-24 00:00Z','2026-12-27 02:00Z',-5000)"""))
+            f = advisory_facts()
+            f.balance = f.equity = Decimal("9654.99")
+            f.all_trades.update(net=Decimal("-345.01"), last=NOW-timedelta(hours=8), positions=25)
+            f.day = dict(date=NOW.date(), start=NOW.replace(hour=0), end=NOW.replace(hour=0)+timedelta(days=1),
+                         entries=1, positions=1, net=Decimal("-250"), unvalued=0, last=NOW-timedelta(hours=8))
+            f.firm_day = dict(f.day, start=NOW.replace(hour=20)-timedelta(days=1), cut=NOW)
+            report = {"connection_id":17, **p.build(f,"UTC")}
+            w = await alerts.daily_watch(conn,"123",17,report,NOW,f)
+            assert w.level == 1 and w.remaining == Decimal("47.15")
+            assert (await alerts._coverage(conn,"123",17,report,NOW,f))["state"] == "advisory"
+            await conn.execute(text("UPDATE mtapi_closed_positions SET open_time='2026-12-26 21:59Z' WHERE connection_id=17"))
+            assert await alerts.daily_watch(conn,"123",17,report,NOW,f) is None
+
+            # Rebase only the synthetic dispatch fixture to the database clock.
+            from dataclasses import replace
+            stamp = await conn.scalar(text("SELECT clock_timestamp()"))
+            w = replace(w, equity_at=stamp, expires=stamp+timedelta(seconds=60))
+            await conn.execute(text("INSERT INTO mtapi_account_summary VALUES (17,:stamp)"), {"stamp":stamp})
+        await alerts.dispatch(bot,"123",17,1,w,"USD")
+        await alerts.dispatch(bot,"123",17,1,w,"USD")
+        send.assert_awaited_once()
+        async with engine.begin() as conn:
+            assert await conn.scalar(text("SELECT event_key FROM telegram_alert_receipts")) == w.prefix(17)+"1:sent:0"
+            await conn.execute(text("DELETE FROM pg_temp.telegram_alert_preferences"))
+        await alerts.dispatch(bot,"123",17,1,replace(w,level=2),"USD")
+        send.assert_awaited_once()
+    finally:
+        await engine.dispose()
