@@ -164,16 +164,17 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
-### 2026-12-28 UTC · Guardian stop change capacity
+### 2026-12-28 UTC · Guardian execution hardening and #367 review
 
-**HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `cea9a8c33072be5270642161497844b7e33f6b10`, based on #364 at `715b0529`. Backend and docs only. Needs a non-Claude review. No merge, deployment, activation or provider contact.
+**HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `0ffe9566ba8c941f719b8af6bc4f6040bd4d607d`, based on #364 at `715b0529`. Backend and docs only. Needs a non-Claude review. No merge, deployment, activation or provider contact. This replaces the earlier #365 entries, including the copy carried in #368.
 
-- **Codex review of `6e7b8d82` found a scheduling defect, now corrected.** The forecast assumed equity every 29 seconds while the worker follows its configured interval. At 18 seconds one change displaced a position poll (9.1 s gap). The capacity figures first recorded for that commit are withdrawn.
-- **Request capacity: holds in synthetic tests at a live interval of 29 seconds or more, awaiting re-review.** A change costs five requests and no positions reads. The worker and the forecast now share one schedule, and position polls take priority without relying on it. Across intervals of 10 to 60 seconds no change displaced a poll. At the default interval 470 of 472 changes went out in 1,000 quiet minutes, median wait 12 s. A constant queue moves about two every three minutes, and 5% stop for review at 90 s. At 10 to 18 seconds none fit. None fit within 15 minutes of a daily equity reset.
-- **Simultaneous stop edits: blocked.** The pages reviewed document no conditional update, revision, tighten-only rule or event stream. In 375 simulated account-hours, unconditional writes overwrote a tighter manual stop twice in 605. Three adapter locks still refuse every production stop change.
-- Also fixed: the E8 entry guard accepted a balance stamped at the same instant as the positions it had to follow.
-- Checks on that commit: all hosted workflows and Vercel passed. PostgreSQL 16 and 18 each passed 1,964 with two skips. Local PostgreSQL 16 and 18 passed on Python 3.12 and 3.13. 47 of 47 targeted mutants were caught.
-- **Remaining:** independent re-review of #365. Keep `TALITRADE_MT_API_LIVE_INTERVAL_SECONDS` at 29 or more for any pilot. The founder reviews and sends the [drafted provider inquiry](https://github.com/herauralite/trading-platform/blob/cea9a8c33072be5270642161497844b7e33f6b10/docs/GUARDIAN_PROVIDER_INQUIRY.md) and reads the account-wide request limit in the API access view. Private stop-tightening acceptance stays NO-GO until a server-side guarantee is demonstrated.
+- **Request accounting: corrected, awaiting re-review.** Codex found that a change leaving after nine seconds was undercounted, and that two adapters could spend one claim. Both reproduced. No production path to the second was found. A single-use reservation now counts each request from before it leaves until a minute after it can have arrived.
+- **Monitoring reliability: corrected.** A read put off by our own limiter was stored as a failed sync. It paused live watches, muted loss check-ins and let ledgers reach 65 seconds against a 60 second limit. Now 55 at the default interval. No ceiling raised.
+- **Capacity:** at the default interval 456 changes went out and 9 were abandoned in 1,000 quiet minutes, 373 and 29 with charts and imports. Slightly fewer than before, because the old check assumed too much. None fit at 10 to 18 seconds. Keep `TALITRADE_MT_API_LIVE_INTERVAL_SECONDS` at 29 or more for any pilot.
+- **Simultaneous stop edits: blocked.** No conditional update is documented. Three adapter locks still refuse every production stop change.
+- Checks on that commit: all hosted workflows and Vercel passed. PostgreSQL 16 and 18 each passed 2,087 with two skips. Local runs passed on both with Python 3.12 and 3.13. 88 of 88 mutants caught.
+- **#367 reviewed at `9f0c607c`: changes needed before private shadow testing.** The arithmetic matched a separate model over 294,308 fills. Seven MEDIUM and seven LOW defects in [the review](docs/qa-evidence/2026-12-28-pr367-review.md). None can reach the broker. Cooldowns are advisory only. Codex owns the fixes.
+- **Remaining:** Codex re-review of #365. Fixes to #367. Shared request counters before more than one process or frequent restarts. The founder reviews and sends the [drafted provider inquiry](https://github.com/herauralite/trading-platform/blob/0ffe9566ba8c941f719b8af6bc4f6040bd4d607d/docs/GUARDIAN_PROVIDER_INQUIRY.md) and reads the account-wide request limit. Private stop-tightening acceptance stays NO-GO until a server-side guarantee is demonstrated.
 
 ### 2026-12-27 Pacific · Automatic Risk Center
 
