@@ -501,7 +501,7 @@ def account(linked, monkeypatch):
         async def _poll(self):
             while True:
                 budget.set_fast_monitor(True)
-                budget.watch_execution()
+                budget.feed.want(15)            # only the watch itself decides what to reserve
                 budget.feed.publish(budget._clock(), json.dumps({"positions": list(self.trades.values())}).encode())
                 await asyncio.sleep(0.02)
 
