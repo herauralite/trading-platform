@@ -2949,14 +2949,16 @@ async def telegram_webhook(request: Request):
     if founder:
         # Match qualified opt-outs, even with extra whitespace or trailing text.
         actions = ("/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test",
-                   "/guardian_fast", "/guardian_slow", "/guardian_probe", "/guardian_review_test", "/stop")
+                   "/guardian_fast", "/guardian_slow", "/guardian_probe", "/guardian_rearm", "/guardian_review_test", "/stop")
         pilot_command = next((a for a in actions if telegram_command_matches(command, a)), cmd)
         if payload and pilot_command in actions and pilot_command not in {"/stop", "/guardian_off", "/guardian_slow"}:
             return reply("No change. Send the command on its own.")
     if tg_uid == guardian_alerts.owner() and pilot_command == "/guardian_review_test":
         from app.services import guardian_review
         return await guardian_review.rehearse(tg_uid, message.get("message_id"))
-    if tg_uid == guardian_alerts.owner() and pilot_command in {"/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test", "/guardian_fast", "/guardian_slow", "/guardian_probe", "/stop"}:
+    if tg_uid == guardian_alerts.owner() and pilot_command in {"/guardian_on", "/guardian_off", "/guardian_status", "/guardian_test", "/guardian_fast", "/guardian_slow", "/guardian_probe", "/guardian_rearm", "/stop"}:
+        if pilot_command == "/guardian_rearm":
+            return reply(await guardian_alerts.rearm(tg_uid, message.get("message_id"), message.get("date")))
         notice = await guardian_alerts.command(tg_uid, pilot_command, message.get("message_id"))
         if pilot_command != "/stop":
             return reply(notice) if notice else {"ok": True}

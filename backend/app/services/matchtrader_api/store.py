@@ -1244,4 +1244,17 @@ async def guardian_state(store, opened):
     """, {"u": uid, "id": opened["id"], "generation": opened["generation"]})
     if not rows:
         return None
-    return {**rows[0], "sizes": {r["external_id"]:r["volume"] for r in rows if r["external_id"]}}
+    priority = False
+    if rows[0]["catchup"]:
+        from app.services import guardian_shadow
+        active = guardian_shadow.session()
+        if active and opened["external_login"].endswith(active[0]):
+            matches = await store._one("""
+                SELECT id, broker_name, generation, created_at <= to_timestamp(:start) AS existed
+                FROM mtapi_connections WHERE user_id=:u AND disconnected_at IS NULL
+                AND right(external_login,4)=:suffix LIMIT 2
+            """, dict(u=uid, suffix=active[0], start=active[1]))
+            priority = (len(matches) == 1 and matches[0]["id"] == opened["id"]
+                        and matches[0]["generation"] == opened["generation"] and matches[0]["existed"]
+                        and guardian_shadow.firm(matches[0]["broker_name"]) == "fundingpips")
+    return {**rows[0], "shadow_priority": priority, "sizes": {r["external_id"]:r["volume"] for r in rows if r["external_id"]}}

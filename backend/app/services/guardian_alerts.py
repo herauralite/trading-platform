@@ -139,6 +139,18 @@ async def _deliver(uid, message, **options):
         return None
 
 
+async def rearm(uid, number, sent):
+    from app.services import guardian_shadow
+    active = guardian_shadow.session()
+    if (not active or not uid or uid != owner() or not config.worker_enabled()
+            or type(number) is not int or number <= 0 or type(sent) is not int):
+        return "No change. Check /guardian_status."
+    async with bot.engine.begin() as conn:
+        if await guardian_shadow.rearm(conn, uid, _FRESH, active, number, sent):
+            return "Shadow proposals resumed. Simulation only. No trades changed."
+    return "No change. Check the latest stop and wait for a fresh sync before trying again."
+
+
 async def command(uid, name, number):
     if uid != owner() or not uid or type(number) is not int or number <= 0:
         return None

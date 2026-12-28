@@ -256,7 +256,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
             fast = await guardian_state(store, opened) if schedule else None
             if schedule:
                 catchup = bool(fast and fast["catchup"])
-                if catchup:
+                if catchup and not fast.get("shadow_priority"):
                     fast = None
                 budget.set_fast_monitor(bool(fast), catchup=catchup)
             urgent = False
