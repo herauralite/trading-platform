@@ -503,8 +503,15 @@ async def test_stop_update_requires_matching_broker_readback(linked, monkeypatch
         return httpx.Response(204)
 
     monkeypatch.setattr(live.ratelimit, "_budgets", {})
-    monkeypatch.setattr(live, "Broker", lambda *a, **kw: Broker(
-        *a, **kw, transport=httpx.MockTransport(handle)))
+    class ReadbackFixture(Broker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs, transport=httpx.MockTransport(handle))
+
+        @staticmethod
+        def supports_atomic_stop():
+            return True
+
+    monkeypatch.setattr(live, "Broker", ReadbackFixture)
     # Match the first linked demo. Even available history cannot expand this grant.
     config_key = live.PREFIX + "EXECUTION_ACCOUNTS"
     config = json.loads(os.environ[config_key])
