@@ -260,6 +260,42 @@ def test_broker_token_does_not_take_over_existing_talitrade_records(ctx):
 
 
 # ── rotation, generations, leases ────────────────────────────────────────────
+def test_active_replacement_preserves_valid_key_on_identity_or_permission_loss(ctx):
+    async def scenario():
+        cid = (await connect(ctx)).json()["connection"]["id"]
+        ctx.broker.add_account(TOKEN_B, login="700001", platform_url="https://mtr.broker-one.example",
+                               broker_name="Different Broker")
+        url = f"{P}/{cid}/rotate"
+        assert (await ctx.http.post(url, headers=auth(ALICE), json={"token": TOKEN_B})).status_code == 409
+        ctx.broker.accounts[TOKEN_B] = ctx.broker.accounts[TOKEN_A]
+        ctx.broker.fail["/v1/closed-positions"] = (403, {})
+        res = await ctx.http.post(url, headers=auth(ALICE), json={"token": TOKEN_B})
+        assert res.status_code == 422 and TOKEN_B not in res.text
+        assert (await q(ctx, "SELECT generation, token_hint FROM mtapi_connections"))[0] == (1, "...a1b2")
+        assert len(await q(ctx, "SELECT 1 FROM mtapi_credentials")) == 1
+
+    run_db(ctx, scenario)
+
+
+@pytest.mark.parametrize("replacement_time", [1_600_000_000_001, None])
+def test_rotation_cannot_lose_or_replace_known_account_creation(ctx, replacement_time):
+    async def scenario():
+        cid = (await connect(ctx)).json()["connection"]["id"]
+        new = ctx.broker.add_account(TOKEN_B, login="700001", platform_url="https://mtr.broker-one.example")
+        new["account"]["createTime"] = replacement_time
+        query = """SELECT c.generation, c.account_created_at, c.token_hint, k.ciphertext
+                   FROM mtapi_connections c JOIN mtapi_credentials k ON c.id=k.connection_id"""
+        before = await q(ctx, query)
+        assert len(before) == 1 and before[0].account_created_at is not None
+        response = await ctx.http.post(f"{P}/{cid}/rotate", headers=auth(ALICE), json={"token": TOKEN_B})
+        assert response.status_code == 409
+        assert await q(ctx, query) == before
+        assert (await sync(ctx, cid))["summary"] == "ok"
+        assert ctx.broker.requests[-1][3] == TOKEN_A
+
+    run_db(ctx, scenario)
+
+
 def test_rotation_requires_the_same_account_and_fences_old_workers(ctx):
     async def scenario():
         cid = (await connect(ctx)).json()["connection"]["id"]

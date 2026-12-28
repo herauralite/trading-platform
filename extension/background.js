@@ -22,6 +22,22 @@ chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => 
     return false;
   }
 
+  if (type === 'TALI_GUARD_PAIR' || type === 'TALI_GUARD_PRESENT') {
+    // Only the canonical first-party app can request pairing. Never return its key.
+    let url
+    try { url = new URL(sender.url) } catch { return false }
+    if ((url.protocol !== 'https:' || url.host !== 'www.talitrade.com') || url.pathname !== '/app' ||
+        (sender.frameId != null && sender.frameId !== 0)) return false
+    if (type === 'TALI_GUARD_PRESENT') {
+      sendResponse({ supported: true })
+      return false
+    }
+    if (typeof message.label !== 'string' || !/^\d{1,4}$/.test(message.label) || typeof message.key !== 'string' || !/^[a-zA-Z0-9_-]{43}$/.test(message.key)) return false
+    mutatePairing(()=>chrome.storage.local.set({ tali_guard_lease: message.key, tali_guard_label: message.label })).then(
+      () => sendResponse({ paired: true }), () => sendResponse({ paired: false }))
+    return true
+  }
+
   if (type === 'TALI_SET_UID') {
     const telegramUserId = normalizeTelegramUserId(message?.telegramUserId);
     if (!telegramUserId) {
@@ -192,6 +208,11 @@ async function taliRelay(message) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === 'TALI_GUARD_READ') {
+    if (!taliSenderAllowed(sender)) return false
+    guardRead(message.login).then(sendResponse, () => sendResponse({state:'unverified'}))
+    return true
+  }
   if (!message || message.type !== 'TALI_API') return false;
   if (!taliSenderAllowed(sender)) {
     sendResponse({ ok: false, status: 0, error: 'sender_not_allowed' });
@@ -200,3 +221,60 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   taliRelay(message).then(sendResponse, () => sendResponse({ ok: false, status: 0, error: 'relay_failed' }));
   return true;   // async response
 });
+
+// The browser has no trading permissions. This grant reads a short decision only.
+let guardInFlight, pairingQueue=Promise.resolve()
+function mutatePairing(fn){
+  pairingQueue=pairingQueue.then(fn,fn)
+  return pairingQueue
+}
+// Compare the visible demo locally. Never send the tab's account number to the network.
+async function guardMatches(key,login,binding){
+  if(typeof login!=='string'||!/^[0-9]{5,16}$/.test(login)||
+     typeof binding!=='string'||!/^[0-9a-f]{64}$/.test(binding))return false
+  const utf8=new TextEncoder()
+  const secret=await crypto.subtle.importKey('raw',utf8.encode(key),{name:'HMAC',hash:'SHA-256'},false,['verify'])
+  const bytes=Uint8Array.from(binding.match(/../g),pair=>parseInt(pair,16))
+  return crypto.subtle.verify('HMAC',secret,bytes,utf8.encode('guardian-demo-v1/'+login))
+}
+async function guardRead(login) {
+  const {tali_guard_lease:key}=await chrome.storage.local.get('tali_guard_lease')
+  if (!key) return {state:'unpaired'}
+  const restrict=async result=>{
+    if(result.state!=='clear')return result
+    if(!await guardMatches(key,login,result.binding))return {state:'account'}
+    if((await chrome.storage.local.get('tali_guard_lease')).tali_guard_lease!==key)return {state:'unverified'}
+    return {state:'clear',ttl:result.ttl}
+  }
+  // Share only the raw lookup. Each tab must independently match the full login.
+  if (guardInFlight?.key===key){
+    const active=guardInFlight
+    const age=Math.ceil(Math.max(0,Date.now()-active.started)/1000)
+    const result=await restrict(await active.promise)
+    if(result.state!=='clear')return result
+    return result.ttl>age?{state:'clear',ttl:result.ttl-age}:{state:'unverified'}
+  }
+  const check=async()=>{
+    const controller=new AbortController()
+    const timer=setTimeout(()=>controller.abort(),4000)
+    try {
+      const res=await fetch(TALI_API_BASE+'/guardian-pro/entry/browser/state',{
+        method:'GET',headers:{Authorization:'Guardian '+key},signal:controller.signal,
+        redirect:'error',cache:'no-store',credentials:'omit'})
+      if(!res.ok) return {state:'unverified'}
+      const {state,ttl,binding}=await res.json()
+      if((await chrome.storage.local.get('tali_guard_lease')).tali_guard_lease!==key)return {state:'unverified'}
+      if(state==='off'){
+        return mutatePairing(async()=>{
+          if((await chrome.storage.local.get('tali_guard_lease')).tali_guard_lease!==key)return {state:'unverified'}
+          await chrome.storage.local.remove(['tali_guard_lease','tali_guard_label'])
+          return {state:'off'}
+        })
+      }
+      if(state==='clear' && Number.isInteger(ttl) && ttl>0 && ttl<=8)return {state,ttl,binding}
+      return {state:['daily_cap','cooldown','two_losses'].includes(state)?state:'unverified'}
+    } finally {clearTimeout(timer)}
+  }
+  const task=guardInFlight={key,started:Date.now(),promise:check()}
+  try{return await restrict(await task.promise)}finally{if(guardInFlight===task)guardInFlight=null}
+}

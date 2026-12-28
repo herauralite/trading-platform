@@ -132,6 +132,27 @@ def service_status(user_id: str | None = None) -> dict:
 
 
 LEASE_SECONDS = 90
+
+# Fast monitoring targets. The entry guard checks its freshness limits against these same numbers.
+FAST_OPEN_SECONDS, FAST_FLAT_SECONDS, FAST_FULL_SECONDS = 4.4, 6.0, 29
+FAST_ALLOWANCE_SECONDS = 3      # request time and worker wake-up
+
+
+def fast_full_seconds() -> int:
+    """Age at which fast monitoring reads equity again. Trades follow FAST_FULL_SECONDS."""
+    return min(FAST_FULL_SECONDS, live_interval_seconds() - 1)
+
+
+def fast_plan(exposed: bool) -> dict:
+    """Oldest each reading should get between fast passes, in seconds, and the requests that takes a minute."""
+    step = FAST_OPEN_SECONDS if exposed else FAST_FLAT_SECONDS
+    equity, trades = fast_full_seconds() + step, FAST_FULL_SECONDS + step
+    routine = history_interval_seconds()
+    return {"positions": step + FAST_ALLOWANCE_SECONDS, "equity": equity + FAST_ALLOWANCE_SECONDS,
+            "trades": trades + FAST_ALLOWANCE_SECONDS,
+            "routine_history": routine + history_pass_seconds() + FAST_ALLOWANCE_SECONDS,
+            # positions, then equity with pending orders, then both histories, then the routine history pass
+            "calls": 60 / step + 2 * 60 / equity + 2 * 60 / trades + 2 * 60 / routine}
 SYNC_REQUEST_MAX_ATTEMPTS = 3
 
 
