@@ -8,10 +8,16 @@ from decimal import Decimal, localcontext
 
 from sqlalchemy import text
 
+from app.services import guardian_cards as cards
 from app.services.guardian_pro import policy
 from app.services.matchtrader_api.risk_snapshot import firm
 
 FLAG = "TALITRADE_GUARDIAN_SHADOW"
+
+
+SHADOW_BUTTON = json.dumps({"inline_keyboard": [[{
+    "text": "Open Guardian", "url": "https://www.talitrade.com/founder-beta#guardian-review"
+}]]})
 
 
 def session():
@@ -59,9 +65,8 @@ def propose(pos, prior):
     target = Decimal(state["stop"])
     if not direction * pos["sl_price"] < direction * target < direction * pos["current_price"]:
         return prior, None
-    why = "Entry before costs" if events[-1]["kind"] == "breakeven" else "Trailing stop"
-    return state, (f"{row['symbol']} · {row['side']} · {why}\n"
-                   f"Observed stop {row['sl_price']} → Simulated {state['stop']}")
+    return state, cards.Proposal(row["symbol"], row["side"], events[-1]["kind"] == "trail",
+                                 pos["sl_price"], target)
 
 
 async def scan(conn, uid, fresh, active):
@@ -105,6 +110,8 @@ async def scan(conn, uid, fresh, active):
         ON CONFLICT(user_id) DO UPDATE SET started=excluded.started,binding=excluded.binding,
         observed=excluded.observed,book=excluded.book"""),
         dict(args, binding=binding, stamp=stamp, book=json.dumps(book)))
+    if 1 <= len(lines) <= 3:
+        return cards.ShadowNotice(lines, suffix, stamp), stamp, binding
     if first or lines:
         body = "\n\n".join(lines[:12])
         if len(lines) > 12:
@@ -132,5 +139,8 @@ async def run(engine, uid, fresh, deliver, logger):
             AND right(c.external_login,4)=:suffix AND s.snapshot_at=:stamp"""),
             dict(u=uid, suffix=active[0], stamp=stamp))).mappings().one_or_none()
     if scope and binding == digest(scope["id"], scope["generation"], scope["fast_since"], active[0]):
-        ms = await deliver(uid, msg)
+        if isinstance(msg, cards.ShadowNotice):
+            ms = await deliver(uid, msg, markup=SHADOW_BUTTON)
+        else:
+            ms = await deliver(uid, msg)
         logger.info("Guardian shadow Telegram %s", "accepted" if ms is not None else "unconfirmed")
