@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-28 · Guardian behavioral advisories and decision history
+
+**HOLD.** [Backend draft #367](https://github.com/herauralite/trading-platform/pull/367) at `9f0c607c72add8400215e223987892b9fd91122a` branches from main at `2ebc901d`, independently of #365. Default off. No frontend change, broker request, production change or live execution.
+
+- A single private shadow connection can record grouped losses, rapid reversals, underwater recovery giveback and a personal cap. Cooldowns and the cap are recommendations only. A history reader separates observed stops and sampled favorable R from paper targets, manual pauses, rearm and Telegram acknowledgments.
+- Local PostgreSQL 16.2 and mocked delivery passed 18 focused tests. A separate synthetic replay matched recovery and cap events on 2,500 shuffled paths (100,000 fills). No provider, production data or real Telegram delivery tested.
+- Before activation, review the rules and per-account thresholds, snapshot gaps, storage volume, retention and consent. Only the existing eligible advisory profile gets behavioral notices. No release authority or change to the simultaneous-edit blocker.
+
 ### 2026-12-28 UTC · Guardian stop change capacity
 
 **HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `6e7b8d8232d215ae680ac8e9773ac780a0fcb016`, based on #364 at `715b0529`. Backend and docs only. Needs a non-Claude review. No merge, deployment, activation or provider contact.
