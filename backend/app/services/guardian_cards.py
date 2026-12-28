@@ -55,7 +55,81 @@ def _face(size, bold):
     return ImageFont.load_default(size=size)
 
 
+class Proposal(str):
+    """Keep the plain proposal usable for notifications and accessibility."""
+    def __new__(cls, symbol, side, trail, current, target):
+        why = "Trailing stop" if trail else "Entry before costs"
+        item = str.__new__(cls, f"{symbol} · {side} · {why}\n"
+                           f"Observed stop {current} → Simulated {target}")
+        item.symbol, item.side, item.trail = symbol, side, trail
+        def price(value):
+            number = format(value, ",f")
+            return number.rstrip("0").rstrip(".") if "." in number else number
+        item.actual, item.proposed = price(current), price(target)
+        return item
+
+
+class ShadowNotice(Notice):
+    def __new__(cls, lines, suffix, stamp):
+        plain = (f"Guardian · SIMULATION · •{suffix} · {stamp:%H:%M:%S UTC}\n"
+                 + "\n\n".join(lines) + "\nNo trade changed.")
+        item = str.__new__(cls, plain)
+        item.lines, item.suffix = lines, suffix
+        item.caption = html.escape(plain)
+        return item
+
+
+def _shadow_image(line, suffix):
+    trail = line.trail
+    actual, proposed = line.actual, line.proposed
+    accent=(85,228,191) if trail else (98,193,255)
+    base=(14,25,40)
+    def tint(f):
+        return tuple(round(x+(y-x)*f) for x,y in zip(base,accent))
+    im=Image.new("RGB",(1080,540),base)
+    d=ImageDraw.Draw(im)
+    for r in range(780,0,-3):
+        d.ellipse((953-r,155-r,953+r,155+r),fill=tint(.14*(1-r/780)**2))
+    def label(x,y,txt,size,col='#f4f9ff',bold=True,anchor='lm'):
+        width = {52:370, 592:445, 1024:482}.get(x, 600)
+        while size > 22 and d.textlength(txt, font=_face(size,bold)) > width:
+            size -= 1
+        if d.textlength(txt, font=_face(size,bold)) > width:
+            raise ValueError("Use text for long values")
+        d.text((x,y),txt,font=_face(size,bold),anchor=anchor,fill=col)
+    d.polygon([(55,48),(80,39),(105,48),(102,75),(95,87),(80,98),(65,87),(58,75)],fill=accent)
+    d.line([(68,68),(77,77),(93,58)],fill=base,width=6)
+    label(124,68,'TaliTrade',39)
+    label(341,69,f'Guardian  ·  •{suffix}',36,'#afc0d4',False)
+    d.rounded_rectangle((763,37,1024,98),30,fill=tint(.09),outline=tint(.45),width=2)
+    label(894,68,'SIMULATION',30,accent,True,'mm')
+    d.line((56,134,1024,134),fill=tint(.18),width=2)
+    label(55,205,'Trailing stop' if trail else 'Break-even',62)
+    label(1024,206,f'{line.symbol}  ·  {line.side}',40,accent,True,'rm')
+    label(57,303,'Current stop',35,'#aac1d4',False)
+    label(600,303,'Proposed stop',35,accent,False)
+    label(52,379,actual,84,'#dae5ee')
+    label(592,378,proposed,94,accent)
+    d.line((446,380,528,380),fill=accent,width=7)
+    d.line([(502,354),(529,380),(502,406)],fill=accent,width=7,joint='curve')
+    d.rectangle((0,454,1080,540),fill=tint(.075))
+    label(56,497,'From 1.5R  ·  0.5R trail' if trail else '1R  ·  Entry before costs',32,accent)
+    label(1024,497,'No trade changed',32,'#e0ebf6',False,'rm')
+    return im
+
+
+def _shadow_png(notice):
+    image = Image.new("RGB", (1080, 540 * len(notice.lines)))
+    for index, line in enumerate(notice.lines):
+        image.paste(_shadow_image(line, notice.suffix), (0, 540 * index))
+    out = BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
 def render(notice):
+    if isinstance(notice, ShadowNotice):
+        return _shadow_png(notice)
     accent, label, title, action, _ = STYLES[notice.kind]
     footer=notice.kind not in ("test","linked")
     img = Image.new("RGB", (1080, 504 if footer else 442), "#101721")
@@ -134,7 +208,8 @@ async def send(bot, client, uid, notice, markup=None):
     png = await photo(notice)
     if png:
         try:
-            return await bot.api(client,"sendPhoto",data={**data,"caption":notice.caption},
+            photo_data = data if isinstance(notice, ShadowNotice) else {**data, "caption": notice.caption}
+            return await bot.api(client,"sendPhoto",data=photo_data,
                                  files={"photo":("guardian.png",png,"image/png")})
         except bot.TelegramApiError as exc:
             # Only a confirmed media rejection can fall back. A timeout might have delivered.
