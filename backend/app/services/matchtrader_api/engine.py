@@ -375,15 +375,23 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                     0 <= (fast["observed"] - fast["summary_at"]).total_seconds() < plan.equity_every
                     and not needs_equity_sample(opened.get("daily_rules"), now_utc())
                 ):
-                    wanted = [("positions", client.positions)]
+                    # Orders our own limiter put off are read now, not with the next equity reading.
+                    late = (fast["pending_at"] and not fast["pending_error"]
+                            and (fast["observed"] - fast["pending_at"]).total_seconds() >= plan.equity_every)
+                    wanted = wanted[1:] if late else [("positions", client.positions)]
                 fetched_at = {name: now_utc() for name, _ in wanted}
                 answers = await asyncio.gather(*(call() for _, call in wanted), return_exceptions=True)
                 values: dict[str, Any] = {}
 
+                deferred = set()
+
                 def record(name, answer) -> None:
+                    deferred.discard(name)
                     if isinstance(answer, BaseException):
                         if not isinstance(answer, Exception):
                             raise answer
+                        if isinstance(answer, ratelimit.BudgetExhausted):
+                            deferred.add(name)      # our own limiter: nothing was sent, so nothing failed
                         into[name] = _failure_code(answer)
                         if into[name] == "internal":
                             logger.error("matchtrader sync step failed connection=%s resource=%s error_type=%s", connection_id, name, type(answer).__name__)
@@ -403,7 +411,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                         # The provider can drop a position before listing its closed trade. A balance read
                         # after that disagrees with history, so the guard waits instead of missing the loss.
                         # One read beside the positions is no proof: it may predate the close.
-                        if len(wanted) == 1:
+                        if all(name != "summary" for name, _ in wanted):
                             wanted.append(("summary", client.account_summary))
                         values.pop("summary", None)
                         fetched_at["summary"] = now_utc()
@@ -444,7 +452,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 try:
                     await store.save_live(connection_id, generation, owner, config.lease_seconds(),
                                           summary=values.get("summary"), positions=values.get("positions"), pending=values.get("pending_orders"),
-                                          results={name: into[name] for name, _ in wanted}, fetched_at=fetched_at, finish_request=finishing,
+                                          results={name: into[name] for name, _ in wanted if name not in deferred}, fetched_at=fetched_at, finish_request=finishing,
                                           release=final, live_in=next_live_in(),
                                           keep_sample=("summary" in values and (config.firm_reset_enabled(connection_id, opened.get("user_id"))
                                                        or _trial_sample(opened, connection_id)
@@ -593,9 +601,11 @@ async def _history_pass(store, client, opened, generation, owner, capabilities, 
                 if kind != "incremental":
                     low_priority_paused = True    # backfill yields to live traffic; not an error
                     continue
+                # Our own limiter deferred this. Nothing was sent, so it is neither an attempt nor a failure. Recording
+                # one paused Guardian and muted loss alerts, and put the retry off for a whole interval. The age of
+                # the last good read still grows, and every freshness check still sees that.
                 status[resource] = _error_code(exc)
                 blocked.add(resource)
-                await store.record_failure(connection_id, resource, status[resource])
                 continue
             except api.MatchTraderApiError as exc:
                 status[resource] = _error_code(exc)

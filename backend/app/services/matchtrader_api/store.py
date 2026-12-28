@@ -1276,6 +1276,7 @@ async def guardian_state(store, opened):
                            AND peer.disconnected_at IS NULL AND right(peer.external_login,4)=:suffix)
                     ELSE false END AS shadow_match,
                t.last_attempt_at AS history_at, l.last_attempt_at AS ledgers_at, s.snapshot_at AS positions_at,
+               o.snapshot_at AS pending_at, o.last_error_code AS pending_error,
                EXISTS (SELECT 1 FROM mtapi_history_intervals h WHERE h.connection_id=c.id
                        AND h.status='queued' AND h.kind IN ('backfill','reconcile')) AS catchup,
                x.external_id, x.volume
@@ -1284,6 +1285,7 @@ async def guardian_state(store, opened):
         LEFT JOIN mtapi_sync_state t ON t.connection_id=c.id AND t.resource='closed_positions'
         LEFT JOIN mtapi_sync_state l ON l.connection_id=c.id AND l.resource='ledgers'
         LEFT JOIN mtapi_sync_state s ON s.connection_id=c.id AND s.resource='positions'
+        LEFT JOIN mtapi_sync_state o ON o.connection_id=c.id AND o.resource='pending_orders'
         LEFT JOIN mtapi_positions x ON x.connection_id=c.id
         WHERE p.user_id=:u AND p.enabled_since IS NOT NULL AND p.fast_since IS NOT NULL
         AND c.status='active' AND c.id=:id AND c.generation=:generation

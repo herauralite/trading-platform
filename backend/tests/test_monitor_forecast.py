@@ -85,7 +85,13 @@ def codex_schedule(seed, *, adjust, minutes=3):
             for path in rl.STOP_IDENTITY[:2]:
                 ask(path)
             try:
-                budget.reserve_shared()
+                held = budget.reserve_shared()
+                if held is not None:            # the reviewed commit charged them here instead
+                    held.open()
+                    for path in rl.STOP_SHARED:
+                        with held.send(path):
+                            pass
+                    held.close()
                 sent += 1
             except rl.BudgetExhausted:
                 pass
@@ -138,10 +144,10 @@ def test_default_interval_still_moves_stops_and_hardly_delays_other_reads():
     quiet, busy = model.summarize(20), model.summarize(20, charts=1, imports=1)
     backlog = model.summarize(20, charts=1, imports=1, every=model.BACKLOG)
     assert quiet["fits"] >= 85 and quiet["wait_median"] < 30 and quiet["gave_up"] <= 2
-    assert busy["fits"] >= 75 and busy["gave_up"] <= 4
-    assert backlog["fits"] >= 120           # about eight in ten minutes
+    assert busy["fits"] >= 70 and busy["gave_up"] <= 8
+    assert backlog["fits"] >= 110           # about six in ten minutes
     for out in (quiet, busy, backlog):
-        assert out["lost_polls"] == 0 and sum(out["monitoring_denied"].values()) <= out["fits"] * 0.08
+        assert out["lost_polls"] == 0 and sum(out["monitoring_denied"].values()) <= out["fits"] * 0.08 and out["sent_worst"] <= 30
 
 
 def test_fast_equity_leaves_no_room_so_changes_wait():
@@ -296,34 +302,14 @@ def test_new_process_waits_one_window_before_its_first_change():
         assert budget.plan_adjustment(1) is None
         with pytest.raises(rl.BudgetExhausted):
             budget.reserve_shared()
+        with pytest.raises(rl.BudgetExhausted):
+            budget.claim_adjustment(("P1", 1))
     clock[0] = 1060.0
     assert budget.plan_adjustment(1) == "shared"
-
-
-def test_a_claim_is_whole_and_blocks_the_next_one():
-    budget, _ = _budget()
-    assert budget.plan_adjustment(1) == "shared"
-    budget.claim_adjustment()
-    assert Counter({k: len(v) for k, v in budget._calls.items() if v}) == Counter(
-        {"*": 5, **dict.fromkeys(rl.STOP_IDENTITY[:2] + rl.STOP_SHARED, 1)})
-    budget.claim_adjustment()
-    assert budget.plan_adjustment(1) is None
-
-
-def test_claimed_requests_count_until_they_can_no_longer_be_recent():
-    """They are charged at the decision but leave up to nine seconds later. The provider counts from then."""
-    budget, clock = _budget()
-    budget.claim_adjustment()
-    budget.reserve(POS)                                 # stays in time order behind the claim
-    assert list(budget._calls["*"]) == sorted(budget._calls["*"])
-    clock[0] = 1060.0
-    assert len(budget._trim("*", clock[0])) == 3 and not budget._trim(POS, clock[0])
-    clock[0] = 1060.0 + rl.CLAIM_SECONDS
-    assert not budget._trim("*", clock[0])
 
 
 def test_position_polls_come_first_for_every_fast_account():
-    """Without a live watch, only charts and imports give way. With one, everything else does."""
+    """Without a live watch, a first history read may still take the room. It is what finds a new loss."""
     for watched in (True, False):
         budget, clock = _budget()
         budget._primary_at[POS] = 1000.0
@@ -334,11 +320,28 @@ def test_position_polls_come_first_for_every_fast_account():
             with pytest.raises(rl.BudgetExhausted):
                 budget.reserve("/v1/candles", **kind)
         for path in (SUMMARY, PENDING, CLOSED, LEDGERS):
-            if watched:
+            if watched or path in (SUMMARY, PENDING):
                 with pytest.raises(rl.BudgetExhausted):
                     budget.reserve(path)
             else:
                 budget.reserve(path)
+        if not watched:                 # refused once, a read then waits until the polls are safe
+            for path, room in ((LEDGERS, False), (CLOSED, True)):
+                fresh, _ = _budget()
+                fresh._execution_until, fresh._primary_at[POS] = 0.0, 1000.0
+                fresh._calls["*"].extend([999.0] * 30)
+                with pytest.raises(rl.BudgetExhausted):
+                    fresh.reserve(path)
+                fresh._calls["*"].clear()
+                fresh._calls["*"].extend([999.0] * (10 if room else 16))
+                if room:
+                    fresh.reserve(path)
+                    fresh._calls["*"].extend([999.0] * 6)
+                    fresh.reserve(path)         # admitted once, so it is a first attempt again
+                else:
+                    with pytest.raises(rl.BudgetExhausted):
+                        fresh.reserve(path)
+                    fresh.reserve(POS)
         budget.reserve(POS)
         budget.set_fast_monitor(False)
         if not watched:
@@ -407,3 +410,14 @@ def test_reset_window_matches_the_worker():
 def test_imports_slow_down_only_beside_a_live_watch():
     assert ms.backlog_seconds(False) == config.history_backlog_interval_seconds() == 20
     assert ms.backlog_seconds(True) == 60
+
+
+def test_a_poll_nobody_planned_always_finds_a_free_request():
+    """A manual refresh can poll right now, before the oldest requests expire. Nothing else may take that slot."""
+    clock = [100.0]
+    for used, fits in ((28, True), (29, False)):
+        budget = rl.AccountRateBudget(clock=lambda: clock[0])
+        budget.set_fast_monitor(True)
+        settle(budget)
+        budget._calls["*"].extend([clock[0] - 59.5] * used)         # gone before the next planned poll
+        assert budget._polls_fit((rl.STOP_SHARED[0],)) is fits

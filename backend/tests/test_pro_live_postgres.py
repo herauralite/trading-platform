@@ -761,8 +761,8 @@ async def test_demo_check_real_adapter_only_reads(linked, monkeypatch, case):
                     await _arm()
         return httpx.Response(200, json=payload[req.url.path])
 
-    def adapter(token, *, limits, budget, guard, shared, claimed, exits):
-        assert guard is None and not shared and not claimed
+    def adapter(token, *, limits, budget, guard, shared, reservation, exits):
+        assert guard is None and not shared and reservation is None
         return Broker(token, limits=limits, transport=httpx.MockTransport(respond))
 
     monkeypatch.setattr(live, "Broker", adapter)

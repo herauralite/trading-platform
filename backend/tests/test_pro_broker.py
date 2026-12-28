@@ -236,13 +236,13 @@ async def test_batch_costs_once_and_no_excess_actions(closing):
         await b.positions()
         await b.summary()
         b.reserve_batch(1, closing=closing)
-        charged = len(budget._calls["*"])
-        assert charged == 4 + (3 if closing else 5)
+        charged = budget._used("*", budget._clock())
+        assert charged == 4 + (3 if closing else 5) and len(budget._calls["*"]) == 4     # held, not yet sent
         if closing:
             await b.close(f.expected, uuid.uuid4())
         else:
             await b.tighten(f.expected, Decimal("39001"))
-        assert len(budget._calls["*"]) == charged
+        assert len(budget._calls["*"]) == charged == budget._used("*", budget._clock())
         with pytest.raises(BrokerError):
             await b.close(f.expected, uuid.uuid4())
     assert len(f.writes) == 1
@@ -403,7 +403,7 @@ async def test_stop_batch_leaves_monitoring_room(prior, allowed, monkeypatch):
         before = len(budget._calls["*"])
         if allowed:
             client.reserve_batch(1, closing=False)
-            assert len(budget._calls["*"]) == before + 5
+            assert budget._used("*", budget._clock()) == before + 5
         else:
             with pytest.raises(BrokerError, match="budget"):
                 client.reserve_batch(1, closing=False)
@@ -439,7 +439,7 @@ async def test_reserved_stop_reuses_inventory_but_rechecks_after_consent(side, e
             assert f.order[-5:] == ["guard", "GET /v1/positions", "guard",
                                     "PATCH /v1/positions/P1", "GET /v1/positions"]
             assert len(f.writes) == 1 and f.order.count("GET /v1/positions") == 3
-            assert sum(client._credits.values()) == 0
+            assert not client._held.remaining()
             assert len(budget._calls["*"]) == 8
 
 

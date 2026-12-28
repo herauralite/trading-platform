@@ -24,7 +24,8 @@ from app.services.matchtrader_api import config, monitor_schedule as ms, ratelim
 
 POS, SUMMARY, PENDING, CLOSED, LEDGERS = rl.MONITOR_ROUND
 START, NEVER = 1000.0, 9e9
-DISTURBED = dict(charts=1, imports=1, refreshes=True, failures=True, slow=True, restart=True, reset=True)
+DISTURBED = dict(charts=1, imports=1, refreshes=True, failures=True, slow=True, restart=True, reset=True,
+                 dispatch=(0.05, 6))        # up to 30 s for one change: every reply slow
 SEPARATE, BACKLOG = (70, 130), (0, 5)       # seconds between one change and the next one wanted
 INTERVALS = (10, 15, 18, 20, 25, 29, 30, 60)
 
@@ -41,18 +42,20 @@ def live_interval(seconds):
 
 
 def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True, adjust=True, reset=False,
-             refreshes=False, failures=False, slow=False, restart=False, claim=True, jitter=None):
+             refreshes=False, failures=False, slow=False, restart=False, claim=True, jitter=None, dispatch=(0.05, 2.5)):
     # Separate streams, so the control sees the same polls, charts and events as the adjusted run.
-    rnd, times, wants, events = (random.Random(f"{seed}:{part}") for part in ("optional", "poll", "want", "event"))
+    rnd, times, wants, events, delays = (random.Random(f"{seed}:{part}")
+                                         for part in ("optional", "poll", "want", "event", "delay"))
     clock = [START]
     new_budget = lambda: rl.AccountRateBudget(clock=lambda: clock[0])
     budget = new_budget()
     budget._born = START - 60
-    out = dict(checks=0, fits=0, late=0, waits=[], deferred=0, gave_up=0, denied=Counter(), starved=0, peak=Counter(),
-               gaps=[], optional=0, refused=0, lost=[], positions=0)
+    sent = []       # every departure as the provider would see it, for an audit that never asks the limiter
+    out = dict(checks=0, fits=0, late=0, waits=[], deferred=0, gave_up=0, denied=Counter(), starved=0, peak=Counter(), sent=sent,
+               gaps=[], ages=Counter(), optional=0, refused=0, lost=[], positions=0)
     jitter = (0.5 if seed % 2 else 0.0) if jitter is None else jitter
     never = float("-inf")
-    last = {SUMMARY: never, CLOSED: never, LEDGERS: never}
+    last = {SUMMARY: never, PENDING: never, CLOSED: never, LEDGERS: never}
     history_every = lambda: ms.backlog_seconds(True) if imports else config.history_interval_seconds()
     window = (START + 200, START + 380) if reset else (NEVER, NEVER)
     failing = (START + 150, START + 200) if failures else (NEVER, NEVER)
@@ -79,8 +82,9 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
                     out["lost"].append(round(clock[0] - START, 1))
             out["refused"] += bool(kind)
             return False
+        sent.append((clock[0], path))
         for key in (path, "*"):
-            out["peak"][key] = max(out["peak"][key], len(budget._trim(key, clock[0])))
+            out["peak"][key] = max(out["peak"][key], budget._used(key, clock[0]))
         out["optional"] += bool(kind)
         return True
 
@@ -103,15 +107,16 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
                 out["gaps"].append(now - polled)
             polled = now
             budget.feed.publish(now, b"")
-        if full:
-            ask(PENDING)
+        if (full or now - last[PENDING] >= config.fast_full_seconds()) and ask(PENDING):
+            last[PENDING] = now
         publish(now)
         due["poll"] = now + config.FAST_OPEN_SECONDS + times.uniform(0, jitter)
 
     def read(path, now):
-        # A local refusal is recorded as an attempt, so the worker does not ask again at the next poll.
-        ask(path)
-        last[path] = now
+        # Our own limiter refusing is no attempt, so the worker asks again at the next poll.
+        if ask(path):
+            out["ages"][path] = max(out["ages"][path], now - last[path] if last[path] > 0 else 0)
+            last[path] = now
 
     while clock[0] < START + 60 * minutes:
         what = min(due, key=due.get)
@@ -144,7 +149,19 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
         elif what == "restart":
             # The process forgets its counters and timers, and reads everything at once. The provider forgets nothing.
             budget, last[SUMMARY], polled, due[what] = new_budget(), never, None, NEVER
+            due.pop("send", None)
+            out["restarted"] = now
             due["poll"] = now + 0.1
+        elif what == "send":
+            # The change goes out over several seconds, as the adapter waits for replies and the next poll.
+            path = change["paths"].pop(0)
+            with change["held"].send(path):
+                sent.append((now, path))
+            if change["paths"]:
+                due[what] = now + delays.uniform(*dispatch)
+            else:
+                change["held"].close()
+                del due[what]
         else:
             due[what] = now + wants.uniform(2, 4)
             budget.watch_execution(near=near)
@@ -152,6 +169,8 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
                 continue
             out["checks"] += 1
             pending_since = pending_since or now
+            if "send" in due:
+                continue            # the watch is still dispatching
             # The control plans too, so both runs hold charts back alike. It just never sends.
             if not budget.plan_adjustment(1) or not adjust:
                 out["starved"] = max(out["starved"], now - wanted) if adjust else 0
@@ -162,18 +181,27 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
                 continue
             try:
                 if claim:
-                    budget.claim_adjustment()       # live._plan, in the same step as the decision
+                    held = budget.claim_adjustment(("P1", 1))       # live._plan, in the same step as the decision
                 else:
                     for path in rl.STOP_IDENTITY[:2]:
                         ask(path)
-                    budget.reserve_shared()         # an adapter used on its own
+                    held = budget.reserve_shared()                  # an adapter used on its own
             except rl.BudgetExhausted:
                 out["late"] += 1
             else:
+                held.open()
+                change = dict(held=held, paths=list(rl.STOP_IDENTITY[:2] * claim + rl.STOP_SHARED))
+                due["send"] = now + delays.uniform(*dispatch)
                 out["fits"] += 1
                 out["waits"].append(now - wanted)
             pending_since, wanted = None, now + wants.uniform(*every)
     return out
+
+
+def busiest(sent, path=None):
+    """Most departures in any 60 seconds, counted from the send log alone."""
+    at = sorted(t for t, p in sent if path in (None, p))
+    return max((sum(1 for t in at if start <= t < start + 60) for start in at), default=0)
 
 
 def summarize(schedules, **options):
@@ -191,6 +219,8 @@ def summarize(schedules, **options):
                 wait_worst=round(max(waits + [r["starved"] for r in runs]), 1),
                 monitoring_denied=dict(denied), lost_polls=denied[POS],
                 poll_gap_worst=round(max(g for r in runs for g in r["gaps"]), 2),
+                ledger_gap_worst=round(max(r["ages"][LEDGERS] for r in runs), 1),
+                sent_worst=max(busiest(r["sent"]) for r in runs),
                 peak_positions=peak[POS], peak_total=peak["*"], optional=total("optional"))
 
 

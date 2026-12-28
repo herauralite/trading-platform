@@ -82,7 +82,7 @@ async def test_worker_client_publishes_only_complete_unfiltered_positions():
 def test_open_position_cadence_leaves_room_without_losing_a_read(monkeypatch, charts, imports, every):
     monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
     out = model.summarize(12, charts=charts, imports=imports, every=every)
-    assert out["fits"] >= 45 and out["lost_polls"] == 0 and out["poll_gap_worst"] <= 4.9
+    assert out["fits"] >= 40 and out["sent_worst"] <= 30 and out["lost_polls"] == 0 and out["poll_gap_worst"] <= 4.9
     assert out["peak_positions"] <= 14 and out["peak_total"] <= 30
     assert out["wait_worst"] < live._DEFER.total_seconds() + 10     # the watch stops for review at that point
 
@@ -358,27 +358,6 @@ async def test_quote_that_ages_during_consent_is_refused(monkeypatch):
     assert not f.writes
 
 
-@pytest.mark.asyncio
-async def test_claim_pays_for_identity_once_and_obeys_a_provider_pause():
-    f = Rig()
-    f.poll()
-    options = dict(limits=LIMITS, guard=f.guard, budget=f.budget, exits=False, transport=httpx.MockTransport(f.handle))
-    with pytest.raises(BrokerError):
-        SimulatedBroker(TOKEN_A, claimed=True, **options)
-    f.budget.claim_adjustment()
-    async with SimulatedBroker(TOKEN_A, shared=True, claimed=True, **options) as client:
-        await client.identity()
-        assert len(f.budget._calls["*"]) == 5
-        await client.identity()
-        assert len(f.budget._calls["*"]) == 7
-    f.budget.penalize("/v1/account", 30)
-    sent = len(f.order)
-    async with SimulatedBroker(TOKEN_A, shared=True, claimed=True, **options) as client:
-        with pytest.raises(BrokerError, match="budget"):
-            await client.identity()
-    assert "GET /v1/account" not in f.order[sent:]
-
-
 def test_production_adapter_declares_no_atomic_stop():
     """Three separate locks. Opening any of them needs a documented provider condition and its own review."""
     broker = Broker(TOKEN_A)
@@ -402,9 +381,9 @@ def test_largest_unprotected_gain_goes_first(monkeypatch):
     rows = [dict(id="A", sl_price="90"), dict(id="B", sl_price="50")]
     book = {policy._digest("A"): dict(risk="10", stop="110"), policy._digest("B"): dict(risk="50", stop="100")}
     actions = [("tighten", "B", Decimal(100)), ("tighten", "A", Decimal(110))]     # 1R against 2R
-    chosen, mode = live._plan(dict(platform_host="h", external_login="l"), actions, {"state": {"book": book}}, rows)
-    assert mode == "shared" and [a[1] for a in chosen] == ["A"]
-    assert len(budget._calls["*"]) == 5                 # claimed in the same step, before any await
+    chosen, held = live._plan(dict(platform_host="h", external_login="l"), actions, {"state": {"book": book}}, rows)
+    assert held.change == ("A", Decimal(110)) and [a[1] for a in chosen] == ["A"]
+    assert budget._used("*", 100.0) == 5                # held in the same step, before any await
     assert book[policy._digest("A")]["stop"] == "110" and book[policy._digest("B")]["stop"] == "50"
 
 

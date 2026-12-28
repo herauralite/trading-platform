@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from contextlib import contextmanager
-from copy import deepcopy
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, localcontext
 import json
 import re
@@ -20,6 +19,7 @@ from uuid import UUID
 import httpx
 
 from app.services.matchtrader_api import client, ratelimit, schemas
+from app.services.matchtrader_api.reservation import Reservation, ReservationError
 
 
 class BrokerError(Exception):
@@ -30,6 +30,7 @@ _CHANGED = "The position changed. Review the account before restarting."
 _UNKNOWN = "Action unconfirmed. Check the position in Match-Trader before restarting."
 _INVALID = "Could not verify the latest broker data."
 _STOP = "Could not verify a tighter stop at the current quote."
+_BUDGET = "Broker request budget reached. Review the account."
 # Longest wait for a worker poll: before a write (nothing sent yet), and to confirm one.
 _POLL_WAIT, _READBACK_WAIT = 8.0, 12.0
 _TICKET = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -139,9 +140,9 @@ class Broker:
         return False
 
     def __init__(self, token: str, *, budget=None, limits=None, guard=None, transport=None,
-                 shared=False, claimed=False, exits=True):
-        """``shared`` takes positions from the worker's polls. ``claimed`` means the budget was already
-        charged for identity and one change. ``exits=False`` refuses every close at send."""
+                 shared=False, reservation=None, exits=True):
+        """``shared`` takes positions from the worker's polls. ``reservation`` already
+        holds the requests of one change, for this session alone. ``exits=False`` refuses every close at send."""
         _require(isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._~-]{20,4096}", token),
                  "Invalid Match-Trader token.")
         self._http = httpx.AsyncClient(
@@ -160,11 +161,17 @@ class Broker:
         if shared:
             _require(budget is not None and exits is False)
             self._feed = budget.feed
-        _require(shared or not claimed)
-        self._claimed = Counter(ratelimit.STOP_IDENTITY[:2]) if claimed else None
+        self._held = self._account = None
+        if reservation is not None:
+            _require(shared and isinstance(reservation, Reservation) and reservation._budget is budget, _BUDGET)
+            try:
+                reservation.open()
+            except ReservationError:
+                raise BrokerError(_BUDGET) from None
+            self._held = reservation
+        self._prepaid = reservation is not None
         self._since = 0.0
-        self._batch = None
-        self._credits = Counter()
+        self._batch = None          # whether the open batch closes positions, once there is one
         self._available = {}
 
     async def __aenter__(self):
@@ -172,6 +179,8 @@ class Broker:
 
     async def __aexit__(self, *exc):
         self._identified = False
+        if self._held is not None:
+            self._held.close()
         await self._http.aclose()
 
     def reserve_batch(self, count: int, *, closing: bool) -> None:
@@ -191,42 +200,45 @@ class Broker:
             return self._reserve_shared()
         costs = (("/v1/positions", "/v1/positions", "/v1/positions/{id}/close")
                  if closing else ratelimit.STOP_TICKET)
-        requested = Counter(costs * count)
         # Check headroom for a full monitoring round without spending it.
         # This is an admission check, not a guarantee against other callers.
         margin = () if closing else ratelimit.MONITOR_ROUND
-        self._check_capacity(requested + Counter(margin))
-        try:
-            trial = deepcopy(self._budget)
-            for path in costs * count + margin:
-                trial.reserve(path)
-            for path in costs * count:
-                self._budget.reserve(path)
-        except ratelimit.BudgetExhausted:
-            self._halted = True
-            raise BrokerError("Broker request budget cannot cover all positions.") from None
-        self._credits = requested
-        self._batch = (closing, time.monotonic())
+        self._check_capacity(Counter(costs * count + margin))
+        self._take(lambda: self._budget.hold(costs * count, margin=margin), closing)
 
     def _reserve_shared(self):
-        requested = Counter(ratelimit.STOP_SHARED)
-        self._check_capacity(requested + Counter(ratelimit.MONITOR_ROUND))
+        self._check_capacity(Counter(ratelimit.STOP_SHARED + ratelimit.MONITOR_ROUND))
+        if self._held is None:
+            self._take(self._budget.reserve_shared, False)
+        _require(self._held.remaining() == Counter(ratelimit.STOP_SHARED), _BUDGET)
+        self._batch = False
+        self._since = self._budget._clock()
+
+    def _take(self, hold, closing):
+        """Own one reservation. Whatever it never sent is given back when this session ends."""
+        _require(self._budget.account in (None, self._account), _BUDGET)
+        if self._held is not None:
+            self._held.close()
         try:
-            if self._claimed is None:
-                self._budget.reserve_shared()
+            self._held = hold()
+            self._held.open()
         except ratelimit.BudgetExhausted:
             self._halted = True
             raise BrokerError("Broker request budget cannot cover all positions.") from None
-        self._credits = requested
-        self._batch = (False, time.monotonic())
-        self._since = self._budget._clock()
+        self._batch = closing
 
     @contextmanager
     def _attempt(self, *, closing):
         _require(self._identified and self._guard is not None and not self._acting and not self._halted,
                  "Broker authorization is required.")
-        if self._batch:
-            _require(self._batch[0] == closing)
+        if self._batch is not None:
+            _require(self._batch is closing)
+        elif self._budget is not None:
+            # A single action outside a batch holds its write and every position read before sending anything.
+            write = "/v1/positions/{id}/close" if closing else "/v1/positions/{id}"
+            self._take(lambda: self._budget.hold((write,) + ("/v1/positions",) * (2 if closing else 3)
+                                                 + (() if closing else ("/v1/symbols", "/v1/quotes"))), closing)
+            self._batch = None
         self._acting = True
         success = False
         try:
@@ -242,37 +254,39 @@ class Broker:
             self._halted = True
             raise BrokerError("Broker request budget cannot cover all positions.")
 
-    def _check_budget(self, path):
-        if self._batch and self._acting:
-            # A shared-budget penalty observed after preflight supersedes credits.
-            now = self._budget._clock()
-            _require(time.monotonic() - self._batch[1] < 45 and
-                     all(self._budget._blocked_until.get(k, 0) <= now for k in (path, "*")),
-                     "Broker request budget changed. Review the account.")
-
-    def _reserve(self, path):
+    @contextmanager
+    def _sending(self, path):
+        """Pay for one request at the moment it leaves, and count it until well after it can have arrived."""
         if self._budget is None:
+            yield lambda: None
             return
-        if self._batch and self._acting:
-            self._check_budget(path)
-            self._check_capacity(self._credits)
-            _require(self._credits[path] > 0, "Broker request budget reached. Review the account.")
-            self._credits[path] -= 1
-            return
-        if self._claimed and self._claimed[path] > 0:
-            now = self._budget._clock()
-            _require(all(self._budget._blocked_until.get(k, 0) <= now for k in (path, "*")),
-                     "Broker request budget reached. Review the account.")
-            self._claimed[path] -= 1
-            return
+        held = self._held
+        if held is None or not (self._acting or self._prepaid) and held.left(path) < 1:
+            # A read outside any batch pays for itself, under the ordinary rules. A prepaid session never
+            # falls back to them: once its reservation is spent or expired, it sends nothing more.
+            try:
+                held = self._budget.hold((path,))
+                held.open()
+            except ratelimit.BudgetExhausted:
+                raise BrokerError(_BUDGET) from None
+        elif self._acting:
+            self._check_capacity(held.remaining())
         try:
-            self._budget.reserve(path)
-        except ratelimit.BudgetExhausted:
-            raise BrokerError("Broker request budget reached. Review the account.") from None
+            with held.send(path) as land:
+                yield land
+        except ReservationError:
+            raise BrokerError(_BUDGET) from None
+        finally:
+            if held is not self._held:
+                held.close()
+
+    def _covers(self, *paths):
+        """Refuse before a write that could not be sent or confirmed any more. Spends nothing."""
+        if self._budget is not None:
+            _require(self._held is not None and not Counter(paths) - self._held.remaining(), _BUDGET)
 
     async def _exchange(self, request, bucket, *, write):
         # Guard the outbound origin and route again at the network boundary.
-        self._check_budget(bucket)
         url = request.url
         _require(url.scheme == "https" and url.host == "trader-api.match-trader.com" and url.port is None)
         if write:
@@ -287,41 +301,42 @@ class Broker:
             _require(request.method == "GET" and url.path in _READS)
         # Stream only successful GETs. Never expose broker error text or redirect targets.
         try:
-            async with asyncio.timeout(5), self._http.stream(
-                    request.method, url, content=request.content, headers=request.headers) as response:
-                if self._budget is not None:
-                    endpoint = client._int_header(response, "X-RateLimit-Remaining-Endpoint")
-                    total = client._int_header(response, "X-RateLimit-Remaining-Global")
-                    for scope, value in ((bucket, endpoint), ("*", total)):
-                        if value is not None:
-                            self._available[scope] = value
-                        elif scope in self._available:
-                            self._available[scope] -= 1
-                    self._budget.observe_headers(bucket, endpoint, total)
-                    if response.status_code == 429:
-                        self._budget.penalize(bucket, client._int_header(response, "Retry-After"),
-                                              global_scope=total in (0, None))
-                if response.status_code in (401, 403):
-                    raise BrokerError("Match-Trader denied access. Check token permissions.")
-                if write:
-                    _require(response.status_code == 204, _UNKNOWN)
-                    return None
-                _require(response.status_code == 200)
-                _require(response.headers.get("Content-Encoding", "identity").lower() == "identity")
-                raw = bytearray()
-                async for chunk in response.aiter_bytes():
-                    raw.extend(chunk)
-                    _require(len(raw) <= client.MAX_RESPONSE_BYTES)
-                return _decode(raw)
+            # Nothing below waits before the request is handed over, so it is counted from that moment.
+            with self._sending(bucket) as land:
+                async with asyncio.timeout(5), self._http.stream(
+                        request.method, url, content=request.content, headers=request.headers) as response:
+                    land()
+                    if self._budget is not None:
+                        endpoint = client._int_header(response, "X-RateLimit-Remaining-Endpoint")
+                        total = client._int_header(response, "X-RateLimit-Remaining-Global")
+                        for scope, value in ((bucket, endpoint), ("*", total)):
+                            if value is not None:
+                                self._available[scope] = value
+                            elif scope in self._available:
+                                self._available[scope] -= 1
+                        self._budget.observe_headers(bucket, endpoint, total)
+                        if response.status_code == 429:
+                            self._budget.penalize(bucket, client._int_header(response, "Retry-After"),
+                                                  global_scope=total in (0, None))
+                    if response.status_code in (401, 403):
+                        raise BrokerError("Match-Trader denied access. Check token permissions.")
+                    if write:
+                        _require(response.status_code == 204, _UNKNOWN)
+                        return None
+                    _require(response.status_code == 200)
+                    _require(response.headers.get("Content-Encoding", "identity").lower() == "identity")
+                    raw = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        raw.extend(chunk)
+                        _require(len(raw) <= client.MAX_RESPONSE_BYTES)
+                    return _decode(raw)
         except BrokerError:
             raise
         except Exception:
             raise BrokerError(_UNKNOWN if write else _INVALID) from None
 
-    async def _get(self, path, symbol=None, *, reserved=False):
+    async def _get(self, path, symbol=None):
         _require(path in _READS)
-        if not reserved:
-            self._reserve(path)
         params = {"symbol": symbol} if symbol else None
         return await self._exchange(self._http.build_request("GET", path, params=params), path, write=False)
 
@@ -341,6 +356,9 @@ class Broker:
         login = account.get("login")
         _require(isinstance(login, str) and _TICKET.fullmatch(login) and account.get("accountType") in ("DEMO", "REAL"))
         _require(account.get("accessRight") == "FULL", "The account does not allow full trading access.")
+        # Requests held for one account can never pay for another.
+        self._account = f"{host}|{login}"
+        _require(self._held is None or self._held.account == self._account, _BUDGET)
         # FULL is the account setting. Only the provider can enforce a token's narrower scopes.
         self.broker_name = details.get("brokerName")
         self.currency = account.get("currency")
@@ -363,12 +381,12 @@ class Broker:
             # One recent poll. The final check below never reuses it.
             positions = (await self._poll(self._budget._clock() - _POLL_WAIT, _POLL_WAIT))[1]
         else:
-            positions = await self._positions(reserved=False)
+            positions = await self._positions()
         self._inventory = {p.id: p for p in positions}
         return positions
 
-    async def _positions(self, *, reserved):
-        data = await self._get("/v1/positions", reserved=reserved)
+    async def _positions(self):
+        data = await self._get("/v1/positions")
         return _open_positions(data)
 
     async def _poll(self, moment, wait):
@@ -385,8 +403,8 @@ class Broker:
         except (ValueError, TypeError, RecursionError):
             raise BrokerError(_INVALID) from None
 
-    async def _current(self, ticket, *, reserved=False):
-        return self._unchanged(ticket, await self._positions(reserved=reserved))
+    async def _current(self, ticket):
+        return self._unchanged(ticket, await self._positions())
 
     def _unchanged(self, ticket, positions):
         """The whole inventory must still match, not only the ticket being changed."""
@@ -403,7 +421,7 @@ class Broker:
         started = time.monotonic()
         # Reuse only the initial comparison in a verified, prepaid stop batch.
         # Never substitute this for the final inventory check or reconciliation.
-        if stop is not None and self._batch:
+        if stop is not None and self._batch is not None:
             current = self._inventory.get(position.id)
         else:
             current = await self._current(position.id)
@@ -421,9 +439,8 @@ class Broker:
             request = self._http.build_request("POST", path + "/close", headers={"Idempotency-Key": str(key)})
         if quote_time is not None:
             _require(0 <= int(time.time()*1000) - quote_time < 5000, _STOP)
-        self._reserve(bucket)
         # Budget for reconciliation before writing so a local limit cannot strand the action.
-        self._reserve("/v1/positions")
+        self._covers(bucket, *("/v1/positions",) * (2 if stop is not None else 1))
         _require(await self._guard() is not False, "Broker authorization is required.")
         if stop is not None:
             # Catch manual edits during authorization. This is still not an atomic
@@ -446,7 +463,7 @@ class Broker:
             else:
                 self._inventory[position.id] = current.model_copy(update={"slPrice": stop})
         try:
-            observed = await self._current(position.id, reserved=True)
+            observed = await self._current(position.id)
             if stop is None:
                 _require(observed is None)
             else:
@@ -463,7 +480,7 @@ class Broker:
         """Round toward tighter protection. Tick and minimum distance are approved price units."""
         with self._attempt(closing=False):
             if self._feed is not None:
-                _require(self._batch is not None)
+                _require(self._batch is not None and self._held.change in (None, (position.id, stop)), _BUDGET)
                 return await self._tighten_shared(position, stop)
             rounded, stamp = await self._target(position, stop)
             await self._apply(position, stop=rounded, quote_time=stamp)
@@ -489,7 +506,7 @@ class Broker:
 
         tightens(latest)
         bucket = "/v1/positions/{id}"
-        self._reserve(bucket)
+        self._covers(bucket)
         _require(await self._guard() is not False, "Broker authorization is required.")
         newer = self._feed.newest()
         if newer is not None and newer.started > reading.started:

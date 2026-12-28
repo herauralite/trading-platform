@@ -27,6 +27,7 @@ from tests.test_pro_broker import SimulatedBroker
 POS, SUMMARY, PENDING, CLOSED, LEDGERS = ratelimit.MONITOR_ROUND
 EPOCH = 1_800_000_000
 LIMITS = {"US30": (Decimal("0.25"), Decimal("2"))}
+PEAKS = ("worst_clean_gap", "worst_dispatch", "longest_wait", "busiest_minute", "busiest_minute_positions")
 RULES = dict(policy.DEFAULTS, buffer=False, profit=False)
 
 
@@ -60,7 +61,7 @@ class Account:
         self.calls, self.stats, self.external = {}, Counter(), self.rnd.choice((0, 0, 0, 6))
         self.faulty = self.rnd.random() < 0.5
         self.total_limit = self.rnd.choice((40, 60, 120))
-        self.writes, self.newest_list, self.revoked_at = [], 0.0, None
+        self.writes, self.newest_list, self.revoked_at, self.departed = [], 0.0, None, []
 
     def _count(self, path):
         now = self.loop.time()
@@ -77,9 +78,17 @@ class Account:
         return {"X-RateLimit-Remaining-Endpoint": str(limit - len(self.calls[bucket])),
                 "X-RateLimit-Remaining-Global": str(self.total_limit - len(self.calls["*"]))}, 0
 
+    def _audit(self, path):
+        """Our own departures in the last minute, from this log alone. The limiter is never asked."""
+        now = self.loop.time()
+        self.departed = [d for d in self.departed if now - d[0] < 60] + [(now, path)]
+        for key, name in ((None, "busiest_minute"), (POS, "busiest_minute_positions")):
+            self.stats[name] = max(self.stats[name], sum(key in (None, p) for _, p in self.departed))
+
     async def handle(self, request):
         assert request.headers["Authorization"] == "Bearer " + self.token
         path, rnd = request.url.path, self.rnd
+        self._audit("PATCH" if request.method == "PATCH" else path)
         delay = rnd.uniform(0.05, 0.6)
         if self.faulty and rnd.random() < 0.05:
             delay = rnd.uniform(1, 9)
@@ -178,7 +187,7 @@ class Guarded(SimulatedBroker):
 
 async def run_account(acc, minutes, out):
     loop, rnd = acc.loop, acc.rnd
-    budget = ratelimit.AccountRateBudget(clock=lambda: loop.time())     # a bound method would copy the loop
+    budget = ratelimit.AccountRateBudget(clock=lambda: loop.time(), account="example.invalid|1")     # a bound method would copy the loop
     end = loop.time() + 60 * minutes
     snap = dict(at=0.0, rows=None)
     charts, imports, slow = rnd.random() < 0.5, rnd.random() < 0.4, rnd.random() < 0.2
@@ -216,6 +225,7 @@ async def run_account(acc, minutes, out):
                 return await call()
             except ratelimit.BudgetExhausted as exc:
                 out[("clean" if clean else "other") + " monitoring refused " + exc.path] += 1
+                return False            # nothing sent: the worker asks again at its next poll
             except reader.MatchTraderApiError:
                 out["monitor_errors"] += 1
         return attempt()
@@ -229,7 +239,7 @@ async def run_account(acc, minutes, out):
                 nonlocal polled
                 began = loop.time()
                 rows = await ask(api.positions)
-                if rows is not None and began > snap["at"]:
+                if rows not in (None, False) and began > snap["at"]:
                     snap.update(at=began, rows=rows)
                     if polled:
                         out["polls"] += 1
@@ -253,18 +263,18 @@ async def run_account(acc, minutes, out):
                 reads = [ask(api.account_summary)] if full else []
                 answers = await asyncio.gather(*reads, poll(), *([ask(api.pending_orders)] if full else []))
                 if full:
-                    failing = answers[0] is None
+                    failing = answers[0] is None or answers[0] is False
                     last[SUMMARY] = last[SUMMARY] if failing else began
                     publish()
                 history = began >= routine
                 if history:
                     routine = began + every + rnd.uniform(0, 1.5)
                 if history or not slow and began - last[CLOSED] >= (15 if budget.has_room() else 29):
-                    last[CLOSED] = began
-                    await ask(lambda: api.closed_positions(1, 2))
+                    if await ask(lambda: api.closed_positions(1, 2)) is not False:
+                        last[CLOSED] = began
                 if history or not slow and began - last[LEDGERS] >= 29:
-                    last[LEDGERS] = began
-                    await ask(lambda: api.ledgers(1, 2))
+                    if await ask(lambda: api.ledgers(1, 2)) is not False:
+                        last[LEDGERS] = began
                 publish()
                 step = config.live_interval_seconds() if slow else 4.4
                 if refreshes and rnd.random() < 0.02:
@@ -335,9 +345,10 @@ async def run_account(acc, minutes, out):
                     out["gave_up"] += 1
                     state, wait_until, wanted = "paused", now + 30, None
                 continue
-            if mode == "shared":
-                budget.claim_adjustment()
             _, target_position, target = max(actions, key=lambda a: a[0])
+            held = budget.claim_adjustment((target_position.id, target)) if mode == "shared" else None
+            if rnd.random() < 0.3:
+                await asyncio.sleep(rnd.uniform(0, 5))      # a slow commit before anything is sent
             state = "paused"
             wait_until = now + 45
             revoke = now + rnd.uniform(0, 12) if rnd.random() < 0.1 else None
@@ -361,7 +372,7 @@ async def run_account(acc, minutes, out):
                     assert request.url.path != POS, "extra position read"
                 return await acc.handle(request)
 
-            extra = dict(shared=True, claimed=True, exits=False) if mode == "shared" else {}
+            extra = dict(shared=True, reservation=held, exits=False) if mode == "shared" else {}
             out["dispatched"] += 1
             began = loop.time()
             try:
@@ -386,6 +397,9 @@ async def run_account(acc, minutes, out):
 
     tasks = [asyncio.create_task(t()) for t in (market, person, outsider, worker, optional, watch)]
     await asyncio.gather(*tasks)
+    for key in PEAKS[3:]:
+        out[key] = max(out[key], acc.stats.pop(key, 0))
+    assert not budget._reservations and not +budget._flying, "a finished session left something behind"
     out.update(acc.stats)
     out["provider_429_without_other_clients"] += acc.stats["provider_429"] if not acc.external else 0
 
@@ -412,7 +426,7 @@ def stress(seeds, minutes, conditional=False, start=0):
     total = Counter()
     for seed in range(start, start + seeds):
         one = run(seed, minutes, conditional)
-        for key in ("worst_clean_gap", "worst_dispatch", "longest_wait"):
+        for key in PEAKS:
             total[key] = max(total[key], one.pop(key, 0))
         total.update(one)
     return total

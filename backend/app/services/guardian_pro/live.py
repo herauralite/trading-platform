@@ -313,10 +313,10 @@ def _aad(context, rules, expires):
     return json.dumps([context, rules, expires.timestamp()], sort_keys=True).encode()
 
 
-def _broker(token, account, approval, guard=None, shared=False, claimed=False):
+def _broker(token, account, approval, guard=None, shared=False, reservation=None):
     # A shared session only tightens stops. An approval without exits can never send a close.
     return Broker(token, limits=approval.limits, budget=ratelimit.budget_for(mt.account_key(account)), guard=guard,
-                  shared=shared, claimed=claimed, exits=approval.allow_exits and not shared)
+                  shared=shared, reservation=reservation, exits=approval.allow_exits and not shared)
 
 
 def _plan(account, actions, result, rows):
@@ -330,18 +330,19 @@ def _plan(account, actions, result, rows):
         return abs(action[2] - Decimal(row["sl_price"])) / Decimal(book[policy._digest(row["id"])]["risk"])
 
     ranked = sorted(actions, key=gain, reverse=True)
-    count, mode = 0, None
+    count, reservation = 0, None
     for attempt in (1,) if budget.fast_polling() else range(len(ranked), 0, -1):
         mode = budget.plan_adjustment(attempt)
         if mode:
-            if mode == "shared":
-                budget.claim_adjustment()       # no await since the plan, so this cannot be refused
             count = attempt
+            if mode == "shared":
+                # No await since the plan, so this cannot be refused. It pays for this one change only.
+                reservation = budget.claim_adjustment(ranked[0][1:])
             break
     for _, ticket, _ in ranked[count:]:
         # Never record a stop that was not sent.
         book[policy._digest(ticket)]["stop"] = current[ticket]["sl_price"]
-    return ranked[:count], mode
+    return ranked[:count], reservation
 
 
 def _near(result, rows, rules):
@@ -489,7 +490,7 @@ async def _paper_active(conn, params):
         WHERE user_id=:u AND connection_id=:id AND status='watching')"""), params)
 
 
-async def _dispatch(params, row, account, approval, snapshot, result, shared=False):
+async def _dispatch(params, row, account, approval, snapshot, result, reservation=None):
     """The reservation was committed before entering. Never resume/retry a partial batch."""
     rules = row["rules"]
     until = deadline(snapshot, rules, row["expires_at"])
@@ -510,7 +511,7 @@ async def _dispatch(params, row, account, approval, snapshot, result, shared=Fal
     token = _vault.decrypt(secret[:12], secret[12:], _aad(row["context"], rules, row["expires_at"])).decode()
     closing = result["status"] == "triggered"
     messages = []
-    async with _broker(token, account, approval, guard, shared, claimed=shared) as client:
+    async with _broker(token, account, approval, guard, reservation is not None, reservation) as client:
         positions = await _verify(client, account, snapshot["positions"])
         if closing:
             trigger_at = time.monotonic()
@@ -551,6 +552,16 @@ async def _dispatch(params, row, account, approval, snapshot, result, shared=Fal
 
 
 async def _tick(params, revision, checked):
+    held = []
+    try:
+        await _tick_held(params, revision, checked, held)
+    finally:
+        # A failed commit, a cancellation or a finished change gives back only what was never sent.
+        for reservation in held:
+            reservation.close()
+
+
+async def _tick_held(params, revision, checked, held):
     snapshot = await _snapshot(params)
     async with store.engine().begin() as conn:
         now = await _lock(conn, params)
@@ -576,11 +587,13 @@ async def _tick(params, revision, checked):
         if row["rules"]["breakeven"] or row["rules"]["trail"]:
             ratelimit.budget_for(mt.account_key(account)).watch_execution(
                 near=_near(result, snapshot["positions"], row["rules"]))
-        mode = None
+        reservation = None
         if actions and result["status"] != "triggered":
             # Spend nothing, not even the identity reads, until the change and the following minute
             # of monitoring both fit. Charts and imports give way meanwhile. Recheck in Broker.
-            actions, mode = _plan(account, actions, result, snapshot["positions"])
+            actions, reservation = _plan(account, actions, result, snapshot["positions"])
+            if reservation is not None:
+                held.append(reservation)
             if not actions:
                 since = memory.setdefault("deferred", now.isoformat())
                 require(now - policy.tris._at(since) < _DEFER, _CROWDED)
@@ -605,7 +618,7 @@ async def _tick(params, revision, checked):
             await _save(conn, params, row, now, "active", row["reason"], record=False)
     if actions:
         try:
-            await _dispatch(params, row, account, approval, snapshot, result, mode == "shared")
+            await _dispatch(params, row, account, approval, snapshot, result, reservation)
         except Exception as exc:
             await _fail(params, row["revision"], _UNKNOWN, _cause(exc))
     elif advanced:

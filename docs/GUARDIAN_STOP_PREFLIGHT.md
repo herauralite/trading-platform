@@ -86,8 +86,8 @@ stay at 14 positions and 30 total requests a minute, and the cadence is unchange
 - Before a change, the limiter replays the worker's own published schedule for the next
   minute. If any read would be refused, the change waits. The broker's stop stays, no
   request is sent, and the watch stops for review after 90 seconds of waiting.
-- All five requests are claimed in the same step as that decision. Three can leave up to
-  nine seconds later, so they count for that much longer.
+- All five requests are held in the same step as that decision, by a single-use
+  reservation. See [request accounting](#request-accounting).
 - One change at a time, largest unprotected gain first. Unsent stops are never recorded.
 - Optional reads give way. From 80% of the way to the first trigger, charts and imports
   leave the next change free. While a change waits, they pause.
@@ -96,6 +96,41 @@ stay at 14 positions and 30 total requests a minute, and the cadence is unchange
 - A live watch keeps fast polling during an import. Only a shadow session did before,
   and shadow is always off while execution is on.
 - A session approved for tightening only refuses every close at the network boundary.
+
+## Request accounting
+
+Codex intercepted a change whose write left at 9.6 seconds but was charged at 9.0, and showed
+that one paid-for change could be spent by two adapters. A fixed offset cannot be right, because
+nothing bounds when a request leaves. `reservation.py` replaces it. Every request is in one place:
+
+| State | Meaning | Ages? |
+|---|---|---|
+| Held | Promised to one change, not sent | Never |
+| Flying | Handed to the HTTP client, outcome unknown | Never |
+| Stamped | Answered, failed, timed out or cancelled. Stamped at that moment | After 60 s |
+
+So a request counts from before it leaves until a full minute after it can have arrived,
+however slow the commit, identity check, poll, consent or network was.
+
+- Only the budget issues a reservation: for one account, one ticket and one stop price. It opens
+  once. A copy, a second adapter, another account or another price is refused before sending.
+- It lasts 35 seconds, the limit of one watch check. After that nothing more is sent, and there is
+  no fallback to ordinary requests.
+- Only requests never handed to the HTTP client are given back, when the session ends for any reason.
+- Before a write, its readback must still be covered. A write is never repeated.
+
+Worker reads, charts and imports are charged as they leave, with no wait in between. They age from
+departure, not from the reply, because stamping slow replies would refuse the next position poll.
+Network jitter can therefore bunch them at the provider by up to one request timeout. The 30% margin
+below each published limit covers that. **A restart forgets the last process's requests.** Changes
+wait a minute, but monitoring resumes at once: the model then sees up to 43 of our requests in one
+minute, 16 of them position reads (published limit 20). Fixing that needs shared counters.
+
+**A read our own limiter put off is not a failed sync.** It was recorded as one, which paused a live
+watch at once, muted loss check-ins and delayed the retry by 29 seconds. A ledger reading could then
+reach 65 seconds, past the 60 the entry guard accepts. Now nothing is recorded and the next poll asks
+again. The worst age in the same runs is 55 seconds. Equity, orders and repeated reads leave
+room for position polls. Data still goes stale by age, and a refusal by the provider still counts.
 
 ## Forecast and position priority
 
@@ -119,21 +154,24 @@ separate-read path for slower polling uses the same forecast.
 | Live interval | Changes made / abandoned after 90 s | Median wait |
 |---|---|---|
 | 10, 15, 18 s | 0 / 290 | none fit |
-| 20 s | 150 / 158 | 43 s |
-| 25 s | 372 / 34 | 31 s |
-| 29 s | 469 / 2 | 17 s |
-| 30 s (default), 60 s | 470 / 2 | 12 s |
+| 20 s | 44 / 250 | 42 s |
+| 25 s | 282 / 80 | 38 s |
+| 29 s | 443 / 12 | 20 s |
+| 30 s (default), 60 s | 456 / 9 | 13 s |
+| 30 s with charts and imports | 373 / 29 | 26 s |
 
-100 quiet ten-minute schedules each. No position poll was lost, and the longest gap was 4.9
+100 quiet ten-minute schedules each, unless noted. Fewer fit than before the accounting fix, which
+used to assume that two of the five requests left at once. No position poll was lost, and the longest gap was 4.9
 seconds, at every interval, with or without charts and imports. **Keep the interval at 29
-seconds or more for a pilot.** Below 20, monitoring alone nearly fills 30 requests.
+seconds or more for a pilot.** Below 20, monitoring alone nearly fills 30 requests. At 10 it does not
+fit: ledgers can be two minutes old.
 
 Reproduce from `backend` with `python scripts/guardian_capacity_model.py 100` and
-`python -m tests.stress_shared_stop 250 30`. Both are offline models with the real
+`python -m tests.stress_shared_stop 125 60`. Both are offline models with the real
 limiter. They do not measure the provider, which has not been contacted.
 
 **Limits.** At 30 total requests, about two changes every three minutes fit. A constant
-queue waits 66 seconds typically, and about 5% reach the 90-second limit and stop the watch
+queue waits 63 seconds typically, and about 10% reach the 90-second limit and stop the watch
 for review. For 15 minutes either side of a daily equity reset every poll reads equity, so
 changes do not fit. A change occasionally delays a ledger or orders read, about 3 in
 100. Close to a trigger, charts and imports almost stop. A manual refresh can still displace
