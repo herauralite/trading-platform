@@ -47,15 +47,15 @@ def test_paper_moves_are_not_manual_edits():
 
 def test_catchup_progress_and_reserve(monkeypatch):
     monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
-    for active, extra in [(False, 0), (True, 3)]:
+    for active, extra in [(False, 0), (True, 2)]:
         b = ratelimit.AccountRateBudget(clock=lambda: 100)
-        b.set_fast_monitor(active, catchup=True)
+        b.set_fast_monitor(active, catchup=True, shadow=active)
         for i in range(19):
             b.reserve("/v1/positions" if i < 10 else "/v1/account-summary")
         for _ in range(extra):
             b.reserve("/v1/ledgers", low_priority=True)
         with pytest.raises(ratelimit.BudgetExhausted):
-            b.reserve("/v1/ledgers", low_priority=True)
+            b.reserve("/v1/closed-positions", low_priority=True)
         with pytest.raises(ratelimit.BudgetExhausted):
             b.reserve("/v1/symbols", live=True)
         for _ in range(4):
@@ -71,19 +71,14 @@ async def test_priority_scope(monkeypatch):
     monkeypatch.setattr(guardian_alerts, "owner", lambda: "7")
     monkeypatch.setattr(shadow, "session", lambda: ("1234", 10))
     opened = dict(user_id="7", id=2, generation=3, external_login="991234")
-    match = dict(id=2, generation=3, existed=True, broker_name="FundingPips")
-
     class Store:
         async def _one(self, sql, args):
-            if "AS catchup" in sql:
-                return [dict(catchup=True, external_id=None)]
-            return matches
+            assert args["suffix"] == "1234" and args["start"] == 10
+            return [dict(catchup=True, external_id=None, shadow_match=matched, broker_name=firm)]
 
-    for matches, allowed in [([match], True), ([], False), ([match, match], False),
-                             ([dict(match, generation=4)], False), ([dict(match, existed=False)], False),
-                             ([dict(match, broker_name="E8 Markets")], False)]:
+    for matched, firm, allowed in [(True, "FundingPips", True), (False, "FundingPips", False),
+                                   (True, "E8 Markets", False)]:
         assert (await guardian_state(Store(), opened))["shadow_priority"] is allowed
-    assert not (await guardian_state(Store(), dict(opened, external_login="99")))["shadow_priority"]
     assert await guardian_state(Store(), dict(opened, user_id="8")) is None
 
 
@@ -95,6 +90,9 @@ async def test_persistent_pause_and_explicit_rearm(monkeypatch):
     from sqlalchemy import text
     from sqlalchemy.ext.asyncio import create_async_engine
     from app.services.guardian_alerts import _FRESH
+    from app.services import guardian_alerts
+    from app.services.matchtrader_api.store import guardian_state
+    monkeypatch.setattr(guardian_alerts, "owner", lambda: "7")
     engine = create_async_engine(url.replace("postgresql://", "postgresql+asyncpg://"))
     now = int(time.time())
     active = ("1234", now-60)
@@ -104,11 +102,24 @@ async def test_persistent_pause_and_explicit_rearm(monkeypatch):
             for stmt in [
                 "CREATE TEMP TABLE telegram_guardian_pilot AS SELECT '7' AS user_id, now()-interval '1 minute' AS fast_since, now() AS enabled_since, 10 AS last_command",
                 "CREATE TEMP TABLE mtapi_connections AS SELECT 2 AS id, 1 AS generation, '7' AS user_id, 'FundingPips' AS broker_name, 'test' AS platform_host, '991234' AS external_login, now()-interval '1 day' AS created_at, 'active' AS status, NULL::timestamptz AS disconnected_at",
-                "CREATE TEMP TABLE mtapi_sync_state AS SELECT 2 AS connection_id, 'positions' AS resource, now()-interval '5 seconds' AS snapshot_at, NULL::text AS last_error_code, now() AS last_success_at",
+                "CREATE TEMP TABLE mtapi_sync_state AS SELECT 2 AS connection_id, 'positions' AS resource, now()-interval '5 seconds' AS snapshot_at, NULL::text AS last_error_code, now() AS last_success_at, now() AS last_attempt_at",
+                "CREATE TEMP TABLE mtapi_history_intervals AS SELECT 2 AS connection_id, 'queued' AS status, 'backfill' AS kind",
                 "CREATE TEMP TABLE mtapi_positions AS SELECT 2 AS connection_id, 'a' AS external_id, now()-interval '1 hour' AS open_time, 'TEST' AS symbol, 'BUY' AS side, 100::numeric AS open_price, 90::numeric AS sl_price, 105::numeric AS current_price, NULL::numeric AS trailing_distance, 1::numeric AS volume, snapshot_at AS fetched_at FROM mtapi_sync_state",
                 "CREATE TEMP TABLE telegram_guardian_shadow (user_id text PRIMARY KEY, started bigint, binding text, observed timestamptz, book jsonb)"
             ]:
                 await c.execute(text(stmt))
+
+            class Store:
+                async def _one(self, sql, args):
+                    return (await c.execute(text(sql), args)).mappings().all()
+
+            opened = dict(user_id="7", id=2, generation=1)
+            state = await guardian_state(Store(), opened)
+            assert state["catchup"] and state["shadow_priority"]
+            await c.execute(text("INSERT INTO mtapi_connections SELECT * FROM mtapi_connections"))
+            await c.execute(text("UPDATE mtapi_connections SET id=3 WHERE ctid IN (SELECT ctid FROM mtapi_connections LIMIT 1)"))
+            assert not (await guardian_state(Store(), opened))["shadow_priority"]
+            await c.execute(text("DELETE FROM mtapi_connections WHERE id=3"))
 
             async def step(stop, mark):
                 await c.execute(text("UPDATE mtapi_sync_state SET snapshot_at=snapshot_at+interval '1 second'"))
@@ -127,3 +138,20 @@ async def test_persistent_pause_and_explicit_rearm(monkeypatch):
             assert "/guardian_rearm" in (await step(93, 120))[0]
     finally:
         await engine.dispose()
+
+
+def test_first_backfill_burst_is_bounded(monkeypatch):
+    monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
+    now = [100.]
+    b = ratelimit.AccountRateBudget(clock=lambda: now[0])
+    b.set_fast_monitor(True, shadow=True)
+    for endpoint in ("ledgers", "closed-positions"):
+        b.reserve("/v1/" + endpoint, low_priority=True)
+    now[0] += 20
+    b.set_fast_monitor(True, catchup=True, shadow=True)
+    with pytest.raises(ratelimit.BudgetExhausted):
+        b.reserve("/v1/ledgers", low_priority=True)
+    b.reserve("/v1/ledgers")
+    now[0] += 40
+    b.set_fast_monitor(True, catchup=True, shadow=True)
+    b.reserve("/v1/ledgers", low_priority=True)

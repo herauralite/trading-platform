@@ -1228,8 +1228,18 @@ async def guardian_state(store, opened):
     uid = owner()
     if not uid or opened.get("user_id") != uid:
         return None
+    from app.services import guardian_shadow
+    active = guardian_shadow.session()
+    suffix, start = active or ("", 0)
     rows = await store._one("""
         SELECT now() AS observed, p.fast_since, a.snapshot_at AS summary_at,
+               c.broker_name,
+               CASE WHEN right(c.external_login,4)=:suffix AND c.disconnected_at IS NULL
+                         AND c.created_at<=to_timestamp(:start)
+                    THEN NOT EXISTS (SELECT 1 FROM mtapi_connections peer
+                         WHERE peer.user_id=c.user_id AND peer.id<>c.id
+                           AND peer.disconnected_at IS NULL AND right(peer.external_login,4)=:suffix)
+                    ELSE false END AS shadow_match,
                t.last_attempt_at AS history_at, s.snapshot_at AS positions_at,
                EXISTS (SELECT 1 FROM mtapi_history_intervals h WHERE h.connection_id=c.id
                        AND h.status='queued' AND h.kind IN ('backfill','reconcile')) AS catchup,
@@ -1241,20 +1251,10 @@ async def guardian_state(store, opened):
         LEFT JOIN mtapi_positions x ON x.connection_id=c.id
         WHERE p.user_id=:u AND p.enabled_since IS NOT NULL AND p.fast_since IS NOT NULL
         AND c.status='active' AND c.id=:id AND c.generation=:generation
-    """, {"u": uid, "id": opened["id"], "generation": opened["generation"]})
+    """, {"u": uid, "id": opened["id"], "generation": opened["generation"],
+          "suffix": suffix, "start": start})
     if not rows:
         return None
-    priority = False
-    if rows[0]["catchup"]:
-        from app.services import guardian_shadow
-        active = guardian_shadow.session()
-        if active and opened["external_login"].endswith(active[0]):
-            matches = await store._one("""
-                SELECT id, broker_name, generation, created_at <= to_timestamp(:start) AS existed
-                FROM mtapi_connections WHERE user_id=:u AND disconnected_at IS NULL
-                AND right(external_login,4)=:suffix LIMIT 2
-            """, dict(u=uid, suffix=active[0], start=active[1]))
-            priority = (len(matches) == 1 and matches[0]["id"] == opened["id"]
-                        and matches[0]["generation"] == opened["generation"] and matches[0]["existed"]
-                        and guardian_shadow.firm(matches[0]["broker_name"]) == "fundingpips")
+    priority = bool(active and rows[0]["shadow_match"]
+                    and guardian_shadow.firm(rows[0]["broker_name"]) == "fundingpips")
     return {**rows[0], "shadow_priority": priority, "sizes": {r["external_id"]:r["volume"] for r in rows if r["external_id"]}}
