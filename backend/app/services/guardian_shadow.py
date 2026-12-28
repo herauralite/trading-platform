@@ -1,6 +1,7 @@
 """Private 24h paper stop proposals. Reads committed snapshots only."""
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -68,7 +69,7 @@ async def scan(conn, uid, fresh, active):
     suffix, start = active
     args = dict(u=uid, suffix=suffix, start=start)
     # Lock the consent row first so concurrent scans cannot send duplicate steps.
-    query = """SELECT c.id,c.generation,c.broker_name,p.fast_since,s.snapshot_at """ + fresh + """
+    query = """SELECT c.id,c.generation,c.broker_name,c.platform_host,c.external_login,p.fast_since,s.snapshot_at """ + fresh + """
         AND right(c.external_login,4)=:suffix AND c.created_at<=to_timestamp(:start)
         AND s.snapshot_at>=to_timestamp(:start)
         AND (SELECT count(*) FROM mtapi_connections a WHERE a.user_id=c.user_id
@@ -85,6 +86,18 @@ async def scan(conn, uid, fresh, active):
     if not first and (previous["started"] != start or previous["binding"] != binding
                       or previous["observed"] >= stamp):
         return
+    if not first:
+        # A metrics failure must never suppress a proposal or change the sync rate.
+        try:
+            from app.services.matchtrader_api import ratelimit
+            key = f"{scope['platform_host']}|{scope['external_login']}"
+            sample = ratelimit.budget_for(key).shadow_sample()
+            if sample:
+                logging.getLogger(__name__).info(
+                    "Shadow capacity warm=%d positions=%d total=%d "
+                    "remaining_positions=%s remaining_global=%s local_fit=%d", *sample)
+        except Exception:
+            logging.getLogger(__name__).warning("Shadow capacity unavailable")
     old = {} if first else previous["book"]
     if isinstance(old, str):
         old = json.loads(old)
