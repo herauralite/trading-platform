@@ -198,9 +198,16 @@ async def _interrupt(conn, params, row, now, reason, *, event="interrupted", cau
                 event=event, evidence={"unresolved": pending, "reason": cause or reason})
 
 
+def _check_stop_support(rules):
+    if rules["breakeven"] or rules["trail"]:
+        require(Broker.supports_atomic_stop() is True,
+                "Automatic stops unavailable. A manual stop change could be overwritten.")
+
+
 def _validate(row, account, now):
     approval = _approval(account, now)
     check_actions(approval, row["rules"])
+    _check_stop_support(row["rules"])
     current = {**account, "approval": approval.fingerprint}
     require(row["context"] == current, cause="Changed since consent: " + ", ".join(
         sorted(k for k in current if (row["context"] or {}).get(k) != current[k])) + ".")
@@ -382,6 +389,7 @@ async def change(user, cid, action, revision, *, rules=None, token=None, scope=N
 
     rules = policy.validate_rules(rules)
     check_actions(approval, rules)
+    _check_stop_support(rules)
     require(not (rules["profit"] or rules["buffer"]) or store.fresh_history_enabled(),
             "Account exits need the faster history checks.")
     snapshot = await _snapshot(params)

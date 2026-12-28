@@ -57,6 +57,10 @@ async def linked(monkeypatch):
     monkeypatch.setenv(live.PREFIX+"EXECUTION_ACCOUNTS", json.dumps({"1": config}))
 
     class FakeBroker:
+        @staticmethod
+        def supports_atomic_stop():
+            return True
+
         broker_name, currency, created_ms = "Funding-Pips", "USD", None
         login = "12345"
         mark = 100
@@ -499,8 +503,15 @@ async def test_stop_update_requires_matching_broker_readback(linked, monkeypatch
         return httpx.Response(204)
 
     monkeypatch.setattr(live.ratelimit, "_budgets", {})
-    monkeypatch.setattr(live, "Broker", lambda *a, **kw: Broker(
-        *a, **kw, transport=httpx.MockTransport(handle)))
+    class ReadbackFixture(Broker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs, transport=httpx.MockTransport(handle))
+
+        @staticmethod
+        def supports_atomic_stop():
+            return True
+
+    monkeypatch.setattr(live, "Broker", ReadbackFixture)
     # Match the first linked demo. Even available history cannot expand this grant.
     config_key = live.PREFIX + "EXECUTION_ACCOUNTS"
     config = json.loads(os.environ[config_key])
@@ -804,3 +815,21 @@ async def test_demo_check_denies_before_opening_broker(linked, monkeypatch, reas
     monkeypatch.setattr(live, "Broker", lambda *a, **kw: pytest.fail("unexpected broker request"))
     with pytest.raises(Halt if reason in ("expired", "missing", "halt") else store.Conflict):
         await live.check_key(OWNER, 1, revision, token=TOKEN, scope=scope)
+
+
+async def test_unconditional_adapter_refuses_stop_watch_before_arming(linked, monkeypatch):
+    db, _, fake, _ = linked
+    monkeypatch.setattr(fake, "supports_atomic_stop", staticmethod(lambda: False))
+    with pytest.raises(Halt, match="manual stop change"):
+        await _arm()
+    assert not fake.writes and await _secret(db) is None
+
+
+async def test_lost_stop_capability_disarms_before_dispatch(linked, monkeypatch):
+    db, _, fake, _ = linked
+    await _arm()
+    monkeypatch.setattr(fake, "supports_atomic_stop", staticmethod(lambda: False))
+    await _move(db, fake)
+    await live.sweep()
+    assert not fake.writes and await _secret(db) is None
+    assert (await live.read(OWNER, 1))["status"] == "stopped"
