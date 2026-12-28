@@ -139,8 +139,8 @@ class Broker:
         _require(self._identified and self._guard is not None and self._budget is not None
                  and self._batch is None and not self._halted and not self._acting
                  and type(count) is int and 1 <= count <= 5 and type(closing) is bool)
-        costs = ["/v1/positions", "/v1/positions"]
-        costs += ["/v1/positions/{id}/close"] if closing else ["/v1/symbols", "/v1/quotes", "/v1/positions", "/v1/positions/{id}"]
+        costs = (("/v1/positions", "/v1/positions", "/v1/positions/{id}/close")
+                 if closing else ratelimit.STOP_TICKET)
         requested = Counter(costs * count)
         # Check headroom for a full monitoring round without spending it.
         # This is an admission check, not a guarantee against other callers.
@@ -148,7 +148,7 @@ class Broker:
         self._check_capacity(requested + Counter(margin))
         try:
             trial = deepcopy(self._budget)
-            for path in costs * count + list(margin):
+            for path in costs * count + margin:
                 trial.reserve(path)
             for path in costs * count:
                 self._budget.reserve(path)

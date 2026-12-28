@@ -53,3 +53,28 @@ def test_monitor_margin_distinct_from_raw_fit(monkeypatch):
         budget.observe_headers(path, 10, 250)
         assert budget.shadow_sample(include_monitor=True)[-2:] == expected
         assert len(budget._calls["*"]) == total
+
+
+def test_open_position_budget_across_the_whole_rolling_minute(monkeypatch):
+    # Simulate committed snapshots without waiting or contacting any account.
+    monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
+    clock = [100.]
+    budget = ratelimit.AccountRateBudget(clock=lambda: clock[0])
+    for i in range(100):
+        clock[0] = 100 + 4.4 * i
+        budget.reserve("/v1/positions")
+        if i >= 14:
+            assert budget.stop_capacity(1) == (False, False)
+    assert len(budget._calls["*"]) == 14
+
+
+def test_recheck_penalties_and_multi_ticket_cost(monkeypatch):
+    monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
+    budget = ratelimit.AccountRateBudget(clock=lambda: 100.)
+    assert budget.stop_capacity(3) == (True, True)
+    assert budget.stop_capacity(4) == (True, False)
+    assert budget.stop_capacity(5) == (False, False)
+    assert not budget._calls
+    budget.penalize("/v1/quotes", 30)
+    assert budget.stop_capacity(1) == (False, False)
+    assert not budget._calls

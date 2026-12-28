@@ -32,6 +32,9 @@ ENDPOINT_LIMITS_PER_MINUTE = {
     "/v1/quotes": 60,
     "/v1/candles": 20,
 }
+STOP_IDENTITY = ("/v1/platform-details", "/v1/account", "/v1/positions")
+STOP_TICKET = ("/v1/positions", "/v1/positions", "/v1/symbols", "/v1/quotes",
+               "/v1/positions", "/v1/positions/{id}")
 MONITOR_ROUND = ("/v1/positions", "/v1/account-summary", "/v1/pending-orders",
                  "/v1/closed-positions", "/v1/ledgers")
 GLOBAL_PER_MINUTE_ENV = "TALITRADE_MT_API_GLOBAL_PER_MINUTE"
@@ -127,6 +130,23 @@ class AccountRateBudget:
         if remaining_global is not None and remaining_global <= 1:
             self._blocked_until["*"] = max(self._blocked_until.get("*", 0.0), now + WINDOW_SECONDS / 2)
 
+    def stop_capacity(self, count):
+        """Dry-run identity, the complete batch and one further monitoring round."""
+        if type(count) is not int or not 1 <= count <= 5:
+            return False, False
+        trial = deepcopy(self)
+        try:
+            for path in STOP_IDENTITY + STOP_TICKET * count:
+                trial.reserve(path)
+        except BudgetExhausted:
+            return False, False
+        try:
+            for path in MONITOR_ROUND:
+                trial.reserve(path)
+        except BudgetExhausted:
+            return True, False
+        return True, True
+
     def shadow_sample(self, *, include_monitor=False):
         """Called only after a fresh, owner-bound shadow scan. No real reservations.
 
@@ -145,27 +165,10 @@ class AccountRateBudget:
         trial = deepcopy(self)
         positions = len(trial._trim("/v1/positions", now))
         requests = len(trial._trim("*", now))
-        # One #349 stop, including identity, initial inventory and reconciliation.
-        paths = ("/v1/platform-details", "/v1/account", "/v1/positions",
-                 "/v1/positions", "/v1/positions", "/v1/symbols", "/v1/quotes",
-                 "/v1/positions", "/v1/positions/{id}")
-        try:
-            for path in paths:
-                trial.reserve(path)
-            fits = True
-        except BudgetExhausted:
-            fits = False
+        fits, margin = trial.stop_capacity(1)
         sample = (int(now - self._sample_start >= WINDOW_SECONDS), positions, requests,
                   endpoint, total, int(fits))
-        if not include_monitor:
-            return sample
-        if fits:
-            try:
-                for path in MONITOR_ROUND:
-                    trial.reserve(path)
-            except BudgetExhausted:
-                fits = False
-        return (*sample, int(fits))
+        return (*sample, int(margin)) if include_monitor else sample
 
     def penalize(self, path: str, retry_after_seconds: float | None, *, global_scope: bool = False) -> float:
         """Record a 429. Returns the pause applied (Retry-After plus jitter)."""

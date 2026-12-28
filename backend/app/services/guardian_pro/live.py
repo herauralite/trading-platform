@@ -524,6 +524,12 @@ async def _tick(params, revision, checked):
             del memory["awaiting"]
         result, actions = evaluate(snapshot, params["id"], now, row["rules"], approval, memory)
         if actions:
+            if result["status"] != "triggered":
+                # Do not spend even the identity and inventory reads when
+                # the stop batch would crowd out monitoring. Recheck in Broker.
+                budget = ratelimit.budget_for(mt.account_key(account))
+                require(budget.stop_capacity(len(actions))[1],
+                        "Stop adjustment would crowd out monitoring. Review the account.")
             row["pending"] = [dict(ticket=ticket, kind=kind, stop=str(stop) if stop else None, key=str(uuid4()))
                               for kind, ticket, stop in actions]
             # This transaction must commit before any broker mutation. The opaque action

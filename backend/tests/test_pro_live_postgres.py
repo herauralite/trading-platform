@@ -834,3 +834,19 @@ async def test_lost_stop_capability_disarms_before_dispatch(linked, monkeypatch)
     await live.sweep()
     assert not fake.writes and await _secret(db) is None
     assert (await live.read(OWNER, 1))["status"] == "stopped"
+
+
+async def test_stop_pressure_halts_before_even_identity_reads(linked, monkeypatch):
+    db, _, fake, _ = linked
+    await _arm()
+    await _move(db, fake)
+    budget = live.ratelimit.AccountRateBudget()
+    for _ in range(10):
+        budget.reserve("/v1/positions")
+    monkeypatch.setattr(live.ratelimit, "budget_for", lambda _: budget)
+    monkeypatch.setattr(live, "_broker", lambda *a, **kw: pytest.fail("broker contacted"))
+    await live.sweep()
+    state = await live.read(OWNER, 1)
+    assert state["status"] == "stopped" and "crowd out monitoring" in state["reason"]
+    assert not fake.writes and await _secret(db) is None
+    assert len(budget._calls["*"]) == 10
