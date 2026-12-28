@@ -1,0 +1,39 @@
+name: guardian-private-check
+on:
+  pull_request:
+    paths:
+      - 'qa/guardian-private/**'
+      - '.github/workflows/guardian-private-check.yml'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build only the private acceptance image
+        run: docker build -t guardian-private -f qa/guardian-private/Dockerfile .
+      - name: Refuse environments with a production name, domain, volume or credentials
+        run: |
+          refuse() {
+            if docker run --rm --network none "$@" guardian-private; then
+              exit 1
+            else
+              test "$?" = 2
+            fi
+          }
+          refuse -e RAILWAY_ENVIRONMENT_NAME=production
+          for name in RAILWAY_PUBLIC_DOMAIN RAILWAY_VOLUME_MOUNT_PATH DATABASE_URL TELEGRAM_BOT_TOKEN SECRET_KEY TALITRADE_TEST_DATABASE_URL; do
+            refuse -e RAILWAY_ENVIRONMENT_NAME=guardian-qa -e "$name=fixture"
+          done
+      - name: Verify disposable PostgreSQL, identity, caps and browser behavior
+        run: |
+          # With no interface Chromium reports offline and the workspace refuses
+          # sign-in before sending a request. Provide a route with loopback DNS.
+          # Chromium blocks all non-loopback resolution and tests intercept requests.
+          docker run --rm --cpus=1 --memory=2000000000 --network bridge --dns 127.0.0.1 --shm-size=64m \
+            --add-host www.talitrade.com:127.0.0.1 --add-host api.talitrade.com:127.0.0.1 \
+            --add-host oauth.telegram.org:127.0.0.1 -e RAILWAY_ENVIRONMENT_NAME=guardian-qa guardian-private

@@ -112,6 +112,10 @@ class AccountRateBudget:
         if history is not None:
             history.append(now)
 
+    def has_room(self) -> bool:
+        """Whether an optional account read still leaves the last fifth for the required ones."""
+        return len(self._trim("*", self._clock())) < int(global_limit_per_minute() * LIVE_SHARE)
+
     def observe_headers(self, path: str, remaining_endpoint: int | None, remaining_global: int | None) -> None:
         now = self._clock()
         if path == "/v1/positions" and now < self._sample_until:
