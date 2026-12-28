@@ -51,13 +51,14 @@ class AccountRateBudget:
         self._clock = clock
         self._sample_until = self._sample_start = 0.0
         self._position_headers = None
-        self._fast_until = self._catchup_until = 0.0
+        self._fast_until = self._catchup_until = self._shadow_until = 0.0
         self._calls: dict[str, deque] = defaultdict(deque)
         self._blocked_until: dict[str, float] = {}
 
-    def set_fast_monitor(self, active: bool, *, catchup=False) -> None:
+    def set_fast_monitor(self, active: bool, *, catchup=False, shadow=False) -> None:
         # Expires automatically if polling stops, including disconnect or revocation.
         self._fast_until = self._clock()+10 if active else 0.0
+        self._shadow_until = self._fast_until if shadow else 0.0
         self._catchup_until = self._clock()+45 if catchup else 0.0
 
     def _trim(self, path: str, now: float) -> deque:
@@ -87,6 +88,19 @@ class AccountRateBudget:
         # per-endpoint limits, retry headers and the full sync reserve intact.
         if low_priority and path in ("/v1/symbols", "/v1/quotes", "/v1/candles") and now < self._fast_until:
             share = LIVE_SHARE
+        # Only the scoped shadow session keeps fast polling during catch-up.
+        # Ordinary background share (15/min by default) is below fast traffic.
+        # Leave at least 8 global slots for subsequent syncs at the default 30.
+        history = None
+        if (low_priority and now < self._shadow_until
+                and path in ("/v1/ledgers", "/v1/closed-positions")):
+            if now < self._catchup_until:
+                share = 0.75
+            # A burst at the start of the minute can strand later polls even
+            # under the share cap. Bound both history endpoints together.
+            history = self._trim("shadow_history", now)
+            if len(history) >= 2:
+                raise BudgetExhausted(path, WINDOW_SECONDS - (now - history[0]))
         if now < self._catchup_until and path in ("/v1/symbols", "/v1/quotes", "/v1/candles"):
             # Leave backfill room even if the user is watching a live chart.
             share = min(share, 0.4)
@@ -95,6 +109,8 @@ class AccountRateBudget:
             raise BudgetExhausted(path, WINDOW_SECONDS - (now - everything[0]))
         calls.append(now)
         everything.append(now)
+        if history is not None:
+            history.append(now)
 
     def observe_headers(self, path: str, remaining_endpoint: int | None, remaining_global: int | None) -> None:
         now = self._clock()
