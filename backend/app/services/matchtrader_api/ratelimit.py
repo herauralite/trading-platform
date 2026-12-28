@@ -13,6 +13,7 @@ Running several replicas requires moving these counters to shared storage first.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 import os
 import random
 import time
@@ -48,6 +49,8 @@ class BudgetExhausted(Exception):
 class AccountRateBudget:
     def __init__(self, clock=time.monotonic):
         self._clock = clock
+        self._sample_until = self._sample_start = 0.0
+        self._position_headers = None
         self._fast_until = self._catchup_until = 0.0
         self._calls: dict[str, deque] = defaultdict(deque)
         self._blocked_until: dict[str, float] = {}
@@ -95,10 +98,43 @@ class AccountRateBudget:
 
     def observe_headers(self, path: str, remaining_endpoint: int | None, remaining_global: int | None) -> None:
         now = self._clock()
+        if path == "/v1/positions" and now < self._sample_until:
+            self._position_headers = (now, remaining_endpoint, remaining_global)
         if remaining_endpoint is not None and remaining_endpoint <= 0:
             self._blocked_until[path] = max(self._blocked_until.get(path, 0.0), now + WINDOW_SECONDS / 2)
         if remaining_global is not None and remaining_global <= 1:
             self._blocked_until["*"] = max(self._blocked_until.get("*", 0.0), now + WINDOW_SECONDS / 2)
+
+    def shadow_sample(self):
+        """Called only after a fresh, owner-bound shadow scan. No real reservations.
+
+        Re-arm a short observation window for the next regular positions response.
+        Missing headers are unknown, and remaining counts are not provider limits.
+        """
+        now = self._clock()
+        sample, self._position_headers = self._position_headers, None
+        if now >= self._sample_until:
+            self._sample_start = now
+            sample = None
+        self._sample_until = now + 15
+        if not sample or not 0 <= now - sample[0] <= 10:
+            return None
+        _, endpoint, total = sample
+        trial = deepcopy(self)
+        positions = len(trial._trim("/v1/positions", now))
+        requests = len(trial._trim("*", now))
+        # One #349 stop, including identity, initial inventory and reconciliation.
+        paths = ("/v1/platform-details", "/v1/account", "/v1/positions",
+                 "/v1/positions", "/v1/positions", "/v1/symbols", "/v1/quotes",
+                 "/v1/positions", "/v1/positions/{id}")
+        try:
+            for path in paths:
+                trial.reserve(path)
+            fits = True
+        except BudgetExhausted:
+            fits = False
+        return (int(now - self._sample_start >= WINDOW_SECONDS), positions, requests,
+                endpoint, total, int(fits))
 
     def penalize(self, path: str, retry_after_seconds: float | None, *, global_scope: bool = False) -> float:
         """Record a 429. Returns the pause applied (Retry-After plus jitter)."""
