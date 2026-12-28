@@ -56,3 +56,14 @@ headers on a linked account.
 Independent review, private provider acceptance, account eligibility, a scoped
 token and separate time-bound operator approval remain required. No automatic
 release. Discard this draft to roll back the integration before deployment.
+
+## Competing reads
+
+During shadow monitoring the optional chart routes share a rolling allowance
+of six requests at the default account ceiling, three during catch-up. Earlier
+market reads count. Charts may refresh less frequently. These bounds protect a
+modeled minute, not every possible burst, restart or competing API client.
+
+At the six-second cadence the light simulation fits the new batch and margin.
+Two ledger refreshes remove that margin. At the open-position cadence even the
+light simulation fails. Do not treat a shadow capacity sample as permission.

@@ -35,6 +35,7 @@ ENDPOINT_LIMITS_PER_MINUTE = {
 STOP_IDENTITY = ("/v1/platform-details", "/v1/account", "/v1/positions")
 STOP_TICKET = ("/v1/symbols", "/v1/quotes", "/v1/positions/{id}",
                "/v1/positions", "/v1/positions")
+MARKET_READS = ("/v1/symbols", "/v1/quotes", "/v1/candles")
 MONITOR_ROUND = ("/v1/positions", "/v1/account-summary", "/v1/pending-orders",
                  "/v1/closed-positions", "/v1/ledgers")
 GLOBAL_PER_MINUTE_ENV = "TALITRADE_MT_API_GLOBAL_PER_MINUTE"
@@ -91,7 +92,7 @@ class AccountRateBudget:
         # Fast position traffic alone can consume the background share. Allow
         # market reads the live global share only for that account. Keep stricter
         # per-endpoint limits, retry headers and the full sync reserve intact.
-        if low_priority and path in ("/v1/symbols", "/v1/quotes", "/v1/candles") and now < self._fast_until:
+        if low_priority and path in MARKET_READS and now < self._fast_until:
             share = LIVE_SHARE
         # Only the scoped shadow session keeps fast polling during catch-up.
         # Ordinary background share (15/min by default) is below fast traffic.
@@ -106,9 +107,21 @@ class AccountRateBudget:
             history = self._trim("shadow_history", now)
             if len(history) >= 2:
                 raise BudgetExhausted(path, WINDOW_SECONDS - (now - history[0]))
-        if now < self._catchup_until and path in ("/v1/symbols", "/v1/quotes", "/v1/candles"):
+        if now < self._catchup_until and path in MARKET_READS:
             # Leave backfill room even if the user is watching a live chart.
             share = min(share, 0.4)
+        if now < self._shadow_until and (low_priority or live) and path in MARKET_READS:
+            # A cold chart can spend its whole share before the first minute
+            # of position polls. Count all three routes together across the
+            # shadow start boundary. Never apply this to execution reads.
+            # 14 polls, 2 full syncs (4 additional reads each), 2 backfills.
+            # Catch-up can add 3 incremental history reads in the same window.
+            protected = 24 + (3 if now < self._catchup_until else 0)
+            slots = max(0, global_limit_per_minute() - protected)
+            recent = sorted(t for route in MARKET_READS for t in self._trim(route, now))
+            if slots == 0 or len(recent) >= slots:
+                delay = WINDOW_SECONDS - (now - recent[-slots]) if slots else self._shadow_until - now
+                raise BudgetExhausted(path, delay)
         global_allowed = max(1, int(global_limit_per_minute() * share))
         if len(everything) >= global_allowed:
             raise BudgetExhausted(path, WINDOW_SECONDS - (now - everything[0]))
