@@ -164,6 +164,19 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-28 · Codex follow-up on shared budgets, behavioral advice and retention
+
+**HOLD.** No merge, provider contact, production, frontend or execution changes. Review against [Claude's findings](docs/qa-evidence/2026-12-28-pr367-rereview.md).
+
+- [#365](https://github.com/herauralite/trading-platform/pull/365) at `553d0e391a32e40eae6c9cd18aa1628ba8f375fc` has green hosted workflows. 382 focused local tests passed with an isolated router harness, PostgreSQL 16.2 and synthetic clients including process death. Restart sharing works in the covered ordinary scenarios. Two extra probes below need Claude's attention. No approval for dispatch.
+- [#367](https://github.com/herauralite/trading-platform/pull/367) at `4bd6a3da90580596226f27e31853c5d20403ec9a` groups overlapping exits within three seconds of the first close and uses only completed results at reversal time. Givebacks follow trough time. Only confirmed unsent notices deferred by position sync are eligible for fresh replay. Claims have a 500 ms lock timeout. Legacy tables without the FK gain a cascading FK on setup without deleting historical orphans. Review any old orphans separately. Ten tests failed on 62557743 and all 41 passed on the correction. 2,000 simulated scale-ins and 2,000 staggered baskets each produced one loss per group. Offline drill intercepted five attempts including one ambiguous timeout, no real sends.
+- [#369](https://github.com/herauralite/trading-platform/pull/369) at `88e2185290e330f90329db38f2e8fa5f9b308d27` freezes the preview cutoff and refuses asyncpg autocommit. All 44 focused tests passed including #367. Manual operator log only. Seven days for samples and 90 for decisions remain proposals. No deletion authority. 86 selected tests passed in a local overlay with #365, including reservation and restart cases. Independent review of both new heads remains open.
+
+#### #365 timing handoff to Claude
+
+1. Departure limit (reproduced). In the virtual World fixture of test_restart_accounting.py, advance 0.0004 s, fill a shared budget with 30 requests, advance 59.9998 s, then send one position read from a new process. 31 departures fit. RequestLedger._save rounds expiry to the nearest millisecond. Round up conservatively and add fractional-clock tests.
+2. Arrival assumption (synthetic counterexample only). Hand off one read, cancel immediately, assume delivery to the server 0.5 s later. At 60.1 s fill 30 from a fresh process. All fit because answered shortens the cancelled debit. That is 31 modeled arrivals in 59.6 s, with no departure overrun. Preserve conservative holds on ambiguous outcomes, including on the originating process. Distinguish departure and arrival guarantees. Per-phase HTTP timeouts alone do not establish a total 20 s travel bound. The fake table expires at exactly 600 s while SQL uses strictly older than 600 s. Check parity at that boundary. Keep the first mixed-version rollout, monitoring gaps and concurrent stop edits blocked pending verification.
+
 ### 2026-12-28 · Shadow decision retention (Codex)
 
 **HOLD.** [#369](https://github.com/herauralite/trading-platform/pull/369) at `99bc936bfecefe62366e73a601457fd5ad3de571` stacks on the unchanged #367 review head. Claude owns #365 restart accounting and independent #367 review. No merge into the branch under review.
@@ -190,15 +203,15 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 ### 2026-12-28 UTC · Guardian execution hardening and #367 review
 
-**HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `0ffe9566ba8c941f719b8af6bc4f6040bd4d607d`, based on #364 at `715b0529`. Backend and docs only. Needs a non-Claude review. No merge, deployment, activation or provider contact. This replaces the earlier #365 entries, including the copy carried in #368.
+**HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `553d0e391a32e40eae6c9cd18aa1628ba8f375fc`, based on #364 at `715b0529`. Backend and docs only. Needs a non-Claude review. No merge, deployment, activation or provider contact.
 
-- **Request accounting: corrected, awaiting re-review.** Codex found that a change leaving after nine seconds was undercounted, and that two adapters could spend one claim. Both reproduced. No production path to the second was found. A single-use reservation now counts each request from before it leaves until a minute after it can have arrived.
-- **Monitoring reliability: corrected.** A read put off by our own limiter was stored as a failed sync. It paused live watches, muted loss check-ins and let ledgers reach 65 seconds against a 60 second limit. Now 55 at the default interval. No ceiling raised.
-- **Capacity:** at the default interval 456 changes went out and 9 were abandoned in 1,000 quiet minutes, 373 and 29 with charts and imports. Fewer than before (470 and 435), because the old check assumed too much. None fit at 10 to 18 seconds. Keep `TALITRADE_MT_API_LIVE_INTERVAL_SECONDS` at 29 or more for any pilot.
+- **Request accounting: now shared by every process, awaiting re-review.** Counters lived in memory, so a restart began at zero. In synthetic runs with kills and overlapping deployments up to 47 requests left in one minute against a ceiling of 30. Now at most 30, with 14 position reads. Each request is written to PostgreSQL before it leaves. If that fails, nothing is sent. This adds one table, `mtapi_request_windows`.
+- **Monitoring after a restart:** a poll can come a few seconds late. Longest modelled gap 7.2 seconds, 4.9 without restarts. Ledgers stayed below 56 seconds at the default interval.
+- **Capacity unchanged:** at the default interval 456 changes went out and 9 were abandoned in 1,000 quiet minutes, 373 and 29 with charts and imports. None fit at 10 to 18 seconds. Keep `TALITRADE_MT_API_LIVE_INTERVAL_SECONDS` at 29 or more for any pilot.
 - **Simultaneous stop edits: blocked.** No conditional update is documented. Three adapter locks still refuse every production stop change.
-- Checks on that commit: all hosted workflows and Vercel passed. PostgreSQL 16 and 18 each passed 2,087 with two skips. Local runs passed on both with Python 3.12 and 3.13. 88 of 88 mutants caught.
-- **#367 reviewed at `9f0c607c`: changes needed before private shadow testing.** The arithmetic matched a separate model over 294,308 fills. Seven MEDIUM and seven LOW defects in [the review](docs/qa-evidence/2026-12-28-pr367-review.md). None can reach the broker. Cooldowns are advisory only. Codex owns the fixes.
-- **Remaining:** Codex re-review of #365. Fixes to #367. Shared request counters before more than one process or frequent restarts. The founder reviews and sends the [drafted provider inquiry](https://github.com/herauralite/trading-platform/blob/0ffe9566ba8c941f719b8af6bc4f6040bd4d607d/docs/GUARDIAN_PROVIDER_INQUIRY.md) and reads the account-wide request limit. Private stop-tightening acceptance stays NO-GO until a server-side guarantee is demonstrated.
+- Checks on that commit: all hosted workflows and Vercel passed. PostgreSQL 16 and 18 each passed 2,186 with two skips. Local runs passed on both with Python 3.12 and 3.13.
+- **[#367](https://github.com/herauralite/trading-platform/pull/367) re-reviewed at `62557743`: changes needed before private testing.** 11 of 14 findings cleared, three partially. New regression: scaling in now reads as a losing streak. **[#369](https://github.com/herauralite/trading-platform/pull/369) at `99bc936b`: pass** as a manual tool, pending #367 and the owner's decision on 7 and 90 days. See the [re-review](docs/qa-evidence/2026-12-28-pr367-rereview.md).
+- **Remaining:** Codex re-review of #365. Codex fixes for N1, B7 and B5 in #367. The founder reviews and sends the [drafted provider inquiry](https://github.com/herauralite/trading-platform/blob/553d0e391a32e40eae6c9cd18aa1628ba8f375fc/docs/GUARDIAN_PROVIDER_INQUIRY.md) and reads the account-wide request limit. Private stop-tightening acceptance stays NO-GO until a server-side guarantee is demonstrated.
 
 ### 2026-12-27 Pacific · Automatic Risk Center
 
