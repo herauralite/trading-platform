@@ -352,3 +352,63 @@ async def test_resuming_fast_mode_explains_shadow_binding(pilot, monkeypatch):
     assert "Regular sync" in await a.command("42","/guardian_slow",1)
     assert "new shadow session" in await a.command("42","/guardian_fast",2)
 
+
+
+@pytest.mark.asyncio
+async def test_retention_preview_scope_and_receipt(pilot):
+    from app.services.guardian_history_retention import maintain
+    engine, now, start, sent = pilot
+    past = start - 100 * 86400
+    scope = ("42", 7, 1, past)
+    async with engine.begin() as conn:
+        for key, days, kind, status in [
+            ("recent", 6, "observation", "recorded"), ("old", 8, "observation", "recorded"),
+            ("keep", 89, "manual_pause", "recorded"), ("remove", 91, "cooldown", "accepted"),
+            ("ambiguous", 91, "proposal", "unconfirmed"), ("unknown", 91, "proposal", "pending"),
+            ("future_status", 91, "proposal", "other")]:
+            await b.record(conn, b.binding(*scope), key, b.Decision(kind, now, {}), status)
+            await conn.execute(text("UPDATE guardian_pilot_decisions SET recorded_at=:t WHERE event_key=:k"),
+                               dict(t=now-timedelta(days=days), k=key))
+        with pytest.raises(ValueError):
+            await maintain(conn, "42", 7, 1, start)
+        preview = await maintain(conn, *scope)
+        assert (preview.observations, preview.decisions, preview.held) == (1, 1, 3)
+        assert await conn.scalar(text("SELECT count(*) FROM guardian_pilot_decisions")) == 7
+        for other in [("43", 7, 1, past), ("42", 8, 1, past), ("42", 7, 2, past), ("42", 7, 1, past+1)]:
+            with pytest.raises(ValueError):
+                await maintain(conn, *other, approved_receipt=preview.receipt)
+        await conn.execute(text("UPDATE guardian_pilot_decisions SET evidence='{\"changed\": true}' WHERE event_key='old'"))
+        with pytest.raises(ValueError):
+            await maintain(conn, *scope, approved_receipt=preview.receipt)
+        fresh = await maintain(conn, *scope)
+        await maintain(conn, *scope, approved_receipt=fresh.receipt)
+        assert set((await conn.execute(text("SELECT event_key FROM guardian_pilot_decisions"))).scalars()) == {
+            "recent", "keep", "ambiguous", "unknown", "future_status"}
+        with pytest.raises(ValueError):
+            await maintain(conn, *scope, approved_receipt=fresh.receipt)
+    assert not sent
+
+
+@pytest.mark.asyncio
+async def test_retention_batch_rollback_and_lock(pilot):
+    from app.services.guardian_history_retention import maintain
+    engine, now, start, sent = pilot
+    past = start - 100 * 86400
+    scope = ("42", 7, 1, past)
+    async with engine.begin() as conn:
+        await conn.execute(text("""INSERT INTO guardian_pilot_decisions
+            SELECT '42',7,1,:past,i::text,'observation',now(),now()-interval '10 days','{}','recorded'
+            FROM generate_series(1,501) i"""), dict(past=past))
+    async with engine.connect() as conn:
+        p = await maintain(conn, *scope)
+        assert p.observations == 500
+        await maintain(conn, *scope, approved_receipt=p.receipt)
+        assert (await maintain(conn, *scope)).observations == 1
+        from sqlalchemy.exc import DBAPIError
+        with pytest.raises(DBAPIError) as failure:
+            async with engine.begin() as other:
+                await maintain(other, *scope, approved_receipt=p.receipt)
+        assert failure.value.orig.sqlstate == "55P03"
+        await conn.rollback()
+        assert await maintain(conn, *scope) == p
+        assert await conn.scalar(text("SELECT count(*) FROM guardian_pilot_decisions")) == 501
