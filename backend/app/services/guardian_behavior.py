@@ -1,6 +1,7 @@
 """Private advisory pilot. No broker dependencies, execution capability or user-facing API."""
 from __future__ import annotations
 
+import heapq
 import json
 import os
 import re
@@ -86,29 +87,35 @@ def replay(closed, positions, watch, rules):
             entry[1].append(end)
             entry[2] += net
 
-    previous, completed = {}, []
-    for (symbol, start), (sides, ends, net) in sorted(entries.items()):
+    previous, completed, closing = {}, [], []
+    for (symbol, start), (sides, ends, net) in sorted(entries.items(), key=lambda item: item[0][1]):
+        # A runner that closes later cannot mask a loss known at this entry.
+        while closing and closing[0][0] <= start:
+            end, name, _, directions, result = heapq.heappop(closing)
+            prior = previous.get(name)
+            if prior and prior[0] == end:
+                directions = prior[1] | directions
+                result += prior[2]
+            previous[name] = end, directions, result
         last = previous.get(symbol)
-        if last and last[2] < 0 and timedelta(0) <= start - last[0] <= timedelta(seconds=90):
+        if last and last[2] < 0 and start - last[0] <= timedelta(seconds=90):
             if len(last[1]) == len(sides) == 1 and sides != last[1]:
                 events.append(Decision("rapid_reversal", start, {"symbol": symbol}))
         if ends:
             end = max(ends)
             completed.append((end, start, net))
-            if not last or end >= last[0]:
-                previous[symbol] = end, sides, net
+            heapq.heappush(closing, (end, symbol, start, sides, net))
 
-    # Net baskets with a common entry time and up to three seconds of close
-    # jitter. Anchor to the first close, so chained timestamps cannot extend it.
-    baskets = {}
+    # A common exit counts once only when all legs overlapped. Anchor the
+    # three-second window to the first close and never chain later re-entries.
+    baskets = []
     for end, start, net in sorted(completed):
-        group = baskets.setdefault(start, [])
-        if group and end - group[-1][0] <= timedelta(seconds=3):
-            group[-1][1] = end
-            group[-1][2] += net
+        if baskets and start < baskets[-1][0] and end - baskets[-1][0] <= timedelta(seconds=3):
+            baskets[-1][1] = end
+            baskets[-1][2] += net
         else:
-            group.append([end, end, net])
-    results = [(end, net) for group in baskets.values() for _, end, net in group]
+            baskets.append([end, end, net])
+    results = [(end, net) for _, end, net in baskets]
 
     streak = 0
     for at, bucket in groupby(sorted(results), key=lambda f: f[0]):
@@ -120,6 +127,7 @@ def replay(closed, positions, watch, rules):
                                    0 if streak == 1 else 15 if streak == 2 else 30))
 
     pnl = low = peak = Decimal(0)
+    trough = None
     triggered = capped = False
     by_close = lambda r: r["close_time"]
     for at, bucket in groupby(sorted(closed, key=by_close), key=by_close):
@@ -129,11 +137,12 @@ def replay(closed, positions, watch, rules):
         if (not triggered and recovered * 100 >= watch.limit * rules.minimum_pct
                 and (peak - pnl) * 100 >= recovered * rules.giveback_pct):
             events.append(Decision("recovery_giveback", at, {
-                "low": str(low), "peak": str(peak), "pnl": str(pnl),
+                "trough_at": trough.isoformat(), "low": str(low), "peak": str(peak), "pnl": str(pnl),
                 "recovery": str(recovered), "given_back": str(peak - pnl),
                 "threshold_pct": rules.giveback_pct}, 30))
             triggered = True
         if pnl < low:
+            trough = at
             low = peak = pnl
             triggered = False
         elif low < 0 and pnl > peak:
@@ -148,6 +157,8 @@ def replay(closed, positions, watch, rules):
 
 
 async def setup(conn):
+    prior = await conn.scalar(text("SHOW lock_timeout"))
+    await conn.execute(text("SET LOCAL lock_timeout = '500ms'"))
     await conn.execute(text("""CREATE TABLE IF NOT EXISTS guardian_pilot_decisions (
         user_id TEXT NOT NULL, connection_id BIGINT NOT NULL REFERENCES mtapi_connections(id) ON DELETE CASCADE,
         generation TEXT NOT NULL,
@@ -155,6 +166,19 @@ async def setup(conn):
         observed_at TIMESTAMPTZ NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
         evidence JSONB NOT NULL, delivery TEXT NOT NULL,
         PRIMARY KEY(user_id,connection_id,generation,session_start,event_key))"""))
+
+    # Earlier drafts had no FK. Do not remove historical orphans at startup.
+    await conn.execute(text("""DO $upgrade$
+        BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint WHERE conrelid='guardian_pilot_decisions'::regclass
+              AND conname='guardian_pilot_decisions_connection_id_fkey'
+          ) THEN
+            ALTER TABLE guardian_pilot_decisions ADD CONSTRAINT guardian_pilot_decisions_connection_id_fkey
+              FOREIGN KEY (connection_id) REFERENCES mtapi_connections(id) ON DELETE CASCADE NOT VALID;
+          END IF;
+        END $upgrade$"""))
+    await conn.scalar(text("SELECT set_config('lock_timeout', :prior, true)"), {"prior": prior})
 
 
 def binding(uid, cid, generation, start):
@@ -168,7 +192,9 @@ async def record(conn, scope, event_key, event, delivery="recorded"):
     return await conn.scalar(text("""INSERT INTO guardian_pilot_decisions
         (user_id, connection_id, generation, session_start, event_key, kind, observed_at, evidence, delivery)
         VALUES (:u,:cid,:gen,:session,:key,:kind,:at,CAST(:data AS jsonb),:delivery)
-        ON CONFLICT DO NOTHING RETURNING 1"""),
+        ON CONFLICT (user_id,connection_id,generation,session_start,event_key)
+        DO UPDATE SET delivery=excluded.delivery, observed_at=excluded.observed_at, evidence=excluded.evidence
+        WHERE guardian_pilot_decisions.delivery='deferred_sync' RETURNING 1"""),
         dict(scope, key=event_key, kind=event.kind, at=event.at, data=json.dumps(event.details), delivery=delivery))
 
 
@@ -211,6 +237,8 @@ def key_for(event, day):
     # The cap remains latched through recoveries. Other signals belong to a specific close/entry.
     if event.kind == "personal_cap":
         return f"cap:{day.isoformat()}"
+    if event.kind == "recovery_giveback":
+        return "recovery_giveback:" + event.details["trough_at"]
     if event.kind == "cooldown":
         return f"cooldown:{event.at.isoformat()}:{event.details['losses']}"
     return f"{event.kind}:{event.at.isoformat()}:{event.details.get('symbol', '')}"
@@ -235,13 +263,14 @@ async def claim(conn, scope, watch, events, now, since):
         return notices
     reset = watch.start + timedelta(days=1)
     # Serialize revisions with concurrent scans. Never move a prior deadline back.
+    await conn.execute(text("SET LOCAL lock_timeout = '500ms'"))
     await conn.execute(text("SELECT id FROM mtapi_connections WHERE id=:cid FOR UPDATE"), scope)
     longest = await conn.scalar(text(f"""SELECT max(CAST(evidence->>'pause_until' AS timestamptz))
-        FROM guardian_pilot_decisions WHERE {_SCOPE} AND kind IN ('cooldown','personal_cap','recovery_giveback')
+        FROM guardian_pilot_decisions WHERE {_SCOPE} AND delivery <> 'deferred_sync' AND kind IN ('cooldown','personal_cap','recovery_giveback')
                 AND evidence->>'day'=:day"""),
         dict(scope, day=watch.start.isoformat()))
     seen = set((await conn.execute(text(f"""SELECT event_key FROM guardian_pilot_decisions
-        WHERE {_SCOPE} AND kind IN ('cooldown','personal_cap','check_in','rapid_reversal','recovery_giveback')
+        WHERE {_SCOPE} AND delivery <> 'deferred_sync' AND kind IN ('cooldown','personal_cap','check_in','rapid_reversal','recovery_giveback')
         AND evidence->>'day'=:day"""), dict(scope, day=watch.start.isoformat()))).scalars())
     for event in reversed(events):
         if event.kind == "personal_cap" and event.at < since <= watch.equity_at:
@@ -280,12 +309,13 @@ async def process(engine, uid, cid, generation, watch, sample, rules, active):
                 or shadow.session() != active or settings() != rules):
             return None
         row = (await conn.execute(text("""SELECT c.id,c.generation,c.broker_name,p.fast_since,
+            (""" + alerts._POSITION_FRESH + """) AS positions_ok,
             greatest(p.enabled_since,p.fast_since,to_timestamp(CAST(:session AS bigint))) AS since,clock_timestamp() AS observed,
             (clock_timestamp() < :expires AND EXISTS (
                  SELECT 1 FROM mtapi_account_summary a WHERE a.connection_id=c.id
                  AND a.fetched_at BETWEEN :cut AND clock_timestamp()
                  AND (:sending OR a.fetched_at=:cut))) AS current_summary
-            """ + alerts._FRESH + """
+            """ + alerts._LINKED + """
             AND c.id=:cid AND CAST(c.generation AS text)=:gen AND right(c.external_login,4)=:suffix
             AND s.snapshot_at>=to_timestamp(CAST(:session AS bigint))
             AND c.created_at<=to_timestamp(CAST(:session AS bigint))
@@ -304,13 +334,13 @@ async def process(engine, uid, cid, generation, watch, sample, rules, active):
         bound = await conn.scalar(text("""SELECT binding FROM telegram_guardian_shadow
             WHERE user_id=:u AND started=:session"""), scope)
         current = await consent(conn)
-        if not current or not current["current_summary"]:
+        if not current or not current["positions_ok"] or not current["current_summary"]:
             return
         events = replay(*sample, watch, rules)
         notices = await claim(conn, scope, watch, events, current["observed"], current["since"])
         if notices:
             pause = await conn.scalar(text(f"""SELECT max(CAST(evidence->>'pause_until' AS timestamptz))
-                FROM guardian_pilot_decisions WHERE {_SCOPE} AND kind IN ('cooldown','personal_cap','recovery_giveback')
+                FROM guardian_pilot_decisions WHERE {_SCOPE} AND delivery <> 'deferred_sync' AND kind IN ('cooldown','personal_cap','recovery_giveback')
                 AND evidence->>'day'=:day"""),
                 dict(scope, day=watch.start.isoformat()))
     if not notices:
@@ -318,7 +348,10 @@ async def process(engine, uid, cid, generation, watch, sample, rules, active):
     async with engine.connect() as conn:
         valid = await consent(conn, sending=True)
     status = "summary_unavailable" if valid else "consent_or_link_unavailable"
-    if valid and valid["current_summary"]:
+    if valid and not valid["positions_ok"]:
+        # No attempt was made. Reclaim only on a new, fully eligible replay.
+        status = "deferred_sync"
+    elif valid and valid["current_summary"]:
         body = "\n".join(line for _, line in notices[-4:])
         if pause and pause > valid["observed"]:
             end = pause.astimezone(timezone.utc)

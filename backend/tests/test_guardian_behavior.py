@@ -214,6 +214,84 @@ def test_runner_and_newer_open_do_not_hide_completed_losses():
         assert [e.minutes for e in events(rows, [live])] == [0, 15, 30]
 
 
+
+@pytest.mark.parametrize("gap,basket", [(5,False),(30,False),(60,False),(.1,True),(.5,True)])
+def test_joint_exit_counts_once(gap,basket):
+    rows = fills(-2,-3,-4)
+    for i,row in enumerate(rows):
+        row.update(open_time=NOW-timedelta(seconds=200-i*gap), close_time=NOW-timedelta(seconds=1-i*.1),
+                   symbol=str(i) if basket else "TEST")
+    assert [(e.kind,e.details["net"]) for e in events(rows[::-1])] == [("check_in","-9")]
+
+
+def test_close_after_reversal_cannot_hide_earlier_loss():
+    a,runner,sell = fills(-5,10,5)
+    runner.update(open_time=a["open_time"]+timedelta(seconds=5), close_time=NOW)
+    sell.update(side="SELL",open_time=a["close_time"]+timedelta(seconds=1))
+    assert "rapid_reversal" in [e.kind for e in events([runner,sell,a])]
+    # A completed attempt before the next entry must remain separate even under close jitter.
+    for i,row in enumerate((a,runner,sell)):
+        row.update(side="BUY",open_time=NOW-timedelta(seconds=3-i),close_time=NOW-timedelta(seconds=2-i),net_profit=D(-1))
+    assert [e.minutes for e in events([a,runner,sell])] == [0,15,30]
+
+
+@pytest.mark.asyncio
+async def test_late_fill_same_trough(pilot):
+    engine,now,start,sent=pilot
+    rows=fills(-200,120,-60,now=now)
+    await replay_db(pilot,rows)
+    extra=dict(rows[-1],position_id="x",open_time=now-timedelta(seconds=29),
+               close_time=now-timedelta(seconds=25),net_profit=D(2))
+    later=dict(extra,position_id="y",open_time=now-timedelta(seconds=8),
+               close_time=now-timedelta(seconds=3),net_profit=D(-3))
+    history=await replay_db(pilot,[*rows,extra,later])
+    assert sum(r["kind"]=="recovery_giveback" for r in history)==1
+
+
+@pytest.mark.asyncio
+async def test_failed_sync_before_send_recovers_once(pilot,monkeypatch):
+    engine,now,start,sent=pilot
+    original=b.claim
+    async def fail(conn,*args):
+        notices=await original(conn,*args)
+        await conn.execute(text("UPDATE mtapi_sync_state SET last_error_code='timeout'"))
+        return notices
+    monkeypatch.setattr(b,"claim",fail)
+    rows=fills(-2,-4,now=now)
+    await replay_db(pilot,rows)
+    assert not sent
+    monkeypatch.setattr(b,"claim",original)
+    async with engine.begin() as c:
+        await c.execute(text("UPDATE mtapi_sync_state SET last_error_code=NULL"))
+    await asyncio.gather(*(replay_db(pilot,rows) for _ in range(5)))
+    await replay_db(pilot,rows)
+    assert len(sent)==1
+
+
+@pytest.mark.asyncio
+async def test_upgrade_legacy(pilot):
+    engine,now,start,sent=pilot
+    async with engine.begin() as c:
+        await c.execute(text("ALTER TABLE guardian_pilot_decisions DROP CONSTRAINT guardian_pilot_decisions_connection_id_fkey"))
+        await b.setup(c)
+        await b.setup(c)
+        await b.record(c,b.binding("42",7,1,start),"sample",b.Decision("observation",now,{}))
+        await c.execute(text("DELETE FROM mtapi_connections"))
+        assert not await c.scalar(text("SELECT count(*) FROM guardian_pilot_decisions"))
+
+
+@pytest.mark.asyncio
+async def test_bound_lock(pilot):
+    from sqlalchemy.exc import DBAPIError
+    engine,now,start,sent=pilot
+    await replay_db(pilot,[])  # establish the shadow binding before blocking the claim
+    async with engine.begin() as blocker:
+        await blocker.execute(text("SELECT id FROM mtapi_connections FOR UPDATE"))
+        with pytest.raises(DBAPIError) as failure:
+            await asyncio.wait_for(replay_db(pilot,fills(-1,-2,now=now)),2)
+        assert failure.value.orig.sqlstate=="55P03"
+
+
 def test_near_simultaneous_overlapping_scale_in():
     x, y = fills(-1, -2)
     y["open_time"] = x["open_time"] + timedelta(seconds=1)
