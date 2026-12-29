@@ -242,8 +242,9 @@ def test_the_read_client_stops_waiting_in_time_whatever_the_phases_add_up_to(wor
 
         budget, began = w.process(), w.loop.time()
         async with api.MatchTraderApiClient(TOKEN_A, budget=budget, transport=httpx.MockTransport(never)) as client:
-            with pytest.raises(api.TransientError):
+            with pytest.raises(api.TransientError) as error:
                 await client.positions()
+        assert error.value.problem_type == "TimeoutException"       # qa/e8-private tells timeouts apart by this name
         assert w.loop.time() - began == pytest.approx(rq.REPLY_SECONDS)
         await asyncio.sleep(rq.TRAVEL_SECONDS + 59.9)
         assert budget._used(POS, w.loop.time()) == 1

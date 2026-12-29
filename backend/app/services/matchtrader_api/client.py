@@ -150,7 +150,9 @@ class MatchTraderApiClient:
                     response = await self._http.send(request, stream=True)
         except (httpx.HTTPError, TimeoutError) as exc:
             self.timings.append((path, time.monotonic() - started))
-            raise TransientError(path, None, type(exc).__name__) from None
+            # Our own deadline goes by the HTTP library's name for it, which callers already know.
+            name = type(exc).__name__ if isinstance(exc, httpx.HTTPError) else httpx.TimeoutException.__name__
+            raise TransientError(path, None, name) from None
         try:
             if self._budget is not None:
                 self._budget.observe_headers(path, _int_header(response, "X-RateLimit-Remaining-Endpoint"), _int_header(response, "X-RateLimit-Remaining-Global"))
