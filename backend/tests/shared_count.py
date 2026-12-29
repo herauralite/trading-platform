@@ -1,0 +1,63 @@
+"""The request count's one table, in memory, for tests that run in virtual time. Same two statements, same rules.
+
+``delay(kind)`` returns the seconds to wait before and after the row changes. ``fault(kind)`` returns None, "before"
+(the statement never ran) or "after" (it ran, and the answer was lost). Several processes share one Rows.
+"""
+import asyncio
+import json
+
+from app.services.matchtrader_api import request_ledger
+
+
+class Lost(ConnectionError):
+    pass
+
+
+class Rows:
+    def __init__(self, clock, offset=1_800_000_000.0):
+        self.clock, self.offset, self.rows, self.statements = clock, offset, {}, 0
+        self.delay, self.fault = lambda kind: (0, 0), lambda kind: None
+
+    def __call__(self):
+        return self             # stands in for the engine getter
+
+    def now(self):
+        return self.clock() + self.offset
+
+    def live(self):
+        """Entries that still count, by path."""
+        return sorted(e[1] for _, raw, _ in self.rows.values() for e in json.loads(raw) if e[2] > self.now() and not e[3])
+
+    async def run(self, sql, params):
+        self.statements += 1
+        kind = "save" if sql is request_ledger._SAVE else "load"
+        (before, after), fault = self.delay(kind), self.fault(kind)
+        if before:
+            await asyncio.sleep(before)
+        if fault == "before":
+            raise Lost()
+        row = self.rows.setdefault(params["account"], (0, "[]", self.now())) if kind == "load" else self.rows.get(params["account"])
+        if kind == "save":
+            if row is None or row[0] != params["version"]:
+                answer = None
+            else:
+                self.rows[params["account"]] = (row[0] + 1, params["entries"], self.now())
+                answer = (self.now(),)
+        else:
+            answer = (row[0], row[1] if self.now() - row[2] < 600 else "[]", self.now())
+        if after:
+            await asyncio.sleep(after)
+        if fault == "after":
+            raise Lost()
+        return answer
+
+
+def install(monkeypatch, clock):
+    """Every shared budget in this test counts in one Rows."""
+    rows = Rows(clock)
+
+    async def run(self, sql, params):
+        return await rows.run(sql, dict(params, account=self.account))
+
+    monkeypatch.setattr(request_ledger.RequestLedger, "_run", run)
+    return rows

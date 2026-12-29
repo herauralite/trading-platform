@@ -1,6 +1,6 @@
 """Randomized stop-change stress in virtual time. No network, database, credentials or real accounts.
 
-    cd backend && python -m tests.stress_shared_stop [seeds] [minutes] [unconditional|conditional]
+    cd backend && python -m tests.stress_shared_stop [seeds] [minutes] [unconditional|conditional|restarts|forgetful]
 
 The real limiter, read client and execution adapter run against a stateful simulated broker that enforces its
 own sliding limits. Prices move, a person edits stops and take-profits, replies are slow, overlap, fail or
@@ -22,12 +22,14 @@ from app.services.guardian_pro import broker as adapter, policy
 from app.services.matchtrader_api import client as reader, config, monitor_schedule, ratelimit, read_models
 from scripts.guardian_capacity_model import INTERVALS, live_interval
 from tests.mt_fakes import position
+from tests.shared_count import Rows
 from tests.test_pro_broker import SimulatedBroker
 
 POS, SUMMARY, PENDING, CLOSED, LEDGERS = ratelimit.MONITOR_ROUND
 EPOCH = 1_800_000_000
 LIMITS = {"US30": (Decimal("0.25"), Decimal("2"))}
-PEAKS = ("worst_clean_gap", "worst_dispatch", "longest_wait", "busiest_minute", "busiest_minute_positions")
+PEAKS = ("worst_clean_gap", "worst_dispatch", "longest_wait", "busiest_minute", "busiest_minute_positions",
+         "worst_clean_ledger_age", "worst_clean_gap_with_restarts")
 RULES = dict(policy.DEFAULTS, buffer=False, profit=False)
 
 
@@ -185,17 +187,43 @@ class Guarded(SimulatedBroker):
         return request
 
 
-async def run_account(acc, minutes, out):
+async def run_account(acc, minutes, out, restarts=False, shared=True):
     loop, rnd = acc.loop, acc.rnd
-    budget = ratelimit.AccountRateBudget(clock=lambda: loop.time(), account="example.invalid|1")     # a bound method would copy the loop
+    rows = Rows(lambda: loop.time())
+    trouble = random.Random(f"{acc.token}:{minutes}:database")
+    rows.delay = lambda kind: (trouble.uniform(0, 0.02), trouble.uniform(0, 0.02))
+    if restarts:
+        rows.fault = lambda kind: trouble.choice(("before", "after")) if trouble.random() < 0.003 else None
+
+    def process():
+        """A new process: fresh memory and its own monotonic clock. Only the table is common."""
+        skew = trouble.uniform(-500, 500)
+        fresh = ratelimit.AccountRateBudget(clock=lambda: loop.time() + skew, account="example.invalid|1")
+        if shared:
+            fresh.share(rows)
+            fresh.dead = False
+
+            async def run(sql, params):
+                if fresh.dead:
+                    await asyncio.sleep(1e7)            # killed: whatever it still wanted to write is lost
+                return await rows.run(sql, dict(params, account="a"))
+
+            fresh.ledger._run = run
+        return fresh
+
+    budget = process()
     end = loop.time() + 60 * minutes
     snap = dict(at=0.0, rows=None)
     charts, imports, slow = rnd.random() < 0.5, rnd.random() < 0.4, rnd.random() < 0.2
     refreshes = rnd.random() < 0.3
     # Accounts where every request is ours and every reply is clean. Nothing may be lost there.
     clean = not (acc.faulty or acc.external or refreshes or slow)
+    gap_key = "worst_clean_gap" if not restarts else "worst_clean_gap_with_restarts"
     out["clean_accounts"] += clean
     out["accounts"] += 1
+
+    polled_at = ledgers_at = None
+    room_in, refused_for = 99, {}
 
     async def market():
         while loop.time() < end:
@@ -224,29 +252,33 @@ async def run_account(acc, minutes, out):
             try:
                 return await call()
             except ratelimit.BudgetExhausted as exc:
+                refused_for[exc.path] = exc.retry_in
                 out[("clean" if clean else "other") + " monitoring refused " + exc.path] += 1
                 return False            # nothing sent: the worker asks again at its next poll
             except reader.MatchTraderApiError:
                 out["monitor_errors"] += 1
         return attempt()
 
-    async def worker():
+    async def worker(budget):
         last = {SUMMARY: float("-inf"), CLOSED: float("-inf"), LEDGERS: float("-inf")}
         every = config.history_interval_seconds() if not imports else monitor_schedule.backlog_seconds(True)
-        routine, polled, failing = loop.time() + rnd.uniform(0, every), None, False
+        nonlocal polled_at, ledgers_at
+        routine, failing = loop.time() + rnd.uniform(0, every), False
         async with reader.MatchTraderApiClient(acc.token, budget=budget, transport=httpx.MockTransport(acc.handle)) as api:
             async def poll():
-                nonlocal polled
-                began = loop.time()
+                nonlocal polled_at, room_in
+                began, room_in = loop.time(), 99
                 rows = await ask(api.positions)
+                if rows is False:
+                    room_in = max(0.25, refused_for.get(POS, 99))
                 if rows not in (None, False) and began > snap["at"]:
                     snap.update(at=began, rows=rows)
-                    if polled:
+                    if polled_at:
                         out["polls"] += 1
-                        gap = began - polled
+                        gap = began - polled_at
                         if clean:
-                            out["worst_clean_gap"] = max(out["worst_clean_gap"], round(gap, 1))
-                    polled = began
+                            out[gap_key] = max(out[gap_key], round(gap, 1))
+                    polled_at = began
 
             def publish():
                 budget.set_schedule(monitor_schedule.MonitorSchedule.current(
@@ -275,13 +307,16 @@ async def run_account(acc, minutes, out):
                 if history or not slow and began - last[LEDGERS] >= 29:
                     if await ask(lambda: api.ledgers(1, 2)) is not False:
                         last[LEDGERS] = began
+                        if clean and not slow and ledgers_at:
+                            out["worst_clean_ledger_age"] = max(out["worst_clean_ledger_age"], round(began - ledgers_at, 1))
+                        ledgers_at = began
                 publish()
-                step = config.live_interval_seconds() if slow else 4.4
+                step = config.live_interval_seconds() if slow else min(4.4, room_in)
                 if refreshes and rnd.random() < 0.02:
                     step = rnd.uniform(0.2, step)       # somebody presses refresh
                 await asyncio.sleep(max(0.05, step + rnd.uniform(0, 0.3) - (loop.time() - began)))
 
-    async def optional():
+    async def optional(budget):
         async with reader.MatchTraderApiClient(acc.token, budget=budget, transport=httpx.MockTransport(acc.handle)) as api:
             while loop.time() < end:
                 await asyncio.sleep(rnd.uniform(1, 3))
@@ -294,7 +329,7 @@ async def run_account(acc, minutes, out):
                         except (ratelimit.BudgetExhausted, reader.MatchTraderApiError):
                             out["optional_refused"] += 1
 
-    async def watch():
+    async def watch(budget):
         memory, state, wait_until, awaiting, wanted = {}, "active", 0.0, 0.0, None
         while loop.time() < end:
             await asyncio.sleep(rnd.uniform(2, 4))
@@ -347,6 +382,9 @@ async def run_account(acc, minutes, out):
                 continue
             _, target_position, target = max(actions, key=lambda a: a[0])
             held = budget.claim_adjustment((target_position.id, target)) if mode == "shared" else None
+            if held and not await budget.confirm(held):
+                out["room_gone_elsewhere"] += 1
+                continue
             if rnd.random() < 0.3:
                 await asyncio.sleep(rnd.uniform(0, 5))      # a slow commit before anything is sent
             state = "paused"
@@ -395,23 +433,50 @@ async def run_account(acc, minutes, out):
                 out["sent_unconfirmed" if sent else "stopped_before_sending"] += 1
                 wanted = None
 
-    tasks = [asyncio.create_task(t()) for t in (market, person, outsider, worker, optional, watch)]
-    await asyncio.gather(*tasks)
-    for key in PEAKS[3:]:
+    async def processes():
+        """Killed without warning, or replaced by a new one that starts while the old one still runs."""
+        nonlocal budget
+        running = [asyncio.create_task(t(budget)) for t in (worker, optional, watch)]
+        while restarts and loop.time() < end - 300:
+            await asyncio.sleep(rnd.uniform(60, 300))
+            old, before = budget, running
+            overlap = rnd.random() < 0.5
+            out["overlaps" if overlap else "kills"] += 1
+            budget = process()
+            if overlap:
+                before[0].cancel()              # the leases move, everything else runs on for a while
+                before[2].cancel()
+                running = [asyncio.create_task(t(budget)) for t in (worker, optional, watch)]
+                await asyncio.sleep(rnd.uniform(1, 20))
+            else:
+                old.dead = True
+            for task in before:
+                task.cancel()
+            for result in await asyncio.gather(*before, return_exceptions=True):
+                if isinstance(result, Exception):
+                    raise result
+            if not overlap:
+                await asyncio.sleep(rnd.uniform(0.1, 6))
+                running = [asyncio.create_task(t(budget)) for t in (worker, optional, watch)]
+        await asyncio.gather(*running)
+
+    await asyncio.gather(*(asyncio.create_task(t()) for t in (market, person, outsider, processes)))
+    out["shared_count_statements"] += rows.statements
+    for key in PEAKS[3:5]:
         out[key] = max(out[key], acc.stats.pop(key, 0))
     assert not budget._reservations and not +budget._flying, "a finished session left something behind"
     out.update(acc.stats)
     out["provider_429_without_other_clients"] += acc.stats["provider_429"] if not acc.external else 0
 
 
-def run(seed, minutes, conditional):
+def run(seed, minutes, conditional, **options):
     loop, out = VirtualLoop(), Counter()
     clock = SimpleNamespace(monotonic=loop.time, time=lambda: EPOCH + loop.time())
     old, adapter.time = adapter.time, clock
     interval = random.Random(f"interval:{seed}").choice(INTERVALS)
     try:
         async def everything():
-            await asyncio.gather(*(run_account(Account(n, seed, loop, conditional), minutes, out) for n in range(3)))
+            await asyncio.gather(*(run_account(Account(n, seed, loop, conditional), minutes, out, **options) for n in range(3)))
         asyncio.set_event_loop(loop)
         with live_interval(interval):
             loop.run_until_complete(everything())
@@ -422,10 +487,10 @@ def run(seed, minutes, conditional):
     return out
 
 
-def stress(seeds, minutes, conditional=False, start=0):
+def stress(seeds, minutes, conditional=False, start=0, **options):
     total = Counter()
     for seed in range(start, start + seeds):
-        one = run(seed, minutes, conditional)
+        one = run(seed, minutes, conditional, **options)
         for key in PEAKS:
             total[key] = max(total[key], one.pop(key, 0))
         total.update(one)
@@ -435,5 +500,7 @@ def stress(seeds, minutes, conditional=False, start=0):
 if __name__ == "__main__":
     seeds, minutes = int(sys.argv[1]) if len(sys.argv) > 1 else 50, int(sys.argv[2]) if len(sys.argv) > 2 else 30
     mode = sys.argv[3] if len(sys.argv) > 3 else "unconditional"
-    for key, value in sorted(stress(seeds, minutes, mode == "conditional").items()):
+    # "restarts" adds crashes and overlapping deployments. "forgetful" does the same without the shared count.
+    options = dict(restarts=mode in ("restarts", "forgetful"), shared=mode != "forgetful")
+    for key, value in sorted(stress(seeds, minutes, mode == "conditional", **options).items()):
         print(f"{key:46}{round(value, 1)}")

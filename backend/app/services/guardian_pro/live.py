@@ -313,15 +313,20 @@ def _aad(context, rules, expires):
     return json.dumps([context, rules, expires.timestamp()], sort_keys=True).encode()
 
 
+def _budget(account):
+    """The account's request budget, counted together with every other process."""
+    return ratelimit.budget_for(mt.account_key(account)).share(store.engine)
+
+
 def _broker(token, account, approval, guard=None, shared=False, reservation=None):
     # A shared session only tightens stops. An approval without exits can never send a close.
-    return Broker(token, limits=approval.limits, budget=ratelimit.budget_for(mt.account_key(account)), guard=guard,
+    return Broker(token, limits=approval.limits, budget=_budget(account), guard=guard,
                   shared=shared, reservation=reservation, exits=approval.allow_exits and not shared)
 
 
-def _plan(account, actions, result, rows):
+async def _plan(account, actions, result, rows):
     """Fit as many stop changes as the request budget allows. The rest are proposed again next time."""
-    budget = ratelimit.budget_for(mt.account_key(account))
+    budget = _budget(account)
     book = result["state"]["book"]
     current = {r["id"]: r for r in rows}
 
@@ -338,6 +343,9 @@ def _plan(account, actions, result, rows):
             if mode == "shared":
                 # No await since the plan, so this cannot be refused. It pays for this one change only.
                 reservation = budget.claim_adjustment(ranked[0][1:])
+                # Another process can have spent the room meanwhile. Then the change waits like any other.
+                if not await budget.confirm(reservation):
+                    count, reservation = 0, None
             break
     for _, ticket, _ in ranked[count:]:
         # Never record a stop that was not sent.
@@ -591,7 +599,7 @@ async def _tick_held(params, revision, checked, held):
         if actions and result["status"] != "triggered":
             # Spend nothing, not even the identity reads, until the change and the following minute
             # of monitoring both fit. Charts and imports give way meanwhile. Recheck in Broker.
-            actions, reservation = _plan(account, actions, result, snapshot["positions"])
+            actions, reservation = await _plan(account, actions, result, snapshot["positions"])
             if reservation is not None:
                 held.append(reservation)
             if not actions:

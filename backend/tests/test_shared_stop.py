@@ -16,6 +16,7 @@ from scripts import guardian_capacity_model as model
 from tests import test_pro_live_postgres as pg
 from tests.mt_fakes import TOKEN_A, position
 from tests.test_monitor_forecast import settle
+from tests.shared_count import install
 from tests.test_pro_broker import LIMITS, Fixture, SimulatedBroker
 
 linked = pg.linked
@@ -377,11 +378,12 @@ def test_close_rights_follow_the_approval(exits, shared, closes):
 def test_largest_unprotected_gain_goes_first(monkeypatch):
     from app.services.guardian_pro import policy
     budget = _polling([100.0])
+    install(monkeypatch, lambda: 100.0)
     monkeypatch.setattr(ratelimit, "budget_for", lambda _: budget)
     rows = [dict(id="A", sl_price="90"), dict(id="B", sl_price="50")]
     book = {policy._digest("A"): dict(risk="10", stop="110"), policy._digest("B"): dict(risk="50", stop="100")}
     actions = [("tighten", "B", Decimal(100)), ("tighten", "A", Decimal(110))]     # 1R against 2R
-    chosen, held = live._plan(dict(platform_host="h", external_login="l"), actions, {"state": {"book": book}}, rows)
+    chosen, held = asyncio.run(live._plan(dict(platform_host="h", external_login="l"), actions, {"state": {"book": book}}, rows))
     assert held.change == ("A", Decimal(110)) and [a[1] for a in chosen] == ["A"]
     assert budget._used("*", 100.0) == 5                # held in the same step, before any await
     assert book[policy._digest("A")]["stop"] == "110" and book[policy._digest("B")]["stop"] == "50"

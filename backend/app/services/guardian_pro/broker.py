@@ -186,8 +186,8 @@ class Broker:
     def reserve_batch(self, count: int, *, closing: bool) -> None:
         """Charge every preflight, mutation and readback before the first mutation.
 
-        The existing limiter is process-local. No awaits between dry run and
-        charge. A denied batch cannot erase older traffic or claim unused credits.
+        No awaits between dry run and hold. The first read then records the batch for
+        every process. A denied batch cannot erase older traffic or claim unused credits.
         """
         _require(self._identified and self._guard is not None and self._budget is not None
                  and self._batch is None and not self._halted and not self._acting
@@ -254,12 +254,8 @@ class Broker:
             self._halted = True
             raise BrokerError("Broker request budget cannot cover all positions.")
 
-    @contextmanager
-    def _sending(self, path):
-        """Pay for one request at the moment it leaves, and count it until well after it can have arrived."""
-        if self._budget is None:
-            yield lambda: None
-            return
+    async def _cover(self, path):
+        """The reservation that pays for this read, recorded for every other process."""
         held = self._held
         if held is None or not (self._acting or self._prepaid) and held.left(path) < 1:
             # A read outside any batch pays for itself, under the ordinary rules. A prepaid session never
@@ -271,6 +267,15 @@ class Broker:
                 raise BrokerError(_BUDGET) from None
         elif self._acting:
             self._check_capacity(held.remaining())
+        _require(await self._budget.confirm(held), _BUDGET)
+        return held
+
+    @contextmanager
+    def _sending(self, path, held):
+        """Pay for one request at the moment it leaves, and count it until well after it can have arrived."""
+        if self._budget is None:
+            yield lambda: None
+            return
         try:
             with held.send(path) as land:
                 yield land
@@ -303,12 +308,18 @@ class Broker:
             _require(self._acting and self._identified and self._guard is not None and not url.query
                      and _permitted(request))
             self._confirmable(bucket)
+            # Never wait here: the checks above must still hold when it leaves. A batch was recorded for
+            # other processes before its first read, and a write that was not recorded is refused.
+            held = self._held
+            if held is not None:
+                self._check_capacity(held.remaining())
         else:
             _require(request.method == "GET" and url.path in _READS)
+            held = await self._cover(bucket) if self._budget is not None else None
         # Stream only successful GETs. Never expose broker error text or redirect targets.
         try:
             # Nothing below waits before the request is handed over, so it is counted from that moment.
-            with self._sending(bucket) as land:
+            with self._sending(bucket, held) as land:
                 async with asyncio.timeout(5), self._http.stream(
                         request.method, url, content=request.content, headers=request.headers) as response:
                     land()

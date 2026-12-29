@@ -21,6 +21,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.services.matchtrader_api import config, monitor_schedule as ms, ratelimit as rl  # noqa: E402
+from app.services.matchtrader_api.request_ledger import LEAVE_SECONDS, TRAVEL_SECONDS  # noqa: E402
 
 POS, SUMMARY, PENDING, CLOSED, LEDGERS = rl.MONITOR_ROUND
 START, NEVER = 1000.0, 9e9
@@ -41,8 +42,26 @@ def live_interval(seconds):
         os.environ.pop(name) if old is None else os.environ.__setitem__(name, old)
 
 
+class Recorded:
+    """What a new process reads from the shared count: everything that left before it started."""
+    def __init__(self, sent, crash):
+        # The last answer was not recorded before a crash, so that request counts for its longest possible life.
+        extra = LEAVE_SECONDS + TRAVEL_SECONDS if crash else 0
+        self._ends = [(path, at + 60 + (extra if (at, path) == sent[-1] else 0)) for at, path in sent]
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def others(self, path, now):
+        return [end - 60 for p, end in self._ends if end > now and path in (p, "*")]
+
+    def paths(self):
+        return {p for p, _ in self._ends}
+
+
 def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True, adjust=True, reset=False,
-             refreshes=False, failures=False, slow=False, restart=False, claim=True, jitter=None, dispatch=(0.05, 2.5)):
+             refreshes=False, failures=False, slow=False, restart=False, claim=True, jitter=None, dispatch=(0.05, 2.5),
+             shared=True, down=(0.1, 0.1)):
     # Separate streams, so the control sees the same polls, charts and events as the adjusted run.
     rnd, times, wants, events, delays = (random.Random(f"{seed}:{part}")
                                          for part in ("optional", "poll", "want", "event", "delay"))
@@ -52,7 +71,7 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
     budget._born = START - 60
     sent = []       # every departure as the provider would see it, for an audit that never asks the limiter
     out = dict(checks=0, fits=0, late=0, waits=[], deferred=0, gave_up=0, denied=Counter(), starved=0, peak=Counter(), sent=sent,
-               gaps=[], ages=Counter(), optional=0, refused=0, lost=[], positions=0)
+               gaps=[], restarted=[], uncertain=0, ages=Counter(), optional=0, refused=0, lost=[], positions=0)
     jitter = (0.5 if seed % 2 else 0.0) if jitter is None else jitter
     never = float("-inf")
     last = {SUMMARY: never, PENDING: never, CLOSED: never, LEDGERS: never}
@@ -72,12 +91,15 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
     wanted = START + 70 + wants.uniform(0, 30) if every else NEVER      # skip the cold first minute
     pending_since = None
 
+    retry = {}
+
     def ask(path, **kind):
         try:
             budget.reserve(path, **kind)
-        except rl.BudgetExhausted:
+        except rl.BudgetExhausted as exc:
             if not kind:
                 out["denied"][path] += 1
+                retry[path] = exc.retry_in
                 if path == POS:
                     out["lost"].append(round(clock[0] - START, 1))
             out["refused"] += bool(kind)
@@ -110,7 +132,8 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
         if (full or now - last[PENDING] >= config.fast_full_seconds()) and ask(PENDING):
             last[PENDING] = now
         publish(now)
-        due["poll"] = now + config.FAST_OPEN_SECONDS + times.uniform(0, jitter)
+        # Refused by our own count: again as soon as there is room, as engine.live_pass does.
+        due["poll"] = now + min(config.FAST_OPEN_SECONDS, max(0.25, retry.pop(POS, 99))) + times.uniform(0, jitter)
 
     def read(path, now):
         # Our own limiter refusing is no attempt, so the worker asks again at the next poll.
@@ -148,10 +171,15 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
             due[what] = now + 3
         elif what == "restart":
             # The process forgets its counters and timers, and reads everything at once. The provider forgets nothing.
-            budget, last[SUMMARY], polled, due[what] = new_budget(), never, None, NEVER
-            due.pop("send", None)
-            out["restarted"] = now
-            due["poll"] = now + 0.1
+            budget, last[SUMMARY] = new_budget(), never
+            if due.pop("send", None):
+                change = None
+            if shared:
+                budget.ledger = Recorded(sent, crash=now - sent[-1][0] < 0.6)
+                out["uncertain"] += now - sent[-1][0] < 0.6
+            out["restarted"].append(now)
+            due["poll"] = max(due["poll"], now + events.uniform(*down))     # its due time is in the database
+            due[what] = now + events.uniform(*restart) if isinstance(restart, tuple) else NEVER
         elif what == "send":
             # The change goes out over several seconds, as the adapter waits for replies and the next poll.
             path = change["paths"].pop(0)
@@ -189,6 +217,7 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
             except rl.BudgetExhausted:
                 out["late"] += 1
             else:
+                held.keys = []          # recorded, as far as this model goes
                 held.open()
                 change = dict(held=held, paths=list(rl.STOP_IDENTITY[:2] * claim + rl.STOP_SHARED))
                 due["send"] = now + delays.uniform(*dispatch)
@@ -220,7 +249,7 @@ def summarize(schedules, **options):
                 monitoring_denied=dict(denied), lost_polls=denied[POS],
                 poll_gap_worst=round(max(g for r in runs for g in r["gaps"]), 2),
                 ledger_gap_worst=round(max(r["ages"][LEDGERS] for r in runs), 1),
-                sent_worst=max(busiest(r["sent"]) for r in runs),
+                sent_worst=max(busiest(r["sent"]) for r in runs), sent_worst_positions=max(busiest(r["sent"], POS) for r in runs),
                 peak_positions=peak[POS], peak_total=peak["*"], optional=total("optional"))
 
 

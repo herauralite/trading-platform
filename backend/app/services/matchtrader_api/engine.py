@@ -66,6 +66,8 @@ def _guarded(opened, connection_id):
 
 
 def default_client_factory(token: str, budget: ratelimit.AccountRateBudget):
+    if budget.ledger is None:
+        raise RuntimeError("requests must be counted with every other process")
     return api.MatchTraderApiClient(token, budget=budget)
 
 
@@ -330,7 +332,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
             await finish_open_request("failed", "credential_unreadable")
             return outcome
         capabilities = opened.get("capabilities") or {}
-        budget = ratelimit.budget_for(account_key(opened))
+        budget = ratelimit.budget_for(account_key(opened)).share(lambda: store.engine)
         async with client_factory(token, budget) as client:
             del token
 
@@ -429,6 +431,10 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 interval = config.live_interval_seconds() + live_jitter
                 if fast:
                     interval = config.FAST_OPEN_SECONDS if values.get("positions") else config.FAST_FLAT_SECONDS
+                    refused = answers[[name for name, _ in wanted].index("positions")]
+                    if isinstance(refused, ratelimit.BudgetExhausted):
+                        # Our own count has no room, usually just after a restart. Poll as soon as it has.
+                        interval = min(interval, max(0.25, refused.retry_in))
                 live_interval = next_equity_poll_delay(
                     opened.get("daily_rules"), fetched_at["positions"], interval)
                 if fast and live and final and "positions" in values:

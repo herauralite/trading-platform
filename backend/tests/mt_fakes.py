@@ -1,6 +1,7 @@
 """Shared test doubles for the Match-Trader API integration: a scripted fake broker served
 through httpx.MockTransport. No network access, no real credentials."""
 import base64
+import itertools
 import json
 import os
 
@@ -120,3 +121,13 @@ def market_quote(symbol, bid, ask, timestamp, alias=None):
 
 def market_candle(timestamp, open_, high, low, close, ticks=10):
     return {"timestamp": timestamp, "open": open_, "high": high, "low": low, "close": close, "tickCount": ticks}
+
+
+_minutes = itertools.count(1)
+
+
+def minute_passes():
+    """Stand-in for time passing: every request so far has left the rate window, here and in the shared count."""
+    from app.services.matchtrader_api import ratelimit, request_ledger
+    ratelimit._budgets.clear()
+    request_ledger.NAMESPACE = f"{request_ledger.NAMESPACE.split(':')[0]}:{next(_minutes)}"

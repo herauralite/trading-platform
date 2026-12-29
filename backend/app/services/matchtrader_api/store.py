@@ -25,7 +25,7 @@ from typing import Any, Callable
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from app.services.matchtrader_api import schemas
+from app.services.matchtrader_api import request_ledger, schemas
 from app.services.matchtrader_api.backfill import COMPLETE, GAP, SPLIT, WINDOW
 
 RESOURCES = ("summary", "positions", "pending_orders", "closed_positions", "ledgers")
@@ -99,6 +99,7 @@ def _rows_json(rows: list[dict]) -> str:
 
 
 DDL = [
+    request_ledger.DDL,
     """CREATE TABLE IF NOT EXISTS mtapi_connections (
         id SERIAL PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -268,7 +269,7 @@ _CANCEL_REQUESTS = """UPDATE mtapi_sync_requests SET state = 'cancelled', detail
 
 SAMPLE_RETENTION_DAYS = 35
 
-DROP_ORDER = ["mtapi_firm_day_references", "mtapi_balance_samples", "mtapi_history_imports", "mtapi_market_price_basis", "mtapi_market_feeds", "mtapi_market_candles", "mtapi_market_quotes", "mtapi_market_symbols", "mtapi_sync_requests", "mtapi_history_intervals", "mtapi_ledgers", "mtapi_closed_positions", "mtapi_pending_orders",
+DROP_ORDER = ["mtapi_request_windows", "mtapi_firm_day_references", "mtapi_balance_samples", "mtapi_history_imports", "mtapi_market_price_basis", "mtapi_market_feeds", "mtapi_market_candles", "mtapi_market_quotes", "mtapi_market_symbols", "mtapi_sync_requests", "mtapi_history_intervals", "mtapi_ledgers", "mtapi_closed_positions", "mtapi_pending_orders",
               "mtapi_positions", "mtapi_account_summary", "mtapi_sync_state", "mtapi_credentials", "mtapi_connections"]
 
 

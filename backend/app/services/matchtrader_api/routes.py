@@ -110,6 +110,16 @@ async def _probe(token: str) -> dict:
         except api.MatchTraderApiError:
             raise HTTPException(status_code=502, detail="Could not verify the token with Match-Trader right now.") from None
         capabilities["account"] = True
+        host = _platform_host(details.platformUrl)
+        if host:
+            # The key names its account only in those two replies. Count them and the next five with the account's
+            # own polling, which may already be running for a key that is being replaced.
+            key = engine.account_key(dict(platform_host=host, external_login=account.login))
+            try:
+                await ratelimit.budget_for(key).share(lambda: get_store().engine).charge(
+                    "/v1/platform-details", "/v1/account", *ratelimit.MONITOR_ROUND)
+            except ratelimit.BudgetExhausted:
+                raise HTTPException(status_code=503, detail="Could not verify the token right now. Try again in a minute.") from None
         now_ms = int(time.time() * 1000)
         probes = {
             "summary": client.account_summary,

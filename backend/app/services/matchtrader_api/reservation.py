@@ -23,6 +23,13 @@ class Reservation:
         self._budget, self._held, self.expires, self.change = budget, Counter(paths), expires, change
         self.account = budget.account
         self._opened = False
+        self.keys: list | None = None       # (path, entry) in the shared count, once recorded there
+
+    def _entry(self, path):
+        for i, (p, key) in enumerate(self.keys or ()):
+            if p == path:
+                del self.keys[i]
+                return key
 
     def open(self) -> None:
         """Hand over to one session. There is no await here, so two tasks cannot both succeed."""
@@ -46,8 +53,10 @@ class Reservation:
         budget = self._budget
         now = budget._clock()
         if (not self._opened or not self._valid() or self._held[path] < 1
+                or budget.ledger is not None and self.keys is None      # not recorded for other processes
                 or any(budget._blocked_until.get(key, 0.0) > now for key in (path, "*"))):
             raise ReservationError("not covered")
+        entry = self._entry(path)
         self._held[path] -= 1
         budget._flying[path] += 1
         landed = False
@@ -58,6 +67,8 @@ class Reservation:
                 landed = True
                 budget._flying[path] -= 1
                 budget._record(path)
+                if entry:
+                    budget.ledger.answered(entry)
 
         try:
             yield land          # called when the reply starts, before its headers are read
@@ -67,4 +78,7 @@ class Reservation:
     def close(self) -> None:
         """Give back only what was never handed over. Safe to call twice and at any stage."""
         self._held.clear()
+        if self.keys:
+            self._budget.ledger.unsent([key for _, key in self.keys])
+            self.keys = []
         self._budget._reservations = [r for r in self._budget._reservations if r is not self]

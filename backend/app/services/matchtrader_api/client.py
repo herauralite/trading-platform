@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import time
 import logging
+from contextlib import nullcontext
 from typing import Any
 
 import httpx
@@ -118,13 +119,15 @@ class MatchTraderApiClient:
     async def _get(self, path: str, params: list[tuple[str, Any]] | None = None, *, low_priority: bool = False, live: bool = False) -> Any:
         if path not in ALLOWED_PATHS:
             raise ValueError(f"path not allowed: {path}")
-        if self._budget is not None:
-            self._budget.reserve(path, low_priority=low_priority and not live, live=live)  # counts failures too
-            asked = self._budget._clock()       # before the request leaves
         request = self._http.build_request("GET", path, params=params, headers={"Authorization": f"Bearer {self.__token.reveal()}"})
+        # Counts failures too, for every process, before the request leaves.
+        admitted = (nullcontext() if self._budget is None else
+                    self._budget.request(path, low_priority=low_priority and not live, live=live))
         started = time.monotonic()
         try:
-            response = await self._http.send(request, stream=True)
+            async with admitted as asked:
+                started = time.monotonic()
+                response = await self._http.send(request, stream=True)
         except httpx.HTTPError as exc:
             self.timings.append((path, time.monotonic() - started))
             raise TransientError(path, None, type(exc).__name__) from None

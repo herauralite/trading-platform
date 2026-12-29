@@ -18,6 +18,7 @@ from app.services.guardian_pro import broker as adapter, live, policy
 from app.services.guardian_pro.broker import BrokerError
 from app.services.matchtrader_api import ratelimit as rl
 from app.services.matchtrader_api.reservation import ReservationError
+from tests.shared_count import install
 from tests.stress_shared_stop import EPOCH, VirtualLoop
 from tests.test_monitor_forecast import settle
 from tests.test_pro_broker import LIMITS, TOKEN_A, Fixture, SimulatedBroker
@@ -37,6 +38,7 @@ class Watch(Fixture):
         monkeypatch.setattr(adapter, "time", clock)
         self.position["openTime"] = EPOCH * 1000 - 60_000
         monkeypatch.setattr(rl, "_budgets", {})
+        self.rows = install(monkeypatch, loop.time)
         monkeypatch.setattr(live, "Broker", lambda *a, **kw: SimulatedBroker(
             *a, transport=httpx.MockTransport(self.reply), **kw))
         self.budget = rl.budget_for("example.test|123")
@@ -84,10 +86,10 @@ class Watch(Fixture):
         self.quote["timestamp"] = int((EPOCH + self.loop.time()) * 1000)
         return super().handle(request)
 
-    def plan(self, ticket="P1", stop="39000"):
+    async def plan(self, ticket="P1", stop="39000"):
         rows = [dict(id=ticket, sl_price="38990")]
         book = {policy._digest(ticket): dict(risk="10", stop=stop)}
-        chosen, held = live._plan(ACCOUNT, [("tighten", ticket, Decimal(stop))], {"state": {"book": book}}, rows)
+        chosen, held = await live._plan(ACCOUNT, [("tighten", ticket, Decimal(stop))], {"state": {"book": book}}, rows)
         assert len(chosen) == 1 and held
         return held
 
@@ -151,7 +153,7 @@ def test_a_change_that_leaves_late_is_counted_for_its_whole_minute(play):
     """The sequence from the review of cea9a8c3. The change was charged at 9.0 s and left at 9.6 s."""
     async def scenario(w):
         w.delay = {FIVE[0]: 2.354, FIVE[1]: 2.353, FIVE[2]: 4.0, FIVE[3]: 0.7, "guard": 0.05}
-        await w.change(w.plan())
+        await w.change((await w.plan()))
         assert [p for _, p in w.sent] == FIVE and 9.4 < w.sent[-1][0] < 10
         for tenth in range(590, 720):
             moment = tenth / 10
@@ -164,7 +166,7 @@ def test_a_change_that_leaves_late_is_counted_for_its_whole_minute(play):
 @pytest.mark.parametrize("stage", STAGES[:-1])
 def test_no_delay_before_or_after_sending_loses_a_request(play, stage, pause):
     async def scenario(w):
-        held = w.plan()
+        held = await w.plan()
         await asyncio.sleep(pause)      # the database commit
         w.delay = {stage: pause}
         try:
@@ -182,7 +184,7 @@ def test_no_delay_before_or_after_sending_loses_a_request(play, stage, pause):
 @pytest.mark.parametrize("together", [True, False])
 def test_one_reservation_pays_for_one_session(play, together):
     async def scenario(w):
-        held = w.plan()
+        held = await w.plan()
         paid = w.counted()
 
         async def identify():
@@ -206,7 +208,7 @@ def test_one_reservation_pays_for_one_session(play, together):
 def test_reservation_is_bound_to_its_budget_account_and_change(play):
     async def scenario(w):
         from app.services.matchtrader_api.reservation import Reservation
-        held = w.plan()
+        held = await w.plan()
         with pytest.raises(BrokerError, match="budget"):            # another account's budget
             w.session(held, dict(ACCOUNT, external_login="999"))
         fake = Reservation(w.budget, rl.STOP_IDENTITY[:2] + rl.STOP_SHARED, w.loop.time() + 30, ("P1", Decimal(39000)))
@@ -221,7 +223,7 @@ def test_reservation_is_bound_to_its_budget_account_and_change(play):
         w.budget._calls.clear()
         w.polling = True
         w.tick()
-        held = w.plan()
+        held = await w.plan()
         w.reads["/v1/account"]["login"] = "456"                     # the key answers for another account
         with pytest.raises(BrokerError, match="budget"):
             await w.change(held)
@@ -232,7 +234,7 @@ def test_reservation_is_bound_to_its_budget_account_and_change(play):
 
 def test_only_one_change_per_account_is_held_and_accounts_stay_apart(play):
     async def scenario(w):
-        held = w.plan()
+        held = await w.plan()
         assert w.budget.plan_adjustment(1) is None
         with pytest.raises(rl.BudgetExhausted):
             w.budget.claim_adjustment(("P2", Decimal(1)))
@@ -254,7 +256,7 @@ def test_expiry_boundaries_send_nothing_and_never_free_a_sent_request(play):
             clock[0] += 200
             w.tick()
             settle(w.budget)
-            held = w.plan()
+            held = await w.plan()
             clock[0] += rl.RESERVATION_SECONDS + late
             if works:
                 w.session(held)
@@ -277,7 +279,7 @@ def test_expiry_boundaries_send_nothing_and_never_free_a_sent_request(play):
 def test_expiry_during_a_session_stops_before_the_next_request(play, stage):
     """Whatever it was waiting for when time ran out, nothing more leaves. The PATCH itself was already gone."""
     async def scenario(w):
-        held = w.plan()
+        held = await w.plan()
         session = asyncio.create_task(w.change(held))
         w.delay = {stage: 3}
         await w.reach(stage, session)
@@ -300,7 +302,7 @@ def test_expiry_during_a_session_stops_before_the_next_request(play, stage):
 def test_cancelling_at_any_stage_counts_exactly_what_left(play, stage):
     async def scenario(w):
         w.delay = {stage: 4}
-        session = asyncio.create_task(w.change(w.plan()))
+        session = asyncio.create_task(w.change((await w.plan())))
         await w.reach(stage, session)
         await asyncio.sleep(1)
         assert w.counted() == 5                         # all of it, sent or not, while the session lives
@@ -323,7 +325,7 @@ def test_failed_replies_are_counted_and_never_retried(play, path, fault):
     async def scenario(w):
         w.fault = {path: fault}
         with pytest.raises(BrokerError):
-            await w.change(w.plan())
+            await w.change((await w.plan()))
         assert [p for _, p in w.sent] == FIVE[:FIVE.index(path) + 1]
         assert w.counted() == len(w.sent)
         if fault == 429:
@@ -335,7 +337,7 @@ def test_failed_replies_are_counted_and_never_retried(play, path, fault):
 def test_a_provider_pause_during_the_session_stops_the_write(play):
     async def scenario(w):
         w.delay = {"guard": 1}
-        session = asyncio.create_task(w.change(w.plan()))
+        session = asyncio.create_task(w.change((await w.plan())))
         await w.reach("guard", session)
         w.budget.penalize(POS, 30, global_scope=True)       # the worker was told to wait
         with pytest.raises(BrokerError, match="budget"):
@@ -350,7 +352,7 @@ def test_no_write_while_its_result_could_not_be_read_back(play, path):
     """Position reads paused during consent. The write used to leave, with no way left to confirm it."""
     async def scenario(w):
         w.delay = {"guard": 1}
-        session = asyncio.create_task(w.change(w.plan()))
+        session = asyncio.create_task(w.change((await w.plan())))
         await w.reach("guard", session)
         w.budget.penalize(path, 30)
         if path == FIVE[4]:                         # not a budget key, so nothing is paused
@@ -365,7 +367,7 @@ def test_no_write_while_its_result_could_not_be_read_back(play, path):
 
 def test_a_provider_pause_before_the_session_sends_nothing(play):
     async def scenario(w):
-        held = w.plan()
+        held = await w.plan()
         w.budget.penalize(POS, 30, global_scope=True)
         with pytest.raises(BrokerError, match="budget"):
             await w.change(held)
@@ -392,7 +394,7 @@ def test_a_direct_write_needs_its_own_readback_held(play):
 
 def test_nothing_is_sent_through_a_reservation_nobody_opened(play):
     async def scenario(w):
-        held = w.plan()
+        held = await w.plan()
         with pytest.raises(ReservationError):
             with held.send(FIVE[0]):
                 raise AssertionError("sent")
@@ -404,7 +406,7 @@ def test_nothing_is_sent_through_a_reservation_nobody_opened(play):
 def test_one_change_at_a_time_even_with_room_for_two(play, monkeypatch):
     async def scenario(w):
         monkeypatch.setenv(rl.GLOBAL_PER_MINUTE_ENV, "200")
-        held = w.plan()
+        held = await w.plan()
         assert w.budget.plan_adjustment(1) is None
         held.close()
         assert w.budget.plan_adjustment(1) == "shared"

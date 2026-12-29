@@ -7,9 +7,10 @@ global ceiling that is not published. This limiter therefore:
   budget), and ``Retry-After`` on 429;
 * lets low-priority work (backfill) yield to live sync by reserving part of each budget.
 
-State is in-process. TaliTrade currently runs as a single process (WEB_CONCURRENCY=1 is
-enforced at import), and each connection has one leased writer, so this is sufficient today.
-Running several replicas requires moving these counters to shared storage first.
+Decisions are made in-process, against everybody's requests: ``share`` attaches the account's
+durable count (request_ledger.py), so a restart, a crash or an overlapping deployment cannot
+forget what was sent. Every production path attaches it. Without it (unit tests, models) the
+budget counts its own process only.
 """
 from __future__ import annotations
 
@@ -18,10 +19,12 @@ import os
 import random
 import time
 from collections import Counter, defaultdict, deque
+from contextlib import asynccontextmanager, suppress
 
 from app.services.matchtrader_api import config
 from app.services.matchtrader_api.monitor_schedule import MonitorSchedule, WAKE_SECONDS
 from app.services.matchtrader_api.position_feed import PositionFeed
+from app.services.matchtrader_api.request_ledger import LEAVE_SECONDS, RequestLedger, Unavailable
 from app.services.matchtrader_api.reservation import Reservation
 
 ENDPOINT_LIMITS_PER_MINUTE = {
@@ -68,10 +71,14 @@ class BudgetExhausted(Exception):
         self.path, self.retry_in = path, retry_in
 
 
+class CountUnavailable(BudgetExhausted):
+    """The shared count could not be written, or the answer came too late to use. Nothing was sent."""
+
+
 class _Window:
     """A copy of the sliding counters to try calls against, in time order."""
     def __init__(self, budget, now):
-        self._calls = {key: deque(t for t in calls if now - t < WINDOW_SECONDS) for key, calls in budget._calls.items()}
+        self._calls = {key: deque(budget._recent(key, now)) for key in budget._keys()}
         # Requests not yet sent, or still in flight, have no time. Assume none of them expires while we look.
         self._held = budget._pending()
         self._now = now
@@ -123,6 +130,136 @@ class AccountRateBudget:
         self._schedule: MonitorSchedule | None = None
         self._born = clock()
         self.feed = PositionFeed(clock)
+        self.ledger: RequestLedger | None = None
+
+    # ── everybody's requests ─────────────────────────────────────────────────
+    def share(self, engine_getter) -> "AccountRateBudget":
+        """Count durably, with every other process that uses this account. Idempotent."""
+        if self.ledger is None or self.ledger.engine_getter() is not engine_getter():
+            self.ledger = RequestLedger(engine_getter, self.account, self)
+        return self
+
+    @asynccontextmanager
+    async def request(self, path: str, *, low_priority: bool = False, live: bool = False):
+        """Admit one read, record it for every process, and yield the moment it leaves. Leave the block when
+        the reply starts. An error, a timeout or a cancellation inside it still counts as sent."""
+        kind = dict(low_priority=low_priority, live=live)
+        if self.ledger is None:
+            self.reserve(path, **kind)
+            yield self._clock()
+            return
+        ledger, admitted = self.ledger, {}
+
+        def prepare():
+            before, history, again = self._primary_at.get(path), len(self._calls["shadow_history"]), path in self._put_off
+            self.reserve(path, **kind)
+            admitted.update(at=self._calls["*"][-1], before=before, again=again, key=ledger.admitted(path),
+                            keys=(path, "*") + ("shadow_history",) * (len(self._calls["shadow_history"]) > history))
+
+        def undo():
+            ledger.unsent([admitted["key"]])
+            for key in admitted["keys"]:
+                with suppress(ValueError):
+                    self._calls[key].remove(admitted["at"])
+            if not (low_priority or live):
+                if admitted["again"]:
+                    self._put_off.add(path)
+                if admitted["before"] is None:
+                    self._primary_at.pop(path, None)
+                else:
+                    self._primary_at[path] = admitted["before"]
+
+        await self._commit(path, prepare, undo)
+        now = self._clock()
+        if now - admitted["at"] >= LEAVE_SECONDS:
+            undo()
+            raise CountUnavailable(path, config.FAST_OPEN_SECONDS)
+        # It leaves now, not when it was admitted. Nothing below waits before the caller sends it.
+        for key in admitted["keys"]:
+            with suppress(ValueError):
+                self._calls[key].remove(admitted["at"])
+            self._calls[key].append(now)
+        if not (low_priority or live):
+            self._primary_at[path] = now
+        try:
+            yield now
+        finally:
+            ledger.answered(admitted["key"])
+
+    async def confirm(self, held: Reservation) -> bool:
+        """Record a reservation for every process before its first request. False if others left no room:
+        it is then closed, and nothing was sent."""
+        if self.ledger is None or held.keys is not None:
+            return True
+
+        def prepare():
+            if not held.remaining() or not self._still_fits(held):
+                raise BudgetExhausted("*", config.FAST_OPEN_SECONDS)
+            held.keys = [(path, self.ledger.held(path, held.expires)) for path in held.remaining().elements()]
+
+        def undo():
+            keys, held.keys = held.keys, None
+            self.ledger.unsent([key for _, key in keys or ()])
+
+        try:
+            await self._commit("*", prepare, undo)
+        except BudgetExhausted:
+            held.close()
+            if held.change is not None:
+                self._wanted_until = self._clock() + EXECUTION_SECONDS      # still first in line
+            return False
+        except BaseException:
+            held.close()
+            raise
+        return True
+
+    async def _commit(self, path, prepare, undo):
+        try:
+            await self.ledger.commit(prepare, undo)
+        except Unavailable:
+            raise CountUnavailable(path, config.FAST_OPEN_SECONDS) from None
+
+    async def charge(self, *paths) -> None:
+        """Count requests of a person linking a key. They are few, and must not be refused for our own
+        polling, so everything else gives way to them instead."""
+        keys, stamps = [], []
+
+        def prepare():
+            for path in paths:
+                self._record(path)
+                stamps.append((path, self._calls["*"][-1]))
+                keys.append(self.ledger.admitted(path))
+
+        def undo():
+            self.ledger.unsent(keys)
+            for path, at in stamps:
+                for key in (path, "*"):
+                    with suppress(ValueError):
+                        self._calls[key].remove(at)
+            keys.clear(), stamps.clear()
+
+        await self._commit("*", prepare, undo)
+
+    def _still_fits(self, held) -> bool:
+        """After learning of other processes' requests, with the reservation already counted."""
+        now, paths = self._clock(), set(held.remaining())
+        usable = lambda path: max(1, int(ENDPOINT_LIMITS_PER_MINUTE.get(path, 10) * HEADROOM))
+        return (self._used("*", now) <= global_limit_per_minute() and all(self._used(p, now) <= usable(p) for p in paths)
+                and (held.change is None or self._change_fits(())))
+
+    def _keys(self):
+        return set(self._calls) | {"*"} | (self.ledger.paths() if self.ledger else set())
+
+    def _recent(self, path: str, now: float) -> list[float]:
+        """When each request of the last minute stops counting, less a minute. Ours, then everybody's, in order."""
+        own = [t for t in self._calls.get(path, ()) if now - t < WINDOW_SECONDS]
+        return sorted(own + self.ledger.others(path, now)) if self.ledger else own
+
+    def _block(self, key: str, until: float) -> None:
+        if until > self._blocked_until.get(key, 0.0):
+            self._blocked_until[key] = until
+            if self.ledger:
+                self.ledger.paused(key, until)
 
     def set_fast_monitor(self, active: bool, *, catchup=False, shadow=False) -> None:
         # Expires automatically if polling stops, including disconnect or revocation.
@@ -152,7 +289,8 @@ class AccountRateBudget:
         return total
 
     def _used(self, path: str, now: float) -> int:
-        return len(self._trim(path, now)) + self._pending()[path]
+        self._trim(path, now)
+        return len(self._recent(path, now)) + self._pending()[path]
 
     def reserve(self, path: str, *, low_priority: bool = False, live: bool = False) -> None:
         """Count one request against the endpoint AND account-wide budgets, or raise BudgetExhausted.
@@ -183,12 +321,13 @@ class AccountRateBudget:
         elif (low_priority or live) and now < min(self._execution_until, self._wanted_until):
             raise BudgetExhausted(path, self._wanted_until - now)
         elif (path != POSITIONS and (self.watching() or self.fast_polling() and (again or path in EQUITY_READS))
-                and not self._polls_fit((path,))):
+                and not self._costs_no_poll(path)):
             # During a live watch equity, orders, history and the change itself give way as well. On every fast
             # account so do equity, orders and any read asked for again after a refusal. All of them come back
             # with the next poll. A first history read never waits: it is what finds a new loss.
             raise BudgetExhausted(path, config.FAST_OPEN_SECONDS)
-        calls, everything, pending = self._trim(path, now), self._trim("*", now), self._pending()
+        calls, everything, pending = self._recent(path, now), self._recent("*", now), self._pending()
+        self._trim(path, now), self._trim("*", now)
         wait = lambda calls: WINDOW_SECONDS - (now - calls[0]) if calls else config.FAST_OPEN_SECONDS
         usable = max(1, int(ENDPOINT_LIMITS_PER_MINUTE.get(path, 10) * HEADROOM))
         share = BACKFILL_SHARE if low_priority else LIVE_SHARE if live else 1.0
@@ -225,7 +364,7 @@ class AccountRateBudget:
             # Catch-up can add 3 incremental history reads in the same window.
             protected = 24 + (3 if now < self._catchup_until else 0)
             slots = max(0, global_limit_per_minute() - protected)
-            recent = sorted(t for route in MARKET_READS for t in self._trim(route, now))
+            recent = sorted(t for route in MARKET_READS for t in self._recent(route, now))
             if slots == 0 or len(recent) >= slots:
                 delay = WINDOW_SECONDS - (now - recent[-slots]) if slots else self._shadow_until - now
                 raise BudgetExhausted(path, delay)
@@ -328,19 +467,26 @@ class AccountRateBudget:
         Independent of the rest of the schedule, so a wrong guess there cannot cost a position poll.
         The spare covers a manual refresh or a poll brought forward to a reset.
         """
+        return self._polls_lost(calls, held) == 0
+
+    def _costs_no_poll(self, path) -> bool:
+        """Whether a monitoring read leaves the coming polls as they are. After a restart or an overlap one of
+        them can be lost whatever we do. Refusing everything else until then would only age the account."""
+        lost = self._polls_lost((path,))
+        return lost == 0 or lost <= self._polls_lost(())
+
+    def _polls_lost(self, calls, held=()) -> float:
         now, step = self._clock(), self._upcoming().step
         window = _Window(self, now)
         if not window.take_change(calls, held):
-            return False
+            return float("inf")
         window.spare = 1
-        if window.used("*", now) >= global_limit_per_minute():
-            return False            # the unscheduled poll could be this very moment
+        lost = int(window.used("*", now) >= global_limit_per_minute())      # an unscheduled poll could be right now
         at = max(now, self._primary_at.get(POSITIONS, float("-inf")) + step)
         while at <= now + WINDOW_SECONDS:
-            if not window.take(POSITIONS, at):
-                return False
+            lost += not window.take(POSITIONS, at)
             at += step
-        return True
+        return lost
 
     def _monitoring_fits(self, calls, held=()) -> bool:
         """Whether every monitoring read of the next minute is still admitted after ``calls``.
@@ -401,7 +547,7 @@ class AccountRateBudget:
         needs["*"] = len(calls) + len(MONITOR_ROUND)
         for key, need in needs.items():
             at, left = self._remaining.get(key, (float("-inf"), 0))
-            if now - at < WINDOW_SECONDS and left - pending[key] - sum(t > at for t in self._calls[key]) < need:
+            if now - at < WINDOW_SECONDS and left - pending[key] - sum(t > at for t in self._recent(key, now)) < need:
                 return False
         return True
 
@@ -413,9 +559,9 @@ class AccountRateBudget:
         if path == "/v1/positions" and now < self._sample_until:
             self._position_headers = (now, remaining_endpoint, remaining_global)
         if remaining_endpoint is not None and remaining_endpoint <= 0:
-            self._blocked_until[path] = max(self._blocked_until.get(path, 0.0), now + WINDOW_SECONDS / 2)
+            self._block(path, now + WINDOW_SECONDS / 2)
         if remaining_global is not None and remaining_global <= 1:
-            self._blocked_until["*"] = max(self._blocked_until.get("*", 0.0), now + WINDOW_SECONDS / 2)
+            self._block("*", now + WINDOW_SECONDS / 2)
 
     def stop_capacity(self, count):
         """Dry-run identity, the complete batch and one further monitoring round."""
@@ -461,7 +607,7 @@ class AccountRateBudget:
         pause = float(retry_after_seconds if retry_after_seconds and retry_after_seconds > 0 else 30.0)
         pause += random.uniform(0.5, 3.0)
         key = "*" if global_scope else path
-        self._blocked_until[key] = max(self._blocked_until.get(key, 0.0), self._clock() + pause)
+        self._block(key, self._clock() + pause)
         return pause
 
 
@@ -477,5 +623,6 @@ _budgets: dict[str, AccountRateBudget] = {}
 
 
 def budget_for(account_key: str) -> AccountRateBudget:
-    """One budget per verified external account, shared by worker, manual sync and backfill."""
+    """One budget per verified external account, shared by worker, manual sync and backfill.
+    Attach the durable count with ``share`` before sending anything."""
     return _budgets.setdefault(account_key, AccountRateBudget(account=account_key))

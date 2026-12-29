@@ -123,9 +123,40 @@ however slow the commit, identity check, poll, consent or network was.
 Worker reads, charts and imports are charged as they leave, with no wait in between. They age from
 departure, not from the reply, because stamping slow replies would refuse the next position poll.
 Network jitter can therefore bunch them at the provider by up to one request timeout. The 30% margin
-below each published limit covers that. **A restart forgets the last process's requests.** Changes
-wait a minute, but monitoring resumes at once: the model then sees up to 43 of our requests in one
-minute, 16 of them position reads (published limit 20). Fixing that needs shared counters.
+below each published limit covers that.
+
+### One count for every process
+
+Counters used to live in memory, so a restart or an overlapping deployment began at zero. Up to 45
+requests then left in one minute against our ceiling of 30, 16 of them position reads.
+
+`request_ledger.py` keeps one row per account in `mtapi_request_windows`. A request is written there
+**before** it leaves. Each entry carries the moment it stops counting, on the database clock:
+
+| Entry | Counts until |
+|---|---|
+| Admitted, or held for a change | The latest it can leave, plus 20 s to arrive, plus 60 s |
+| Answered, failed, timed out or cancelled | 60 s after that moment |
+| Never sent | Removed |
+| Provider pause (429, or none remaining) | The pause ends. A restart respects it for up to 10 minutes |
+
+- A crash at any point counts requests for longer, never for less. There is nothing to clean up.
+- Writes are compare-and-swap. A lost race loads the other side and decides again, a stop change
+  included: if another process took the room, nothing is sent and the change waits.
+- If the write fails, is too slow (2.5 s) or its result is unknown, nothing leaves. That is logged,
+  and is not a failed sync. Data then goes stale by age as usual.
+- A stop change is recorded before its first read. No wait was added between the last checks and
+  the write, and a write that is not recorded is refused.
+- Linking a key counts too. Its seven reads are never refused, so everything else gives way.
+- The row holds a digest of the account, never the login.
+
+After a restart a position poll can find no room. It is then asked again as soon as there is some,
+and other reads no longer wait for it. In 450 modelled restarts that delayed 27 polls, and the
+longest gap was 7.2 seconds instead of 4.9. Ledgers stayed below 56 seconds.
+
+**Limits.** During the first deployment the old version still runs without the shared count. A
+database clock that jumps forward, as after a failover, can end entries early by that much. Each
+fast account adds about 33 short statements a minute.
 
 **A read our own limiter put off is not a failed sync.** It was recorded as one, which paused a live
 watch at once, muted loss check-ins and delayed the retry by 29 seconds. A ledger reading could then
@@ -148,8 +179,8 @@ poll and left a 9.1-second gap. Two separate rules replace it.
    other request is refused if the next minute of polls, plus one unscheduled poll, would
    not fit. Charts and imports follow the same rule on every fast account.
 
-A new process waits a minute before its first change, because it cannot see what the last
-one spent. During a live watch queued history repeats every 60 seconds instead of 20. The
+A new process still waits a minute before its first change. The shared count makes that
+unnecessary for request room, but the provider's reported counts are not known yet. During a live watch queued history repeats every 60 seconds instead of 20. The
 separate-read path for slower polling uses the same forecast.
 
 | Live interval | Changes made / abandoned after 90 s | Median wait |
@@ -168,7 +199,8 @@ seconds or more for a pilot.** Below 20, monitoring alone nearly fills 30 reques
 fit: ledgers can be two minutes old.
 
 Reproduce from `backend` with `python scripts/guardian_capacity_model.py 100` and
-`python -m tests.stress_shared_stop 125 60`. Both are offline models with the real
+`python -m tests.stress_shared_stop 125 60`, adding `restarts` for kills and overlapping
+deployments or `forgetful` for the same without the shared count. Both are offline models with the real
 limiter. They do not measure the provider, which has not been contacted.
 
 **Limits.** At 30 total requests, about two changes every three minutes fit. A constant

@@ -13,7 +13,7 @@ from sqlalchemy import text
 from app.services.guardian_pro import entry_e8 as e8, entry_fundingpips as pips, entry_guard, store as pro_store
 from app.services.matchtrader_api import config, engine as sync_engine, ratelimit, worker
 from tests.entry_clearance import allow_entries
-from tests.mt_fakes import TOKEN_A, TOKEN_B, position
+from tests.mt_fakes import TOKEN_A, TOKEN_B, position, minute_passes
 from tests.test_entry_engine import clock, db_only, demo, expose, next_day, put, read, reading  # noqa: F401
 from tests.test_matchtrader_api_db import ALICE, BOB, connect, ctx, pytestmark as sync_db, q, run_db  # noqa: F401
 from tests.test_pro_entry_guard import monitor
@@ -162,7 +162,7 @@ class Fleet:
         async with c.db.begin() as conn:
             await conn.execute(text("""INSERT INTO telegram_guardian_pilot(user_id,enabled_since,fast_since,last_command)
                 VALUES (:u,now(),now(),1) ON CONFLICT(user_id) DO UPDATE SET enabled_since=now(),fast_since=now()"""), {"u": ALICE})
-        ratelimit._budgets.clear()
+        minute_passes()
 
     async def sql(self, query, **params):
         async with self.c.db.begin() as conn:
@@ -244,10 +244,10 @@ def test_fast_pass_keeps_ledgers_current_only_for_guarded_accounts(ctx, fleet, m
         await fleet.round()
         # Routine history is due every two minutes. Hold it off to see the fast pass alone.
         await fleet.sql("UPDATE mtapi_connections SET next_history_sync_at=now()+interval '1 day'")
-        ratelimit._budgets.clear()
+        minute_passes()
         early = await fleet.round(10)
         assert {p for p, _ in early} == {"positions"}
-        ratelimit._budgets.clear()
+        minute_passes()
         later = await fleet.round(20)
         assert ("ledgers", TOKEN_A) in later and ("closed-positions", TOKEN_A) in later
         assert ("closed-positions", TOKEN_B) in later and ("ledgers", TOKEN_B) not in later
@@ -255,7 +255,7 @@ def test_fast_pass_keeps_ledgers_current_only_for_guarded_accounts(ctx, fleet, m
             WHERE connection_id=:id AND resource IN ('summary','closed_positions','ledgers')""", id=fleet.ids[0])).all())
         assert len(ages) == 3 and all(age < 5 for age in ages.values())
         monkeypatch.delenv(pips.FLAG)
-        ratelimit._budgets.clear()
+        minute_passes()
         assert "ledgers" not in {p for p, _ in await fleet.round(30)}
     run_db(ctx, scenario)
 
@@ -274,7 +274,7 @@ def test_failed_or_rate_limited_monitoring_stops_reporting_and_recovers(ctx, fle
         await fleet.round(10)
         assert not await fleet.watched(cid)
         ctx.broker.fail.clear()
-        ratelimit._budgets.clear()                                  # the provider's wait has passed
+        minute_passes()                                  # the provider's wait has passed
         await fleet.round(10)
         assert await fleet.watched(cid)
     run_db(ctx, scenario)
@@ -307,7 +307,7 @@ def test_worker_killed_mid_pass_stops_reporting_until_the_lease_expires(ctx, fle
         assert await fleet.watched(fleet.ids[1])
         await fleet.sql("UPDATE mtapi_connections SET lease_expires_at=now()-interval '1 second' WHERE id=:id", id=cid)
         sync_engine._turn.clear()
-        ratelimit._budgets.clear()
+        minute_passes()
         assert ("positions", TOKEN_A) in await fleet.round(1)
         assert await fleet.watched(cid)
     run_db(ctx, scenario)
@@ -346,7 +346,7 @@ def test_a_hung_account_does_not_age_the_others(ctx, fleet, monkeypatch):  # noq
         monkeypatch.setattr(worker, "ROUND_SECONDS", .3)
         try:
             for _ in range(3):
-                ratelimit._budgets.clear()
+                minute_passes()
                 assert ("positions", TOKEN_B) in await fleet.round(10, stuck.factory, finish=[b])
                 # A pass can outlive its lease. The next round must still not start a second one.
                 await fleet.sql("UPDATE mtapi_connections SET lease_expires_at=now()-interval '1 second' WHERE id=:id", id=a)
@@ -372,7 +372,7 @@ def test_a_hung_chart_does_not_hold_up_accounts(ctx, fleet, monkeypatch):  # noq
         monkeypatch.setattr(worker, "ROUND_SECONDS", .3)
         try:
             for _ in range(3):
-                ratelimit._budgets.clear()
+                minute_passes()
                 assert ("positions", TOKEN_A) in await fleet.round(10, finish=fleet.ids)
             assert len(owners) == 1 and await fleet.watched(fleet.ids[0])
         finally:
@@ -433,12 +433,12 @@ def test_fast_monitoring_runs_for_the_guardian_owner_without_discipline(ctx, fle
         monkeypatch.delenv("TALITRADE_DISCIPLINE")
         monkeypatch.setenv(OWNER_FLAG, ALICE)
         await fleet.round()
-        ratelimit._budgets.clear()
+        minute_passes()
         assert {p for p, t in await fleet.round(10) if t == TOKEN_A} == {"positions"}
         assert await fleet.watched(fleet.ids[0])
         monkeypatch.setenv(OWNER_FLAG, "off")
         assert not await fleet.watched(fleet.ids[0])
-        ratelimit._budgets.clear()
+        minute_passes()
         assert ("account-summary", TOKEN_A) in await fleet.round(31)
     run_db(ctx, scenario)
 
@@ -452,19 +452,19 @@ def test_a_closed_position_brings_a_new_balance_even_before_its_trade_is_listed(
         broker["positions"] = [position("1"), position("2")]
         await fleet.round()
         await fleet.sql("UPDATE mtapi_connections SET next_history_sync_at=now()+interval '1 day'")
-        ratelimit._budgets.clear()
+        minute_passes()
         broker["positions"] = [position("1")]                       # closed at a loss, trade not listed yet
         broker["summary"].update(balance=9950.12, equity=9950.62)
         assert (("account-summary", TOKEN_A) in await fleet.round(5)) is guarded
         saved = (await fleet.sql("SELECT balance FROM mtapi_account_summary WHERE connection_id=:id", id=cid)).scalar()
         assert float(saved) == (9950.12 if guarded else 10000.12)
         if guarded:
-            ratelimit._budgets.clear()
+            minute_passes()
             assert ("account-summary", TOKEN_A) not in await fleet.round(5)     # once per close, not on every read
             # A balance that cannot be read leaves an error, which also keeps the guard waiting.
             broker["positions"] = []
             ctx.broker.fail["/v1/account-summary"] = (503, {})
-            ratelimit._budgets.clear()
+            minute_passes()
             await fleet.round(5)
             assert (await fleet.sql("SELECT last_error_code FROM mtapi_sync_state WHERE connection_id=:id AND resource='summary'", id=cid)).scalar()
     run_db(ctx, scenario)
@@ -559,7 +559,7 @@ def test_many_hung_accounts_do_not_take_every_slot(ctx, fleet, monkeypatch, hung
         monkeypatch.setattr(worker, "SLOW_SECONDS", .2)
         try:
             for _ in range(4):
-                ratelimit._budgets.clear()
+                minute_passes()
                 assert ("positions", TOKEN_A) in await fleet.round(10, finish=fleet.ids)      # the guarded account is always first
             assert await fleet.watched(fleet.ids[0])
             assert ("positions", TOKEN_B) in await fleet.round(10, finish=fleet.ids)          # and an ordinary one is not starved
@@ -582,7 +582,7 @@ def test_a_pass_that_ends_between_rounds_does_not_cost_the_next_one(ctx, fleet, 
         monkeypatch.setattr(worker, "ROUND_SECONDS", .1)
         try:
             for _ in range(3):
-                ratelimit._budgets.clear()
+                minute_passes()
                 assert ("positions", TOKEN_A) in await fleet.round(10, finish=fleet.ids)
         finally:
             await worker.stop_running()
@@ -755,10 +755,10 @@ def test_the_first_pass_after_a_restart_reads_equity(ctx, fleet):  # noqa: F811
     async def scenario():
         await fleet.start()
         await fleet.round()
-        ratelimit._budgets.clear()
+        minute_passes()
         assert ("account-summary", TOKEN_A) not in await fleet.round(10)
         sync_engine._resumed.clear()                                # a new process
-        ratelimit._budgets.clear()
+        minute_passes()
         assert ("account-summary", TOKEN_A) in await fleet.round(10)
     run_db(ctx, scenario)
 
@@ -770,7 +770,7 @@ def test_trades_are_read_twice_as_often_for_guarded_accounts_only(ctx, fleet):  
         await fleet.start(guarded=1)
         await fleet.round()
         await fleet.sql("UPDATE mtapi_connections SET next_history_sync_at=now()+interval '1 day'")
-        ratelimit._budgets.clear()
+        minute_passes()
         calls = await fleet.round(16)
         assert ("closed-positions", TOKEN_A) in calls and ("closed-positions", TOKEN_B) not in calls
         assert ("ledgers", TOKEN_A) not in calls
@@ -787,7 +787,7 @@ def test_the_balance_that_proves_a_close_is_read_after_the_positions(ctx, fleet,
         broker["positions"] = [position("1")]
         await fleet.round()
         await fleet.sql("UPDATE mtapi_connections SET next_history_sync_at=now()+interval '1 day'")
-        ratelimit._budgets.clear()
+        minute_passes()
         broker["positions"] = []
         calls = [p for p, t in await fleet.round(age) if t == TOKEN_A]
         assert "positions" in calls and "account-summary" in calls[calls.index("positions")+1:]

@@ -25,7 +25,7 @@ from app.core.auth_session import create_session_token  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.matchtrader_api import client as api, config, crypto, engine as sync_engine, ratelimit, read_models, routes, worker  # noqa: E402
 from app.services.matchtrader_api.store import DROP_ORDER, IdentityConflict, SqlStore, StaleWriter, now_utc  # noqa: E402
-from tests.mt_fakes import TOKEN_A, TOKEN_B, FakeBroker, closed, configure_keys, position  # noqa: E402
+from tests.mt_fakes import TOKEN_A, TOKEN_B, FakeBroker, closed, configure_keys, position, minute_passes  # noqa: E402
 
 URL = os.getenv("TALITRADE_TEST_DATABASE_URL", "")
 _db_name = URL.rsplit("/", 1)[-1].split("?")[0].lower()
@@ -50,7 +50,7 @@ def ctx(monkeypatch):
     monkeypatch.setenv("TALITRADE_MT_API_INITIAL_BACKFILL_DAYS", "0")   # tests that want the automatic backfill turn it on
     sync_engine._turn.clear()
     monkeypatch.setenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE", "1000")   # tests that exercise the account cap set their own
-    ratelimit._budgets.clear()
+    minute_passes()
     routes._CONNECT_ATTEMPTS.clear()
     c = SimpleNamespace(broker=FakeBroker(), owners={}, store=None, db=None, http=None)
     c.factory = lambda token, budget=None: api.MatchTraderApiClient(token, budget=budget, transport=c.broker.transport())
@@ -354,12 +354,12 @@ def test_positions_are_replaced_only_from_a_successful_full_response(ctx):
 
         for failure in ((500, {}), (403, {}), (429, {"Retry-After": "1"})):
             ctx.broker.fail["/v1/positions"] = failure
-            ratelimit._budgets.clear()
+            minute_passes()
             out = await sync(ctx, cid, history=False)
             assert out["positions"] in ("transient", "forbidden", "rate_limited") and out["summary"] == "ok"
             assert len(await q(ctx, "SELECT 1 FROM mtapi_positions")) == 2            # never cleared by a failure
         ctx.broker.fail.clear()
-        ratelimit._budgets.clear()
+        minute_passes()
         account["positions"] = "not-a-list"                                           # broken envelope
         assert (await sync(ctx, cid, history=False))["positions"] == "contract"
         assert len(await q(ctx, "SELECT 1 FROM mtapi_positions")) == 2
@@ -464,7 +464,7 @@ def test_backfill_bisects_saturated_ranges_survives_restart_and_reports_coverage
 
         passes = 0
         while (await ctx.store.coverage(cid))["closed_positions"]["queued_intervals"] and passes < 60:
-            ratelimit._budgets.clear()                                      # stand-in for time passing between passes
+            minute_passes()                                      # stand-in for time passing between passes
             await sync(ctx, cid, live=False, owner=f"restart-{passes}")    # a fresh worker each time == restart safety
             passes += 1
         cov = (await ctx.store.coverage(cid))["closed_positions"]
@@ -485,7 +485,7 @@ def test_backfill_gap_is_reported_and_never_called_complete(ctx):
         ctx.broker.accounts[TOKEN_A]["closed"] = [closed(f"d{i}", f"P{i}", t) for i in range(620)]   # 620 closes in ONE millisecond
         await ctx.http.post(f"{P}/{cid}/backfill", headers=auth(ALICE), json={"from_ms": t - 1000})
         for n in range(80):
-            ratelimit._budgets.clear()
+            minute_passes()
             await sync(ctx, cid, live=False, owner=f"w{n}")
             if not (await ctx.store.coverage(cid))["closed_positions"]["queued_intervals"]:
                 break
@@ -652,7 +652,7 @@ def test_snapshot_reports_stale_failed_and_forbidden_states(ctx):
         ctx.broker.fail["/v1/ledgers"] = (403, {})
         await sync(ctx, cid)
         ctx.broker.fail["/v1/positions"] = (500, {})
-        ratelimit._budgets.clear()
+        minute_passes()
         await sync(ctx, cid, now=NOW + 1000, history=False)
         snap = (await ctx.http.get(f"{P}/{cid}/snapshot", headers=auth(ALICE))).json()
         assert snap["freshness"]["positions"]["status"] == "degraded" and snap["freshness"]["positions"]["last_error"] == "transient"
@@ -665,7 +665,7 @@ def test_snapshot_reports_stale_failed_and_forbidden_states(ctx):
         assert snap["connection"]["display_state"] == "delayed" and snap["summary"] is not None   # shown, but marked stale
         del ctx.broker.accounts[TOKEN_A]
         ctx.broker.fail.clear()
-        ratelimit._budgets.clear()
+        minute_passes()
         await sync(ctx, cid, now=NOW + 2000)
         snap = (await ctx.http.get(f"{P}/{cid}/snapshot", headers=auth(ALICE))).json()
         assert snap["connection"]["status"] == "needs_reauth" and snap["connection"]["display_state"] == "needs_reauth"
@@ -977,7 +977,7 @@ def test_backfill_that_runs_out_of_rate_budget_waits_and_is_not_a_failure(ctx, m
 
     async def scenario():
         cid = (await connect(ctx)).json()["connection"]["id"]
-        ratelimit._budgets.clear()                                               # the connect probe used this account's budget
+        minute_passes()                                               # the connect probe used this account's budget
         outcome = await sync(ctx, cid)
         assert outcome["summary"] == "ok" and outcome["closed_positions"] == "ok" and outcome["ledgers"] == "ok"
         states = await ctx.store.get_sync_state(cid)
@@ -1140,7 +1140,7 @@ def test_one_unit_per_pass_with_new_windows_arriving_still_finishes_backfill_and
         served, queued_incremental = [], []
         for i in range(40):
             now = base + i * 60_000                                       # a minute passes: a new recent window every pass
-            ratelimit._budgets.clear()                                    # ...and with it the per-minute rate window
+            minute_passes()                                    # ...and with it the per-minute rate window
             if i and i % 5 == 0:
                 account["closed"].append(closed(f"new{i}", f"N{i}", now - 5_000))   # trades keep closing meanwhile
             before = {r[0]: r[1] for r in await q(ctx, "SELECT kind, COUNT(*) FROM mtapi_history_intervals WHERE status <> 'queued' GROUP BY kind")}
@@ -1334,7 +1334,7 @@ def test_live_refresh_gap_stays_within_the_documented_bound_during_a_slow_import
         factory = lambda token, budget=None: api.MatchTraderApiClient(token, budget=budget, transport=slow)   # noqa: E731
         ctx.broker.accounts[TOKEN_A]["closed"] = [closed(f"u{i}", f"P{i}", real_now - 6 * 86_400_000 + i * 700_000) for i in range(600)]
         await connect(ctx)                                                # (the connect probe goes through the plain transport)
-        ratelimit._budgets.clear()
+        minute_passes()
         deadline = time.monotonic() + 9
         while time.monotonic() < deadline:                                # exactly what worker_loop does: a round, then the idle wait
             await worker.run_due_once(ctx.store, client_factory=factory)
@@ -1366,6 +1366,7 @@ def test_guardian_fast_positions(ctx, monkeypatch):
         async with ctx.db.begin() as conn:
             await conn.execute(text("DELETE FROM telegram_guardian_pilot WHERE user_id=:u"), {"u":ALICE})
         cid = (await connect(ctx)).json()["connection"]["id"]
+        minute_passes()                                     # linking spent seven reads
         assert not await g.command(BOB, "/guardian_fast", 1)
         assert "No change" in await g.command(ALICE, "/guardian_fast", 1)
         await g.command(ALICE, "/guardian_on", 2)
@@ -1647,6 +1648,18 @@ def test_a_read_our_own_limiter_put_off_is_not_a_failed_sync(ctx, monkeypatch, r
         monkeypatch.setattr(ratelimit.AccountRateBudget, "reserve", reserve)
         after, asked = await run()                          # the very next poll asks again
         assert path in asked and after.last_success_at > before.last_success_at
+
+        if resource == "summary":                           # a refused poll comes back as soon as there is room
+            for room_in, expected in ((1.5, 1.5), (40, 6.0)):
+                def full(self, asked, **kind):
+                    if asked == "/v1/positions":
+                        raise ratelimit.BudgetExhausted(asked, room_in)
+                    return reserve(self, asked, **kind)
+                monkeypatch.setattr(ratelimit.AccountRateBudget, "reserve", full)
+                await run()
+                (seconds,), = await q(c, "SELECT extract(epoch FROM next_live_sync_at - now()) FROM mtapi_connections WHERE id=:id", id=cid)
+                assert expected - 1 < float(seconds) <= expected
+            monkeypatch.setattr(ratelimit.AccountRateBudget, "reserve", reserve)
 
         c.broker.fail[path] = (429, {})
         after, asked = await run()

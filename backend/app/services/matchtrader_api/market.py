@@ -416,7 +416,7 @@ async def run_pass(store: SqlStore, connection_id: int, feeds: list[dict], *, ow
                     platform_host=opened["platform_host"], external_login=opened["external_login"]))
             except crypto.TokenCryptoError:
                 return {"skipped": "credential_unreadable"}   # account sync reports this state; market data just stops
-            budget = ratelimit.budget_for(f"{opened['platform_host']}|{opened['external_login']}")
+            budget = ratelimit.budget_for(f"{opened['platform_host']}|{opened['external_login']}").share(lambda: store.engine)
             live_period = await _live_period(store, opened["user_id"])
             by_key = {f["key"]: f for f in feeds}
             symbols_rows: list[dict] | None = None
