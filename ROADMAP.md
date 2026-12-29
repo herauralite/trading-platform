@@ -164,6 +164,13 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-28 · Shadow decision retention (Codex)
+
+**HOLD.** [#369](https://github.com/herauralite/trading-platform/pull/369) at `99bc936bfecefe62366e73a601457fd5ad3de571` stacks on the unchanged #367 review head. Claude owns #365 restart accounting and independent #367 review. No merge into the branch under review.
+
+- Proposed manual eligibility after seven days for routine samples and 90 days for other advisory history, measured from insertion. Expired sessions only. Preview first, recheck under lock, at most 500 rows per approved batch. Pending, unconfirmed and unknown outcomes are held. Connection deletion still cascades on new tables. No time-based job, execution audit change or live cleanup.
+- Disposable PostgreSQL 16.2, synthetic only, 33 focused tests passed including scope and changed-preview refusal, contention and rollback. See the draft's `docs/GUARDIAN_SHADOW_RETENTION.md`. Review policy, preservation duties, older schemas and operator authorization before any use. No frontend, deployment, broker or production changes. Live execution remains blocked.
+
 ### 2026-12-28 · Guardian advisory corrections and capacity re-review
 
 **HOLD.** Codex updated [#367](https://github.com/herauralite/trading-platform/pull/367) at `6255774316beb439f141456295ef6735800fbace` after Claude's [review](docs/qa-evidence/2026-12-28-pr367-review.md). The original evidence below applies to the earlier commit.
