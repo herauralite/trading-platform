@@ -371,14 +371,19 @@ async def run():
         _wake = None
 
 
-_FRESH = """
+_LINKED = """
     FROM telegram_guardian_pilot p JOIN mtapi_connections c ON c.user_id=p.user_id
     JOIN mtapi_sync_state s ON s.connection_id=c.id AND s.resource='positions'
     WHERE p.user_id=:u AND p.fast_since IS NOT NULL AND p.enabled_since IS NOT NULL
-      AND c.status='active' AND c.disconnected_at IS NULL AND s.last_error_code IS NULL
+      AND c.status='active' AND c.disconnected_at IS NULL
+"""
+_POSITION_FRESH = """s.last_error_code IS NULL
       AND s.snapshot_at BETWEEN greatest(p.fast_since,now()-interval '10 seconds') AND now()
       AND s.last_success_at IS NOT NULL
 """
+
+
+_FRESH = _LINKED + " AND " + _POSITION_FRESH
 
 
 async def monitor_open(uid):
