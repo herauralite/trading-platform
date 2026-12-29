@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
+import logging
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -96,12 +98,15 @@ def test_shadow_decisions_and_peak():
     paused, lines, changed = shadow.advance([row], book, 2)
     point, = shadow.observations([row], book, paused)
     assert changed and not lines and point["reason"] == "manual_pause"
+    assert D(point["initial_risk"]) == 10 and D(point["initial_stop"]) == 90
+    assert D(point["previous_stop"]) == 90
     assert point["peak_favorable_r"] == "1.5" and point["observed_r"] == "1"
 
 
-@pytest.mark.asyncio
-@pytest.mark.skipif(not os.getenv("TALITRADE_TEST_DATABASE_URL"), reason="requires test PostgreSQL")
-async def test_database_replay_and_consent(monkeypatch):
+@pytest_asyncio.fixture
+async def pilot(monkeypatch):
+    if not os.getenv("TALITRADE_TEST_DATABASE_URL"):
+        pytest.skip("requires test PostgreSQL")
     from app.services import guardian_alerts as alerts, telegram_limits as limits
 
     url = os.environ["TALITRADE_TEST_DATABASE_URL"].replace("postgresql://", "postgresql+asyncpg://")
@@ -130,7 +135,6 @@ async def test_database_replay_and_consent(monkeypatch):
             now = await conn.scalar(text("SELECT clock_timestamp()"))
             start = int(now.timestamp()) - 3600
             monkeypatch.setenv(shadow.FLAG, f"1234:{start}")
-            await alerts.setup(conn)
             for sql in [
                 "CREATE TABLE mtapi_connections AS SELECT 7::bigint id, '42'::text user_id, 1 generation, 'test'::text platform_host,"
                 " '1234'::text external_login, 'FundingPips'::text broker_name, 'active'::text status,"
@@ -140,6 +144,11 @@ async def test_database_replay_and_consent(monkeypatch):
                 "CREATE TABLE mtapi_closed_positions(connection_id bigint,position_id text,symbol text,"
                 " side text,open_time timestamptz,close_time timestamptz,net_profit numeric)",
                 "CREATE TABLE mtapi_account_summary(connection_id bigint,fetched_at timestamptz)",
+                "ALTER TABLE mtapi_connections ADD PRIMARY KEY (id)",
+            ]:
+                await conn.execute(text(sql))
+            await alerts.setup(conn)
+            for sql in [
                 "INSERT INTO telegram_guardian_pilot(user_id,last_command,enabled_since,fast_since)"
                 " VALUES ('42',0,now()-interval '2 hours',now()-interval '1 hour')",
             ]:
@@ -149,40 +158,197 @@ async def test_database_replay_and_consent(monkeypatch):
                 'p'::text external_id, now()-interval '1 minute' open_time, 'TEST'::text symbol,
                 'BUY'::text side, 100::numeric open_price, 90::numeric sl_price, 115::numeric current_price,
                 NULL::numeric trailing_distance, 1::numeric volume, now() fetched_at"""))
-            notice = await shadow.scan(conn, "42", alerts._FRESH, shadow.session())
-            assert "Simulated" in notice[0]
-            assert not await shadow.scan(conn, "42", alerts._FRESH, shadow.session())
-        async with engine.begin() as conn:
-            await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=now()"))
-            await conn.execute(text("UPDATE mtapi_positions SET fetched_at=now(), sl_price=106"))
-            notice = await shadow.scan(conn, "42", alerts._FRESH, shadow.session())
-            assert "paused" in notice[0]
-            assert await shadow.rearm(conn, "42", alerts._FRESH, shadow.session(), 1, int(time.time())+1)
-            assert not await shadow.rearm(conn, "42", alerts._FRESH, shadow.session(), 1, int(time.time())+1)
-            rows = await b.history(conn, "42", 7, 1, start)
-            assert [r["kind"] for r in rows] == ["rearmed", "manual_pause", "proposal"]
-            await conn.execute(text("INSERT INTO mtapi_closed_positions VALUES "
-                                    "(7,:position_id,:symbol,:side,:open_time,:close_time,:net_profit)"),
-                               fills(-60, -40, 80, -40, now=now))
-            w = watch(now)
-            sample = await b.collect(conn, 7, SimpleNamespace(positions=[]), w)
-        args = (engine, "42", 7, 1, w, sample, RULES, shadow.session())
-        await asyncio.gather(b.process(*args), b.process(*args))
-        await b.process(*args)
-        assert len(sent) == 1 and "Recovery giveback" in sent[0][1] and "consecutive losses" in sent[0][1]
-        async with engine.begin() as conn:
-            rows = await b.history(conn, "42", 7, 1, start)
-            assert len(rows) == 7 and sum(r["delivery"] == "accepted" for r in rows) == 2
-            assert not await b.history(conn, "41", 7, 1, start)
-            assert not await b.history(conn, "42", 7, 2, start)
-            await conn.execute(text("UPDATE telegram_guardian_pilot SET fast_since=NULL"))
-        w.remaining = D(0)
-        await b.process(*args)
-        assert len(sent) == 1
-        async with engine.begin() as conn:
-            await conn.execute(text("UPDATE mtapi_connections SET generation=2"))
-            assert not await b.history(conn, "42", 7, 1, start)
+        yield engine, now, start, sent
     finally:
         async with engine.begin() as conn:
             await conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_database_replay_and_consent(pilot):
+    from app.services import guardian_alerts as alerts
+    engine, now, start, sent = pilot
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=now()"))
+        await conn.execute(text("UPDATE mtapi_positions SET fetched_at=now()"))
+        notice = await shadow.scan(conn, "42", alerts._FRESH, shadow.session())
+        assert "Simulated" in notice[0]
+        assert not await shadow.scan(conn, "42", alerts._FRESH, shadow.session())
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_sync_state SET snapshot_at=now()"))
+        await conn.execute(text("UPDATE mtapi_positions SET fetched_at=now(), sl_price=106"))
+        notice = await shadow.scan(conn, "42", alerts._FRESH, shadow.session())
+        assert "paused" in notice[0]
+        assert await shadow.rearm(conn, "42", alerts._FRESH, shadow.session(), 1, int(time.time())+1)
+        assert not await shadow.rearm(conn, "42", alerts._FRESH, shadow.session(), 1, int(time.time())+1)
+        rows = await b.history(conn, "42", 7, 1, start)
+        assert [r["kind"] for r in rows] == ["rearmed", "manual_pause", "proposal"]
+        await conn.execute(text("INSERT INTO mtapi_closed_positions VALUES "
+                                "(7,:position_id,:symbol,:side,:open_time,:close_time,:net_profit)"),
+                           fills(-60, -40, 80, -40, now=now))
+        w = watch(now)
+        sample = await b.collect(conn, 7, SimpleNamespace(positions=[]), w)
+    args = (engine, "42", 7, 1, w, sample, RULES, shadow.session())
+    await asyncio.gather(b.process(*args), b.process(*args))
+    await b.process(*args)
+    assert len(sent) == 1 and "Recovery giveback" in sent[0][1] and "consecutive losses" in sent[0][1]
+    async with engine.begin() as conn:
+        rows = await b.history(conn, "42", 7, 1, start)
+        assert len(rows) == 7 and sum(r["delivery"] == "accepted" for r in rows) == 2
+        assert not await b.history(conn, "41", 7, 1, start)
+        assert not await b.history(conn, "42", 7, 2, start)
+        await conn.execute(text("UPDATE telegram_guardian_pilot SET fast_since=NULL"))
+    w.remaining = D(0)
+    await b.process(*args)
+    assert len(sent) == 1
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE mtapi_connections SET generation=2"))
+        assert not await b.history(conn, "42", 7, 1, start)
+
+
+def test_runner_and_newer_open_do_not_hide_completed_losses():
+    rows = fills(-10, -10, -10)
+    for opened in (NOW - timedelta(hours=1), NOW + timedelta(seconds=1)):
+        live = dict(rows[0], external_id="runner", open_time=opened)
+        assert [e.minutes for e in events(rows, [live])] == [0, 15, 30]
+
+
+def test_near_simultaneous_overlapping_scale_in():
+    x, y = fills(-1, -2)
+    y["open_time"] = x["open_time"] + timedelta(seconds=1)
+    assert [e.kind for e in events([y, x])] == ["check_in"]
+
+
+def test_basket_and_instant_reversal():
+    rows = fills(-10, -10, -10)
+    for i, row in enumerate(rows):
+        row.update(open_time=rows[0]["open_time"], symbol=str(i),
+                   close_time=NOW-timedelta(seconds=3-i))
+    assert [x.kind for x in events(rows)] == ["check_in"]
+    a, b2 = fills(-20, -10)
+    b2.update(side="SELL", open_time=a["close_time"])
+    assert sorted(x.kind for x in events([a, b2])) == ["check_in", "cooldown", "rapid_reversal"]
+
+
+async def replay_db(pilot, rows):
+    from app.services import guardian_alerts as alerts
+    engine, now, start, sent = pilot
+    async with engine.begin() as c:
+        await shadow.scan(c, "42", alerts._FRESH, shadow.session())
+    await b.process(engine,"42",7,1,watch(now),(rows,[]),RULES,shadow.session())
+    async with engine.connect() as c:
+        return await b.history(c,"42",7,1,start)
+
+
+@pytest.mark.asyncio
+async def test_earlier_cap_is_still_announced(pilot):
+    _, now, _, sent = pilot
+    rows = fills(-250, now=now-timedelta(minutes=70))
+    for _ in range(2):
+        await replay_db(pilot, rows)
+    assert len(sent)==1 and "Personal loss cap" in sent[0][1]
+
+
+@pytest.mark.asyncio
+async def test_late_streak_revision_extends_only_once(pilot):
+    _, now, _, sent = pilot
+    rows = fills(-1,-2,-3,now=now-timedelta(minutes=4))
+    await replay_db(pilot, rows[1:])
+    await replay_db(pilot, rows)
+    await replay_db(pilot, rows[::-1])
+    assert len(sent)==2
+    for i,minutes in enumerate([15,30]):
+        until = rows[-1]["close_time"] + timedelta(minutes=minutes)
+        if until.microsecond:
+            until += timedelta(seconds=1)
+        assert f"{i+2} consecutive losses" in sent[i][1]
+        assert until.strftime("%H:%M:%S UTC") in sent[i][1]
+        assert sent[i][1].count("until")==1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["expired","withdrawal","refresh","future"])
+async def test_before_send(pilot,monkeypatch,mode):
+    engine, now, start, sent = pilot
+    original = b.claim
+
+    async def intervene(conn,*args):
+        notices = await original(conn,*args)
+        if mode=="refresh":
+            await conn.execute(text("UPDATE mtapi_account_summary SET fetched_at=clock_timestamp()"))
+        elif mode=="future":
+            await conn.execute(text("UPDATE mtapi_account_summary SET fetched_at=now()+interval '1 hour'"))
+        elif mode=="withdrawal":
+            await conn.execute(text("UPDATE telegram_guardian_pilot SET fast_since=NULL"))
+        return notices
+
+    monkeypatch.setattr(b,"claim",intervene)
+    age = 40 if mode=="expired" else 0
+    rows = await replay_db(pilot,fills(-1,-2,now=now-timedelta(minutes=age)))
+    assert len(sent) == int(mode=="refresh")
+    status = next(r["delivery"] for r in rows if r["kind"]=="cooldown")
+    assert status == {"expired":"recorded","withdrawal":"consent_or_link_unavailable","future":"summary_unavailable","refresh":"accepted"}[mode]
+
+
+@pytest.mark.asyncio
+async def test_missing_optional_journal(pilot):
+    from app.services import guardian_alerts as a
+    engine, now, start, sent = pilot
+    async with engine.begin() as c:
+        await c.execute(text("DROP TABLE guardian_pilot_decisions"))
+        msg, *_ = await shadow.scan(c,"42",a._FRESH,shadow.session())
+        assert "Simulated" in msg and "history unavailable" in msg
+    async with engine.begin() as c:
+        await c.execute(text("UPDATE mtapi_sync_state SET snapshot_at=now()"))
+        await c.execute(text("UPDATE mtapi_positions SET fetched_at=now(),sl_price=101"))
+        msg, *_ = await shadow.scan(c,"42",a._FRESH,shadow.session())
+        assert "paused" in msg and "history unavailable" in msg
+        warnings = []
+        assert await shadow.rearm(c,"42",a._FRESH,shadow.session(),1,int(time.time())+1,warnings=warnings)
+        assert warnings and "history unavailable" in warnings[0]
+
+
+@pytest.mark.asyncio
+async def test_history_cursor_and_removal(pilot):
+    engine, now, start, sent = pilot
+    async with engine.begin() as c:
+        await c.execute(text("""INSERT INTO guardian_pilot_decisions
+          SELECT '42',7,'1',:start,CAST(i AS text),'test',now(),now(),'{}'::jsonb,'recorded'
+          FROM generate_series(1,260) i"""),dict(start=start))
+        args = (c,"42",7,1,start)
+        page = await b.history(*args)
+        last = page[-1]
+        rest = await b.history(*args,before=(last["recorded_at"],last["event_key"]))
+        assert len(page)==200 and len(rest)==60 and len({r["event_key"] for r in page+rest})==260
+        await c.execute(text("DELETE FROM mtapi_connections"))
+        assert await c.scalar(text("SELECT count(*) FROM guardian_pilot_decisions"))==0
+
+
+@pytest.mark.asyncio
+async def test_new_poll_supersedes_unsent_notice(pilot,monkeypatch):
+    from app.services import guardian_alerts as a
+    engine, now, start, sent = pilot
+    original = shadow.scan
+
+    async def advance_poll(c,*args,**kw):
+        notice = await original(c,*args,**kw)
+        await c.execute(text("UPDATE mtapi_sync_state SET snapshot_at=now()"))
+        return notice
+
+    monkeypatch.setattr(shadow,"scan",advance_poll)
+    await shadow.run(engine,"42",a._FRESH,a._deliver,logging.getLogger(__name__))
+    async with engine.connect() as c:
+        row, = await b.history(c,"42",7,1,start)
+        assert row["delivery"]=="superseded" and not sent
+
+
+@pytest.mark.asyncio
+async def test_resuming_fast_mode_explains_shadow_binding(pilot, monkeypatch):
+    from app.services import guardian_alerts as a
+    engine, *_ = pilot
+    monkeypatch.setattr(a.bot,"engine",engine)
+    monkeypatch.setattr(a.config,"worker_enabled",lambda: True)
+    assert "Regular sync" in await a.command("42","/guardian_slow",1)
+    assert "new shadow session" in await a.command("42","/guardian_fast",2)
+

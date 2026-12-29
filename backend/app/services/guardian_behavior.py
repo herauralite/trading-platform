@@ -5,7 +5,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from itertools import groupby
 
@@ -41,14 +41,16 @@ class Decision:
 
 
 def replay(closed, positions, watch, rules):
-    """Net completed exposure clusters per instrument. Recovery uses all realized fills by close time."""
+    """Net completed tickets by entry time and basket. Recovery uses all realized fills by close time."""
     if (len(closed) > 1000 or not watch.limit.is_finite() or watch.limit <= 0
             or not watch.remaining.is_finite()):
         raise ValueError("Unusable session")
-    groups, identities, events = {}, {}, []
+    tickets, events = {}, []
     for rows, live in ((closed, False), (positions, True)):
         for row in rows:
             symbol, side, start = row["symbol"], row["side"], row["open_time"]
+            if live and start and start > watch.equity_at:
+                continue
             end = None if live else row["close_time"]
             pid = row["external_id" if live else "position_id"]
             if (not pid or not symbol or side not in ("BUY", "SELL") or not start
@@ -56,29 +58,57 @@ def replay(closed, positions, watch, rules):
                     or row["net_profit"] is None or not row["net_profit"].is_finite()))):
                 raise ValueError("Missing or inconsistent fill")
             identity = (symbol, side, start)
-            if identities.setdefault(pid, identity) != identity:
+            ticket = tickets.setdefault(pid, [identity, start, Decimal(0)])
+            if ticket[0] != identity:
                 raise ValueError("Conflicting position")
-            groups.setdefault(symbol, []).append((start, end, side, Decimal(0) if live else row["net_profit"]))
-
-    results = []
-    for symbol, fills in groups.items():
-        intervals = []
-        for start, end, side, net in sorted(fills, key=lambda f: f[0]):
-            if intervals and (intervals[-1][1] is None or start <= intervals[-1][1]):
-                group = intervals[-1]
-                group[1] = max(end, group[1]) if end and group[1] else None
-                group[2].add(side)
-                group[3] += net
+            # Closed fills arrive first. A matching live remainder is not a completed loss.
+            if live:
+                ticket[1] = None
             else:
-                intervals.append([start, end, {side}, net])
-        previous = None
-        for start, end, sides, net in intervals:
-            if previous and previous[3] < 0 and start - previous[1] <= timedelta(seconds=90):
-                if len(previous[2]) == len(sides) == 1 and sides != previous[2]:
-                    events.append(Decision("rapid_reversal", start, {"symbol": symbol}))
-            if end:
-                results.append((end, net))
-            previous = (start, end, sides, net)
+                ticket[1] = max(end, ticket[1])
+                ticket[2] += row["net_profit"]
+
+    # Only completed positions count. Group simultaneous entries per instrument,
+    # independently of unrelated runners or hedges that are still open.
+    entries, anchors = {}, {}
+    for (symbol, side, start), end, net in sorted(tickets.values(), key=lambda t: t[0]):
+        # A short overlapping scale-in belongs to one attempt. Never extend
+        # the window by chaining fills or attach a closed ticket to a runner.
+        if end is not None:
+            anchor = anchors.get((symbol, side))
+            if anchor and start < anchor[1] and start - anchor[0] <= timedelta(seconds=2):
+                start = anchor[0]
+            else:
+                anchors[symbol, side] = start, end
+        entry = entries.setdefault((symbol, start), [set(), [], Decimal(0)])
+        entry[0].add(side)
+        if end is not None:
+            entry[1].append(end)
+            entry[2] += net
+
+    previous, completed = {}, []
+    for (symbol, start), (sides, ends, net) in sorted(entries.items()):
+        last = previous.get(symbol)
+        if last and last[2] < 0 and timedelta(0) <= start - last[0] <= timedelta(seconds=90):
+            if len(last[1]) == len(sides) == 1 and sides != last[1]:
+                events.append(Decision("rapid_reversal", start, {"symbol": symbol}))
+        if ends:
+            end = max(ends)
+            completed.append((end, start, net))
+            if not last or end >= last[0]:
+                previous[symbol] = end, sides, net
+
+    # Net baskets with a common entry time and up to three seconds of close
+    # jitter. Anchor to the first close, so chained timestamps cannot extend it.
+    baskets = {}
+    for end, start, net in sorted(completed):
+        group = baskets.setdefault(start, [])
+        if group and end - group[-1][0] <= timedelta(seconds=3):
+            group[-1][1] = end
+            group[-1][2] += net
+        else:
+            group.append([end, end, net])
+    results = [(end, net) for group in baskets.values() for _, end, net in group]
 
     streak = 0
     for at, bucket in groupby(sorted(results), key=lambda f: f[0]):
@@ -119,7 +149,8 @@ def replay(closed, positions, watch, rules):
 
 async def setup(conn):
     await conn.execute(text("""CREATE TABLE IF NOT EXISTS guardian_pilot_decisions (
-        user_id TEXT NOT NULL, connection_id BIGINT NOT NULL, generation TEXT NOT NULL,
+        user_id TEXT NOT NULL, connection_id BIGINT NOT NULL REFERENCES mtapi_connections(id) ON DELETE CASCADE,
+        generation TEXT NOT NULL,
         session_start BIGINT NOT NULL, event_key TEXT NOT NULL, kind TEXT NOT NULL,
         observed_at TIMESTAMPTZ NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
         evidence JSONB NOT NULL, delivery TEXT NOT NULL,
@@ -141,16 +172,20 @@ async def record(conn, scope, event_key, event, delivery="recorded"):
         dict(scope, key=event_key, kind=event.kind, at=event.at, data=json.dumps(event.details), delivery=delivery))
 
 
-async def history(conn, uid, cid, generation, session_start, *, include_samples=False):
+async def history(conn, uid, cid, generation, session_start, *, include_samples=False, before=None):
     """Internal operator read. Require an active owned connection and the exact generation."""
-    return (await conn.execute(text(f"""SELECT kind, observed_at, recorded_at, evidence, delivery
-        FROM guardian_pilot_decisions d WHERE {_SCOPE}
+    edge = "AND (recorded_at,event_key) < (:stamp,:key)" if before else ""
+    params = dict(binding(uid, cid, generation, session_start), samples=include_samples)
+    if before:
+        params.update(stamp=before[0], key=before[1])
+    return (await conn.execute(text(f"""SELECT event_key, kind, observed_at, recorded_at, evidence, delivery
+        FROM guardian_pilot_decisions d WHERE {_SCOPE} {edge}
         AND (:samples OR kind <> 'observation')
         AND EXISTS (SELECT 1 FROM mtapi_connections c WHERE c.id=d.connection_id
           AND c.user_id=d.user_id AND CAST(c.generation AS text)=d.generation
           AND c.status='active' AND c.disconnected_at IS NULL)
         ORDER BY recorded_at DESC, event_key DESC LIMIT 200"""),
-        dict(binding(uid, cid, generation, session_start), samples=include_samples))).mappings().all()
+        params)).mappings().all()
 
 
 async def finish(engine, scope, key, status):
@@ -176,12 +211,14 @@ def key_for(event, day):
     # The cap remains latched through recoveries. Other signals belong to a specific close/entry.
     if event.kind == "personal_cap":
         return f"cap:{day.isoformat()}"
+    if event.kind == "cooldown":
+        return f"cooldown:{event.at.isoformat()}:{event.details['losses']}"
     return f"{event.kind}:{event.at.isoformat()}:{event.details.get('symbol', '')}"
 
 
-def describe(event, day):
+def describe(event):
     if event.kind == "personal_cap":
-        return "Personal loss cap reached. Pause entries until reset."
+        return "Personal loss cap reached."
     if event.kind == "rapid_reversal":
         return "Direction reversed within 90 seconds of a loss. Review your plan."
     if event.kind == "cooldown":
@@ -189,26 +226,45 @@ def describe(event, day):
     else:
         reason = (f"Recovery giveback · ${Decimal(event.details['given_back']):,.2f} "
                   f"of ${Decimal(event.details['recovery']):,.2f} recovered.")
-    end = min(day + timedelta(days=1), event.at + timedelta(minutes=event.minutes))
-    return f"{reason} Suggested pause until {end:%H:%M UTC}."
+    return reason
 
 
 async def claim(conn, scope, watch, events, now, since):
     notices = []
-    for event in events:
+    if not events:
+        return notices
+    reset = watch.start + timedelta(days=1)
+    # Serialize revisions with concurrent scans. Never move a prior deadline back.
+    await conn.execute(text("SELECT id FROM mtapi_connections WHERE id=:cid FOR UPDATE"), scope)
+    longest = await conn.scalar(text(f"""SELECT max(CAST(evidence->>'pause_until' AS timestamptz))
+        FROM guardian_pilot_decisions WHERE {_SCOPE} AND kind IN ('cooldown','personal_cap','recovery_giveback')
+                AND evidence->>'day'=:day"""),
+        dict(scope, day=watch.start.isoformat()))
+    seen = set((await conn.execute(text(f"""SELECT event_key FROM guardian_pilot_decisions
+        WHERE {_SCOPE} AND kind IN ('cooldown','personal_cap','check_in','rapid_reversal','recovery_giveback')
+        AND evidence->>'day'=:day"""), dict(scope, day=watch.start.isoformat()))).scalars())
+    for event in reversed(events):
+        if event.kind == "personal_cap" and event.at < since <= watch.equity_at:
+            event = Decision(event.kind, watch.equity_at,
+                             dict(event.details, crossed_at=event.at.isoformat()))
         if not since <= event.at <= now:
             continue
         key = key_for(event, watch.start)
-        recent = now - event.at <= timedelta(minutes=3)
-        alert = event.kind != "check_in" and (recent or event.kind == "personal_cap")
+        if key in seen:
+            continue
+        alert = event.kind == "rapid_reversal" and now - event.at <= timedelta(minutes=3)
         info = dict(event.details, alert_basis="estimated", day=watch.start.isoformat())
         if event.minutes or event.kind == "personal_cap":
-            reset = watch.start + timedelta(days=1)
             until = min(reset, event.at + timedelta(minutes=event.minutes)) if event.minutes else reset
             info["pause_until"] = until.isoformat()
+            alert = until > now and (event.kind != "cooldown" or not longest or until > longest)
+            if event.kind == "cooldown":
+                longest = max(longest or until, until)
         entry = Decision(event.kind, event.at, info)
         if await record(conn, scope, key, entry, "pending" if alert else "recorded") and alert:
-            notices.append((key, describe(event, watch.start)))
+            notices.append((key, describe(event)))
+    # Prioritize the cap and newest signals in the bounded alert body.
+    notices.reverse()
     notices.sort(key=lambda item: item[0].startswith('cap:'))
     return notices
 
@@ -219,12 +275,16 @@ async def process(engine, uid, cid, generation, watch, sample, rules, active):
         return
     scope = binding(uid, cid, generation, active[1])
 
-    async def consent(conn):
+    async def consent(conn, *, sending=False):
         if (alerts.owner() != uid or not limits.running(uid) or limits.cohort() != uid
                 or shadow.session() != active or settings() != rules):
             return None
         row = (await conn.execute(text("""SELECT c.id,c.generation,c.broker_name,p.fast_since,
-            greatest(p.enabled_since,p.fast_since,to_timestamp(CAST(:session AS bigint))) AS since,clock_timestamp() AS observed
+            greatest(p.enabled_since,p.fast_since,to_timestamp(CAST(:session AS bigint))) AS since,clock_timestamp() AS observed,
+            (clock_timestamp() < :expires AND EXISTS (
+                 SELECT 1 FROM mtapi_account_summary a WHERE a.connection_id=c.id
+                 AND a.fetched_at BETWEEN :cut AND clock_timestamp()
+                 AND (:sending OR a.fetched_at=:cut))) AS current_summary
             """ + alerts._FRESH + """
             AND c.id=:cid AND CAST(c.generation AS text)=:gen AND right(c.external_login,4)=:suffix
             AND s.snapshot_at>=to_timestamp(CAST(:session AS bigint))
@@ -233,8 +293,7 @@ async def process(engine, uid, cid, generation, watch, sample, rules, active):
                  AND right(x.external_login,4)=:suffix AND x.disconnected_at IS NULL)=1
             AND EXISTS (SELECT 1 FROM telegram_guardian_shadow sh
                  WHERE sh.user_id=:u AND sh.started=:session AND sh.binding=:bound)
-            AND EXISTS (SELECT 1 FROM mtapi_account_summary a WHERE a.connection_id=c.id AND a.fetched_at=:cut)
-            AND clock_timestamp() < :expires"""), dict(scope, suffix=active[0], cut=watch.equity_at,
+            """), dict(scope, sending=sending, suffix=active[0], cut=watch.equity_at,
                 expires=watch.expires, bound=bound))).mappings().one_or_none()
         if (row and shadow.firm(row["broker_name"]) == "fundingpips"
                 and shadow.digest(cid, generation, row["fast_since"], active[0]) == bound
@@ -245,23 +304,27 @@ async def process(engine, uid, cid, generation, watch, sample, rules, active):
         bound = await conn.scalar(text("""SELECT binding FROM telegram_guardian_shadow
             WHERE user_id=:u AND started=:session"""), scope)
         current = await consent(conn)
-        if not current:
+        if not current or not current["current_summary"]:
             return
         events = replay(*sample, watch, rules)
         notices = await claim(conn, scope, watch, events, current["observed"], current["since"])
         if notices:
             pause = await conn.scalar(text(f"""SELECT max(CAST(evidence->>'pause_until' AS timestamptz))
-                FROM guardian_pilot_decisions WHERE {_SCOPE} AND evidence->>'day'=:day"""),
+                FROM guardian_pilot_decisions WHERE {_SCOPE} AND kind IN ('cooldown','personal_cap','recovery_giveback')
+                AND evidence->>'day'=:day"""),
                 dict(scope, day=watch.start.isoformat()))
     if not notices:
         return
     async with engine.connect() as conn:
-        valid = await consent(conn)
-    status = "suppressed"
-    if valid:
+        valid = await consent(conn, sending=True)
+    status = "summary_unavailable" if valid else "consent_or_link_unavailable"
+    if valid and valid["current_summary"]:
         body = "\n".join(line for _, line in notices[-4:])
         if pause and pause > valid["observed"]:
-            body += f"\nLongest active advisory pause ends {pause:%H:%M UTC}."
+            end = pause.astimezone(timezone.utc)
+            if end.microsecond:
+                end = end.replace(microsecond=0) + timedelta(seconds=1)
+            body += f"\nPause entries until {end:%H:%M:%S UTC}."
         msg = (f"🛡 Guardian · •{active[0]} · Advisory\n\n{body}\n\n"
                "Keep any longer pause. Estimated session · No entries blocked or trades changed.")
         ms = await alerts._deliver(uid, msg)

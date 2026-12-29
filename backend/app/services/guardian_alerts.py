@@ -146,8 +146,9 @@ async def rearm(uid, number, sent):
             or type(number) is not int or number <= 0 or type(sent) is not int):
         return "No change. Check /guardian_status."
     async with bot.engine.begin() as conn:
-        if await guardian_shadow.rearm(conn, uid, _FRESH, active, number, sent):
-            return "Shadow proposals resumed. Simulation only. No trades changed."
+        warnings = []
+        if await guardian_shadow.rearm(conn, uid, _FRESH, active, number, sent, warnings=warnings):
+            return " ".join(["Shadow proposals resumed. Simulation only. No trades changed.", *warnings])
     return "No change. Check the latest stop and wait for a fresh sync before trying again."
 
 
@@ -176,8 +177,13 @@ async def command(uid, name, number):
         _samples.clear()
         if not fast:
             return "Regular sync restored. Open profit reminders off. Loss check-ins remain enabled."
+        from app.services import guardian_shadow
+        restart = ""
+        if guardian_shadow.session():
+            restart = (" After switching to regular sync, shadow proposals and behavioral alerts "
+                       "need a new shadow session even when fast mode resumes.")
         return ("Guardian fast mode on · 4.4s open / 6s flat position target. One reminder per position at first observed "
-                "positive net P&L. No orders changed. /guardian_slow for regular sync.")
+                "positive net P&L. No orders changed. /guardian_slow for regular sync." + restart)
     if name in ("/guardian_on", "/guardian_off", "/stop"):
         enabled = name == "/guardian_on"
         if enabled and not config.worker_enabled():
@@ -456,3 +462,4 @@ async def _profit(uid, row):
             await conn.execute(text("""UPDATE telegram_guardian_pilot SET
                 profit_ms=CAST(extract(epoch FROM clock_timestamp()-CAST(:sample AS timestamptz))*1000 AS integer)
                 WHERE user_id=:u"""), dict(u=uid,sample=claimed["snapshot_at"]))
+
