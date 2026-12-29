@@ -12,6 +12,7 @@ A model of our own traffic. It says nothing about the provider, or whether a sto
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import Counter
 from contextlib import contextmanager
 import os
@@ -21,7 +22,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.services.matchtrader_api import config, monitor_schedule as ms, ratelimit as rl  # noqa: E402
-from app.services.matchtrader_api.request_ledger import LEAVE_SECONDS, TRAVEL_SECONDS  # noqa: E402
+from app.services.matchtrader_api.request_ledger import LEAVE_SECONDS, REPLY_SECONDS, TRAVEL_SECONDS, UNCERTAIN_SECONDS  # noqa: E402
 
 POS, SUMMARY, PENDING, CLOSED, LEDGERS = rl.MONITOR_ROUND
 START, NEVER = 1000.0, 9e9
@@ -44,10 +45,11 @@ def live_interval(seconds):
 
 class Recorded:
     """What a new process reads from the shared count: everything that left before it started."""
-    def __init__(self, sent, crash):
+    def __init__(self, sent, over, crash):
         # The last answer was not recorded before a crash, so that request counts for its longest possible life.
-        extra = LEAVE_SECONDS + TRAVEL_SECONDS if crash else 0
-        self._ends = [(path, at + 60 + (extra if (at, path) == sent[-1] else 0)) for at, path in sent]
+        self._ends = [(path, end + 60) for (_, path), end in zip(sent, over)]
+        if crash:
+            self._ends[-1] = (sent[-1][1], sent[-1][0] + LEAVE_SECONDS + UNCERTAIN_SECONDS + 60)
 
     def __deepcopy__(self, memo):
         return self
@@ -61,7 +63,7 @@ class Recorded:
 
 def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True, adjust=True, reset=False,
              refreshes=False, failures=False, slow=False, restart=False, claim=True, jitter=None, dispatch=(0.05, 2.5),
-             shared=True, down=(0.1, 0.1)):
+             shared=True, down=(0.1, 0.1), reply=(0.05, 0.6), unanswered=0.0):
     # Separate streams, so the control sees the same polls, charts and events as the adjusted run.
     rnd, times, wants, events, delays = (random.Random(f"{seed}:{part}")
                                          for part in ("optional", "poll", "want", "event", "delay"))
@@ -70,8 +72,9 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
     budget = new_budget()
     budget._born = START - 60
     sent = []       # every departure as the provider would see it, for an audit that never asks the limiter
+    over = []       # and the latest moment each of them can have arrived
     out = dict(checks=0, fits=0, late=0, waits=[], deferred=0, gave_up=0, denied=Counter(), starved=0, peak=Counter(), sent=sent,
-               gaps=[], restarted=[], uncertain=0, ages=Counter(), optional=0, refused=0, lost=[], positions=0)
+               gaps=[], over=over, restarted=[], uncertain=0, ages=Counter(), optional=0, refused=0, lost=[], positions=0)
     jitter = (0.5 if seed % 2 else 0.0) if jitter is None else jitter
     never = float("-inf")
     last = {SUMMARY: never, PENDING: never, CLOSED: never, LEDGERS: never}
@@ -93,6 +96,15 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
 
     retry = {}
 
+    def finish(landed, path):
+        """The reply starts a moment after the request left, or never does and we stop waiting."""
+        replies = random.Random(f"{seed}:{path}:{clock[0]}")        # the same for the same poll in the control
+        lost = replies.random() < unanswered
+        now, clock[0] = clock[0], clock[0] + (REPLY_SECONDS if lost else replies.uniform(*reply))
+        landed(not lost)
+        over.append(clock[0] + (TRAVEL_SECONDS if lost else 0))
+        clock[0] = now
+
     def ask(path, **kind):
         try:
             budget.reserve(path, **kind)
@@ -105,6 +117,9 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
             out["refused"] += bool(kind)
             return False
         sent.append((clock[0], path))
+        keys, at = (path, "*") + ("shadow_history",) * (clock[0] in budget._calls["shadow_history"]), clock[0]
+        budget._forget(keys, at)
+        finish(lambda replied: budget._over(keys, None, replied), path)
         for key in (path, "*"):
             out["peak"][key] = max(out["peak"][key], budget._used(key, clock[0]))
         out["optional"] += bool(kind)
@@ -143,7 +158,7 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
 
     while clock[0] < START + 60 * minutes:
         what = min(due, key=due.get)
-        now = clock[0] = due[what]
+        now = clock[0] = max(clock[0], due[what])       # the history pass below can wait past another event
         if what in ("poll", "refresh"):
             budget.set_fast_monitor(True, catchup=bool(imports), shadow=True)
             publish(now)
@@ -175,7 +190,7 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
             if due.pop("send", None):
                 change = None
             if shared:
-                budget.ledger = Recorded(sent, crash=now - sent[-1][0] < 0.6)
+                budget.ledger = Recorded(sent, over, crash=now - sent[-1][0] < 0.6)
                 out["uncertain"] += now - sent[-1][0] < 0.6
             out["restarted"].append(now)
             due["poll"] = max(due["poll"], now + events.uniform(*down))     # its due time is in the database
@@ -183,8 +198,9 @@ def schedule(seed, *, charts=0, imports=0, minutes=10, every=SEPARATE, near=True
         elif what == "send":
             # The change goes out over several seconds, as the adapter waits for replies and the next poll.
             path = change["paths"].pop(0)
-            with change["held"].send(path):
+            with change["held"].send(path) as land:
                 sent.append((now, path))
+                finish(land, path)
             if change["paths"]:
                 due[what] = now + delays.uniform(*dispatch)
             else:
@@ -233,6 +249,13 @@ def busiest(sent, path=None):
     return max((sum(1 for t in at if start <= t < start + 60) for start in at), default=0)
 
 
+def busiest_arrivals(sent, over, path=None):
+    """The worst the provider can have seen in any 60 seconds: every request whose arrival could fall into them."""
+    spans = [(at, end) for (at, p), end in zip(sent, over) if path in (None, p)]
+    left, gone = sorted(at for at, _ in spans), sorted(end for _, end in spans)
+    return max((bisect_left(left, start + 60) - bisect_left(gone, start) for start in gone), default=0)
+
+
 def summarize(schedules, **options):
     runs = [schedule(seed, **options) for seed in range(schedules)]
     waits = sorted(w for r in runs for w in r["waits"])
@@ -250,6 +273,8 @@ def summarize(schedules, **options):
                 poll_gap_worst=round(max(g for r in runs for g in r["gaps"]), 2),
                 ledger_gap_worst=round(max(r["ages"][LEDGERS] for r in runs), 1),
                 sent_worst=max(busiest(r["sent"]) for r in runs), sent_worst_positions=max(busiest(r["sent"], POS) for r in runs),
+                arrivals_worst=max(busiest_arrivals(r["sent"], r["over"]) for r in runs),
+                arrivals_worst_positions=max(busiest_arrivals(r["sent"], r["over"], POS) for r in runs),
                 peak_positions=peak[POS], peak_total=peak["*"], optional=total("optional"))
 
 

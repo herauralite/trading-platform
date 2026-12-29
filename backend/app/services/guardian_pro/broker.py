@@ -147,7 +147,7 @@ class Broker:
                  "Invalid Match-Trader token.")
         self._http = httpx.AsyncClient(
             base_url=client.BASE_URL, follow_redirects=False, verify=True,
-            timeout=httpx.Timeout(3.0), transport=transport,
+            timeout=httpx.Timeout(3.0), transport=transport or client.direct_transport(),
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json",
                      "Cache-Control": "no-store", "Accept-Encoding": "identity"},
         )

@@ -17,6 +17,7 @@ import pytest
 from app.services.guardian_pro import broker as adapter, live, policy
 from app.services.guardian_pro.broker import BrokerError
 from app.services.matchtrader_api import ratelimit as rl
+from app.services.matchtrader_api.request_ledger import TRAVEL_SECONDS
 from app.services.matchtrader_api.reservation import ReservationError
 from tests.shared_count import install
 from tests.stress_shared_stop import EPOCH, VirtualLoop
@@ -314,7 +315,8 @@ def test_cancelling_at_any_stage_counts_exactly_what_left(play, stage):
         assert max(Counter(p for _, p in w.sent).values()) == 1
         at = w.loop.time()
         if stage in FIVE:
-            assert at - w.budget._calls["*"][-1] == 0   # its minute starts when we gave up, not when it left
+            # Its minute starts when it can have arrived at the latest, not when it left or when we gave up.
+            assert w.budget._calls["*"][-1] == pytest.approx(at + TRAVEL_SECONDS)
 
     play(scenario)
 

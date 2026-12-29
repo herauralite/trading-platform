@@ -4,6 +4,7 @@ The judge is the simulated provider's own log of what left us, and when. It neve
 """
 import asyncio
 from collections import Counter
+from contextlib import contextmanager, suppress
 from decimal import Decimal
 import json
 import os
@@ -18,6 +19,7 @@ import pytest
 from sqlalchemy import text
 
 from app.services.matchtrader_api import client as api, ratelimit as rl, request_ledger as rq
+from scripts.guardian_capacity_model import busiest_arrivals
 from tests.mt_fakes import TOKEN_A
 from tests.shared_count import Rows, install
 from tests.test_monitor_forecast import settle
@@ -189,16 +191,30 @@ class World:
     """Several processes of one account, one table, and the provider's log."""
     def __init__(self, loop, monkeypatch):
         self.loop, self.rows, self.sent = loop, install(monkeypatch, loop.time), []
+        self.over = []                          # the latest moment each of them can have arrived
 
     def process(self, skew=0.0):
         budget = rl.AccountRateBudget(clock=lambda: self.loop.time() + skew, account="a").share(self.rows)
         budget._born -= 60
         return budget
 
-    async def send(self, budget, path=POS, takes=0.0, **kind):
+    @contextmanager
+    def flight(self, path):
+        number, travel = len(self.sent), rq.TRAVEL_SECONDS
+        self.sent.append((self.loop.time(), path))
+        self.over.append(0.0)
+        try:
+            yield
+            travel = 0.0                        # answered, so it is there
+        finally:
+            self.over[number] = self.loop.time() + travel
+
+    async def send(self, budget, path=POS, takes=0.0, lost=None, **kind):
         async with budget.request(path, **kind):
-            self.sent.append((self.loop.time(), path))
-            await asyncio.sleep(takes)
+            with self.flight(path):
+                await asyncio.sleep(takes)
+                if lost:
+                    raise lost
 
     async def fill(self, budget, count=30):
         """Spend the whole minute."""
@@ -268,7 +284,11 @@ def test_a_crash_counts_what_was_in_flight_for_as_long_as_it_can_matter(world):
         await asyncio.sleep(61)
         await w.fill(second, 29)                                    # the settled ones are gone, this one is not
         await refused(w, second)
-        await asyncio.sleep(left + rq.LEAVE_SECONDS + rq.TRAVEL_SECONDS + 60 - w.loop.time())
+        await asyncio.sleep(1)
+        end = left + rq.LEAVE_SECONDS + rq.REPLY_SECONDS + rq.TRAVEL_SECONDS + 60
+        await asyncio.sleep(end - 0.2 - w.loop.time())              # it left 0.1 s before
+        assert second._used("*", w.loop.time()) == 30
+        await asyncio.sleep(0.2)
         assert second._used("*", w.loop.time()) == 29
         flight.cancel()
 
@@ -285,8 +305,8 @@ def test_a_held_change_is_visible_to_other_processes(world):
         await w.fill(second, 25)
         await refused(w, second)
         held.open()
-        with held.send("/v1/quotes"):
-            pass
+        with held.send("/v1/quotes") as land:
+            land()
         held.close()                                                # four never left
         await w.settle()
         assert w.rows.live().count("/v1/quotes") == 1 and len(w.rows.live()) == 26
@@ -302,7 +322,7 @@ def test_a_crash_with_a_change_held_keeps_its_room_until_nothing_of_it_can_arriv
         ready(first)
         held = first.claim_adjustment(CHANGE)
         assert await first.confirm(held)
-        end = w.loop.time() + rl.RESERVATION_SECONDS + rq.TRAVEL_SECONDS + 60
+        end = w.loop.time() + rl.RESERVATION_SECONDS + rq.REPLY_SECONDS + rq.TRAVEL_SECONDS + 60
         first.ledger._run = None                                    # any of the five may have left since
         second = w.process()
         await w.send(second)
@@ -486,10 +506,10 @@ def test_granted_and_cancelled_in_the_same_instant_is_given_back(world):
 def test_every_outcome_stays_counted_for_the_next_process(world, outcome):
     async def scenario(w):
         async def reply(request):
-            w.sent.append((w.loop.time(), request.url.path))
-            await asyncio.sleep(0.2)
-            if outcome == "timeout":
-                raise httpx.ReadTimeout("synthetic")
+            with w.flight(request.url.path):
+                await asyncio.sleep(0.2)
+                if outcome == "timeout":
+                    raise httpx.ReadTimeout("synthetic")
             return httpx.Response(outcome, json=dict(positions=[]), headers={"Retry-After": "40"} if outcome == 429 else {})
 
         async with api.MatchTraderApiClient(TOKEN_A, budget=w.process(), transport=httpx.MockTransport(reply)) as client:
@@ -569,13 +589,13 @@ def test_a_database_clock_set_back_cannot_block_an_account_for_long(world):
     world(scenario)
 
 
-@pytest.mark.parametrize("seed", range(60))
-def test_random_processes_never_exceed_the_minute(world, monkeypatch, seed):
-    """Restarts, crashes, overlaps, database faults, slow replies, cancellations and changes at once."""
+def chaos(monkeypatch, seed):
+    """Restarts, crashes, overlaps, database faults, slow or lost replies, cancellations and changes at once."""
     rnd = random.Random(seed)
     monkeypatch.setattr(rq.random, "uniform", random.Random(seed).uniform)
 
     async def scenario(w):
+        await asyncio.sleep(rnd.random())                           # not on a whole millisecond
         w.rows.fault = lambda kind: rnd.choice(("before", "after")) if rnd.random() < 0.04 else None
         w.rows.delay = lambda kind: (rnd.uniform(0, 0.05), rnd.uniform(0, 0.05)) if rnd.random() < 0.95 else (0, rnd.uniform(0, 4))
         end = w.loop.time() + 400
@@ -597,9 +617,10 @@ def test_random_processes_never_exceed_the_minute(world, monkeypatch, seed):
                     while True:
                         path = rnd.choice(rl.MONITOR_ROUND + (POS, POS))
                         try:
-                            await asyncio.wait_for(w.send(budget, path, rnd.uniform(0, 1.5), low_priority=path != POS and rnd.random() < 0.3),
+                            await asyncio.wait_for(w.send(budget, path, rnd.uniform(0, 1.5), rnd.random() < 0.03 and ConnectionError(),
+                                                          low_priority=path != POS and rnd.random() < 0.3),
                                                    rnd.choice((0.05, 5, 5, 5)))
-                        except (rl.BudgetExhausted, TimeoutError):
+                        except (rl.BudgetExhausted, TimeoutError, ConnectionError):
                             pass
                         await asyncio.sleep(rnd.uniform(0, 1.2))
 
@@ -617,9 +638,11 @@ def test_random_processes_never_exceed_the_minute(world, monkeypatch, seed):
                             for path in rl.STOP_IDENTITY[:2] + rl.STOP_SHARED:
                                 if rnd.random() < 0.1:
                                     break
-                                with held.send(path):
-                                    w.sent.append((w.loop.time(), path))
+                                with suppress(ConnectionError), held.send(path) as land, w.flight(path):
                                     await asyncio.sleep(rnd.uniform(0, 1))
+                                    if rnd.random() < 0.05:
+                                        raise ConnectionError
+                                    land()
                                 await asyncio.sleep(rnd.uniform(0, 4))
                         except Exception as exc:
                             assert "covered" in str(exc) or "already" in str(exc), repr(exc)
@@ -639,12 +662,19 @@ def test_random_processes_never_exceed_the_minute(world, monkeypatch, seed):
         await asyncio.gather(*(life(n) for n in range(rnd.randint(1, 3))))
         assert len(w.sent) > 60
         assert busiest(w.sent) <= 30 and busiest(w.sent, POS) <= 14
+        # Even if every one of them arrived at the worst moment it could have.
+        assert busiest_arrivals(w.sent, w.over) <= 30 and busiest_arrivals(w.sent, w.over, POS) <= 14
         # And nothing is stuck once everybody has stopped.
         w.rows.fault, w.rows.delay = lambda kind: None, lambda kind: (0, 0)
-        await asyncio.sleep(rl.BATCH_SECONDS + rq.TRAVEL_SECONDS + 61)
+        await asyncio.sleep(rl.BATCH_SECONDS + rq.UNCERTAIN_SECONDS + 61)
         assert not w.rows.live()
 
-    world(scenario)
+    return scenario
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_random_processes_never_exceed_the_minute(world, monkeypatch, seed):
+    world(chaos(monkeypatch, seed))
 
 
 def test_whole_account_hours_with_restarts_stay_under_our_own_ceilings():
@@ -653,6 +683,7 @@ def test_whole_account_hours_with_restarts_stay_under_our_own_ceilings():
     out = stress.stress(6, 20, restarts=True)
     assert out["kills"] > 20 and out["overlaps"] > 20 and out["dispatched"] > 3
     assert out["busiest_minute"] <= 30 and out["busiest_minute_positions"] <= 14
+    assert out["possible_arrivals_in_a_minute"] <= 30 and out["possible_position_arrivals_in_a_minute"] <= 14
     assert out["worst_clean_gap_with_restarts"] < 15 and out["worst_clean_ledger_age"] < 60
     assert out["provider_429_without_other_clients"] == 0
 
@@ -663,4 +694,5 @@ def test_a_restart_costs_no_more_than_one_late_poll(load):
     from scripts import guardian_capacity_model as model
     out = model.summarize(30, restart=(60, 150), **load)
     assert out["sent_worst"] <= 30 and out["sent_worst_positions"] <= 14
+    assert out["arrivals_worst"] <= 30 and out["arrivals_worst_positions"] <= 14
     assert out["poll_gap_worst"] < 8 and out["ledger_gap_worst"] < 60

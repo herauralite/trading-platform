@@ -14,6 +14,7 @@ budget counts its own process only.
 """
 from __future__ import annotations
 
+from bisect import insort
 from copy import deepcopy
 import os
 import random
@@ -24,7 +25,7 @@ from contextlib import asynccontextmanager, suppress
 from app.services.matchtrader_api import config
 from app.services.matchtrader_api.monitor_schedule import MonitorSchedule, WAKE_SECONDS
 from app.services.matchtrader_api.position_feed import PositionFeed
-from app.services.matchtrader_api.request_ledger import LEAVE_SECONDS, RequestLedger, Unavailable
+from app.services.matchtrader_api.request_ledger import LEAVE_SECONDS, TRAVEL_SECONDS, UNCERTAIN_SECONDS, RequestLedger, Unavailable
 from app.services.matchtrader_api.reservation import Reservation
 
 ENDPOINT_LIMITS_PER_MINUTE = {
@@ -100,7 +101,7 @@ class _Window:
         if not self._room(path, at):
             return False
         for key in (path, "*"):
-            self._calls[key].append(at)
+            insort(self._calls[key], at)        # a request without a reply can count for longer than this one
         return True
 
     def hold(self, path) -> bool:
@@ -142,25 +143,19 @@ class AccountRateBudget:
     @asynccontextmanager
     async def request(self, path: str, *, low_priority: bool = False, live: bool = False):
         """Admit one read, record it for every process, and yield the moment it leaves. Leave the block when
-        the reply starts. An error, a timeout or a cancellation inside it still counts as sent."""
+        the reply starts. After an error, a timeout or a cancellation inside it, it may still be on its way."""
         kind = dict(low_priority=low_priority, live=live)
-        if self.ledger is None:
-            self.reserve(path, **kind)
-            yield self._clock()
-            return
         ledger, admitted = self.ledger, {}
 
         def prepare():
             before, history, again = self._primary_at.get(path), len(self._calls["shadow_history"]), path in self._put_off
             self.reserve(path, **kind)
-            admitted.update(at=self._calls["*"][-1], before=before, again=again, key=ledger.admitted(path),
+            admitted.update(at=self._calls["*"][-1], before=before, again=again, key=ledger and ledger.admitted(path),
                             keys=(path, "*") + ("shadow_history",) * (len(self._calls["shadow_history"]) > history))
 
         def undo():
             ledger.unsent([admitted["key"]])
-            for key in admitted["keys"]:
-                with suppress(ValueError):
-                    self._calls[key].remove(admitted["at"])
+            self._forget(admitted["keys"], admitted["at"])
             if not (low_priority or live):
                 if admitted["again"]:
                     self._put_off.add(path)
@@ -169,22 +164,42 @@ class AccountRateBudget:
                 else:
                     self._primary_at[path] = admitted["before"]
 
-        await self._commit(path, prepare, undo)
+        if ledger is None:
+            prepare()
+        else:
+            await self._commit(path, prepare, undo)
         now = self._clock()
         if now - admitted["at"] >= LEAVE_SECONDS:
             undo()
             raise CountUnavailable(path, config.FAST_OPEN_SECONDS)
         # It leaves now, not when it was admitted. Nothing below waits before the caller sends it.
-        for key in admitted["keys"]:
-            with suppress(ValueError):
-                self._calls[key].remove(admitted["at"])
-            self._calls[key].append(now)
+        self._forget(admitted["keys"], admitted["at"])
+        self._count(admitted["keys"], now)
         if not (low_priority or live):
             self._primary_at[path] = now
+        replied = False
         try:
             yield now
+            replied = True
         finally:
-            ledger.answered(admitted["key"])
+            self._forget(admitted["keys"], now)
+            self._over(admitted["keys"], admitted["key"], replied)
+
+    def _count(self, keys, at) -> None:
+        for key in keys:
+            self._calls[key].append(at)
+
+    def _forget(self, keys, at) -> None:
+        for key in keys:
+            with suppress(ValueError):
+                self._calls[key].remove(at)
+
+    def _over(self, keys, entry, replied) -> None:
+        """It is out of our hands. Count it here and everywhere from the latest moment it can have arrived."""
+        arrived = self._clock() + (0.0 if replied else TRAVEL_SECONDS)
+        self._count(keys, arrived)
+        if entry and self.ledger:
+            self.ledger.over(entry, arrived)
 
     async def confirm(self, held: Reservation) -> bool:
         """Record a reservation for every process before its first request. False if others left no room:
@@ -219,26 +234,32 @@ class AccountRateBudget:
         except Unavailable:
             raise CountUnavailable(path, config.FAST_OPEN_SECONDS) from None
 
-    async def charge(self, *paths) -> None:
+    async def charge(self, *paths):
         """Count requests of a person linking a key. They are few, and must not be refused for our own
-        polling, so everything else gives way to them instead."""
-        keys, stamps = [], []
+        polling, so everything else gives way to them instead. Call the result once they are over, with whether
+        every one was answered. Until then they count as if they were still on their way."""
+        charged = []
 
         def prepare():
+            at = self._clock() + LEAVE_SECONDS + UNCERTAIN_SECONDS
             for path in paths:
-                self._record(path)
-                stamps.append((path, self._calls["*"][-1]))
-                keys.append(self.ledger.admitted(path))
+                self._count((path, "*"), at)
+                charged.append((path, at, self.ledger.admitted(path)))
 
         def undo():
-            self.ledger.unsent(keys)
-            for path, at in stamps:
-                for key in (path, "*"):
-                    with suppress(ValueError):
-                        self._calls[key].remove(at)
-            keys.clear(), stamps.clear()
+            self.ledger.unsent([entry for _, _, entry in charged])
+            for path, at, _ in charged:
+                self._forget((path, "*"), at)
+            charged.clear()
+
+        def over(replied):
+            for path, at, entry in charged:
+                self._forget((path, "*"), at)
+                self._over((path, "*"), entry, replied)
+            charged.clear()
 
         await self._commit("*", prepare, undo)
+        return over
 
     def _still_fits(self, held) -> bool:
         """After learning of other processes' requests, with the reservation already counted."""
@@ -253,7 +274,7 @@ class AccountRateBudget:
     def _recent(self, path: str, now: float) -> list[float]:
         """When each request of the last minute stops counting, less a minute. Ours, then everybody's, in order."""
         own = [t for t in self._calls.get(path, ()) if now - t < WINDOW_SECONDS]
-        return sorted(own + self.ledger.others(path, now)) if self.ledger else own
+        return sorted(own + (self.ledger.others(path, now) if self.ledger else []))
 
     def _block(self, key: str, until: float) -> None:
         if until > self._blocked_until.get(key, 0.0):
@@ -268,15 +289,12 @@ class AccountRateBudget:
         self._catchup_until = self._clock()+45 if catchup else 0.0
 
     def _trim(self, path: str, now: float) -> deque:
-        calls = self._calls[path]
-        while calls and now - calls[0] >= WINDOW_SECONDS:
-            calls.popleft()
+        # Not in order: a request without a reply counts for longer than later ones.
+        calls = self._calls[path] = deque(t for t in self._calls[path] if now - t < WINDOW_SECONDS)
         return calls
 
     def _record(self, path: str) -> None:
-        now = self._clock()
-        for key in (path, "*"):
-            self._calls[key].append(now)
+        self._count((path, "*"), self._clock())
 
     def _pending(self) -> Counter:
         """Requests promised to a session or in flight. An expired promise can no longer be spent."""
@@ -351,7 +369,7 @@ class AccountRateBudget:
             # under the share cap. Bound both history endpoints together.
             history = self._trim("shadow_history", now)
             if len(history) >= 2:
-                raise BudgetExhausted(path, WINDOW_SECONDS - (now - history[0]))
+                raise BudgetExhausted(path, WINDOW_SECONDS - (now - min(history)))
         if now < self._catchup_until and (low_priority or live) and path in MARKET_READS:
             # Leave backfill room even if the user is watching a live chart. Execution reads are not
             # charts: capping them here refused every stop change for as long as an import ran.

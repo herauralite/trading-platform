@@ -4,14 +4,21 @@ One PostgreSQL row per broker account holds each request that can still count ag
 is written there BEFORE it leaves, so no other process, and no later one, can miss it. If the write fails or
 its result is unknown, nothing is sent.
 
-Every entry carries the moment it stops counting, on the database clock:
+Every entry carries the moment it stops counting, on the database clock and rounded up:
 
-  admitted   the latest it can leave, plus the longest it can travel, plus a minute
+  admitted   the latest it can leave, plus the longest we wait for a reply, plus the travel time, plus a minute
   held       the same, from the end of its reservation
-  answered   a minute after the answer, the failure or the cancellation
+  answered   a minute after the reply started. It had arrived by then
+  uncertain  no reply: an error, a timeout or a cancellation. It may still be on its way, so the travel time
+             and a minute from when we stopped
   not sent   removed, also after a write whose result was lost
 
 So a crash at any point leaves requests counted for longer, never for less. Nothing has to be cleaned up.
+
+What this guarantees is departures: no more than the ceiling in any minute, for processes that use this table,
+while the database clock is not set forward. When a request ARRIVES is only known once it is answered. For the
+rest TRAVEL_SECONDS is an assumption. client.py lets the kernel give up on undelivered data well within it, but
+nobody can bound how long the provider's own network holds a request it has already accepted.
 
 The row changes by compare-and-swap on its version. While one process uses an account, that is one short
 statement for each group of requests. A lost race loads the other side's entries and decides again.
@@ -34,9 +41,11 @@ logger = logging.getLogger("app.matchtrader_api")
 
 WINDOW_SECONDS = 60.0
 LEAVE_SECONDS = 5.0         # an admitted request is handed over within this, or not at all
-TRAVEL_SECONDS = 20.0       # longer than the HTTP clients spend on a connection plus sending
+REPLY_SECONDS = 20.0        # the HTTP clients stop waiting for a reply after this, so nothing is written later
+TRAVEL_SECONDS = 20.0       # assumed longest way to the provider after our last write. See the note above
 COMMIT_SECONDS = 2.5        # a slower database refuses the request. The next poll asks again
 SETTLE_SECONDS = 0.2        # answers that arrive together are written together
+UNCERTAIN_SECONDS = REPLY_SECONDS + TRAVEL_SECONDS
 LONGEST_SECONDS = 150.0     # no request counts for longer. Bounds the harm of a database clock set back
 LONGEST_PAUSE_SECONDS = 600.0
 ATTEMPTS = 6
@@ -56,6 +65,11 @@ _LOAD = """INSERT INTO mtapi_request_windows AS w (account, version, entries) VA
 _SAVE = """UPDATE mtapi_request_windows SET version = version + 1, entries = CAST(:entries AS jsonb), updated_at = clock_timestamp()
     WHERE account = :account AND version = :version
     RETURNING CAST(extract(epoch FROM clock_timestamp()) AS double precision)"""
+
+
+def _up(moment) -> float:
+    """To the millisecond, and always later: by one to two, which also covers every float error on the way back."""
+    return (math.floor(moment * 1000) + 2) / 1000
 
 
 class Unavailable(Exception):
@@ -95,21 +109,21 @@ class RequestLedger:
 
     # ── what this process adds ───────────────────────────────────────────────
     def admitted(self, path) -> str:
-        return self._add(path, self._budget._clock() + LEAVE_SECONDS + TRAVEL_SECONDS + WINDOW_SECONDS)
+        return self._add(path, self._budget._clock() + LEAVE_SECONDS + UNCERTAIN_SECONDS + WINDOW_SECONDS)
 
     def held(self, path, expires) -> str:
-        return self._add(path, expires + TRAVEL_SECONDS + WINDOW_SECONDS)
+        return self._add(path, expires + UNCERTAIN_SECONDS + WINDOW_SECONDS)
 
     def _add(self, path, until, kind="") -> str:
         key = uuid.uuid4().hex[:16]
         self._own[key] = (path, until, kind)
         return key
 
-    def answered(self, key) -> None:
-        """The outcome is known, or we stopped waiting. It cannot arrive later than now."""
+    def over(self, key, arrived) -> None:
+        """``arrived`` is the latest moment it can have reached the provider. Never earlier than a reply."""
         path, _, kind = self._own.get(key, (None, 0, ""))
         if path:
-            self._own[key] = (path, self._budget._clock() + WINDOW_SECONDS, kind)
+            self._own[key] = (path, arrived + WINDOW_SECONDS, kind)
             self._later()
 
     def unsent(self, keys) -> None:
@@ -244,7 +258,7 @@ class RequestLedger:
         clock = self._budget._clock
         now = clock()
         self._own, self._others = ({k: e for k, e in side.items() if e[1] > now} for side in (self._own, self._others))
-        entries = [[key, path, round(until + self._ahead, 3), kind] for key, (path, until, kind) in self._own.items()]
+        entries = [[key, path, _up(until + self._ahead), kind] for key, (path, until, kind) in self._own.items()]
         entries += [[key, path, end, kind] for key, (path, _, kind, end) in self._others.items()]
         released = set(self._released)
         row = await self._run(_SAVE, dict(entries=json.dumps(entries), version=self._version))

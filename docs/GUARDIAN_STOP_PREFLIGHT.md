@@ -107,10 +107,11 @@ nothing bounds when a request leaves. `reservation.py` replaces it. Every reques
 |---|---|---|
 | Held | Promised to one change, not sent | Never |
 | Flying | Handed to the HTTP client, outcome unknown | Never |
-| Stamped | Answered, failed, timed out or cancelled. Stamped at that moment | After 60 s |
+| Answered | The reply has started, so it had arrived | 60 s after the reply |
+| Uncertain | Failed, timed out or cancelled. It may still be on its way | 60 s after it can arrive, see below |
 
 So a request counts from before it leaves until a full minute after it can have arrived,
-however slow the commit, identity check, poll, consent or network was.
+however slow the commit, identity check, poll or consent was.
 
 - Only the budget issues a reservation: for one account, one ticket and one stop price. It opens
   once. A copy, a second adapter, another account or another price is refused before sending.
@@ -120,10 +121,64 @@ however slow the commit, identity check, poll, consent or network was.
 - A write is refused if its result could not be read back, for example while the provider has paused
   position reads. A write is never repeated.
 
-Worker reads, charts and imports are charged as they leave, with no wait in between. They age from
-departure, not from the reply, because stamping slow replies would refuse the next position poll.
-Network jitter can therefore bunch them at the provider by up to one request timeout. The 30% margin
-below each published limit covers that.
+Worker reads, charts and imports follow the same two last rows. They used to age from departure, which
+let slow replies and late arrivals bunch at the provider. See the cost below.
+
+### What is guaranteed, and what is assumed
+
+**Departures are guaranteed.** At most 30 requests and 14 position reads leave in any 60 seconds, over
+all processes that use the shared count, while the database clock is not set forward.
+
+**Arrivals are modelled.** We only learn that a request arrived from its reply.
+
+| Outcome | Latest arrival we count | Basis |
+|---|---|---|
+| Reply started | That moment | Certain |
+| No reply | 20 s after we stopped waiting | Assumption |
+| Process died | 5 s to leave, 20 s waiting for a reply, then 20 s | Assumption |
+
+With these moments, no minute can hold more than 30 arrivals, even if every request arrives at its worst
+one. That is a statement about the model, not about the provider.
+
+**The 20 seconds were not defensible as they stood.** The HTTP client limits each phase, not their sum:
+pool, connection, TLS and writing can take 5 seconds each, which used up all 20. And the kernel keeps
+resending after a cancellation, even after the process is gone. Measured on Linux with
+`scripts/measure_late_delivery.py`: with the network down for 22 seconds, a cancelled request arrived 26
+seconds after its cancellation. After 40 seconds down, one arrived 52 seconds after its process was killed.
+
+Three separate bounds now support them:
+
+- Both clients stop waiting after a total time: 20 seconds for reads, 5 for stop changes. Nothing is
+  written after that.
+- The kernel gives up on undelivered data after 10 seconds (`TCP_USER_TIMEOUT`). In the same test the
+  request then never arrived. Reads and stop changes connect directly, because a proxy would deliver on
+  its own schedule.
+- The other 10 seconds are margin.
+
+Still not covered: a request that the provider or something in between has accepted but not passed on, a network that
+holds a packet for longer, and a system without that kernel limit, where a warning is logged. The API
+offers nothing that could close this. It would need a request identifier with an expiry.
+
+### What the stricter count costs
+
+The same 100 ten-minute schedules, counted as before and as now. "Possible arrivals" puts every request at
+its worst moment.
+
+| Case | Changes made | Longest poll gap | Possible arrivals in a minute, all / positions |
+|---|---|---|---|
+| Quiet, replies in 0.05 to 0.6 s | 456 to 454 | 4.9 to 4.9 s | 30 / 14 to 29 / 14 |
+| Charts and imports | 375 to 356 | 4.9 to 4.9 s | 31 / 14 to 29 / 14 |
+| Restarts every 60 to 150 s | 352 to 329 | 7.2 to 7.8 s | 31 / 14 to 30 / 14 |
+| 1% of requests never answered | 456 to 386 | 4.9 to 11.8 s | 31 / 16 to 29 / 14 |
+| 5% never answered | 456 to 203 | 4.9 to 14.1 s | 34 / 19 to 29 / 14 |
+| Every reply takes 1 to 3 s | 456 to 33 | 4.9 to 6.0 s | 33 / 15 to 29 / 14 |
+
+- Fourteen polls 4.4 seconds apart take 61.6 seconds, so replies up to 1.6 seconds cost no poll. Slower
+  ones make about one poll a minute late by up to 1.6 seconds, and almost no stop change fits. It then
+  waits, or stops for review.
+- A lost reply takes one position slot for 80 seconds. Waiting for that reply already delays the poll by up
+  to 15 seconds in the worker, which this model leaves out.
+- No limit was raised and no freshness limit was relaxed. Data that becomes too old is refused as before.
 
 ### One count for every process
 
@@ -131,12 +186,14 @@ Counters used to live in memory, so a restart or an overlapping deployment began
 requests then left in one minute against our ceiling of 30, 16 of them position reads.
 
 `request_ledger.py` keeps one row per account in `mtapi_request_windows`. A request is written there
-**before** it leaves. Each entry carries the moment it stops counting, on the database clock:
+**before** it leaves. Each entry carries the moment it stops counting, on the database clock and rounded up
+by one to two milliseconds. Rounding to the nearest let a 31st request leave after 59.9998 seconds.
 
 | Entry | Counts until |
 |---|---|
-| Admitted, or held for a change | The latest it can leave, plus 20 s to arrive, plus 60 s |
-| Answered, failed, timed out or cancelled | 60 s after that moment |
+| Admitted, or held for a change | The latest it can leave, plus 20 s waiting, 20 s to arrive and 60 s |
+| Answered | 60 s after the reply |
+| Failed, timed out or cancelled | 20 s to arrive and 60 s, from when we stopped |
 | Never sent | Removed |
 | Provider pause (429, or none remaining) | The pause ends. A restart respects it for up to 10 minutes |
 
@@ -151,8 +208,9 @@ requests then left in one minute against our ceiling of 30, 16 of them position 
 - The row holds a digest of the account, never the login.
 
 After a restart a position poll can find no room. It is then asked again as soon as there is some,
-and other reads no longer wait for it. In 450 modelled restarts that delayed 27 polls, and the
-longest gap was 7.2 seconds instead of 4.9. Ledgers stayed below 56 seconds.
+and other reads no longer wait for it. In 450 modelled restarts that delayed 49 polls, and the
+longest gap was 7.8 seconds instead of 4.9. Ledgers stayed below 60 seconds there. In the randomized
+stress run they reached 64 during restarts, where the entry guard refuses until the next read.
 
 **Limits.** During the first deployment the old version still runs without the shared count. A
 database clock that jumps forward, as after a failover, can end entries early by that much. Each
@@ -161,7 +219,7 @@ fast account adds about 33 short statements a minute.
 **A read our own limiter put off is not a failed sync.** It was recorded as one, which paused a live
 watch at once, muted loss check-ins and delayed the retry by 29 seconds. A ledger reading could then
 reach 65 seconds, past the 60 the entry guard accepts. Now nothing is recorded and the next poll asks
-again. The worst age in the same runs is 55 seconds. Equity, orders and repeated reads leave
+again. The worst age in the same runs is just under 60 seconds, once in 2,000 schedules. Equity, orders and repeated reads leave
 room for position polls. Data still goes stale by age, and a refusal by the provider still counts.
 
 ## Forecast and position priority
@@ -186,11 +244,11 @@ separate-read path for slower polling uses the same forecast.
 | Live interval | Changes made / abandoned after 90 s | Median wait |
 |---|---|---|
 | 10, 15, 18 s | 0 / 290 | none fit |
-| 20 s | 44 / 250 | 42 s |
-| 25 s | 282 / 80 | 38 s |
-| 29 s | 443 / 12 | 20 s |
-| 30 s (default), 60 s | 456 / 9 | 13 s |
-| 30 s with charts and imports | 373 / 29 | 26 s |
+| 20 s | 38 / 256 | 45 s |
+| 25 s | 262 / 88 | 41 s |
+| 29 s | 429 / 13 | 21 s |
+| 30 s (default), 60 s | 454 / 7 | 16 s |
+| 30 s with charts and imports | 356 / 37 | 27 s |
 
 100 quiet ten-minute schedules each, unless noted. Fewer fit than before the accounting fix, which
 used to assume that two of the five requests left at once. No position poll was lost, and the longest gap was 4.9

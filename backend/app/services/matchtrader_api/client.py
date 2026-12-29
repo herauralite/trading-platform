@@ -10,7 +10,9 @@ Hard guarantees enforced here, independent of what the token is permitted to do:
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import socket
 import time
 import logging
 from contextlib import nullcontext
@@ -20,6 +22,7 @@ import httpx
 
 from app.services.matchtrader_api import schemas
 from app.services.matchtrader_api.ratelimit import AccountRateBudget
+from app.services.matchtrader_api.request_ledger import REPLY_SECONDS
 
 logger = logging.getLogger("app.matchtrader_api")
 
@@ -33,7 +36,23 @@ ALLOWED_PATHS = frozenset({
 CANDLE_INTERVALS = ("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1")
 CANDLE_LIMIT_MAX = 750
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
-TIMEOUT = httpx.Timeout(connect=5.0, read=15.0, write=5.0, pool=5.0)
+TIMEOUT = httpx.Timeout(connect=5.0, read=15.0, write=5.0, pool=5.0)     # each phase. REPLY_SECONDS bounds them all
+# After a cancellation, and even after our process is killed, the kernel keeps resending what it was given: for
+# minutes by default. This is how long it may try. It must stay well under request_ledger.TRAVEL_SECONDS.
+UNDELIVERED_SECONDS = 10
+
+
+def direct_transport() -> httpx.AsyncBaseTransport:
+    """Straight to the broker, without a proxy that could deliver on its own schedule."""
+    options = []
+    try:
+        option = (socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, UNDELIVERED_SECONDS * 1000)
+        with socket.socket() as probe:
+            probe.setsockopt(*option)
+        options.append(option)
+    except (AttributeError, OSError):       # not Linux. Requests still work, only this bound is missing
+        logger.warning("matchtrader undelivered requests cannot be bounded on this system")
+    return httpx.AsyncHTTPTransport(verify=True, socket_options=options)
 
 
 class MatchTraderApiError(Exception):
@@ -100,7 +119,7 @@ class MatchTraderApiClient:
         self._budget = budget
         self.timings: list[tuple[str, float]] = []   # (path, seconds) per request: durations only, for pass metrics
         self._http = httpx.AsyncClient(
-            base_url=BASE_URL, timeout=TIMEOUT, follow_redirects=False, verify=True, transport=transport,
+            base_url=BASE_URL, timeout=TIMEOUT, follow_redirects=False, verify=True, transport=transport or direct_transport(),
             headers={"Accept": "application/json", "User-Agent": "TaliTrade-ReadOnly/1.0"},
         )
 
@@ -127,8 +146,9 @@ class MatchTraderApiClient:
         try:
             async with admitted as asked:
                 started = time.monotonic()
-                response = await self._http.send(request, stream=True)
-        except httpx.HTTPError as exc:
+                async with asyncio.timeout(REPLY_SECONDS):
+                    response = await self._http.send(request, stream=True)
+        except (httpx.HTTPError, TimeoutError) as exc:
             self.timings.append((path, time.monotonic() - started))
             raise TransientError(path, None, type(exc).__name__) from None
         try:

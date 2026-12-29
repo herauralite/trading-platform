@@ -20,7 +20,8 @@ import httpx
 
 from app.services.guardian_pro import broker as adapter, policy
 from app.services.matchtrader_api import client as reader, config, monitor_schedule, ratelimit, read_models
-from scripts.guardian_capacity_model import INTERVALS, live_interval
+from app.services.matchtrader_api.request_ledger import TRAVEL_SECONDS
+from scripts.guardian_capacity_model import INTERVALS, busiest_arrivals, live_interval
 from tests.mt_fakes import position
 from tests.shared_count import Rows
 from tests.test_pro_broker import SimulatedBroker
@@ -29,7 +30,8 @@ POS, SUMMARY, PENDING, CLOSED, LEDGERS = ratelimit.MONITOR_ROUND
 EPOCH = 1_800_000_000
 LIMITS = {"US30": (Decimal("0.25"), Decimal("2"))}
 PEAKS = ("worst_clean_gap", "worst_dispatch", "longest_wait", "busiest_minute", "busiest_minute_positions",
-         "worst_clean_ledger_age", "worst_clean_gap_with_restarts")
+         "worst_clean_ledger_age", "worst_clean_gap_with_restarts",
+         "possible_arrivals_in_a_minute", "possible_position_arrivals_in_a_minute")
 RULES = dict(policy.DEFAULTS, buffer=False, profit=False)
 
 
@@ -64,6 +66,7 @@ class Account:
         self.faulty = self.rnd.random() < 0.5
         self.total_limit = self.rnd.choice((40, 60, 120))
         self.writes, self.newest_list, self.revoked_at, self.departed = [], 0.0, None, []
+        self.left, self.over = [], []       # every departure, and the latest moment it can have arrived
 
     def _count(self, path):
         now = self.loop.time()
@@ -88,6 +91,18 @@ class Account:
             self.stats[name] = max(self.stats[name], sum(key in (None, p) for _, p in self.departed))
 
     async def handle(self, request):
+        """Answered requests had arrived by then. The others may still be on their way when we give up."""
+        number, travel = len(self.left), TRAVEL_SECONDS
+        self.left.append((self.loop.time(), request.url.path))
+        self.over.append(0.0)
+        try:
+            response = await self._handle(request)
+            travel = 0.0
+            return response
+        finally:
+            self.over[number] = self.loop.time() + travel
+
+    async def _handle(self, request):
         assert request.headers["Authorization"] == "Bearer " + self.token
         path, rnd = request.url.path, self.rnd
         self._audit("PATCH" if request.method == "PATCH" else path)
@@ -462,6 +477,8 @@ async def run_account(acc, minutes, out, restarts=False, shared=True):
 
     await asyncio.gather(*(asyncio.create_task(t()) for t in (market, person, outsider, processes)))
     out["shared_count_statements"] += rows.statements
+    for key, path in zip(PEAKS[-2:], (None, POS)):
+        out[key] = max(out[key], busiest_arrivals(acc.left, acc.over, path))
     for key in PEAKS[3:5]:
         out[key] = max(out[key], acc.stats.pop(key, 0))
     assert not budget._reservations and not +budget._flying, "a finished session left something behind"

@@ -83,7 +83,7 @@ async def test_worker_client_publishes_only_complete_unfiltered_positions():
 def test_open_position_cadence_leaves_room_without_losing_a_read(monkeypatch, charts, imports, every):
     monkeypatch.setenv(ratelimit.GLOBAL_PER_MINUTE_ENV, "30")
     out = model.summarize(12, charts=charts, imports=imports, every=every)
-    assert out["fits"] >= 40 and out["sent_worst"] <= 30 and out["lost_polls"] == 0 and out["poll_gap_worst"] <= 4.9
+    assert out["fits"] >= 35 and out["arrivals_worst"] <= 30 and out["arrivals_worst_positions"] <= 14 and out["sent_worst"] <= 30 and out["lost_polls"] == 0 and out["poll_gap_worst"] <= 4.9
     assert out["peak_positions"] <= 14 and out["peak_total"] <= 30
     assert out["wait_worst"] < live._DEFER.total_seconds() + 10     # the watch stops for review at that point
 

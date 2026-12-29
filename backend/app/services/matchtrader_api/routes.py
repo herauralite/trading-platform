@@ -111,12 +111,13 @@ async def _probe(token: str) -> dict:
             raise HTTPException(status_code=502, detail="Could not verify the token with Match-Trader right now.") from None
         capabilities["account"] = True
         host = _platform_host(details.platformUrl)
+        over = None
         if host:
             # The key names its account only in those two replies. Count them and the next five with the account's
             # own polling, which may already be running for a key that is being replaced.
             key = engine.account_key(dict(platform_host=host, external_login=account.login))
             try:
-                await ratelimit.budget_for(key).share(lambda: get_store().engine).charge(
+                over = await ratelimit.budget_for(key).share(lambda: get_store().engine).charge(
                     "/v1/platform-details", "/v1/account", *ratelimit.MONITOR_ROUND)
             except ratelimit.BudgetExhausted:
                 raise HTTPException(status_code=503, detail="Could not verify the token right now. Try again in a minute.") from None
@@ -130,6 +131,9 @@ async def _probe(token: str) -> dict:
         }
         # Side by side: on a slow link the verification time is one round trip, not five.
         answers = await asyncio.gather(*(call() for call in probes.values()), return_exceptions=True)
+        # Without a status there was no reply, and it may still be on its way.
+        if over:
+            over(not any(isinstance(answer, BaseException) and getattr(answer, "status", None) is None for answer in answers))
         for name, answer in zip(probes, answers):
             if not isinstance(answer, BaseException):
                 capabilities[name] = True

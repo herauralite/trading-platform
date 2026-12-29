@@ -61,19 +61,17 @@ class Reservation:
         budget._flying[path] += 1
         landed = False
 
-        def land():
+        def land(replied=True):
             nonlocal landed
             if not landed:
                 landed = True
                 budget._flying[path] -= 1
-                budget._record(path)
-                if entry:
-                    budget.ledger.answered(entry)
+                budget._over((path, "*"), entry, replied)
 
         try:
             yield land          # called when the reply starts, before its headers are read
         finally:
-            land()              # an error, a timeout or a cancellation may still have reached the provider
+            land(False)         # an error, a timeout or a cancellation. It may still be on its way
 
     def close(self) -> None:
         """Give back only what was never handed over. Safe to call twice and at any stage."""

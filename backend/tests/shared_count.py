@@ -5,6 +5,7 @@
 """
 import asyncio
 import json
+import math
 
 from app.services.matchtrader_api import request_ledger
 
@@ -22,7 +23,8 @@ class Rows:
         return self             # stands in for the engine getter
 
     def now(self):
-        return self.clock() + self.offset
+        """PostgreSQL's clock: whole microseconds since 1970, then a double."""
+        return math.floor((self.clock() + self.offset) * 1_000_000) / 1_000_000
 
     def live(self):
         """Entries that still count, by path."""
@@ -44,7 +46,7 @@ class Rows:
                 self.rows[params["account"]] = (row[0] + 1, params["entries"], self.now())
                 answer = (self.now(),)
         else:
-            answer = (row[0], row[1] if self.now() - row[2] < 600 else "[]", self.now())
+            answer = (row[0], row[1] if self.now() - row[2] <= 600 else "[]", self.now())
         if after:
             await asyncio.sleep(after)
         if fault == "after":
