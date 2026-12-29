@@ -10,7 +10,7 @@ from sqlalchemy import text
 from app.services.account_setup import routes as setup_routes
 from app.services.account_setup.store import SetupStore
 from app.services.matchtrader_api import progress as pg
-from tests.mt_fakes import TOKEN_A, TOKEN_B, closed, position
+from tests.mt_fakes import TOKEN_A, TOKEN_B, closed, count_settled, position
 from tests.test_history_import import rounds
 from tests.test_matchtrader_api_db import ALICE, BOB, P, auth, connect, ctx, pytestmark, q, run_db  # noqa: F401
 
@@ -238,6 +238,7 @@ def test_guardian_bundle_cost_in_disposable_postgres(ctx, monkeypatch, capsys):
                                NOW() - INTERVAL '2 days' - n * INTERVAL '1 second', '{}'::jsonb
                         FROM generate_series(1, :n) AS n
                     """), {"id": cid, "n": extra})
+            await count_settled()
             event.listen(engine, "before_cursor_execute", count_sql)
             event.listen(engine, "begin", count_begin)
             try:

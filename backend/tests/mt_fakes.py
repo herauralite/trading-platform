@@ -1,5 +1,6 @@
 """Shared test doubles for the Match-Trader API integration: a scripted fake broker served
 through httpx.MockTransport. No network access, no real credentials."""
+import asyncio
 import base64
 import itertools
 import json
@@ -131,3 +132,10 @@ def minute_passes():
     from app.services.matchtrader_api import ratelimit, request_ledger
     ratelimit._budgets.clear()
     request_ledger.NAMESPACE = f"{request_ledger.NAMESPACE.split(':')[0]}:{next(_minutes)}"
+
+
+async def count_settled():
+    """Wait until the shared request count has written its last answers, before counting database work."""
+    from app.services.matchtrader_api import ratelimit
+    writing = [b.ledger._task for b in ratelimit._budgets.values() if b.ledger and b.ledger._task]
+    await asyncio.gather(*writing, return_exceptions=True)
