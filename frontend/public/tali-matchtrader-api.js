@@ -621,11 +621,12 @@
     ledger_not_imported: 'cash history isn\u2019t imported back to the opening', ledger_importing: 'cash history is still importing', ledger_gaps: 'part of the cash history is missing',
     ledger_pending: 'cash history hasn\u2019t synced yet', ledger_not_permitted: 'this token can\u2019t read deposits and withdrawals', history_behind_balance: 'history is syncing behind the balance',
     ledger_truncated: 'too many cash entries to check here', trades_without_result: 'some trades have no result from the broker', opening_credit_unverified: 'the opening balance entry isn\u2019t identified',
+    fee_entries_unresolved: 'the fee breakdown could not be verified',
     unknown_entries: 'some balance entries aren\u2019t recognised' };
   function reconciliationText(rec, cur) {
     if (!rec || rec.broker_balance == null) return '';
     var head = 'Broker balance ' + formatMoney(rec.broker_balance, cur) + '; rebuilt from history ' + formatMoney(rec.reconstructed_balance, cur) +
-      (rec.adds_up ? ' (matches).' : ' (' + formatMoney(rec.difference, cur, { signed: true }) + ' unexplained).');
+      ((rec.fee_entries || {}).status === 'insufficient_evidence' ? ' before any unverified fees.' : rec.adds_up ? ' (matches).' : ' (' + formatMoney(rec.difference, cur, { signed: true }) + ' unexplained).');
     var gaps = (rec.gaps || []).map(function (g) { return RECON_GAP[g] || g; });
     var count = rec.trade_count ? ' ' + rec.trade_count.closed_entries + ' closed trade entries imported; the broker doesn\u2019t report a total to check them against.' : '';
     return head + (gaps.length ? ' Not reconciled: ' + gaps.join('; ') + '.' : rec.status === 'reconciled' ? ' Reconciled.' : '') + count;
