@@ -480,13 +480,24 @@ async def check():
         if not running(uid):
             continue
         try:
-            advisory = None
+            advisory = sample = active = None
+            from app.services import guardian_behavior as behavior
+            rules = behavior.settings()
 
             async def inspect_snapshot(conn, facts, report):
-                nonlocal advisory
+                nonlocal advisory, sample, active
                 candidate = await daily_watch(conn, uid, cid, report, facts.now, facts)
                 if candidate and candidate.source == "advisory":
                     advisory = candidate
+                    if rules and rules.connection == cid:
+                        from app.services import guardian_shadow
+                        active = guardian_shadow.session()
+                        if active:
+                            try:
+                                async with conn.begin_nested():
+                                    sample = await behavior.collect(conn, cid, facts, candidate)
+                            except Exception as exc:
+                                log.warning("Behavior snapshot unavailable (%s)", type(exc).__name__)
 
             report=await reader.read_owned_progress(cid,uid,tz="UTC",setup_enabled=True,
                                                     on_snapshot=inspect_snapshot)
@@ -497,6 +508,8 @@ async def check():
                 w=advisory
             if w and w.level:
                 await dispatch(bot,uid,cid,generation,w,report["currency"])
+            if sample and w is advisory and advisory:
+                await behavior.process(bot.engine, uid, cid, generation, advisory, sample, rules, active)
         except Exception as exc:
             log.warning("Account alert unavailable (%s)",type(exc).__name__)
 
@@ -508,3 +521,4 @@ async def run():
         except Exception as exc:
             log.warning("Account alert scan unavailable (%s)",type(exc).__name__)
         await asyncio.sleep(5)
+

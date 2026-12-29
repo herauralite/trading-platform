@@ -146,8 +146,9 @@ async def rearm(uid, number, sent):
             or type(number) is not int or number <= 0 or type(sent) is not int):
         return "No change. Check /guardian_status."
     async with bot.engine.begin() as conn:
-        if await guardian_shadow.rearm(conn, uid, _FRESH, active, number, sent):
-            return "Shadow proposals resumed. Simulation only. No trades changed."
+        warnings = []
+        if await guardian_shadow.rearm(conn, uid, _FRESH, active, number, sent, warnings=warnings):
+            return " ".join(["Shadow proposals resumed. Simulation only. No trades changed.", *warnings])
     return "No change. Check the latest stop and wait for a fresh sync before trying again."
 
 
@@ -176,8 +177,13 @@ async def command(uid, name, number):
         _samples.clear()
         if not fast:
             return "Regular sync restored. Open profit reminders off. Loss check-ins remain enabled."
+        from app.services import guardian_shadow
+        restart = ""
+        if guardian_shadow.session():
+            restart = (" After switching to regular sync, shadow proposals and behavioral alerts "
+                       "need a new shadow session even when fast mode resumes.")
         return ("Guardian fast mode on · 4.4s open / 6s flat position target. One reminder per position at first observed "
-                "positive net P&L. No orders changed. /guardian_slow for regular sync.")
+                "positive net P&L. No orders changed. /guardian_slow for regular sync." + restart)
     if name in ("/guardian_on", "/guardian_off", "/stop"):
         enabled = name == "/guardian_on"
         if enabled and not config.worker_enabled():
@@ -365,14 +371,19 @@ async def run():
         _wake = None
 
 
-_FRESH = """
+_LINKED = """
     FROM telegram_guardian_pilot p JOIN mtapi_connections c ON c.user_id=p.user_id
     JOIN mtapi_sync_state s ON s.connection_id=c.id AND s.resource='positions'
     WHERE p.user_id=:u AND p.fast_since IS NOT NULL AND p.enabled_since IS NOT NULL
-      AND c.status='active' AND c.disconnected_at IS NULL AND s.last_error_code IS NULL
+      AND c.status='active' AND c.disconnected_at IS NULL
+"""
+_POSITION_FRESH = """s.last_error_code IS NULL
       AND s.snapshot_at BETWEEN greatest(p.fast_since,now()-interval '10 seconds') AND now()
       AND s.last_success_at IS NOT NULL
 """
+
+
+_FRESH = _LINKED + " AND " + _POSITION_FRESH
 
 
 async def monitor_open(uid):
@@ -456,3 +467,4 @@ async def _profit(uid, row):
             await conn.execute(text("""UPDATE telegram_guardian_pilot SET
                 profit_ms=CAST(extract(epoch FROM clock_timestamp()-CAST(:sample AS timestamptz))*1000 AS integer)
                 WHERE user_id=:u"""), dict(u=uid,sample=claimed["snapshot_at"]))
+

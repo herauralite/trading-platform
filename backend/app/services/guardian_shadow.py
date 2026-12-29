@@ -9,6 +9,7 @@ from decimal import Decimal, localcontext
 
 from sqlalchemy import text
 
+from app.services import guardian_behavior as behavior
 from app.services.guardian_pro import policy
 from app.services.matchtrader_api.risk_snapshot import firm
 
@@ -25,7 +26,20 @@ def session():
         return suffix, int(start)
 
 
+async def _journal(conn, operation):
+    """Optional advisory history must not roll back the original shadow action."""
+    try:
+        async with conn.begin_nested():
+            await operation()
+        return True
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Shadow history unavailable (%s)", type(exc).__name__)
+        return False
+
+
 async def setup(conn):
+    if os.getenv(FLAG) and behavior.settings():
+        await _journal(conn, lambda: behavior.setup(conn))
     if os.getenv(FLAG):
         await conn.execute(text("""CREATE TABLE IF NOT EXISTS telegram_guardian_shadow (
             user_id TEXT PRIMARY KEY, started BIGINT NOT NULL, binding TEXT NOT NULL,
@@ -105,7 +119,7 @@ def advance(rows, old, now):
     return book, lines, False
 
 
-async def rearm(conn, uid, fresh, active, number, sent):
+async def rearm(conn, uid, fresh, active, number, sent, *, warnings=None):
     # Serialize with scan and opt-outs. Only accept a command newer than the
     # last observed change, against the same consent, link and fresh snapshot.
     args = dict(u=uid, suffix=active[0], start=active[1], n=number)
@@ -127,6 +141,12 @@ async def rearm(conn, uid, fresh, active, number, sent):
           AND CAST(book->>'_paused' AS double precision)<:sent
         RETURNING 1"""), dict(args, binding=binding, stamp=scope["snapshot_at"], sent=sent))
     if changed:
+        rules = behavior.settings()
+        if rules and rules.connection == scope["id"]:
+            recorded = await _journal(conn, lambda: behavior.record(conn, behavior.binding(uid, scope["id"], scope["generation"], active[1]),
+                                  f"rearm:{number}", behavior.Decision("rearmed", scope["snapshot_at"], {})))
+            if not recorded and warnings is not None:
+                warnings.append("Decision history unavailable for this update.")
         await conn.execute(text("UPDATE telegram_guardian_pilot SET last_command=:n WHERE user_id=:u"), args)
     return bool(changed)
 
@@ -138,7 +158,7 @@ def pause_message(suffix):
             "to resume proposals. No trades changed.")
 
 
-async def scan(conn, uid, fresh, active):
+async def scan(conn, uid, fresh, active, *, receipts=None):
     suffix, start = active
     args = dict(u=uid, suffix=suffix, start=start)
     # Lock the consent row first so concurrent scans cannot send duplicate steps.
@@ -185,7 +205,24 @@ async def scan(conn, uid, fresh, active):
         SELECT 1 FROM mtapi_sync_state WHERE connection_id=:cid AND resource='positions'
         AND snapshot_at=:stamp AND last_error_code IS NULL"""), dict(cid=scope["id"], stamp=stamp)):
         return
+    rows = list(rows)
     book, lines, paused = advance(rows, old, time.time())
+    warning = ""
+    rules = behavior.settings()
+    if rules and rules.connection == scope["id"] and (rows or first or old.get("_levels")):
+        journal = behavior.binding(uid, scope["id"], scope["generation"], start)
+        key = "shadow:" + stamp.isoformat()
+
+        async def save_evidence():
+            evidence = observations(rows, old, book)
+            kind = "manual_pause" if paused else "proposal" if lines else "watch_started" if first else "observation"
+            await behavior.record(conn, journal, key, behavior.Decision(kind, stamp, {"positions": evidence}),
+                                  "pending" if first or paused or lines else "recorded")
+
+        if not await _journal(conn, save_evidence):
+            warning = "\nDecision history unavailable for this update."
+        elif receipts is not None:
+            receipts.append((journal, key))
     await conn.execute(text("""
         INSERT INTO telegram_guardian_shadow(user_id,started,binding,observed,book)
         VALUES (:u,:start,:binding,:stamp,CAST(:book AS jsonb))
@@ -193,7 +230,7 @@ async def scan(conn, uid, fresh, active):
         observed=excluded.observed,book=excluded.book"""),
         dict(args, binding=binding, stamp=stamp, book=json.dumps(book)))
     if paused:
-        return pause_message(suffix), stamp, binding
+        return pause_message(suffix) + warning, stamp, binding
     if first or lines:
         body = "\n\n".join(lines[:12])
         if len(lines) > 12:
@@ -202,17 +239,18 @@ async def scan(conn, uid, fresh, active):
             body = "Watching fresh snapshots · 1R entry / 1.5R trail\n" + body
         msg = (f"🛡 Guardian · SIMULATION ONLY · •{suffix}\n{stamp:%H:%M:%S UTC}\n\n"
                f"{body.strip()}\n\nNo trades changed. /guardian_slow stops proposals.")
-        return msg, stamp, binding
+        return msg + warning, stamp, binding
 
 
 async def run(engine, uid, fresh, deliver, logger):
     active = session()
     if not active:
         return
+    receipts = []
     async with engine.begin() as conn:
         await conn.execute(text("SET LOCAL lock_timeout = '500ms'"))
-        notice = await scan(conn, uid, fresh, active)
-    if not notice or session() != active:
+        notice = await scan(conn, uid, fresh, active, receipts=receipts)
+    if not notice:
         return
     msg, stamp, binding = notice
     async with engine.connect() as conn:
@@ -220,6 +258,61 @@ async def run(engine, uid, fresh, deliver, logger):
             SELECT c.id,c.generation,p.fast_since """ + fresh + """
             AND right(c.external_login,4)=:suffix AND s.snapshot_at=:stamp"""),
             dict(u=uid, suffix=active[0], stamp=stamp))).mappings().one_or_none()
-    if scope and binding == digest(scope["id"], scope["generation"], scope["fast_since"], active[0]):
+    status = "superseded"
+    if (session() == active and scope
+            and binding == digest(scope["id"], scope["generation"], scope["fast_since"], active[0])):
         ms = await deliver(uid, msg)
-        logger.info("Guardian shadow Telegram %s", "accepted" if ms is not None else "unconfirmed")
+        status = "accepted" if ms is not None else "unconfirmed"
+        logger.info("Guardian shadow Telegram %s", status)
+    for journal, key in receipts:
+        try:
+            await behavior.finish(engine, journal, key, status)
+        except Exception as exc:
+            logger.warning("Shadow receipt unavailable (%s)", type(exc).__name__)
+
+
+def observations(rows, old, book):
+    """Paper evidence only. Keep provider identifiers out of the decision payload."""
+    evidence = []
+    peaks = book['_peak_r'] = {}
+    for pos in rows:
+        key = digest(pos["external_id"], pos["open_time"], pos["symbol"], pos["side"], pos["open_price"])
+        prior, current = old.get(key, {}), book.get(key, {})
+        stop, risk = current.get("stop"), current.get("risk")
+        mark, entry = pos["current_price"], pos["open_price"]
+        item = dict(position=key, symbol=pos["symbol"], side=pos["side"],
+                    mark=str(mark) if mark is not None else None, entry=str(entry),
+                    observed_stop=_levels(pos)[0], simulated_stop=stop)
+        levels = old.get("_levels", {}).get(digest(pos["external_id"]))
+        item.update(previous_stop=levels[0] if levels else None, initial_risk=risk, initial_stop=None)
+        if risk and entry and entry.is_finite():
+            item["initial_stop"] = str(entry - Decimal(risk) * (1 if pos["side"] == "BUY" else -1))
+        if "_paused" in book:
+            reason = "manual_pause"
+        elif pos["trailing_distance"]:
+            reason = "provider_trailing"
+        elif not re.fullmatch(r"[a-zA-Z0-9._-]{1,24}", pos["symbol"] or ""):
+            reason = "unsupported_symbol"
+        elif not pos["sl_price"] or not mark or not mark.is_finite() or not risk or not entry:
+            reason = "insufficient_data"
+        elif current.get("stopped"):
+            reason = "paper_stop_reached"
+        elif stop and (mark - Decimal(stop)) * (1 if pos["side"] == "BUY" else -1) <= 0:
+            reason = "target_past_price"
+        elif stop != prior.get("stop") and Decimal(stop) != pos["sl_price"]:
+            reason = "break_even" if Decimal(stop) == entry else "trail"
+        else:
+            reason = "no_adjustment"
+        item["reason"] = reason
+        if key in old.get("_peak_r", {}):
+            peaks[key] = old["_peak_r"][key]
+        if risk and mark and mark.is_finite() and entry and entry.is_finite():
+            gain = (mark - entry) * (1 if pos["side"] == "BUY" else -1)
+            item["observed_r"] = str(gain / Decimal(risk))
+            peaks[key] = str(max(Decimal(peaks.get(key, "0")), gain / Decimal(risk)))
+            item["break_even_threshold"] = gain >= Decimal(risk)
+            item["trail_threshold"] = gain * 2 >= Decimal(risk) * 3
+        item["peak_favorable_r"] = peaks.get(key)
+        evidence.append(item)
+    return evidence
+
