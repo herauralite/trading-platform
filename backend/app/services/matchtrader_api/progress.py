@@ -850,7 +850,7 @@ def reconcile(f: Facts, cash: Cash) -> dict:
     booked = [c for c in cash.unknown if not c.get("warning_only")]
     rebuilt = opening + flow_sum(deposits) + flow_sum(withdrawals) + flow_sum(booked) + trades_net
     diff = (f.balance - rebuilt) if f.balance is not None else None
-    adds_up = None if diff is None else abs(diff) <= TOLERANCE
+    adds_up = None if diff is None else abs(diff) < TOLERANCE
     coverage_gap = any(g for g in gaps if g not in ("unknown_entries", "opening_credit_unverified", "fee_entries_unresolved"))
     coverage_gap = coverage_gap or len(booked) != len(cash.unknown)
     status = "reconciled" if adds_up and not gaps else "mismatch" if adds_up is False and not coverage_gap else "incomplete"
@@ -879,6 +879,8 @@ def build(f: Facts, tz_name: str) -> dict:
     out["reconciliation"] = reconcile(f, cash_of(f, D((p.get("size") or {}).get("amount"))))
     if out["reconciliation"].get("fee_entries"):
         out["definitions"] = {**DEFINITIONS, "fee_entries": FEE_DEFINITION}
+    if out["reconciliation"]["status"] == "mismatch":
+        out["daily_pnl"].update(status="partial", coverage="gaps")
     if not f.setup_enabled:
         return out
     out["setup"] = "saved" if p.get("status") == "saved" else (p.get("status") or "new")
@@ -894,6 +896,12 @@ def build(f: Facts, tz_name: str) -> dict:
             key = "daily_loss_higher"
         # Explicit on every row: only a verified, fresh daily reference can ever feed an alert.
         r.setdefault("alert_eligible", False)
+        if out["reconciliation"]["status"] == "mismatch" and (
+            r["id"] in ("daily_loss", "overall_drawdown") or r.get("kind") == "target"
+        ) and r.get("status") != "unavailable":
+            unconfirm(r, "Imported history does not match the broker balance. Check missing or duplicate entries.")
+            r["alert_eligible"] = False
+            r["measurement_issue"] = "balance_mismatch"
         if r.get("dashboard_day"):
             out["definitions"] = {**out["definitions"], "dashboard_daily": "Current broker equity minus the daily threshold entered from FundingPips. Monitoring only. Expires at the earlier winter cutoff."}
             key = "dashboard_daily"
