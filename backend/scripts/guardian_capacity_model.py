@@ -54,6 +54,9 @@ class Recorded:
     def __deepcopy__(self, memo):
         return self
 
+    def fast(self, active):
+        """Nobody links a key in this model."""
+
     def others(self, path, now):
         return [end - 60 for p, end in self._ends if end > now and path in (p, "*")]
 

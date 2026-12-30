@@ -232,19 +232,36 @@ without a usable address, which still got all seven.
 
 A key names its account only in its first two replies. Until then it could be any account, so
 `enrollment.py` counts those two reads **for every account**, in one transaction and only if every account
-has room. The replies then move them to the right account, and the other five are added there or refused.
+has room. The replies then move them to the right account, and the others are added there or refused.
 
 | Step | What must have room | Otherwise |
 |---|---|---|
 | First two reads of a new key | Two requests on every account | 503, nothing sent |
 | Replacing a key | All seven on its account, two on every other | 503, nothing sent, the current key stays |
-| Five capability reads | The account the key turned out to belong to | 503 after two reads |
-| Key of another account | Two on that account. The five are not sent | 409, as before |
+| Four capability reads of a new key | The account it turned out to belong to | 503 after two reads |
+| Key of an account that is connected already, or of another account than claimed | Two on that account, nothing further | 409, as before |
+
+**Room means that no monitoring read of the next minute is lost**, positions, equity, orders, trades and
+ledgers, with two requests to spare. Codex showed that the first version only protected position polls, and only
+once it had seen six of them. Fourteen polls 4.4 seconds apart span 57.2 seconds, so with any other position read
+in that minute the last one finds no room. That happened for every number of polls from zero to five, for new,
+duplicate and replacement keys. Now:
+
+- **A new key never reads positions.** The first ordinary poll does. If the provider refuses it (403), the
+  connection becomes `forbidden` with `missing_capabilities:positions`, as it did at once before.
+- **A replacement still has to prove positions before the old key goes.** So it is refused while the account is
+  active and its owner has fast monitoring on, from before the first poll, with or without an open trade. The way
+  is to pause the connection, wait two minutes and replace the key. That also resumes it. The check then stands in
+  for the first poll, so the next one comes 4.4 seconds later.
+- **Fast monitoring is known, not guessed.** From the owner's stored consent, and from a mark the polling worker
+  keeps in the shared count from its first poll. The mark outlives a crash by up to 75 seconds.
+- Disconnecting needs no room and touches none of this.
 
 - A person waits up to 5 seconds for room.
-- No position poll is given up for this. **While a trade is open under fast monitoring, polls use every
-  position read, so a key cannot be linked or replaced.** In a model with one try every few minutes, ordinary
-  30 second accounts and fast accounts without a trade never refused one.
+- In a model with one try every few minutes, ordinary 30 second accounts could always replace their key, and
+  strangers could always link while another account had an open trade under full protection.
+- If somebody turns fast monitoring on, or presses resume, within three seconds of replacing a key, the
+  fourteenth poll can still come up to three seconds late.
 - One account without room refuses every new key, because the key could belong to it.
 - Keys that fail count for every account for a minute, 80 seconds without a reply. At most four such reads can
   be open for all people together. More bad keys are refused, and so are good ones until then. That bounds
@@ -252,7 +269,19 @@ has room. The replies then move them to the right account, and the other five ar
 - A crash or a closed page leaves them counted for their longest life, 105 to 150 seconds.
 - Each step locks all rows of `mtapi_request_windows` for a moment. Locally that took up to 17 ms for 200
   accounts and 180 ms for 2,000.
-- The limit has to be at least 7 for linking to work at all.
+- The limit has to be at least 6 for linking and 7 for replacing a key.
+
+Codex's comparison at the default interval, seeds 655 to 674, 15 minutes, three accounts, somebody linking every
+15 seconds. "Refused" counts accounts without injected faults:
+
+| | Without linking | Linking, `fa78d750` | Linking, now |
+|---|---|---|---|
+| Refused position polls | 0 | 6 | 0 |
+| Refused ledger reads | 0 | 31 | 1 |
+| Longest gap between polls | 4.7 s | 6.0 s | 4.7 s |
+| Oldest ledgers | 32.6 s | 60.6 s | 32.5 s |
+| Longest gap with restarts | 10.7 s | 10.7 s | 11.0 s |
+| Oldest ledgers with restarts | 36.7 s | 63.6 s | 43.9 s |
 
 `python -m tests.stress_shared_stop 60 60 linking` adds all of this to the restarts.
 `TALITRADE_LINK_SOAK_SECONDS=200 python -m pytest tests/test_link_accounting.py -k real_processes -s` does it with

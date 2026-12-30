@@ -24,7 +24,7 @@ from tests.test_matchtrader_api_db import ALICE, BOB, P, auth, connect, ctx, pyt
 
 POS = rl.POSITIONS
 KEY_A, KEY_B = "mtr.broker-one.example|700001", "mtr.broker-one.example|800002"
-LINK = Counter(enrollment.IDENTITY + enrollment.CAPABILITIES)
+LINK = Counter(enrollment.IDENTITY + enrollment.NEW_CAPABILITIES)
 
 
 @pytest.fixture
@@ -81,9 +81,10 @@ def test_reported_sequences_stay_within_the_limit(limited, operation):
         cid = await linked(c)
         if operation == "relink":
             codes = [(await connect(c)).status_code for _ in range(4)]
-            assert codes == [409, 409, 409, 503]
+            assert codes == [409, 409, 409, 409]                    # known to be taken after two reads each
+            assert Counter(p for _, p, *_ in c.broker.requests)[POS] == 0 and len(c.broker.requests) == 14
         else:
-            for _ in range(16):
+            while len(c.broker.requests) < 30:
                 await engine.sync_connection(c.store, cid, client_factory=c.factory, live=True, history=True)
             assert len(c.broker.requests) == 30
             assert (await rotate(c, cid, TOKEN_A)).status_code == 503
@@ -206,7 +207,7 @@ def test_a_replacement_needs_its_whole_room_before_the_first_request(limited):
 
     async def scenario():
         cid = await linked(c)
-        await spend(c, KEY_A, 17)             # 24 of 30: two would fit, seven do not
+        await spend(c, KEY_A, 18)             # 24 of 30: two would fit, seven do not
         sent = len(c.broker.requests)
         res = await rotate(c, cid, TOKEN_A)
         assert res.status_code == 503 and res.json()["detail"] == routes.BUSY_ACCOUNT and len(c.broker.requests) == sent
@@ -258,10 +259,10 @@ def test_a_replacement_given_up_halfway_stays_counted(limited, monkeypatch, stag
         await reached.wait()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        assert sum((await counted(c, KEY_A)).values()) == 14        # also the five that never left. Nobody can say so
+        assert sum((await counted(c, KEY_A)).values()) == 13        # also the five that never left. Nobody can say so
         assert min(sorted(await lifetimes(c, KEY_A))[-5:]) > 100
         with pytest.raises(rl.BudgetExhausted):
-            await spend(c, KEY_A, 17)
+            await spend(c, KEY_A, 18)
 
     run_db(c, scenario)
 
@@ -282,7 +283,7 @@ def test_nothing_leaves_unless_it_was_recorded(limited, monkeypatch, at):
         await c.store.ensure_schema()
         monkeypatch.setattr(enrollment, "transact", broken)
         assert (await connect(c)).status_code == (200 if at == 3 else 503)
-        assert len(c.broker.requests) == {1: 0, 2: 2, 3: 7}[at]
+        assert len(c.broker.requests) == {1: 0, 2: 2, 3: 6}[at]
         # What was sent is in the table, for its longest life.
         assert (await counted(c, rq.DISCOVERY if at == 2 else KEY_A)) == Counter(p for _, p, *_ in c.broker.requests)
 
@@ -489,7 +490,9 @@ async def main():
         return broker.handler(request)
     transport = httpx.MockTransport(handle)
     routes.make_client = lambda token: api.MatchTraderApiClient(token, transport=transport)
-    routes.get_store = lambda: SimpleNamespace(engine=engine)
+    async def nobody(*_):
+        return False
+    routes.get_store = lambda: SimpleNamespace(engine=engine, connected=nobody)
     async def poll(token):
         client = api.MatchTraderApiClient(token, budget=rl.budget_for(KEYS[token]).share(lambda: engine), transport=transport)
         reads = [client.positions, client.positions, client.account_summary, client.pending_orders]

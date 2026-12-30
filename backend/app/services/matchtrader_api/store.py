@@ -722,9 +722,29 @@ class SqlStore(FastOps):
                 await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "connection_changed"})
         return bool(result.rowcount)
 
+    async def connected(self, platform_host: str, external_login: str) -> bool:
+        """Whether anybody already has this account. The unique index still decides."""
+        return bool(await self._one("SELECT 1 FROM mtapi_connections WHERE platform_host = :h AND external_login = :l AND status <> 'disconnected' LIMIT 1",
+                                    {"h": platform_host, "l": external_login}))
+
+    async def fast_consent(self, user_id: str) -> bool:
+        """Whether this person's active accounts are polled at the fast pace, whatever has been polled so far. See guardian_state."""
+        from app.services.guardian_alerts import owner
+        if owner() != user_id or not (await self._one("SELECT to_regclass('telegram_guardian_pilot') IS NOT NULL AS there", {}))[0]["there"]:
+            return False
+        return bool(await self._one("SELECT 1 FROM telegram_guardian_pilot WHERE user_id = :u AND enabled_since IS NOT NULL AND fast_since IS NOT NULL", {"u": user_id}))
+
+    async def positions_refused(self, connection_id: int) -> bool:
+        """The provider does not permit position reads, and never answered one. Linking left that to the first poll."""
+        rows = await self._one("""SELECT 1 FROM mtapi_connections c WHERE c.id = :id AND c.status = 'active' AND c.capabilities->'positions' IS NULL
+            AND NOT EXISTS (SELECT 1 FROM mtapi_sync_state s WHERE s.connection_id = c.id AND s.resource = 'positions' AND s.last_success_at IS NOT NULL)""",
+                               {"id": connection_id})
+        return bool(rows) and await self.set_status(connection_id, "forbidden", "missing_capabilities:positions", only_from=("active",), cancel_requests=False)
+
     async def rotate_credential(self, connection_id: int, *, expected_owner: str, expected_generation: int,
                                 encrypt: Callable[[int], str], key_version: Callable[[str], str], token_hint: str, capabilities: dict,
-                                account_created_ms: int | None = None) -> dict:
+                                account_created_ms: int | None = None, first_poll_in: float = 0.0) -> dict:
+        """``first_poll_in``: the check just read positions. Under fast monitoring that read takes the place of a poll."""
         created_ms = plausible_creation_ms(account_created_ms)
         async with self.engine.begin() as conn:
             # A sync can populate the birth timestamp after the route's ownership
@@ -743,11 +763,12 @@ class SqlStore(FastOps):
                 SET generation = generation + 1, status = 'active', status_detail = NULL, token_hint = :hint,
                     account_created_at = COALESCE(account_created_at, to_timestamp(CAST(:created AS bigint) / 1000.0)),
                     capabilities = CAST(:caps AS jsonb), lease_owner = NULL, lease_expires_at = NULL,
-                    next_live_sync_at = NOW(), next_history_sync_at = NOW(), updated_at = NOW()
+                    next_live_sync_at = NOW() + make_interval(secs => CAST(:wait AS double precision)),
+                    next_history_sync_at = NOW() + make_interval(secs => CAST(:wait AS double precision)), updated_at = NOW()
                 WHERE id = :id AND user_id = :owner AND generation = :generation
                     AND status <> 'disconnected' RETURNING *
             """), {"id": connection_id, "owner": expected_owner, "generation": expected_generation,
-                   "hint": token_hint, "caps": json.dumps(capabilities), "created": created_ms})).mappings().first()
+                   "hint": token_hint, "caps": json.dumps(capabilities), "created": created_ms, "wait": first_poll_in})).mappings().first()
             if not row:
                 raise StaleWriter()
             blob = encrypt(connection_id)

@@ -164,13 +164,16 @@ def test_an_uncertain_request_does_not_keep_later_ones_counted(world):
     world(scenario)
 
 
-@pytest.mark.parametrize("answers,seconds", [([200] * 5, 60), ([200, 200, 403, 200, 500], 60), ([200, "lost", 200, 200, 200], 80)])
+@pytest.mark.parametrize("answers,seconds", [([200] * 4, 60), ([200, 403, 200, 500], 60), (["lost", 200, 200, 200], 80)])
 def test_linking_a_key_counts_until_its_requests_are_over(world, monkeypatch, answers, seconds):
     from fastapi import HTTPException
     from app.services.matchtrader_api import routes
 
+    async def nobody(*_):
+        return False
+
     async def scenario(w):
-        budget, left = w.process(), dict(zip(rl.MONITOR_ROUND, answers))
+        budget, left = w.process(), dict(zip(rl.MONITOR_ROUND[1:], answers))
 
         async def reply(request):
             path = request.url.path
@@ -179,13 +182,13 @@ def test_linking_a_key_counts_until_its_requests_are_over(world, monkeypatch, an
                 return httpx.Response(200, json=dict(platformUrl="https://count.example.com", brokerName="S"))
             if path == "/v1/account":
                 return httpx.Response(200, json=dict(login="1", accessRight="FULL", accountType="DEMO", currency="USD"))
-            assert len(w.rows.live()) == 7                          # all of them, before any of the five left
+            assert len(w.rows.live()) == 6                          # all of them, before any of the four left
             if left[path] == "lost":
                 raise httpx.ReadTimeout("synthetic")
             return httpx.Response(left[path], json={})
 
         monkeypatch.setattr(routes, "make_client", lambda token: api.MatchTraderApiClient(token, transport=httpx.MockTransport(reply)))
-        monkeypatch.setattr(routes, "get_store", lambda: SimpleNamespace(engine=w.rows))
+        monkeypatch.setattr(routes, "get_store", lambda: SimpleNamespace(engine=w.rows, connected=nobody))
         monkeypatch.setattr(routes.engine, "account_key", lambda connection: "a")
         with pytest.raises(HTTPException):                          # the empty bodies do not verify
             await routes._probe(TOKEN_A)
@@ -195,11 +198,11 @@ def test_linking_a_key_counts_until_its_requests_are_over(world, monkeypatch, an
         await w.send(after, "/v1/quotes")
         await w.send(budget, "/v1/quotes")
         await asyncio.sleep(over + seconds - 0.01 - w.loop.time())
-        # The first two were answered, so a lost one of the five does not make them count longer.
-        least = 5 if "lost" in answers else 7
+        # The first two were answered, so a lost one of the four does not make them count longer.
+        least = 4 if "lost" in answers else 6
         assert after._used("*", w.loop.time()) >= least and budget._used("*", w.loop.time()) >= least
         await asyncio.sleep(0.03)
-        assert after._used(POS, w.loop.time()) == budget._used(POS, w.loop.time()) == 0
+        assert after._used("/v1/ledgers", w.loop.time()) == budget._used("/v1/ledgers", w.loop.time()) == 0
 
     world(scenario)
 
@@ -215,7 +218,7 @@ def test_a_link_abandoned_halfway_counts_for_the_longest_life_of_its_requests(wo
         budget = polling if who == "the same process" else w.process()
         await asyncio.sleep(end - 0.1 - w.loop.time())
         await w.send(budget, "/v1/quotes")                          # reads the table here
-        assert budget._used("*", budget._clock()) == 6
+        assert budget._used("*", budget._clock()) == 5
         await asyncio.sleep(0.2)
         assert budget._used("*", budget._clock()) == 1
 

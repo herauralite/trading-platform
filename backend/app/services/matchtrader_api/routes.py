@@ -98,12 +98,16 @@ def _platform_host(platform_url: str | None) -> str | None:
 BUSY = "Could not verify the token right now. Try again in a minute."
 
 
-BUSY_ACCOUNT = ("Monitoring is using all requests this account allows right now. Your current key is unchanged and keeps "
-                "working. Try again later, for example when no trade is open.")
+BUSY_ACCOUNT = ("Monitoring needs every request this account allows right now. Your current key is unchanged and keeps "
+                "working. To replace it, pause this connection, wait two minutes and try again.")
 
 
 def _busy(account=False) -> HTTPException:
     return HTTPException(status_code=503, detail=BUSY_ACCOUNT if account else BUSY, headers={"Retry-After": "60"})
+
+
+def _taken() -> HTTPException:
+    return HTTPException(status_code=409, detail="This trading account is already connected. If it is yours, replace its token instead.")
 
 
 def _answered(answers) -> bool:
@@ -111,13 +115,14 @@ def _answered(answers) -> bool:
     return not any(isinstance(a, BaseException) and getattr(a, "status", None) is None for a in answers)
 
 
-async def _probe(token: str, claimed: dict | None = None) -> dict:
+async def _probe(token: str, claimed: dict | None = None, *, watched: bool = False) -> dict:
     """Validate a token with read-only calls and return the verified identity + capabilities.
 
     ``claimed`` is the connection whose token this should replace. No request leaves before it is counted for every
-    account it can belong to (see enrollment.py). A token of another account is refused after the first two."""
+    account it can belong to (see enrollment.py). A token of another account, or a new token for an account that is
+    already connected, is refused after the first two. ``watched``: polled at the fast pace, now or at any moment."""
     capabilities: dict[str, bool] = {}
-    room = enrollment.Enrollment(lambda: get_store().engine, engine.account_key(claimed) if claimed else None)
+    room = enrollment.Enrollment(lambda: get_store().engine, engine.account_key(claimed) if claimed else None, watched=watched)
     async with make_client(token) as client:
         try:
             await room.open()
@@ -152,8 +157,10 @@ async def _probe(token: str, claimed: dict | None = None) -> dict:
         if host is None:
             # Nobody's count to put more requests in, and such a connection is never synced.
             await room.close(True)
-        elif mismatch:
+        elif mismatch or claimed is None and await get_store().connected(host, account.login):
             await room.identified(engine.account_key(identity), more=False)
+            if not mismatch:
+                raise IdentityConflict()
         if mismatch:
             raise HTTPException(status_code=409, detail="That token belongs to a different trading account. Nothing was changed.")
         if host is None:
@@ -161,7 +168,7 @@ async def _probe(token: str, claimed: dict | None = None) -> dict:
         now_ms = int(time.time() * 1000)
         probes = {
             "summary": client.account_summary,
-            "positions": client.positions,
+            **({"positions": client.positions} if claimed else {}),        # a new one proves it with its first poll
             "pending_orders": client.pending_orders,
             "closed_positions": lambda: client.closed_positions(now_ms - 60_000, now_ms, limit=1),
             "ledgers": lambda: client.ledgers(now_ms - 60_000, now_ms, limit=1),
@@ -230,10 +237,14 @@ async def connect(body: TokenBody, principal: Principal = Depends(ingest_auth.re
         raise HTTPException(status_code=503, detail="New Match-Trader connections are not open on this server yet")
     _throttle(principal.user_id)
     started = time.monotonic()
-    probe = await _probe(token)
+    try:
+        probe = await _probe(token)
+    except IdentityConflict:
+        logger.warning("matchtrader connect conflict user=%s", principal.user_id)
+        raise _taken() from None
     verified = time.monotonic()
     identity, capabilities = probe["identity"], probe["capabilities"]
-    missing = [name for name in REQUIRED_CAPABILITIES if not capabilities.get(name)]
+    missing = [name for name in REQUIRED_CAPABILITIES if name != "positions" and not capabilities.get(name)]
     status, detail = "active", None
     if not probe["identity_verified"]:
         status, detail = "pending_review", "platform_identity_unverified"  # never synced, never linked
@@ -257,7 +268,7 @@ async def connect(body: TokenBody, principal: Principal = Depends(ingest_auth.re
             queue_first_sync=True, backfill_range=(cutoff - days * 86_400_000 - 1, cutoff + 1) if days else None)
     except IdentityConflict:
         logger.warning("matchtrader connect conflict user=%s", principal.user_id)
-        raise HTTPException(status_code=409, detail="This trading account is already connected. If it is yours, replace its token instead.") from None
+        raise _taken() from None
     stored = time.monotonic()
     timings = {"verify_seconds": round(verified - started, 3), "store_seconds": round(stored - verified, 3)}
     logger.info("matchtrader connection created id=%s user=%s status=%s verify_seconds=%s store_seconds=%s",
@@ -325,7 +336,9 @@ async def rotate(connection_id: int, body: TokenBody, principal: Principal = Dep
     connection = await _owned(store, connection_id, principal)
     token = _submitted_token(body)
     _throttle(principal.user_id)
-    probe = await _probe(token, connection)
+    # Its polls can use every position read from the next moment on, also before the first one was seen.
+    fast = config.worker_enabled() and await store.fast_consent(principal.user_id)
+    probe = await _probe(token, connection, watched=fast and connection["status"] == "active")
     identity = probe["identity"]
     if (identity["platform_host"], identity["external_login"]) != (connection["platform_host"], connection["external_login"]):
         raise HTTPException(status_code=409, detail="That token belongs to a different trading account. Nothing was changed.")
@@ -342,7 +355,8 @@ async def rotate(connection_id: int, body: TokenBody, principal: Principal = Dep
                                                 expected_generation=connection["generation"],
                                                 encrypt=_encryptor(token, principal.user_id, identity),
                                                 key_version=crypto.key_version_of, token_hint=crypto.mask_token(token), capabilities=probe["capabilities"],
-                                                account_created_ms=identity.get("account_created_ms"))
+                                                account_created_ms=identity.get("account_created_ms"),
+                                                first_poll_in=config.FAST_OPEN_SECONDS if fast else 0.0)
     except IdentityConflict:
         raise HTTPException(409, "The account opening time could not be verified. Nothing was replaced.") from None
     except StaleWriter:

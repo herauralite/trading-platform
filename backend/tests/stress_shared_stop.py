@@ -68,7 +68,7 @@ class Account:
         self.faulty = self.rnd.random() < 0.5
         self.total_limit = self.rnd.choice((40, 60, 120))
         self.writes, self.newest_list, self.revoked_at, self.departed = [], 0.0, None, []
-        self.login = "1"
+        self.login, self.fast = "1", True
         self.left, self.over = [], []       # every departure, and the latest moment it can have arrived
 
     def _count(self, path):
@@ -237,6 +237,7 @@ async def run_account(acc, minutes, out, restarts=False, shared=True, rows=None)
     snap = dict(at=0.0, rows=None)
     charts, imports, slow = rnd.random() < 0.5, rnd.random() < 0.4, rnd.random() < 0.2
     refreshes = rnd.random() < 0.3
+    acc.fast = not slow                 # the owner's consent, which the routes read from the database
     # Accounts where every request is ours and every reply is clean. Nothing may be lost there.
     clean = not (acc.faulty or acc.external or refreshes or slow)
     gap_key = "worst_clean_gap" if not restarts else "worst_clean_gap_with_restarts"
@@ -498,7 +499,10 @@ async def people(accounts, rows, rnd, end, out):
     by_token = {f"{a.token}{suffix}": a for a in accounts for suffix in ("", "-revoked")}
     kept = routes.make_client, routes.get_store, enrollment.transact
     routes.make_client = lambda token: reader.MatchTraderApiClient(token, transport=httpx.MockTransport(by_token[token].handle))
-    routes.get_store = lambda: SimpleNamespace(engine=rows)
+    async def connected(*_):
+        return rnd.random() < 0.5       # both kinds of link to an account that is being polled
+
+    routes.get_store = lambda: SimpleNamespace(engine=rows, connected=connected)
     enrollment.transact = lambda engine, work: engine.transact(work)
 
     async def person():
@@ -511,11 +515,13 @@ async def people(accounts, rows, rnd, end, out):
             claim = claimed and dict(platform_host="example.invalid", external_login=claimed.login)
             try:
                 # Some give up at a random moment, some processes die there. Neither says how its requests ended.
-                await asyncio.wait_for(routes._probe(token, claim), rnd.choice((rnd.uniform(0, 3), 60, 60, 60)))
+                await asyncio.wait_for(routes._probe(token, claim, watched=bool(claimed and claimed.fast)), rnd.choice((rnd.uniform(0, 3), 60, 60, 60)))
                 assert kind != "replace with a wrong key", "ownership was not checked"
                 out[f"{kind}: verified"] += 1
             except HTTPException as exc:
                 out[f"{kind}: {exc.status_code}"] += 1
+            except routes.IdentityConflict:
+                out[f"{kind}: 409"] += 1
             except TimeoutError:
                 out[f"{kind}: given up"] += 1
 

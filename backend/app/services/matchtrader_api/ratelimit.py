@@ -261,6 +261,8 @@ class AccountRateBudget:
         self._fast_until = self._clock()+10 if active else 0.0
         self._shadow_until = self._fast_until if shadow else 0.0
         self._catchup_until = self._clock()+45 if catchup else 0.0
+        if self.ledger:
+            self.ledger.fast(active)
 
     def _trim(self, path: str, now: float) -> deque:
         # Not in order: a request without a reply counts for longer than later ones.

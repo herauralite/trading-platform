@@ -146,7 +146,7 @@ def test_connect_rejects_bad_tokens_and_reports_missing_capabilities(ctx):
         res = await connect(ctx)
         body = res.json()["connection"]
         assert body["status"] == "forbidden" and body["status_detail"] == "missing_capabilities:closed_positions"
-        assert body["capabilities"]["closed_positions"] is False and body["capabilities"]["positions"] is True
+        assert body["capabilities"]["closed_positions"] is False and "positions" not in body["capabilities"]      # left to the first poll
         before = len(ctx.broker.requests)
         assert (await ctx.http.post(f"{P}/{body['id']}/sync", headers=auth(ALICE))).status_code == 409
         assert await worker.run_due_once(ctx.store, client_factory=ctx.factory) == 0

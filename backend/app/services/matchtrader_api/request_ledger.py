@@ -52,6 +52,8 @@ LONGEST_PAUSE_SECONDS = 600.0
 ATTEMPTS = 6
 NAMESPACE = "mtapi"
 DISCOVERY = "discovery"     # the row for keys whose account is not known yet. No account's name: those are hashes
+FAST = "fast"               # path and kind of the entry that says a worker polls this account at the fast pace
+FAST_SECONDS = 75.0         # it outlives a crash by this much, so the next worker finds its room still kept
 UNIDENTIFIED = "link:"      # how the ids of enrollment.py's entries start
 
 DDL = """CREATE TABLE IF NOT EXISTS mtapi_request_windows (
@@ -150,6 +152,17 @@ class RequestLedger:
         self._own = {k: e for k, e in self._own.items() if not (e[0] == key and e[2] == "pause")}
         self._add(key, until, "pause")
         self._later()
+
+    def fast(self, active: bool) -> None:
+        """Tell every process that this one polls the account at the fast pace, from its first poll."""
+        now = self._budget._clock()
+        mine = {k: until for k, (_, until, kind) in self._own.items() if kind == FAST}
+        if active and max(mine.values(), default=now) - now > FAST_SECONDS / 2:
+            return
+        self.unsent(mine)
+        if active:
+            self._add(FAST, now + FAST_SECONDS, FAST)
+            self._later()
 
     # ── what others added ────────────────────────────────────────────────────
     def others(self, path, now) -> list[float]:

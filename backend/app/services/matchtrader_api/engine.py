@@ -426,6 +426,9 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                     verdict = _request_verdict(into)
                     await finish_open_request(verdict["state"], verdict["detail"], verdict["resources"])
                     raise _Stop()
+                if into["positions"] == "forbidden" and await store.positions_refused(connection_id):
+                    await finish_open_request("failed", "forbidden", _request_verdict(into)["resources"])
+                    raise _Stop()
                 # Only accelerate after a confirmed open position. Flat or failed
                 # reads retain the pilot cadence. Never postpone a reset sample.
                 interval = config.live_interval_seconds() + live_jitter

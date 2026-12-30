@@ -120,7 +120,7 @@ def test_linking_a_key_counts_with_the_accounts_own_polling(ctx):
         await asyncio.sleep(0.3)
         (entries,), = await q(ctx, "SELECT entries FROM mtapi_request_windows WHERE account <> 'discovery'")
         entries = json.loads(entries) if isinstance(entries, str) else entries
-        assert Counter(e[1] for e in entries) == Counter(p for _, p, *_ in ctx.broker.requests) and len(entries) == 7
+        assert Counter(e[1] for e in entries) == Counter(p for _, p, *_ in ctx.broker.requests) and len(entries) == 6
 
     run_db(ctx, scenario)
 
