@@ -164,6 +164,28 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-29 · Week 8 launch review follow-up and private Telegram drill
+
+**Public launch and live execution remain NO-GO.** January 1 is a proposed read-only cohort milestone pending acceptance and founder approval. No change to Revision 2.1, live trading, billing or access.
+
+**Verified evidence**
+
+- GitHub main `2ebc901dd44654357899b2a0dd798850a1ea0a4e` passed all four push workflows. Vercel production `dpl_EvPtEcJKvt6tb6aA6GB9QeLWDaQY` and Railway app `eaaaa727` reported that commit during the review. Previous Railway deployment `7a45cb39` was rollback eligible. Inventory showed 13 backups. The Dec 24 isolated point-in-time recovery drill did not exercise application cutover.
+- [#370](https://github.com/herauralite/trading-platform/pull/370) at `58208369` is a backend-only draft on #369. Fifty focused tests passed. Offline replay used synthetic inputs. In a separate one-time transport check, Telegram accepted five TEST ONLY photos with the expected Open Guardian link in the private chat. Examples cover two losses, streak plus cap, two recovery givebacks and rapid reversal. No device or signed-in navigation result inferred. The initial empty service record and temporary sender were removed. Four original services remained, zero changes staged, app deployment unchanged. No broker or production database access by the sender.
+- Main's Guardian Pro permission check rejects identified FundingPips accounts and requires an operator record (`backend/app/services/guardian_pro/execution.py`, lines 34–55). No account approval variable was visible in the service names inventory. Runtime switch and halt values were not verified. Do not infer that every write path is off from a single control.
+- [#365](https://github.com/herauralite/trading-platform/pull/365) advanced to `79bf1483`. All six hosted workflows passed. Re-review expiry rounding and cancellation timing on this revision. Its arrival model assumes a 20-second bound after an unanswered request. Discard the earlier 6,576-admission figure. Simulations cannot establish provider-side conditional stop behavior.
+
+**Open release work**
+
+1. Freeze the proposed cohort commit, repeat alignment and document coordinated rollback with named operators.
+2. Founder to review and send the unsent provider inquiry. Require a tested atomic stop condition before considering writes.
+3. Independently review #364 and #365. Keep execution disabled and separate from pilot acceptance.
+4. Resolve missing-observation defaults in `extension/content.js` lines 228 and 284. Reconcile authenticated FundingPips readings and ledger history against source evidence (#202, #203, #173, #308).
+5. Verify runtime execution restrictions without disclosing secrets. Link dated removal evidence to both historical Neon credentials. Review conditional nonce validation at `backend/app/main.py` line 292 against #306.
+6. Record desktop, mobile, two-user ownership, private button navigation, delivery and opt-out results.
+7. Complete privacy, retention disclosures, terms and support procedures before inviting members.
+8. Reconcile roadmap drafts and identify exactly which features and accounts enter the cohort. Maintain separate founder decisions for payments and public access.
+
 ### 2026-12-28 · Codex follow-up on shared budgets, behavioral advice and retention
 
 **HOLD.** No merge, provider contact, production, frontend or execution changes. Review against [Claude's findings](docs/qa-evidence/2026-12-28-pr367-rereview.md).
