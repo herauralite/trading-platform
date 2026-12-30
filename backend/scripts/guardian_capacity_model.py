@@ -57,6 +57,10 @@ class Recorded:
     def fast(self, active):
         """Nobody links a key in this model."""
 
+    def handoff(self, now):
+        """Nor replaces one."""
+        return set()
+
     def others(self, path, now):
         return [end - 60 for p, end in self._ends if end > now and path in (p, "*")]
 

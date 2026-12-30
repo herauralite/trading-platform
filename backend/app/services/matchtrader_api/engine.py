@@ -433,7 +433,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 # reads retain the pilot cadence. Never postpone a reset sample.
                 interval = config.live_interval_seconds() + live_jitter
                 if fast:
-                    interval = config.FAST_OPEN_SECONDS if values.get("positions") else config.FAST_FLAT_SECONDS
+                    interval = budget.open_pace() if values.get("positions") else config.FAST_FLAT_SECONDS
                     refused = answers[[name for name, _ in wanted].index("positions")]
                     if isinstance(refused, ratelimit.BudgetExhausted):
                         # Our own count has no room, usually just after a restart. Poll as soon as it has.

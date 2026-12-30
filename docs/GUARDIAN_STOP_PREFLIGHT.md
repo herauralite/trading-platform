@@ -237,7 +237,7 @@ has room. The replies then move them to the right account, and the others are ad
 | Step | What must have room | Otherwise |
 |---|---|---|
 | First two reads of a new key | Two requests on every account | 503, nothing sent |
-| Replacing a key | All seven on its account, two on every other | 503, nothing sent, the current key stays |
+| Replacing a key | Two on every account, then its other five a few at a time on its own | 503, the current key stays |
 | Four capability reads of a new key | The account it turned out to belong to | 503 after two reads |
 | Key of an account that is connected already, or of another account than claimed | Two on that account, nothing further | 409, as before |
 
@@ -249,18 +249,15 @@ duplicate and replacement keys. Now:
 
 - **A new key never reads positions.** The first ordinary poll does. If the provider refuses it (403), the
   connection becomes `forbidden` with `missing_capabilities:positions`, as it did at once before.
-- **A replacement still has to prove positions before the old key goes.** So it is refused while the account is
-  active and its owner has fast monitoring on, from before the first poll, with or without an open trade. The way
-  is to pause the connection, wait two minutes and replace the key. That also resumes it. The check then stands in
-  for the first poll, so the next one comes 4.4 seconds later.
+- **A replacement proves positions beside the current key's polls.** See [below](#replacing-a-key-while-it-is-monitored).
 - **Fast monitoring is known, not guessed.** From the owner's stored consent, and from a mark the polling worker
   keeps in the shared count from its first poll. The mark outlives a crash by up to 75 seconds.
 - Disconnecting needs no room and touches none of this.
 
-- A person waits up to 5 seconds for room.
-- In a model with one try every few minutes, ordinary 30 second accounts could always replace their key, and
-  strangers could always link while another account had an open trade under full protection.
-- If somebody turns fast monitoring on, or presses resume, within three seconds of replacing a key, the
+- A person linking waits up to 5 seconds for room, one replacing a key up to 90.
+- In a model with one try every few minutes, strangers could always link while another account had an open trade
+  under full protection. While a key of that account is being replaced they may have to try again.
+- If somebody turns fast monitoring on, or presses resume, within three seconds of replacing the key of an account that was not polled, the
   fourteenth poll can still come up to three seconds late.
 - One account without room refuses every new key, because the key could belong to it.
 - Keys that fail count for every account for a minute, 80 seconds without a reply. At most four such reads can
@@ -271,10 +268,10 @@ duplicate and replacement keys. Now:
   accounts and 180 ms for 2,000.
 - The limit has to be at least 6 for linking and 7 for replacing a key.
 
-Codex's comparison at the default interval, seeds 655 to 674, 15 minutes, three accounts, somebody linking every
+Codex's comparison at the default interval at `3f5bfac7`, seeds 655 to 674, 15 minutes, three accounts, somebody linking every
 15 seconds. "Refused" counts accounts without injected faults:
 
-| | Without linking | Linking, `fa78d750` | Linking, now |
+| | Without linking | Linking, `fa78d750` | Linking, `3f5bfac7` |
 |---|---|---|---|
 | Refused position polls | 0 | 6 | 0 |
 | Refused ledger reads | 0 | 31 | 1 |
@@ -286,6 +283,65 @@ Codex's comparison at the default interval, seeds 655 to 674, 15 minutes, three 
 `python -m tests.stress_shared_stop 60 60 linking` adds all of this to the restarts.
 `TALITRADE_LINK_SOAK_SECONDS=200 python -m pytest tests/test_link_accounting.py -k real_processes -s` does it with
 real processes that are killed, against PostgreSQL.
+
+### Replacing a key while it is monitored
+
+At `3f5bfac7` an owner had to pause monitoring for two minutes first. Now the current key polls until the new one has
+proved everything, and then they are swapped.
+
+1. **Identity.** Two reads. A key of another account, another broker or a changed identity ends here.
+2. **Equity, orders, trades, ledgers.** Whenever the current key's reads leave room. Anything missing ends it here.
+3. **Positions, once.** Only for a key that has everything else.
+4. **The swap.** One transaction, between two polls, only if owner, generation and status are what they were. The next
+   poll comes when it was due and uses the new key. The generation rises, so everything bound to the old one is
+   fenced as before.
+
+Until step 4 the new key exists only in the memory of that request. A crash, a closed page or a restart at any point
+leaves the current key, and there is nothing to clean up.
+
+**Where the extra position read comes from.** Fourteen polls 4.4 seconds apart leave none. While a key is being
+replaced, a mark in the shared count makes workers poll every 4.8 seconds instead, and charts, imports and the extra
+trade reads wait. After that one more read fits. The mark ends by itself.
+
+**Why the new key does not do a scheduled poll.** That works and needs no extra read when the key is right. When it is
+not, the poll is gone and the current key cannot repeat it, because the fifteenth read finds no room. Measured with the
+real limiter: 8.8 seconds without positions after a refusal, and about 24 when the provider never answers. The side by
+side check costs 0.4 seconds a poll and depends on nothing the new key does.
+
+| If | Then |
+|---|---|
+| No safe moment within 90 seconds, or a pass holds the account for another 25 | 503, the current key stays |
+| Paused, disconnected or changed meanwhile | 409. Neither waits for the replacement, and both win |
+| The current key is rejected meanwhile | The new one no longer has to wait for its polls and takes over |
+| The connection was paused before | It gets the new key and **stays paused** |
+| The commit fails | The current key stays. If its reply is lost, the stored key is looked up and reported |
+| A Guardian simulation follows the account | 409. A new generation would end it silently |
+
+Same seeds (655 to 694, 15 minutes, three accounts), one person replacing the key of a monitored account every two to
+four minutes, no stop changes, charts, imports, faults and other clients at random:
+
+| | `3f5bfac7` | Now | With restarts, `3f5bfac7` | With restarts, now |
+|---|---|---|---|---|
+| Replaced / no room / provider fault | 0 / 219 / 0 | 74 / 82 / 8 | 0 / 219 / 0 | 78 / 80 / 9 |
+| Refused position polls | 4 | 4 | 60 | 64 |
+| Longest gap between polls | 6.5 s | 6.5 s | 10.2 s | 13.9 s |
+| Refused equity, orders, trades, ledgers | 4 | 24 | 38 | 103 |
+| Oldest ledgers | 32.9 s | 36.5 s | 37.0 s | 58.7 s |
+| Polls | 19,020 | 18,919 | 19,011 | 18,819 |
+| Busiest minute, all / positions | 30 / 14 | 30 / 14 | 30 / 14 | 30 / 14 |
+
+Refusals and ages count accounts without injected faults. A refused read is asked for again at the next poll.
+On an account with nothing else going on all 60 modelled starts succeeded, in 39 seconds at the median with an open
+trade and 61 without, never more than 62.
+
+- The poll gap during a replacement is 4.8 seconds instead of 4.4, until a minute after its position read.
+- A worker that crashes during a replacement finds one read less. That can add about four seconds to the gap.
+- With charts, imports and other clients busy, about half the attempts have to be repeated.
+- The browser waits for the answer. Whether every proxy on the way allows 90 seconds has not been checked. If one
+  gives up, the replacement still finishes or not on its own, and the page may report a failure that was none.
+- Warnings with buttons sent before the swap no longer accept a tap, and paper or live stop sessions need a new
+  start. Both are tied to the generation on purpose.
+- `python -m tests.stress_shared_stop 40 15 calm` runs this with stop changes, without restarts.
 
 ## Forecast and position priority
 

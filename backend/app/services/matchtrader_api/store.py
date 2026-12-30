@@ -36,6 +36,10 @@ class IdentityConflict(Exception):
     """The verified external account is already bound to a connection."""
 
 
+class PassRunning(Exception):
+    """A sync pass holds the account. Taking it away now would lose what that pass has just read."""
+
+
 class StaleWriter(Exception):
     """Generation, lease or status changed underneath this writer."""
 
@@ -743,14 +747,21 @@ class SqlStore(FastOps):
 
     async def rotate_credential(self, connection_id: int, *, expected_owner: str, expected_generation: int,
                                 encrypt: Callable[[int], str], key_version: Callable[[str], str], token_hint: str, capabilities: dict,
-                                account_created_ms: int | None = None, first_poll_in: float = 0.0) -> dict:
-        """``first_poll_in``: the check just read positions. Under fast monitoring that read takes the place of a poll."""
+                                account_created_ms: int | None = None, first_poll_in: float = 0.0, between_passes: bool = True) -> dict:
+        """Swap the key in one transaction. Until it commits the current one is in use, afterwards the new one.
+
+        An active account keeps its schedule, so its next poll comes when it was due and simply uses the new key.
+        ``between_passes``: refuse with PassRunning rather than cut a running pass off. Without it that pass is fenced.
+        A connection its owner paused stays paused. Anything else becomes active.
+        ``first_poll_in``: for one that was not polled. The check just read positions, in the place of its first poll."""
         created_ms = plausible_creation_ms(account_created_ms)
+        blob = encrypt(connection_id)
         async with self.engine.begin() as conn:
             # A sync can populate the birth timestamp after the route's ownership
             # read. Check under the row lock before touching credentials or leases.
             current = (await conn.execute(text("""
-                SELECT CAST(EXTRACT(EPOCH FROM account_created_at)*1000 AS BIGINT) AS created_ms
+                SELECT CAST(EXTRACT(EPOCH FROM account_created_at)*1000 AS BIGINT) AS created_ms, status,
+                       lease_owner IS NOT NULL AND lease_expires_at > NOW() AS leased
                 FROM mtapi_connections WHERE id=:id AND user_id=:owner AND generation=:generation
                   AND status <> 'disconnected' FOR UPDATE
             """), {"id": connection_id, "owner": expected_owner, "generation": expected_generation})).first()
@@ -758,27 +769,40 @@ class SqlStore(FastOps):
                 raise StaleWriter()
             if current.created_ms is not None and current.created_ms != created_ms:
                 raise IdentityConflict()
+            if current.leased and between_passes and current.status == "active":
+                raise PassRunning()
+            keep = current.status == "active" and not current.leased
             row = (await conn.execute(text("""
                 UPDATE mtapi_connections
-                SET generation = generation + 1, status = 'active', status_detail = NULL, token_hint = :hint,
+                SET generation = generation + 1, token_hint = :hint,
+                    status_detail = CASE WHEN status = 'paused' THEN status_detail END,
+                    status = CASE WHEN status = 'paused' THEN status ELSE 'active' END,
                     account_created_at = COALESCE(account_created_at, to_timestamp(CAST(:created AS bigint) / 1000.0)),
                     capabilities = CAST(:caps AS jsonb), lease_owner = NULL, lease_expires_at = NULL,
-                    next_live_sync_at = NOW() + make_interval(secs => CAST(:wait AS double precision)),
-                    next_history_sync_at = NOW() + make_interval(secs => CAST(:wait AS double precision)), updated_at = NOW()
+                    next_live_sync_at = CASE WHEN CAST(:keep AS boolean) THEN next_live_sync_at ELSE NOW() + make_interval(secs => CAST(:wait AS double precision)) END,
+                    next_history_sync_at = CASE WHEN CAST(:keep AS boolean) THEN next_history_sync_at ELSE NOW() + make_interval(secs => CAST(:wait AS double precision)) END,
+                    updated_at = NOW()
                 WHERE id = :id AND user_id = :owner AND generation = :generation
                     AND status <> 'disconnected' RETURNING *
             """), {"id": connection_id, "owner": expected_owner, "generation": expected_generation,
-                   "hint": token_hint, "caps": json.dumps(capabilities), "created": created_ms, "wait": first_poll_in})).mappings().first()
+                   "hint": token_hint, "caps": json.dumps(capabilities), "created": created_ms, "wait": first_poll_in, "keep": keep})).mappings().first()
             if not row:
                 raise StaleWriter()
-            blob = encrypt(connection_id)
             await conn.execute(text("""
                 INSERT INTO mtapi_credentials (connection_id, ciphertext, key_version, generation) VALUES (:id, :c, :k, :g)
                 ON CONFLICT (connection_id) DO UPDATE SET ciphertext = EXCLUDED.ciphertext, key_version = EXCLUDED.key_version,
                     generation = EXCLUDED.generation, created_at = NOW()
             """), {"id": connection_id, "c": blob, "k": key_version(blob), "g": row["generation"]})
-            await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "token_replaced"})
+            if not keep:        # otherwise a refresh somebody asked for is simply done with the new key
+                await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "token_replaced"})
             return dict(row)
+
+    async def holding(self, connection_id: int, ciphertext: str) -> dict | None:
+        """The connection if exactly this key is stored. The lock waits for a commit whose reply was lost."""
+        async with self.engine.begin() as conn:
+            row = (await conn.execute(text("SELECT * FROM mtapi_connections WHERE id = :id FOR UPDATE"), {"id": connection_id})).mappings().first()
+            stored = await conn.scalar(text("SELECT ciphertext FROM mtapi_credentials WHERE connection_id = :id"), {"id": connection_id})
+        return dict(row) if row and stored == ciphertext else None
 
     async def disconnect(self, connection_id: int) -> bool:
         """Stop syncing and delete the stored credential. Imported history is retained."""

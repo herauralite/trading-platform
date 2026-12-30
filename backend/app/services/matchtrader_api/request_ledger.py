@@ -54,6 +54,8 @@ NAMESPACE = "mtapi"
 DISCOVERY = "discovery"     # the row for keys whose account is not known yet. No account's name: those are hashes
 FAST = "fast"               # path and kind of the entry that says a worker polls this account at the fast pace
 FAST_SECONDS = 75.0         # it outlives a crash by this much, so the next worker finds its room still kept
+HANDOFF = "handoff"         # kind of the entry that says a replacement key is being checked: poll at the wider pace
+WAITING = "waiting"         # its path while reads are still to come: charts, imports and extra trade reads wait too
 UNIDENTIFIED = "link:"      # how the ids of enrollment.py's entries start
 
 DDL = """CREATE TABLE IF NOT EXISTS mtapi_request_windows (
@@ -169,6 +171,10 @@ class RequestLedger:
         """Their requests as local time stamps that leave the window when the entries end."""
         return [until - WINDOW_SECONDS for p, until, kind, _ in self._others.values()
                 if until > now and not kind and path in (p, "*")]
+
+    def handoff(self, now) -> set[str]:
+        """What replacements under way ask of this account's workers. Empty when there is none."""
+        return {path for path, until, kind, _ in self._others.values() if kind == HANDOFF and until > now}
 
     def paths(self) -> set[str]:
         return {p for p, _, kind, _ in self._others.values() if not kind}

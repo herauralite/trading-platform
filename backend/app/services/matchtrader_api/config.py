@@ -159,6 +159,8 @@ def lease_seconds() -> int:
 
 # Fast monitoring targets. The entry guard checks its freshness limits against these same numbers.
 FAST_OPEN_SECONDS, FAST_FLAT_SECONDS, FAST_FULL_SECONDS = 4.4, 6.0, 29
+HANDOFF_OPEN_SECONDS = 4.8      # while a replacement key is checked. Makes room for its one position read beside the current key's polls
+HANDOFF_SECONDS = 90.0          # longest a replacement waits for safe moments. Then the current key simply stays
 FAST_TRADES_SECONDS = 15        # guarded accounts, while the request budget has room: finds a trade opened and closed between two position reads
 FAST_ALLOWANCE_SECONDS = 3      # request time and worker wake-up
 

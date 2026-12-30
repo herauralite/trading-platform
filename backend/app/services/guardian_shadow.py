@@ -25,6 +25,12 @@ def session():
         return suffix, int(start)
 
 
+def follows(connection):
+    """Whether a session is bound to this connection as it is. A new generation would end it without a word."""
+    active = session()
+    return bool(active and str(connection["external_login"])[-4:] == active[0] and firm(connection["broker_name"]) == "fundingpips")
+
+
 async def setup(conn):
     if os.getenv(FLAG):
         await conn.execute(text("""CREATE TABLE IF NOT EXISTS telegram_guardian_shadow (

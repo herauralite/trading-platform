@@ -26,7 +26,7 @@ from contextlib import asynccontextmanager, suppress
 from app.services.matchtrader_api import config
 from app.services.matchtrader_api.monitor_schedule import MonitorSchedule, WAKE_SECONDS
 from app.services.matchtrader_api.position_feed import PositionFeed
-from app.services.matchtrader_api.request_ledger import LEAVE_SECONDS, TRAVEL_SECONDS, RequestLedger, Unavailable
+from app.services.matchtrader_api.request_ledger import LEAVE_SECONDS, TRAVEL_SECONDS, WAITING, RequestLedger, Unavailable
 from app.services.matchtrader_api.reservation import Reservation
 
 ENDPOINT_LIMITS_PER_MINUTE = {
@@ -298,6 +298,8 @@ class AccountRateBudget:
             until = self._blocked_until.get(key, 0.0)
             if until > now:
                 raise BudgetExhausted(path, until - now)
+        if (low_priority or live) and WAITING in self._handoff():
+            raise BudgetExhausted(path, config.FAST_OPEN_SECONDS)       # a replacement key needs the room for a moment
         if (low_priority or live) and self.fast_polling():
             # Charts only get what the coming minute of monitoring leaves. Imports are held to half the budget
             # below and make the schedule busier while queued, so without a live watch they only have to spare
@@ -375,7 +377,7 @@ class AccountRateBudget:
     def has_room(self) -> bool:
         """Whether an optional account read still leaves the last fifth for the required ones."""
         now = self._clock()
-        return now >= self._wanted_until and self._used("*", now) < int(global_limit_per_minute() * LIVE_SHARE)
+        return WAITING not in self._handoff() and now >= self._wanted_until and self._used("*", now) < int(global_limit_per_minute() * LIVE_SHARE)
 
     # ── live stop watch: capacity without extra position reads ───────────────
     def watch_execution(self, *, near: bool = False) -> None:
@@ -387,6 +389,13 @@ class AccountRateBudget:
 
     def watching(self) -> bool:
         return self._clock() < self._execution_until
+
+    def open_pace(self) -> float:
+        """Seconds between position polls while a trade is open."""
+        return config.HANDOFF_OPEN_SECONDS if self._handoff() else config.FAST_OPEN_SECONDS
+
+    def _handoff(self) -> set[str]:
+        return self.ledger.handoff(self._clock()) if self.ledger else set()
 
     def fast_polling(self) -> bool:
         return self._clock() < self._fast_until

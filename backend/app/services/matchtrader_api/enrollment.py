@@ -4,12 +4,18 @@ A key names its account only in its first two replies. Until then it can belong 
 are counted against EVERY account, in one transaction, and only when every account has room. The replies move them to
 the one account they belong to. The capability reads are then added to that account, or refused.
 
-  open         two reads on every account. With a claimed account (replacing its key) that one holds all seven
+  open         two reads on every account
   identified   the account is known: drop the reads everywhere else, and make sure it has room for the others
+  some         for a replacement key instead: as many of the others as fit now. Positions last, once the rest is right
   close        how the last requests ended. Without it (a crash, a cancellation) they count for their longest life
 
-Nothing here waits for our own polling to give way. If monitoring reads of any account would be lost, or there is no
-room within WAIT_SECONDS, the person is asked to try again and nothing is sent.
+No monitoring read of any account is lost to this. Without room in time the person is asked to try again.
+
+Replacing a key: the current one keeps polling all the while, and the new one's reads are extra. At the closest pace
+the current one uses every position read there is. So its account carries a HANDOFF mark. While it is there, workers
+poll every 4.8 instead of 4.4 seconds and charts and imports wait. Usually within a minute one more position read
+fits. The alternative is to let the new key do a scheduled poll. That needs no extra read, but every key that fails
+there costs a real one.
 
 Locks: the DISCOVERY row first, then every account row. request_ledger._LOAD takes a share lock on the DISCOVERY row
 before it creates an account's row, so an account that starts polling at the same moment cannot miss these reads.
@@ -27,7 +33,7 @@ from sqlalchemy import text
 
 from app.services.matchtrader_api import config, ratelimit
 from app.services.matchtrader_api.request_ledger import (
-    COMMIT_SECONDS, DISCOVERY, FAST, LEAVE_SECONDS, TRAVEL_SECONDS, UNCERTAIN_SECONDS, UNIDENTIFIED, WINDOW_SECONDS, _up, row_key)
+    COMMIT_SECONDS, DISCOVERY, FAST, HANDOFF, LEAVE_SECONDS, TRAVEL_SECONDS, UNCERTAIN_SECONDS, UNIDENTIFIED, WAITING, WINDOW_SECONDS, _up, row_key)
 
 logger = logging.getLogger("app.matchtrader_api")
 
@@ -37,10 +43,10 @@ CAPABILITIES = ratelimit.MONITOR_ROUND
 NEW_CAPABILITIES = CAPABILITIES[1:]
 UNKNOWN_READS = 4           # over all people, reads of keys whose account is not known. Bounds what bad keys can cost
 SPARE = 2                   # the limiter keeps one itself. With only that, 8 ledger reads in 15 modelled account-hours came late
+HANDOFF_SPARE = 1           # one more while a key is replaced. With two, most replacements found no room at all
 WAIT_SECONDS = 5.0          # how long a person waits for room
 RETRY_SECONDS = 0.5
 LONGEST = LEAVE_SECONDS + UNCERTAIN_SECONDS + WINDOW_SECONDS        # from the decision to send
-HELD = LONGEST + LEAVE_SECONDS + UNCERTAIN_SECONDS                  # the five, while the first two are on their way
 
 
 class NoRoom(Exception):
@@ -50,48 +56,60 @@ class NoRoom(Exception):
         self.claimed = claimed
 
 
+class Changed(Exception):
+    """The connection was paused, disconnected or changed meanwhile. The replacement stops."""
+
+
 def fits(entries, now, paths, *, pauses=True, fast=False) -> bool:
     """Whether ``paths`` can leave now without passing a limit or costing the account a monitoring read.
 
     ``fast``: the account is polled at the fast pace, or can be from the next moment on. Workers also say so in the
-    shared count from their first poll. It must not be guessed from the polls seen so far: there may be none yet."""
+    shared count from their first poll. It must not be guessed from the polls seen so far: there may be none yet.
+    None: nothing polls it, whatever was said a moment ago, because its current key no longer works."""
     if pauses and any(kind and end > now and path in ("*", *paths) for _, path, end, kind in entries):
         return False
-    fast = fast or any(kind == FAST and end > now for _, _, end, kind in entries)
-    live = [(path, end) for _, path, end, kind in entries if end > now and not kind]
-    count = lambda path: sum(p == path for p, _ in live) + paths.count(path)        # noqa: E731
+    marks = {kind for _, _, end, kind in entries if end > now}
+    fast = None if fast is None else fast or FAST in marks
+    spare = SPARE + HANDOFF_SPARE * (HANDOFF in marks)
+    pace = config.HANDOFF_OPEN_SECONDS if HANDOFF in marks else config.FAST_OPEN_SECONDS
+    # The last one: whether monitoring sent it. Reads of a new key say nothing about when the next poll is due.
+    live = [(path, end, not str(key).startswith(UNIDENTIFIED)) for key, path, end, kind in entries if end > now and not kind]
+    count = lambda path: sum(p == path for p, *_ in live) + paths.count(path)        # noqa: E731
     if len(live) + len(paths) > ratelimit.global_limit_per_minute() or any(count(p) > _usable(p) for p in set(paths)):
         return False
-    return _reads_lost(live, now, paths, fast) <= _reads_lost(live, now, (), fast)
+    return fast is None or _reads_lost(live, now, paths, fast, pace, spare) <= _reads_lost(live, now, (), fast, pace, spare)
 
 
 def _usable(path) -> int:
     return max(1, int(ratelimit.ENDPOINT_LIMITS_PER_MINUTE.get(path, 10) * ratelimit.HEADROOM))
 
 
-def _reads_lost(live, now, paths, fast) -> int:
+def _reads_lost(live, now, paths, fast, closest, spare) -> int:
     """Monitoring reads of the next minute that would find no room.
 
     Fast: every position poll at its closest spacing, which uses each position read there is, so nothing with one
     of its own ever fits. And equity, orders, trades and ledgers when they fall due, with SPARE requests left.
     Otherwise position polls alone, at the closest spacing of the last minute."""
-    seen = {path: sorted(min(end - WINDOW_SECONDS, now) for p, end in live if p == path) for path in ratelimit.MONITOR_ROUND}
+    seen = {path: sorted(end - WINDOW_SECONDS for p, end, ours in live if p == path and ours) for path in ratelimit.MONITOR_ROUND}
     polls = seen[ratelimit.POSITIONS]
     if not fast and len(polls) < 2:
         return 0
-    pace = config.FAST_OPEN_SECONDS if fast else max(config.FAST_OPEN_SECONDS, min(b - a for a, b in zip(polls, polls[1:])))
+    pace = closest if fast else max(config.FAST_OPEN_SECONDS, min(b - a for a, b in zip(polls, polls[1:])))
     every = {ratelimit.POSITIONS: pace, **({path: config.FAST_FULL_SECONDS for path in ratelimit.MONITOR_ROUND[1:]} if fast else {})}
     due = []
     for path, step in every.items():
-        at = max(now, seen[path][-1] + step) if seen[path] else now
+        # The next poll may have been set before its worker saw that it should slow down. And one without a reply yet
+        # may have left any moment ago, so the next can be due right now.
+        known = seen[path] and seen[path][-1] <= now
+        at = max(now, seen[path][-1] + (min(step, config.FAST_OPEN_SECONDS) if fast else step)) if known else now
         while at <= now + WINDOW_SECONDS:
             due.append((at, path != ratelimit.POSITIONS, path))
             at += step
-    ends, held, sent, lost = [end for _, end in live], Counter(paths), Counter(), 0
+    ends, held, sent, lost = [end for _, end, _ in live], Counter(paths), Counter(), 0
     for at, optional, path in sorted(due):
         total = sum(end > at for end in ends) + len(paths) + sent.total()
-        same = sum(end > at for p, end in live if p == path) + held[path] + sent[path]
-        if total + SPARE * optional < ratelimit.global_limit_per_minute() and same < _usable(path):
+        same = sum(end > at for p, end, _ in live if p == path) + held[path] + sent[path]
+        if total + spare * optional < ratelimit.global_limit_per_minute() and same < _usable(path):
             sent[path] += 1
         else:
             lost += 1
@@ -126,11 +144,14 @@ async def transact(engine, work) -> None:
 class Enrollment:
     """One submitted key. ``claimed`` is the account a replacement key has to belong to, ``watched`` whether that
     account is under fast monitoring now or can be from the next moment on."""
-    def __init__(self, engine_getter, claimed: str | None = None, *, watched=False):
-        self._capabilities, self._watched = CAPABILITIES if claimed else NEW_CAPABILITIES, watched
+    def __init__(self, engine_getter, claimed: str | None = None, *, watched: bool | None = False, still=None):
+        """``still``: asked before every request and while waiting. Returns ``watched`` as it is now, or raises to stop."""
+        self._watched, self._still = watched, still
         self._engine = engine_getter
         self._claimed = row_key(claimed) if claimed else None
         self._mark = f"{UNIDENTIFIED}{uuid.uuid4().hex[:12]}:"
+        self._sign = f"{HANDOFF}:{uuid.uuid4().hex[:12]}"
+        self._give_up = asyncio.get_running_loop().time() + config.HANDOFF_SECONDS if claimed else None
         self._account = None
         self._stored = False        # whether the table may hold anything of this key
 
@@ -142,10 +163,12 @@ class Enrollment:
 
     async def _decide(self, work) -> None:
         """Repeat ``work`` until it finds room. Returns only if the requests can still leave in time."""
-        give_up = asyncio.get_running_loop().time() + WAIT_SECONDS
+        give_up = self._give_up or asyncio.get_running_loop().time() + WAIT_SECONDS
         while True:
             started = asyncio.get_running_loop().time()
             try:
+                if self._still:
+                    self._watched = await self._still()
                 async with asyncio.timeout(COMMIT_SECONDS):
                     await transact(self._engine(), work)
                 self._stored = True
@@ -155,6 +178,8 @@ class Enrollment:
             except NoRoom:
                 if asyncio.get_running_loop().time() + RETRY_SECONDS > give_up:
                     raise
+            except Changed:
+                raise
             except Exception as exc:        # not recorded, or not known to be
                 self._stored = True
                 logger.error("matchtrader link not counted, nothing sent error_type=%s", type(exc).__name__)
@@ -174,15 +199,18 @@ class Enrollment:
             for account, entries in rows.items():
                 # Another account's pause says nothing about this key.
                 mine = account == self._claimed
-                if account != DISCOVERY and not fits(entries, now, IDENTITY + CAPABILITIES * mine, pauses=mine, fast=mine and self._watched):
+                if account != DISCOVERY and not fits(entries, now, IDENTITY, pauses=mine, fast=self._watched if mine else False):
                     raise NoRoom("account", claimed=mine)
             return {account: entries + self._entries(IDENTITY, now + LONGEST)
-                    + (self._entries(CAPABILITIES, now + HELD, len(IDENTITY)) if account == self._claimed else [])
                     for account, entries in rows.items()}
 
+        if self._claimed:
+            # First, so that whatever can wait on this account makes room from now on.
+            await self._record(lambda rows, now: {self._claimed: rows.get(self._claimed, []) + [
+                [self._sign, WAITING, _up(now + config.HANDOFF_SECONDS), HANDOFF]]})
         try:
             await self._decide(work)
-        except NoRoom:
+        except (NoRoom, Changed):
             if self._stored:
                 await self._record(lambda rows, now: {name: self._without(entries) for name, entries in rows.items()
                                                       if len(self._without(entries)) < len(entries)})
@@ -201,7 +229,7 @@ class Enrollment:
             return changed, fit
 
         def work(rows, now):
-            changed, fit = settle(rows, now, self._capabilities)
+            changed, fit = settle(rows, now, NEW_CAPABILITIES)
             if not fit:
                 raise NoRoom("account")
             return changed
@@ -209,19 +237,56 @@ class Enrollment:
         if more:
             try:
                 return await self._decide(work)
-            except NoRoom:
+            except (NoRoom, Changed):
                 await self._record(lambda rows, now: settle(rows, now, ())[0])
                 raise
         await self._record(lambda rows, now: settle(rows, now, ())[0])
+
+    async def some(self, paths) -> tuple:
+        """Call right before reads of a replacement key. Waits until at least one fits and returns those that do."""
+        chosen = []
+
+        def work(rows, now):
+            own = rows.get(self._account, [])
+            chosen[:] = []
+            for path in paths:
+                if fits(own, now, (*chosen, path), fast=self._watched):
+                    chosen.append(path)
+            if not chosen:
+                raise NoRoom("account")
+            if ratelimit.POSITIONS in chosen:
+                # The last one, so nothing has to wait for us any longer. The wider pace stays while this read counts.
+                own = self._unsigned(own) + [[self._sign, HANDOFF, _up(now + LONGEST), HANDOFF]]
+            return {self._account: own + [e for path in chosen for e in self._entries((path,), now + LONGEST, self._number(path))]}
+
+        await self._decide(work)
+        return tuple(chosen)
+
+    @staticmethod
+    def _number(path) -> int:
+        return len(IDENTITY) + CAPABILITIES.index(path)
+
+    async def finish(self) -> None:
+        """The replacement is over, either way. Back to the closest pace as soon as its position read stops counting."""
+        read = f"{self._mark}{self._number(ratelimit.POSITIONS)}"
+
+        def work(rows, now):
+            own = rows.get(self._claimed, [])
+            until = max((end for key, _, end, _ in own if key == read), default=0)
+            sign = [[self._sign, HANDOFF, until, HANDOFF]] if until > now else []
+            return {self._claimed: self._unsigned(own) + sign} if own else {}
+
+        await self._record(work)
+
+    def _unsigned(self, entries):
+        return [e for e in entries if e[0] != self._sign]
 
     async def close(self, answered: bool) -> None:
         """The last requests are over. ``answered``: each of them got a reply, so none is still on its way."""
         def work(rows, now):
             end = _up(now + WINDOW_SECONDS + (0.0 if answered else TRAVEL_SECONDS))
-            # An unidentified claim still holds the five it never sent.
-            unsent = {f"{self._mark}{len(IDENTITY) + i}" for i in range(len(CAPABILITIES))} if self._account is None else set()
             return {name: [[key, path, min(old, end) if str(key).startswith(self._mark) else old, kind]
-                           for key, path, old, kind in entries if key not in unsent]
+                           for key, path, old, kind in entries]
                     for name, entries in rows.items() if len(self._without(entries)) < len(entries)}
 
         await self._record(work)

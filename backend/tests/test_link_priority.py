@@ -28,7 +28,7 @@ STEP = config.FAST_OPEN_SECONDS
 class Monitored:
     """One account under fast monitoring for ``seconds``, and what became of each read it was due."""
     def __init__(self, w, monkeypatch, connected):
-        self.w, self.connected, self.refused, self.at, self.outcomes = w, connected, [], {}, []
+        self.w, self.connected, self.refused, self.at, self.outcomes, self.open = w, connected, [], {}, [], True
         self.broker = FakeBroker()
         self.broker.accounts[TOKEN_A]["account"]["login"] = "a"
         for n in range(4):
@@ -66,9 +66,9 @@ class Monitored:
     async def monitor(self, polls, on):
         """``on``: what people do after which poll. The worker does not wait for them."""
         people = []
-        begin, last = self.w.loop.time(), -100.0
+        at, last = self.w.loop.time(), -100.0
         for number in range(1, polls + 1):
-            await asyncio.sleep(begin + STEP * (number - 1) - self.w.loop.time())
+            await asyncio.sleep(at - self.w.loop.time())
             self.budget.set_fast_monitor(True)
             now, c = self.w.loop.time(), self.client
             reads = [self.read(POS, c.positions, number)]
@@ -77,6 +77,7 @@ class Monitored:
                 reads += [self.read(SUMMARY, c.account_summary, number), self.read(PENDING, c.pending_orders, number),
                           self.read(CLOSED, lambda: c.closed_positions(1, 2), number), self.read(LEDGERS, lambda: c.ledgers(1, 2), number)]
             await asyncio.gather(*reads)
+            at += self.budget.open_pace() if self.open else config.FAST_FLAT_SECONDS
             if number in on:
                 people.append(asyncio.create_task(on[number]()))
         await asyncio.gather(*people)
@@ -93,19 +94,19 @@ class Monitored:
         except TimeoutError:
             self.outcomes.append("given up")
 
-    def fresh(self, polls):
+    def fresh(self, polls, pace=STEP):
         assert not self.refused
-        assert len(self.at[POS]) == polls and max(b - a for a, b in zip(self.at[POS], self.at[POS][1:])) < STEP + 0.05     # a lost race for the row
+        assert len(self.at[POS]) == polls and max(b - a for a, b in zip(self.at[POS], self.at[POS][1:])) < pace + 0.05     # a lost race for the row
         for path in (SUMMARY, PENDING, CLOSED, LEDGERS):
-            assert max(b - a for a, b in zip(self.at[path], self.at[path][1:])) < config.FAST_FULL_SECONDS + STEP
+            assert max(b - a for a, b in zip(self.at[path], self.at[path][1:])) < config.FAST_FULL_SECONDS + pace
         assert busiest(self.w.sent) <= 30 and busiest(self.w.sent, POS) <= 14
 
 
 WHO = {
     "a new link": (False, dict(kind="link"), 200),
     "a duplicate link": (True, dict(kind="link"), 409),
-    "a replacement": (True, dict(kind="replace"), 503),
-    "a replacement with another account's key": (True, dict(kind="replace", token=f"{TOKEN_B}-0"), 503),
+    "a replacement": (True, dict(kind="replace"), 200),
+    "a replacement with another account's key": (True, dict(kind="replace", token=f"{TOKEN_B}-0"), 409),
     "a revoked key": (True, dict(kind="link", token="revoked-key-" + "x" * 30), 422),
     "a link given up at once": (False, dict(kind="link", give_up=0.1), "given up"),
     "a link given up halfway": (False, dict(kind="link", give_up=0.3), "given up"),
@@ -131,12 +132,9 @@ def test_no_scheduled_read_is_lost_whenever_somebody_links(world, monkeypatch, p
         if not polls_before:
             await step()
         await account.monitor(30, {polls_before: step} if polls_before else {})
-        account.fresh(30)
+        account.fresh(30, config.HANDOFF_OPEN_SECONDS if what["kind"] == "replace" else STEP)
         # A new link to an account that is polled already can only be a race with its disconnection. It may have to wait.
         assert account.outcomes == [outcome] or who == "a new link" and polls_before and account.outcomes == [503]
-        if what["kind"] == "replace":
-            # Refused before anything was asked. The current key was never in question.
-            assert not [p for _, p in w.sent if p in enrollment.IDENTITY]
 
     world(scenario)
 
@@ -214,32 +212,6 @@ async def consent(c, monkeypatch, user=ALICE):
         await conn.execute(text("DELETE FROM telegram_guardian_pilot"))
         await conn.execute(text("""INSERT INTO telegram_guardian_pilot(user_id,enabled_since,fast_since,last_command) VALUES (:u,now(),now(),1)
             ON CONFLICT(user_id) DO UPDATE SET enabled_since=now(),fast_since=now()"""), {"u": user})
-
-
-@needs_db
-def test_a_watched_account_keeps_its_key_before_the_first_poll_too(limited, monkeypatch):      # noqa: F811
-    c = limited
-
-    async def scenario():
-        cid = await linked(c)
-        minute_passes()                                             # nothing was read for a while: the count is empty
-        await consent(c, monkeypatch)
-        c.broker.requests.clear()
-        for token in (TOKEN_A, TOKEN_B):
-            res = await rotate(c, cid, token)
-            assert res.status_code == 503 and res.json()["detail"] == routes.BUSY_ACCOUNT
-        assert not c.broker.requests and (await q(c, "SELECT generation,status FROM mtapi_connections"))[0] == (1, "active")
-        monkeypatch.setenv("TALITRADE_MT_API_WORKER_ENABLED", "false")
-        assert (await rotate(c, cid, TOKEN_A)).status_code == 200   # nothing polls here
-        monkeypatch.setenv("TALITRADE_MT_API_WORKER_ENABLED", "true")
-        c.broker.requests.clear()
-        # Paused, it is not polled. The check then reads positions once, in the place of the first poll.
-        assert (await c.http.post(f"{P}/{cid}/pause", headers=auth(ALICE))).status_code == 200
-        assert (await rotate(c, cid, TOKEN_A)).status_code == 200
-        (wait,), = await q(c, "SELECT extract(epoch FROM next_live_sync_at-now())::float FROM mtapi_connections")
-        assert STEP - 1 < wait <= STEP and Counter(p for _, p, *_ in c.broker.requests)[POS] == 1
-
-    run_db(c, scenario)
 
 
 @needs_db

@@ -17,7 +17,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
-from app.services.matchtrader_api import client as api, engine, enrollment, ratelimit as rl, request_ledger as rq, routes
+from app.services.matchtrader_api import client as api, config, engine, enrollment, ratelimit as rl, request_ledger as rq, routes
 from tests import stress_shared_stop as stress
 from tests.mt_fakes import TOKEN_A, TOKEN_B
 from tests.test_matchtrader_api_db import ALICE, BOB, P, auth, connect, ctx, pytestmark as needs_db, q, run_db  # noqa: F401
@@ -31,6 +31,9 @@ LINK = Counter(enrollment.IDENTITY + enrollment.NEW_CAPABILITIES)
 def limited(ctx, monkeypatch):      # noqa: F811
     monkeypatch.setenv(rl.GLOBAL_PER_MINUTE_ENV, "30")
     monkeypatch.setattr(enrollment, "WAIT_SECONDS", 0.6)
+    monkeypatch.setattr(config, "HANDOFF_SECONDS", 1.5)
+    monkeypatch.setattr(routes, "SWAP_SECONDS", 1.5)
+    monkeypatch.setattr(routes, "ORDINARY_WAIT_SECONDS", 0.3)
     ctx.broker.add_account(TOKEN_B, login="800002", platform_url="https://mtr.broker-one.example")
     return ctx
 
@@ -202,16 +205,16 @@ def test_a_platform_without_a_name_gets_no_further_requests(limited):
 
 # ── replacing a key ─────────────────────────────────────────────────────────
 @needs_db
-def test_a_replacement_needs_its_whole_room_before_the_first_request(limited):
+def test_a_replacement_without_room_changes_nothing(limited):
     c = limited
 
     async def scenario():
         cid = await linked(c)
-        await spend(c, KEY_A, 18)             # 24 of 30: two would fit, seven do not
+        await spend(c, KEY_A, 23)             # 29 of 30
         sent = len(c.broker.requests)
         res = await rotate(c, cid, TOKEN_A)
         assert res.status_code == 503 and res.json()["detail"] == routes.BUSY_ACCOUNT and len(c.broker.requests) == sent
-        assert sum((await counted(c, KEY_A)).values()) == 24
+        assert sum((await counted(c, KEY_A)).values()) == 29
 
     run_db(c, scenario)
 
@@ -259,10 +262,11 @@ def test_a_replacement_given_up_halfway_stays_counted(limited, monkeypatch, stag
         await reached.wait()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        assert sum((await counted(c, KEY_A)).values()) == 13        # also the five that never left. Nobody can say so
-        assert min(sorted(await lifetimes(c, KEY_A))[-5:]) > 100
+        left = 2 if stage == "identity" else 6
+        assert sum((await counted(c, KEY_A)).values()) == 6 + left      # position reads were never asked for
+        assert min(sorted(await lifetimes(c, KEY_A))[-(left if left == 2 else 4):]) > 95
         with pytest.raises(rl.BudgetExhausted):
-            await spend(c, KEY_A, 18)
+            await spend(c, KEY_A, 25 - left)
 
     run_db(c, scenario)
 
@@ -456,7 +460,7 @@ def test_limits_and_pauses(monkeypatch):
         paused = [["p", path, 130, "pause"]]
         assert not enrollment.fits(paused, 100, two) and enrollment.fits(paused, 100, two, pauses=False)
         assert enrollment.fits(paused, 131, two)
-    assert enrollment.HELD <= rq.LONGEST_SECONDS
+    assert enrollment.LONGEST <= rq.LONGEST_SECONDS
 
 
 # ── everything at once ──────────────────────────────────────────────────────
