@@ -54,7 +54,8 @@ def _engine():
 
 
 def _hash_token(token: str) -> str:
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+    # Earlier pairings may have inherited a subject-based owner. Re-pair on cutover.
+    return hashlib.sha256(b"telegram-profile-v1:" + token.encode("utf-8")).hexdigest()
 
 
 # ─── Extension tokens ─────────────────────────────────────────────────────────

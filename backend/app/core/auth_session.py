@@ -34,6 +34,7 @@ def create_session_token(telegram_user_id: str, ttl_seconds: int = DEFAULT_SESSI
     session_secret = _get_session_secret()
     now = int(time.time())
     payload = {
+        "identity": "telegram-profile-v1",
         "sub": str(telegram_user_id),
         "iat": now,
         "exp": now + max(60, int(ttl_seconds)),
@@ -64,6 +65,12 @@ def decode_session_token(token: str) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=401, detail="Invalid session token payload") from exc
 
+    # Older sessions cannot distinguish an OIDC subject from a Telegram ID.
+    if not isinstance(payload, dict) or payload.get("identity") != "telegram-profile-v1":
+        raise HTTPException(status_code=401, detail="Please sign in again")
+    subject = payload.get("sub")
+    if isinstance(subject, str) and subject.isdecimal() and (len(subject) > 16 or int(subject) >= 2**52):
+        raise HTTPException(status_code=401, detail="Invalid Telegram identity")
     exp = int(payload.get("exp") or 0)
     if exp <= int(time.time()):
         raise HTTPException(status_code=401, detail="Session token expired")

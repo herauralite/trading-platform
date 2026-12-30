@@ -1,4 +1,7 @@
 import math
+from concurrent.futures import Future
+from functools import lru_cache
+from threading import Lock
 import os
 import logging
 import httpx
@@ -254,39 +257,81 @@ def get_required_telegram_user_id(token: str | None = Depends(get_bearer_token))
 
 
 def _coerce_telegram_profile_from_claims(claims: dict[str, Any]) -> dict[str, Any]:
-    sub = claims.get("sub") or claims.get("user_id") or claims.get("id")
-    if sub is None:
-        raise ValueError("oidc_missing_sub")
-    profile = claims.get("telegram_user") if isinstance(claims.get("telegram_user"), dict) else {}
-    user_obj = claims.get("user") if isinstance(claims.get("user"), dict) else {}
-    merged = {**profile, **user_obj}
-    first_name = merged.get("first_name") or claims.get("given_name") or claims.get("first_name")
-    last_name = merged.get("last_name") or claims.get("family_name") or claims.get("last_name")
-    username = merged.get("username") or claims.get("preferred_username") or claims.get("username")
-    photo_url = merged.get("photo_url") or claims.get("picture") or claims.get("photo_url")
+    # Telegram's OIDC subject identifies the login. The signed profile id
+    # identifies the Telegram user shared with the widget, Mini App and bot.
+    # Never infer ownership from sub, a username or nested profile metadata.
+    telegram_id = claims.get("id")
+    if type(telegram_id) is not int or not 0 < telegram_id < 2**52:
+        raise ValueError("oidc_invalid_telegram_id")
+    def field(*keys):
+        for key in keys:
+            value = claims.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return None
+
+    first = field("given_name", "first_name")
     return {
-        "id": str(sub),
-        "username": username,
-        "first_name": first_name,
-        "last_name": last_name,
-        "photo_url": photo_url,
+        "id": str(telegram_id),
+        "username": field("preferred_username", "username"),
+        "first_name": first or field("name"),
+        "last_name": field("family_name", "last_name"),
+        "photo_url": field("picture", "photo_url"),
+        "_display_name_only": first is None,
     }
+
+
+@lru_cache(maxsize=1)
+def _telegram_keys(factory, url):
+    client = factory(url)
+    client.timeout = 5
+    return client
+
+
+_key_lock = Lock()
+_pending_keys = {}
+
+
+def _telegram_signing_key(token):
+    # Only share overlapping key lookups. PyJWT owns JWKS expiry and rotation.
+    # Verify the signature, claims and nonce of every token independently.
+    header = jwt.get_unverified_header(token)
+    key = (PyJWKClient, TELEGRAM_OIDC_JWKS_URL, header.get("kid"), header.get("alg"))
+    with _key_lock:
+        pending = _pending_keys.get(key)
+        owner = pending is None
+        if owner:
+            pending = _pending_keys[key] = Future()
+    if not owner:
+        return pending.result()
+    try:
+        signing_key = _telegram_keys(*key[:2]).get_signing_key_from_jwt(token)
+        pending.set_result(signing_key)
+        return signing_key
+    except BaseException as exc:
+        pending.set_exception(exc)
+        raise
+    finally:
+        with _key_lock:
+            del _pending_keys[key]
 
 
 def verify_telegram_oidc_id_token(id_token: str, nonce: str | None = None) -> dict[str, Any]:
     if not telegram_oidc_enabled():
         raise ValueError("oidc_not_enabled")
     try:
-        jwks_client = PyJWKClient(TELEGRAM_OIDC_JWKS_URL)
-        signing_key = jwks_client.get_signing_key_from_jwt(id_token)
+        signing_key = _telegram_signing_key(id_token)
         claims = jwt.decode(
             id_token,
             signing_key.key,
             algorithms=["RS256", "RS384", "RS512", "ES256", "ES384", "ES512"],
             audience=TELEGRAM_OIDC_AUDIENCE or TELEGRAM_OIDC_CLIENT_ID,
             issuer=TELEGRAM_OIDC_ISSUER,
-            options={"require": ["exp", "iat", "iss", "aud", "sub"]},
+            options={"require": ["exp", "iat", "iss", "aud", "sub"], "strict_aud": True},
         )
+        if (not isinstance(claims["sub"], str) or not claims["sub"].strip()
+                or claims.get("azp", claims["aud"]) != claims["aud"]):
+            raise ValueError("oidc_invalid_token")
     except Exception as exc:
         logger.warning("Telegram OIDC verification failed (%s)", type(exc).__name__)
         raise ValueError("oidc_invalid_token") from exc
@@ -541,11 +586,13 @@ async def db_upsert_user(tg_data: dict) -> dict:
             VALUES (:tg_id, :username, :first_name, :last_name, :photo_url, NOW())
             ON CONFLICT (telegram_user_id) DO UPDATE SET
                 telegram_username = EXCLUDED.telegram_username,
-                first_name        = EXCLUDED.first_name,
-                last_name         = EXCLUDED.last_name,
+                first_name        = CASE WHEN :display_only AND NULLIF(BTRIM(users.first_name), '') IS NOT NULL
+                                         THEN users.first_name ELSE COALESCE(EXCLUDED.first_name, users.first_name) END,
+                last_name         = COALESCE(EXCLUDED.last_name, users.last_name),
                 photo_url         = COALESCE(EXCLUDED.photo_url, users.photo_url),
                 last_seen_at      = NOW()
         """), {
+            "display_only": bool(tg_data.get("_display_name_only")),
             "tg_id":      tg_id,
             "username":   tg_data.get("username"),
             "first_name": tg_data.get("first_name"),
@@ -1913,17 +1960,17 @@ async def telegram_login_oidc(data: TelegramOidcAuthData):
     if not telegram_oidc_enabled():
         return JSONResponse(status_code=400, content={"detail": "Telegram OIDC not enabled", "reason": "oidc_not_enabled"})
     try:
-        claims = verify_telegram_oidc_id_token(data.id_token, data.nonce)
+        claims = await asyncio.to_thread(verify_telegram_oidc_id_token, data.id_token, data.nonce)
         tg_profile = _coerce_telegram_profile_from_claims(claims)
         # Server-bound, single use: the nonce must be one this server issued for this attempt.
         await oidc_replay.consume_attempt(data.attempt, data.nonce)
     except ValueError as exc:
         return JSONResponse(status_code=401, content={"detail": "Invalid Telegram OIDC token", "reason": str(exc)})
-    await db_upsert_user(tg_profile)
+    saved = await db_upsert_user(tg_profile) or {}
     await hydrate_fundingpips_canonical_state(tg_profile["id"], trigger="auth_telegram_oidc")
     accounts = await db_get_user_accounts(tg_profile["id"])
     logger.info("Telegram OIDC login accepted")
-    return build_auth_success_payload(tg_profile["id"], tg_profile.get("username"), tg_profile.get("first_name"), tg_profile.get("last_name"), tg_profile.get("photo_url"), accounts)
+    return build_auth_success_payload(tg_profile["id"], tg_profile.get("username"), saved.get("first_name") or tg_profile.get("first_name"), saved.get("last_name") or tg_profile.get("last_name"), tg_profile.get("photo_url"), accounts)
 
 
 @app.get("/challenges/companion")
