@@ -291,7 +291,7 @@ async def claim(conn, scope, watch, events, now, since):
                 longest = max(longest or until, until)
         entry = Decision(event.kind, event.at, info)
         if await record(conn, scope, key, entry, "pending" if alert else "recorded") and alert:
-            notices.append((key, describe(event)))
+            notices.append((key, event))
     # Prioritize the cap and newest signals in the bounded alert body.
     notices.reverse()
     notices.sort(key=lambda item: item[0].startswith('cap:'))
@@ -352,15 +352,20 @@ async def process(engine, uid, cid, generation, watch, sample, rules, active):
         # No attempt was made. Reclaim only on a new, fully eligible replay.
         status = "deferred_sync"
     elif valid and valid["current_summary"]:
-        body = "\n".join(line for _, line in notices[-4:])
+        from app.services.guardian_advisory_card import Advisory
+        events = [event for _, event in notices[-4:]]
+        body = "\n".join(describe(event) for event in events)
+        deadline = None
         if pause and pause > valid["observed"]:
             end = pause.astimezone(timezone.utc)
             if end.microsecond:
                 end = end.replace(microsecond=0) + timedelta(seconds=1)
-            body += f"\nPause entries until {end:%H:%M:%S UTC}."
+            deadline = end.strftime("%H:%M:%S UTC")
+            body += f"\nPause entries until {deadline}."
         msg = (f"🛡 Guardian · •{active[0]} · Advisory\n\n{body}\n\n"
                "Keep any longer pause. Estimated session · No entries blocked or trades changed.")
-        ms = await alerts._deliver(uid, msg)
+        pnl = sum((row["net_profit"] for row in sample[0]), Decimal(0))
+        ms = await alerts._deliver(uid, Advisory(msg, events, active[0], pnl, deadline))
         status = "accepted" if ms is not None else "unconfirmed"
     for index, (key, _) in enumerate(notices):
         await finish(engine, scope, key, status if index >= len(notices)-4 else "suppressed")

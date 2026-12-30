@@ -121,6 +121,8 @@ def render(notice):
 
 async def photo(notice):
     try:
+        if hasattr(notice, "image"):
+            return await asyncio.to_thread(notice.image)
         return await asyncio.to_thread(render,notice)
     except Exception:
         log.warning("Guardian card unavailable. Using caption only.")
@@ -129,6 +131,7 @@ async def photo(notice):
 
 async def send(bot, client, uid, notice, markup=None):
     data = {"chat_id":uid,"parse_mode":"HTML"}
+    markup = markup or getattr(notice, "markup", None)
     if markup:
         data["reply_markup"]=markup
     png = await photo(notice)
@@ -142,3 +145,4 @@ async def send(bot, client, uid, notice, markup=None):
                 raise
     return await bot.api(client,"sendMessage",data={**data,"text":notice.caption,
                                                    "disable_web_page_preview":"true"})
+
