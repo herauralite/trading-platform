@@ -43,7 +43,7 @@ class _FakeJWKClient:
 
 def make_token(key=KEY, **overrides):
     now = int(time.time())
-    claims = {"iss": ISSUER, "aud": AUDIENCE, "sub": "424242", "iat": now, "exp": now + 300, "nonce": NONCE,
+    claims = {"iss": ISSUER, "aud": AUDIENCE, "sub": "provider-subject", "id": 424242, "iat": now, "exp": now + 300, "nonce": NONCE,
               "preferred_username": "alice"}
     claims.update(overrides)
     claims = {k: v for k, v in claims.items() if v is not ...}
@@ -242,7 +242,7 @@ def test_invalid_token_does_not_burn_the_attempt(oidc):
 def test_two_concurrent_sign_ins_each_use_their_own_attempt(oidc):
     a, b = start(), start()
     ra = post({"id_token": make_token(nonce=a[0]), "nonce": a[0], "attempt": a[1]})
-    rb = post({"id_token": make_token(nonce=b[0], sub="777"), "nonce": b[0], "attempt": b[1]})
+    rb = post({"id_token": make_token(nonce=b[0], sub="another-subject", id=777), "nonce": b[0], "attempt": b[1]})
     assert ra.status_code == 200 and rb.status_code == 200
     assert oidc == ["424242", "777"]
 
@@ -275,3 +275,31 @@ def test_unsigned_token_is_rejected(oidc):
                           None, algorithm="none")
     response = post({"id_token": unsigned, "nonce": nonce, "attempt": attempt})
     assert response.status_code == 401 and reason(response) == "oidc_invalid_token"
+
+
+def test_telegram_profile_id_selects_workspace_across_sign_ins(oidc, monkeypatch):
+    from app.core.auth_session import decode_session_token
+    reads = []
+
+    async def accounts(uid):
+        reads.append(uid)
+        return [{"account_id": "workspace-" + uid, "broker": "fixture",
+                 "account_type": "DEMO", "account_size": 10000, "label": "fixture"}]
+
+    monkeypatch.setattr(main, "db_get_user_accounts", accounts)
+    for chosen, subject in [(101, "202"), (202, "101"), (101, "202")]:
+        result = sign_in(id=chosen, sub=subject, preferred_username="same_handle")
+        assert result.status_code == 200
+        body = result.json()
+        assert body["user"]["telegramUserId"] == str(chosen)
+        assert decode_session_token(body["access_token"])["sub"] == str(chosen)
+        assert [a["accountId"] for a in body["accounts"]] == ["workspace-" + str(chosen)]
+    assert reads == oidc == ["101", "202", "101"]
+
+
+@pytest.mark.parametrize("bad_id", [..., None, True, 0, -1, 1.5, "123", {}, [], 2**63])
+def test_missing_or_invalid_profile_id_cannot_select_a_workspace(oidc, bad_id):
+    result = sign_in(id=bad_id, sub="424242", telegram_user={"id": 424242})
+    assert result.status_code == 401
+    assert reason(result) == "oidc_invalid_telegram_id"
+    assert oidc == []

@@ -160,7 +160,7 @@ def ctx(monkeypatch):
     monkeypatch.setattr(main, "telegram_oidc_enabled", lambda: True)
     monkeypatch.setattr(oidc_replay, "_table_ready", False)   # create oidc_auth_attempts on this test database
     monkeypatch.setattr(main, "verify_telegram_oidc_id_token",
-                        lambda token, nonce: {"sub": token.split(".", 1)[1], "telegram_user": {"id": token.split(".", 1)[1], "first_name": "QA"}})
+                        lambda token, nonce: {"sub": "oidc-" + token.split(".", 1)[1], "id": int(token.split(".", 1)[1]), "given_name": "QA"})
     main.account_data_store.clear()
     yield c
     main.account_data_store.clear()

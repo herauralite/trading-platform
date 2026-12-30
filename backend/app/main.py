@@ -254,9 +254,12 @@ def get_required_telegram_user_id(token: str | None = Depends(get_bearer_token))
 
 
 def _coerce_telegram_profile_from_claims(claims: dict[str, Any]) -> dict[str, Any]:
-    sub = claims.get("sub") or claims.get("user_id") or claims.get("id")
-    if sub is None:
-        raise ValueError("oidc_missing_sub")
+    # Telegram's OIDC subject identifies the login. The signed profile id
+    # identifies the Telegram user shared with the widget, Mini App and bot.
+    # Never infer ownership from sub, a username or nested profile metadata.
+    telegram_id = claims.get("id")
+    if type(telegram_id) is not int or not 0 < telegram_id < 2**63:
+        raise ValueError("oidc_invalid_telegram_id")
     profile = claims.get("telegram_user") if isinstance(claims.get("telegram_user"), dict) else {}
     user_obj = claims.get("user") if isinstance(claims.get("user"), dict) else {}
     merged = {**profile, **user_obj}
@@ -265,7 +268,7 @@ def _coerce_telegram_profile_from_claims(claims: dict[str, Any]) -> dict[str, An
     username = merged.get("username") or claims.get("preferred_username") or claims.get("username")
     photo_url = merged.get("photo_url") or claims.get("picture") or claims.get("photo_url")
     return {
-        "id": str(sub),
+        "id": str(telegram_id),
         "username": username,
         "first_name": first_name,
         "last_name": last_name,
