@@ -164,6 +164,18 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-29 · FundingPips telemetry and fee reconciliation
+
+**Synthetic acceptance advanced. Release HOLD.** Codex prepared three independent review scopes on main `2ebc901d`. The earlier frozen candidates are unchanged.
+
+- [#372](https://github.com/herauralite/trading-platform/pull/372) at `232e3c27` integrates the backend portion of #202. Unknown or stale observations cannot establish that an account is flat. Position counts and flags reject type coercion. Review compatibility with legacy clients and Telegram subscription and retry behavior.
+- [#374](https://github.com/herauralite/trading-platform/pull/374) at `a8deffe3` carries the #203 scraper on #372. Review the delta only. Accept the backend first, then retarget and recheck before any extension publication. The scraper withholds ambiguous IDs, grouped or malformed amounts it cannot parse, and unlabelled four-value history rows that could end in swap. Simultaneous closes do not each receive the same balance delta. A single balance change remains an estimate.
+- [#373](https://github.com/herauralite/trading-platform/pull/373) at `bab7ab29` integrates backend reconciliation from #308. Separate debits and credits and check each trade breakdown before treating fees as already counted. Three per-fill discrepancies of 0.004 previously passed after rounding. They now withhold confirmation. The existing no-fee response remains compatible. No dashboard edits.
+
+**Local evidence.** 404 targeted Python tests passed with the two backend changes together on disposable PostgreSQL, plus 24 Node tests. A Chromium synthetic page with delayed storage returned position counts 2 then 1 on main and 1 then 2 on the draft. A separate Chromium-to-local-API check passed the actual serialized packets through authenticated test routes. Open, unreadable and flat snapshots left 1, 1 and 0 active positions. The second synthetic user saw none of that account. Telegram was mocked. Hosted checks are tracked on each PR.
+
+**Still open.** Independently verify active-account selection, virtualized and partial history, stable trade identifiers, dashboard presentation, and statement-level fee reconciliation against authorized, redacted provider evidence. Check deposits, withdrawals, partial fills, credits, commissions, swaps and daily boundaries for each supported model. Re-run on an exact integrated candidate. Do not close #173 or release #202/#203 on synthetic evidence alone. No production, broker, deployment or live execution changes.
+
 ### 2026-12-29 · Independent #365 timing review and Telegram membership identity
 
 **Changes needed.** [Reproduction and handoff](docs/qa-evidence/2026-12-29-guardian-budget-and-telegram.md). The two timing corrections in #365 at `79bf1483` pass isolated checks. The shared ceiling still fails during credential lifecycle operations. Five same-account link attempts sent 35 simulated reads. Rotation after normal polling sent 37 in the same minute against a ceiling of 30. Both also reproduced at `553d0e39`. Claude owns #365. Keep all broker execution disabled.
