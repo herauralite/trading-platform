@@ -32,3 +32,7 @@ jobs:
           DATABASE_URL: postgresql+asyncpg://test:test@localhost/test_db
           SECRET_KEY: ci-only-not-a-secret
         run: python -m pytest -q -p no:cacheprovider
+      - name: QA tooling guard tests (live_acceptance.py)
+        # Self-contained: temporary directories and loopback HTTP servers only; no QA stack, database or token.
+        working-directory: .
+        run: python -m pytest -q -p no:cacheprovider scripts/qa/test_live_acceptance_guards.py
