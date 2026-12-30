@@ -170,6 +170,10 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 **#371 backend corrections at `8dbf7be8`.** 181 local checks passed including all 52 independent cases. Session and pairing cutover requires explicit approval because it would sign users out and require extension re-pairing. Historical ownership resolution, independent re-review and compatible Telegram browser flow remain outstanding. Activation HOLD. No frontend, provider, production or live execution changes.
 
+### 2026-12-30 · FundingPips independent review follow-up
+
+**Drafts only. Release HOLD.** Review the updated [#373](https://github.com/herauralite/trading-platform/pull/373) financial checks, [#372](https://github.com/herauralite/trading-platform/pull/372) backend and [#374](https://github.com/herauralite/trading-platform/pull/374) extension together. See the [retest and cutover checklist](docs/qa-evidence/2026-12-30-fp-retest.md). The December 29 review remains the baseline. No production, broker, live execution or dashboard changes.
+
 ### 2026-12-29 · FundingPips telemetry and fee reconciliation
 
 **Synthetic acceptance advanced. Release HOLD.** Codex prepared three independent review scopes on main `2ebc901d`. The earlier frozen candidates are unchanged.
