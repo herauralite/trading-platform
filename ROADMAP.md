@@ -164,6 +164,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-29 · Independent #365 timing review and Telegram membership identity
+
+**Changes needed.** [Reproduction and handoff](docs/qa-evidence/2026-12-29-guardian-budget-and-telegram.md). The two timing corrections in #365 at `79bf1483` pass isolated checks. The shared ceiling still fails during credential lifecycle operations. Five same-account link attempts sent 35 simulated reads. Rotation after normal polling sent 37 in the same minute against a ceiling of 30. Both also reproduced at `553d0e39`. Claude owns #365. Keep all broker execution disabled.
+
+[Backend draft #371](https://github.com/herauralite/trading-platform/pull/371) at `438ed705` on #306 uses the verified Telegram profile ID to select the workspace. Eleven new regressions failed on the parent and the corrected isolated sign-in suite passed 43 checks. The hosted chooser, two-user device acceptance and review of historical subject mappings remain open. No frontend or production changes. No merge, deployment, account access or external test sends authorized by this review.
+
 ### 2026-12-29 · Week 8 launch review follow-up and private Telegram drill
 
 **Public launch and live execution remain NO-GO.** January 1 is a proposed read-only cohort milestone pending acceptance and founder approval. No change to Revision 2.1, live trading, billing or access.
