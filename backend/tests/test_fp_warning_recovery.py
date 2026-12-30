@@ -1,14 +1,10 @@
 import asyncio
-from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-import json
-import os
-from pathlib import Path
 
 import pytest
 
 from app import main
-from tests.test_fundingpips_e2e import ALICE, BOB, bearer, ctx, pytestmark, run, session  # noqa: F401
+from tests.test_fundingpips_e2e import ALICE, bearer, ctx, pytestmark, run, session  # noqa: F401
 
 A = "1000001"
 async def view(c, user):
@@ -32,17 +28,16 @@ def test_finding_B1_a_changed_entry_does_not_freeze_the_position(ctx, what):    
         token = await ctx.pair(ALICE)
         await send(ctx, token, beat(hasPositions=True, openPositionCount=1, positions=[POSITION]))
         changed = dict(POSITION, openPrice=42050.5, volume=2 if what == "scale-in" else 1, profit=-900.0)
-        for _ in range(5):
+        for poll in range(5):
             await asyncio.sleep(0.01)
             await send(ctx, token, beat(hasPositions=True, openPositionCount=1, positions=[changed]))
+            if poll == 0:
+                assert not (await view(ctx, ALICE))["accounts"][A]["positionsReconciled"]
         row, = await ctx.q("SELECT size, average_entry, unrealized_pnl, is_active FROM positions")
         seen = (await view(ctx, ALICE))["accounts"][A]
-        print("stored after five polls", dict(row), "shown", seen["positions"], seen["openPositionCount"], seen.get("positionsReconciled"))
-        spaces = (await ctx.http.get("/accounts/workspaces", headers=session(ALICE))).json()
-        detail = (await ctx.http.get(f"/accounts/workspaces/{(await ctx.q('SELECT account_key FROM trading_accounts'))[0]['account_key']}", headers=session(ALICE))).json()
-        print("workspace", json.dumps(detail)[:1500] if "42000.5" in json.dumps(detail) else "does not show it", len(json.dumps(spaces)))
         assert float(row["average_entry"]) == 42050.5 and row["is_active"]
-        assert not seen["positionsReconciled"]
+        assert float(row["unrealized_pnl"]) == -900 and float(row["size"]) == changed["volume"]
+        assert seen["positionsReconciled"] and seen["positions"][0]["openPrice"] == 42050.5
     run(ctx, scenario)
 
 
@@ -50,8 +45,7 @@ def test_finding_B2_a_close_without_a_result_is_not_reported_as_zero(ctx):      
     async def scenario():
         token = await ctx.pair(ALICE)
         await send(ctx, token, beat(closedTrades=[dict(symbol="US30", direction="Buy", pnl=None, balanceAfter=None)]))
-        print(ctx.telegram)
-        assert not any("0.00" in m for _, m in ctx.telegram)
+        assert len(ctx.telegram) == 1 and "Result unavailable" in ctx.telegram[0][1]
     run(ctx, scenario)
 
 def test_failed_warning_retries_on_next_heartbeat(ctx):
