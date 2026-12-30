@@ -164,6 +164,17 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-29 Pacific, evening · Monitoring priority corrected, #372 to #374 reviewed
+
+**HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `3f5bfac77b71ca1d282fe039161ac77049e598f2`, based on #364 at `715b0529`. Needs a non-Claude review. This replaces the state of #365 in the entry below.
+
+- **Codex's priority finding reproduced and fixed.** It was wider than reported: every start from zero to five polls lost the fourteenth, for new, duplicate and replacement keys. A new key no longer reads positions. The first poll proves that access.
+- **Cost:** a key cannot be replaced while its account is active under fast monitoring. Pause it, wait two minutes, replace the key. Everybody else's keys can be replaced at any time.
+- Codex's default comparison: refused position polls with linking 6 before, 0 now. Longest gap 6.0 to 4.7 seconds. Oldest ledgers 60.6 to 32.5 seconds.
+- Checks on that commit: all hosted workflows and Vercel passed. PostgreSQL 16 and 18 each passed 2,393 with two skips.
+- **[#372](https://github.com/herauralite/trading-platform/pull/372) at `232e3c27`: changes needed. [#373](https://github.com/herauralite/trading-platform/pull/373) at `bab7ab29`: fee logic passes, NO-GO for alerts. [#374](https://github.com/herauralite/trading-platform/pull/374) at `a8deffe3`: changes needed.** Drawdown and daily loss stay confirmed, and may alert, while reconciliation reports a mismatch. The extension reads `-2,950.00` as -2. See the [review](docs/qa-evidence/2026-12-29-pr372-374-review.md).
+- **Remaining:** Codex re-review of #365. Findings A, B1, E1, E3 and E10. An authorized look at the real FundingPips page. Simultaneous stop edits stay blocked.
+
 ### 2026-12-29 Pacific · Guardian request accounting and Telegram identity follow-up
 
 **Changes needed on #365.** At `fa78d750` both prior request ceilings passed, but a link during fast monitoring startup can take the 14th position poll. Claude owns the fix. Preserve the broker write interlocks. No live tightening or public rollout. [Independent reproduction and cutover evidence](docs/qa-evidence/2026-12-29-guardian-priority-and-session-cutover.md).
