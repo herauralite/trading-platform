@@ -204,7 +204,8 @@ by one to two milliseconds. Rounding to the nearest let a 31st request leave aft
   and is not a failed sync. Data then goes stale by age as usual.
 - A stop change is recorded before its first read. No wait was added between the last checks and
   the write, and a write that is not recorded is refused.
-- Linking a key counts too. Its seven reads are never refused, so everything else gives way.
+- Linking or replacing a key counts too, before its first read, and is refused when there is no room.
+  See [linking and replacing a key](#linking-and-replacing-a-key).
 - The row holds a digest of the account, never the login.
 
 After a restart a position poll can find no room. It is then asked again as soon as there is some,
@@ -221,6 +222,41 @@ watch at once, muted loss check-ins and delayed the retry by 29 seconds. A ledge
 reach 65 seconds, past the 60 the entry guard accepts. Now nothing is recorded and the next poll asks
 again. The worst age in the same runs is just under 60 seconds, once in 2,000 schedules. Equity, orders and repeated reads leave
 room for position polls. Data still goes stale by age, and a refusal by the provider still counts.
+
+### Linking and replacing a key
+
+Codex linked one account five times and got 35 requests within a minute. Replacing a key after 30 ordinary
+reads gave 37. The seven reads were counted only once the account was known, and nobody asked whether they
+fit. Two more cases were not counted at all: a key that failed before its account was known, and a platform
+without a usable address, which still got all seven.
+
+A key names its account only in its first two replies. Until then it could be any account, so
+`enrollment.py` counts those two reads **for every account**, in one transaction and only if every account
+has room. The replies then move them to the right account, and the other five are added there or refused.
+
+| Step | What must have room | Otherwise |
+|---|---|---|
+| First two reads of a new key | Two requests on every account | 503, nothing sent |
+| Replacing a key | All seven on its account, two on every other | 503, nothing sent, the current key stays |
+| Five capability reads | The account the key turned out to belong to | 503 after two reads |
+| Key of another account | Two on that account. The five are not sent | 409, as before |
+
+- A person waits up to 5 seconds for room.
+- No position poll is given up for this. **While a trade is open under fast monitoring, polls use every
+  position read, so a key cannot be linked or replaced.** In a model with one try every few minutes, ordinary
+  30 second accounts and fast accounts without a trade never refused one.
+- One account without room refuses every new key, because the key could belong to it.
+- Keys that fail count for every account for a minute, 80 seconds without a reply. At most four such reads can
+  be open for all people together. More bad keys are refused, and so are good ones until then. That bounds
+  what bad keys cost monitoring to 4 of 30 requests.
+- A crash or a closed page leaves them counted for their longest life, 105 to 150 seconds.
+- Each step locks all rows of `mtapi_request_windows` for a moment. Locally that took up to 17 ms for 200
+  accounts and 180 ms for 2,000.
+- The limit has to be at least 7 for linking to work at all.
+
+`python -m tests.stress_shared_stop 60 60 linking` adds all of this to the restarts.
+`TALITRADE_LINK_SOAK_SECONDS=200 python -m pytest tests/test_link_accounting.py -k real_processes -s` does it with
+real processes that are killed, against PostgreSQL.
 
 ## Forecast and position priority
 

@@ -16,7 +16,8 @@ Every entry carries the moment it stops counting, on the database clock and roun
 So a crash at any point leaves requests counted for longer, never for less. Nothing has to be cleaned up.
 
 What this guarantees is departures: no more than the ceiling in any minute, for processes that use this table,
-while the database clock is not set forward. When a request ARRIVES is only known once it is answered. For the
+while the database clock is not set forward. That includes the reads of a key whose account is not known yet: they
+count for every account until it is (enrollment.py). When a request ARRIVES is only known once it is answered. For the
 rest TRAVEL_SECONDS is an assumption. client.py lets the kernel give up on undelivered data well within it, but
 nobody can bound how long the provider's own network holds a request it has already accepted.
 
@@ -50,15 +51,22 @@ LONGEST_SECONDS = 150.0     # no request counts for longer. Bounds the harm of a
 LONGEST_PAUSE_SECONDS = 600.0
 ATTEMPTS = 6
 NAMESPACE = "mtapi"
+DISCOVERY = "discovery"     # the row for keys whose account is not known yet. No account's name: those are hashes
+UNIDENTIFIED = "link:"      # how the ids of enrollment.py's entries start
 
 DDL = """CREATE TABLE IF NOT EXISTS mtapi_request_windows (
         account TEXT PRIMARY KEY,
         version BIGINT NOT NULL,
         entries JSONB NOT NULL,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp())"""
+# There from the start, because a lock on a missing row locks nothing.
+SEED = f"INSERT INTO mtapi_request_windows (account, version, entries) VALUES ('{DISCOVERY}', 0, '[]') ON CONFLICT DO NOTHING"
 
 # Entries are dead after ten minutes whatever they say, so an unreadable row heals by itself.
-_LOAD = """INSERT INTO mtapi_request_windows AS w (account, version, entries) VALUES (:account, 0, '[]')
+# A new row starts with the reads of keys that may turn out to be this account's. The lock waits for enrollment.py.
+_LOAD = f"""WITH unidentified AS (SELECT entries FROM mtapi_request_windows WHERE account = '{DISCOVERY}' FOR SHARE)
+    INSERT INTO mtapi_request_windows AS w (account, version, entries)
+    SELECT :account, 0, COALESCE((SELECT entries FROM unidentified), '[]')
     ON CONFLICT (account) DO UPDATE SET version = w.version
     RETURNING version, CAST(CASE WHEN updated_at < clock_timestamp() - interval '10 minutes' THEN '[]' ELSE entries END AS text),
               CAST(extract(epoch FROM clock_timestamp()) AS double precision)"""
@@ -70,6 +78,10 @@ _SAVE = """UPDATE mtapi_request_windows SET version = version + 1, entries = CAS
 def _up(moment) -> float:
     """To the millisecond, and always later: by one to two, which also covers every float error on the way back."""
     return (math.floor(moment * 1000) + 2) / 1000
+
+
+def row_key(account) -> str:
+    return sha256(f"{NAMESPACE}|{account}".encode()).hexdigest()     # no login in another table
 
 
 class Unavailable(Exception):
@@ -92,7 +104,7 @@ class RequestLedger:
     """One process's side of one account's row. Local times are the budget's clock."""
     def __init__(self, engine_getter, account, budget):
         self.engine_getter, self._budget = engine_getter, budget
-        self.account = sha256(f"{NAMESPACE}|{account}".encode()).hexdigest()     # no login in another table
+        self.account = row_key(account)
         self._own: dict[str, tuple[str, float, str]] = {}           # id -> path, local end, kind
         self._others: dict[str, tuple[str, float, str, float]] = {}  # and the end as they wrote it
         self._released: set[str] = set()    # never sent, but a stored row may still hold them
@@ -209,7 +221,8 @@ class RequestLedger:
 
     async def _write(self, batch, changed) -> None:
         for attempt in range(ATTEMPTS):
-            if self._version is None:
+            current = self._version is None
+            if current:
                 await self._load()
             refused = {}
             for op in batch:
@@ -220,6 +233,12 @@ class RequestLedger:
                     op.prepared = True
                 except Exception as exc:
                     refused[op] = exc
+            if refused and not current and any(key.startswith(UNIDENTIFIED) for key in self._others):
+                # Those reads are usually dropped again within a second. Look before saying no because of them.
+                for op in batch:
+                    op.reverse()
+                self._version = None
+                continue
             # All refused and nothing else to report: no write needed to say no.
             if not changed and len(refused) == len(batch) or await self._save():
                 for op in batch:

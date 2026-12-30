@@ -1,12 +1,13 @@
 """Randomized stop-change stress in virtual time. No network, database, credentials or real accounts.
 
-    cd backend && python -m tests.stress_shared_stop [seeds] [minutes] [unconditional|conditional|restarts|forgetful]
+    cd backend && python -m tests.stress_shared_stop [seeds] [minutes] [unconditional|conditional|restarts|forgetful|linking]
 
 The real limiter, read client and execution adapter run against a stateful simulated broker that enforces its
 own sliding limits. Prices move, a person edits stops and take-profits, replies are slow, overlap, fail or
 arrive after a timeout, other clients spend the same account's requests, and charts and imports compete.
 ``conditional`` adds an INVENTED compare-and-set header to show what a provider guarantee would change.
-Match-Trader documents no such header. Several accounts share each run to check isolation.
+Match-Trader documents no such header. ``linking`` adds restarts and people who link and replace keys all the
+time: right, wrong, revoked, given up halfway. Then all accounts share one table, as in production. Several accounts share each run to check isolation.
 """
 import asyncio
 from collections import Counter, deque
@@ -16,11 +17,12 @@ import random
 import sys
 from types import SimpleNamespace
 
+from fastapi import HTTPException
 import httpx
 
 from app.services.guardian_pro import broker as adapter, policy
-from app.services.matchtrader_api import client as reader, config, monitor_schedule, ratelimit, read_models
-from app.services.matchtrader_api.request_ledger import TRAVEL_SECONDS
+from app.services.matchtrader_api import client as reader, config, enrollment, monitor_schedule, ratelimit, read_models, routes
+from app.services.matchtrader_api.request_ledger import TRAVEL_SECONDS, row_key
 from scripts.guardian_capacity_model import INTERVALS, busiest_arrivals, live_interval
 from tests.mt_fakes import position
 from tests.shared_count import Rows
@@ -66,6 +68,7 @@ class Account:
         self.faulty = self.rnd.random() < 0.5
         self.total_limit = self.rnd.choice((40, 60, 120))
         self.writes, self.newest_list, self.revoked_at, self.departed = [], 0.0, None, []
+        self.login = "1"
         self.left, self.over = [], []       # every departure, and the latest moment it can have arrived
 
     def _count(self, path):
@@ -103,7 +106,8 @@ class Account:
             self.over[number] = self.loop.time() + travel
 
     async def _handle(self, request):
-        assert request.headers["Authorization"] == "Bearer " + self.token
+        revoked = request.headers["Authorization"] == f"Bearer {self.token}-revoked"
+        assert revoked or request.headers["Authorization"] == "Bearer " + self.token
         path, rnd = request.url.path, self.rnd
         self._audit("PATCH" if request.method == "PATCH" else path)
         delay = rnd.uniform(0.05, 0.6)
@@ -111,6 +115,8 @@ class Account:
             delay = rnd.uniform(1, 9)
         await asyncio.sleep(delay / 2)
         headers, retry = self._count(path)
+        if revoked and headers is not None:
+            return httpx.Response(401, headers=headers)
         if headers is None:
             self.stats["provider_429"] += 1
             return httpx.Response(429, headers={"Retry-After": str(int(retry) + 1), "X-RateLimit-Remaining-Endpoint": "0"})
@@ -140,7 +146,7 @@ class Account:
         return {
             POS: {"positions": [dict(t) for t in self.trades.values()]},
             "/v1/platform-details": dict(platformUrl="https://example.invalid", brokerName="Synthetic"),
-            "/v1/account": dict(login="1", accessRight="FULL", accountType="DEMO", currency="USD"),
+            "/v1/account": dict(login=self.login, accessRight="FULL", accountType="DEMO", currency="USD"),
             SUMMARY: dict(balance=1, equity=1), PENDING: dict(pendingOrders=[]), CLOSED: dict(closedPositions=[]),
             LEDGERS: dict(ledgers=[]), "/v1/candles": dict(candles=[]),
             "/v1/symbols": dict(symbols=[dict(symbol="US30", pricePrecision=2, sessionOpen=True)]),
@@ -202,9 +208,9 @@ class Guarded(SimulatedBroker):
         return request
 
 
-async def run_account(acc, minutes, out, restarts=False, shared=True):
+async def run_account(acc, minutes, out, restarts=False, shared=True, rows=None):
     loop, rnd = acc.loop, acc.rnd
-    rows = Rows(lambda: loop.time())
+    row, rows = (row_key(f"example.invalid|{acc.login}"), rows) if rows else ("a", Rows(lambda: loop.time()))
     trouble = random.Random(f"{acc.token}:{minutes}:database")
     rows.delay = lambda kind: (trouble.uniform(0, 0.02), trouble.uniform(0, 0.02))
     if restarts:
@@ -213,7 +219,7 @@ async def run_account(acc, minutes, out, restarts=False, shared=True):
     def process():
         """A new process: fresh memory and its own monotonic clock. Only the table is common."""
         skew = trouble.uniform(-500, 500)
-        fresh = ratelimit.AccountRateBudget(clock=lambda: loop.time() + skew, account="example.invalid|1")
+        fresh = ratelimit.AccountRateBudget(clock=lambda: loop.time() + skew, account=f"example.invalid|{acc.login}")
         if shared:
             fresh.share(rows)
             fresh.dead = False
@@ -221,7 +227,7 @@ async def run_account(acc, minutes, out, restarts=False, shared=True):
             async def run(sql, params):
                 if fresh.dead:
                     await asyncio.sleep(1e7)            # killed: whatever it still wanted to write is lost
-                return await rows.run(sql, dict(params, account="a"))
+                return await rows.run(sql, dict(params, account=row))
 
             fresh.ledger._run = run
         return fresh
@@ -486,14 +492,53 @@ async def run_account(acc, minutes, out, restarts=False, shared=True):
     out["provider_429_without_other_clients"] += acc.stats["provider_429"] if not acc.external else 0
 
 
-def run(seed, minutes, conditional, **options):
+async def people(accounts, rows, rnd, end, out):
+    """routes._probe itself, for whichever account the key turns out to belong to."""
+    loop = accounts[0].loop
+    by_token = {f"{a.token}{suffix}": a for a in accounts for suffix in ("", "-revoked")}
+    kept = routes.make_client, routes.get_store, enrollment.transact
+    routes.make_client = lambda token: reader.MatchTraderApiClient(token, transport=httpx.MockTransport(by_token[token].handle))
+    routes.get_store = lambda: SimpleNamespace(engine=rows)
+    enrollment.transact = lambda engine, work: engine.transact(work)
+
+    async def person():
+        while loop.time() < end:
+            await asyncio.sleep(rnd.expovariate(1 / 45))
+            owner, claimed = rnd.choice(accounts), rnd.choice(accounts)
+            claimed = rnd.choice((None, owner, claimed))
+            kind = "link" if claimed is None else "replace" if claimed is owner else "replace with a wrong key"
+            token = owner.token + ("-revoked" if rnd.random() < 0.15 else "")
+            claim = claimed and dict(platform_host="example.invalid", external_login=claimed.login)
+            try:
+                # Some give up at a random moment, some processes die there. Neither says how its requests ended.
+                await asyncio.wait_for(routes._probe(token, claim), rnd.choice((rnd.uniform(0, 3), 60, 60, 60)))
+                assert kind != "replace with a wrong key", "ownership was not checked"
+                out[f"{kind}: verified"] += 1
+            except HTTPException as exc:
+                out[f"{kind}: {exc.status_code}"] += 1
+            except TimeoutError:
+                out[f"{kind}: given up"] += 1
+
+    try:
+        await asyncio.gather(*(person() for _ in range(3)))
+    finally:
+        routes.make_client, routes.get_store, enrollment.transact = kept
+
+
+def run(seed, minutes, conditional, linking=False, **options):
     loop, out = VirtualLoop(), Counter()
     clock = SimpleNamespace(monotonic=loop.time, time=lambda: EPOCH + loop.time())
     old, adapter.time = adapter.time, clock
     interval = random.Random(f"interval:{seed}").choice(INTERVALS)
     try:
         async def everything():
-            await asyncio.gather(*(run_account(Account(n, seed, loop, conditional), minutes, out, **options) for n in range(3)))
+            accounts, extra = [Account(n, seed, loop, conditional) for n in range(3)], []
+            if linking:
+                options["rows"] = rows = Rows(lambda: loop.time())
+                for n, account in enumerate(accounts):
+                    account.login = str(n + 1)
+                extra = [people(accounts, rows, random.Random(f"people:{seed}"), loop.time() + 60 * minutes, out)]
+            await asyncio.gather(*(run_account(a, minutes, out, **options) for a in accounts), *extra)
         asyncio.set_event_loop(loop)
         with live_interval(interval):
             loop.run_until_complete(everything())
@@ -518,6 +563,6 @@ if __name__ == "__main__":
     seeds, minutes = int(sys.argv[1]) if len(sys.argv) > 1 else 50, int(sys.argv[2]) if len(sys.argv) > 2 else 30
     mode = sys.argv[3] if len(sys.argv) > 3 else "unconditional"
     # "restarts" adds crashes and overlapping deployments. "forgetful" does the same without the shared count.
-    options = dict(restarts=mode in ("restarts", "forgetful"), shared=mode != "forgetful")
+    options = dict(restarts=mode in ("restarts", "forgetful", "linking"), shared=mode != "forgetful", linking=mode == "linking")
     for key, value in sorted(stress(seeds, minutes, mode == "conditional", **options).items()):
         print(f"{key:46}{round(value, 1)}")

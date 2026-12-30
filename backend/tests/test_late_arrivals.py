@@ -9,12 +9,13 @@ import json
 import os
 import random
 import socket
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from app.services.guardian_pro import broker as adapter
-from app.services.matchtrader_api import client as api, ratelimit as rl, request_ledger as rq
+from app.services.matchtrader_api import client as api, enrollment, ratelimit as rl, request_ledger as rq
 from scripts.guardian_capacity_model import busiest_arrivals
 from tests.mt_fakes import TOKEN_A
 from tests.shared_count import Rows
@@ -178,23 +179,25 @@ def test_linking_a_key_counts_until_its_requests_are_over(world, monkeypatch, an
                 return httpx.Response(200, json=dict(platformUrl="https://count.example.com", brokerName="S"))
             if path == "/v1/account":
                 return httpx.Response(200, json=dict(login="1", accessRight="FULL", accountType="DEMO", currency="USD"))
-            assert budget._used("*", w.loop.time()) == 7            # all of them, before any of the five left
+            assert len(w.rows.live()) == 7                          # all of them, before any of the five left
             if left[path] == "lost":
                 raise httpx.ReadTimeout("synthetic")
             return httpx.Response(left[path], json={})
 
         monkeypatch.setattr(routes, "make_client", lambda token: api.MatchTraderApiClient(token, transport=httpx.MockTransport(reply)))
-        monkeypatch.setattr(routes.ratelimit, "budget_for", lambda key: budget)
-        monkeypatch.setattr(budget, "share", lambda engine: budget)
-        monkeypatch.setattr(routes, "_platform_host", lambda url: "count.example.com")
+        monkeypatch.setattr(routes, "get_store", lambda: SimpleNamespace(engine=w.rows))
+        monkeypatch.setattr(routes.engine, "account_key", lambda connection: "a")
         with pytest.raises(HTTPException):                          # the empty bodies do not verify
             await routes._probe(TOKEN_A)
         over = w.loop.time()
         await w.settle()
         after = w.process()
         await w.send(after, "/v1/quotes")
+        await w.send(budget, "/v1/quotes")
         await asyncio.sleep(over + seconds - 0.01 - w.loop.time())
-        assert after._used("*", w.loop.time()) >= 7 and budget._used("*", w.loop.time()) >= 7
+        # The first two were answered, so a lost one of the five does not make them count longer.
+        least = 5 if "lost" in answers else 7
+        assert after._used("*", w.loop.time()) >= least and budget._used("*", w.loop.time()) >= least
         await asyncio.sleep(0.03)
         assert after._used(POS, w.loop.time()) == budget._used(POS, w.loop.time()) == 0
 
@@ -205,13 +208,14 @@ def test_linking_a_key_counts_until_its_requests_are_over(world, monkeypatch, an
 def test_a_link_abandoned_halfway_counts_for_the_longest_life_of_its_requests(world, who):
     """The person closed the page, or the process died. Nobody says how its requests ended."""
     async def scenario(w):
-        first = w.process()
-        await first.charge(POS, "/v1/ledgers")
+        room, polling = enrollment.Enrollment(lambda: w.rows), w.process()
+        await room.open()
+        await room.identified("a")
         end = w.loop.time() + rq.LEAVE_SECONDS + rq.UNCERTAIN_SECONDS + 60
-        budget = first if who == "the same process" else w.process()
+        budget = polling if who == "the same process" else w.process()
         await asyncio.sleep(end - 0.1 - w.loop.time())
-        await w.send(budget, "/v1/quotes")                          # the next process reads the table here
-        assert budget._used("*", budget._clock()) == 3
+        await w.send(budget, "/v1/quotes")                          # reads the table here
+        assert budget._used("*", budget._clock()) == 6
         await asyncio.sleep(0.2)
         assert budget._used("*", budget._clock()) == 1
 
@@ -425,7 +429,7 @@ def test_a_stored_end_covers_the_real_reply_on_the_database_clock(ctx):  # noqa:
                 after = (await conn.execute(clock)).scalar()
             await asyncio.sleep(0.3)
             async with ctx.db.connect() as conn:
-                entries = json.loads((await conn.execute(text("SELECT entries::text FROM mtapi_request_windows"))).scalar())
+                entries = json.loads((await conn.execute(text("SELECT entries::text FROM mtapi_request_windows WHERE account <> 'discovery'"))).scalar())
             end, = [e[2] for e in entries if e[1] == path]
             assert before + 60 < end < after + 60.5
 

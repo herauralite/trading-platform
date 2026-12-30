@@ -100,6 +100,7 @@ def _rows_json(rows: list[dict]) -> str:
 
 DDL = [
     request_ledger.DDL,
+    request_ledger.SEED,
     """CREATE TABLE IF NOT EXISTS mtapi_connections (
         id SERIAL PRIMARY KEY,
         user_id TEXT NOT NULL,

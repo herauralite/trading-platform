@@ -166,7 +166,9 @@ def test_unverifiable_platform_identity_becomes_pending_review_and_is_not_synced
     run_db(ctx, scenario)
 
 
-def test_connect_is_throttled_per_user(ctx):
+def test_connect_is_throttled_per_user(ctx, monkeypatch):
+    monkeypatch.setattr(routes.enrollment, "UNKNOWN_READS", 100)     # rejected keys have a limit of their own, see test_link_accounting.py
+
     async def scenario():
         codes = [(await connect(ctx, token="bad-token-" + "y" * 30)).status_code for _ in range(7)]
         assert codes == [422] * 5 + [429] * 2
@@ -973,10 +975,9 @@ def test_worker_reschedules_history_sooner_while_a_backlog_remains(ctx, monkeypa
 
 
 def test_backfill_that_runs_out_of_rate_budget_waits_and_is_not_a_failure(ctx, monkeypatch):
-    monkeypatch.setenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE", "6")
-
     async def scenario():
         cid = (await connect(ctx)).json()["connection"]["id"]
+        monkeypatch.setenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE", "6")
         minute_passes()                                               # the connect probe used this account's budget
         outcome = await sync(ctx, cid)
         assert outcome["summary"] == "ok" and outcome["closed_positions"] == "ok" and outcome["ledgers"] == "ok"

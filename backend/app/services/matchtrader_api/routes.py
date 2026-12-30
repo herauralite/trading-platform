@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from app.core import auth_rate_limit, ingest_auth
 from app.core.ingest_auth import Principal
-from app.services.matchtrader_api import history_import, market, worker, client as api, config, crypto, engine, ratelimit, read_models, reconcile, reference
+from app.services.matchtrader_api import history_import, market, worker, client as api, config, crypto, engine, enrollment, ratelimit, read_models, reconcile, reference
 from app.services.matchtrader_api.store import IdentityConflict, SqlStore, StaleWriter
 
 logger = logging.getLogger("app.matchtrader_api")
@@ -95,32 +95,69 @@ def _platform_host(platform_url: str | None) -> str | None:
     return host or None
 
 
-async def _probe(token: str) -> dict:
-    """Validate a token with read-only calls and return the verified identity + capabilities."""
+BUSY = "Could not verify the token right now. Try again in a minute."
+
+
+BUSY_ACCOUNT = ("Monitoring is using all requests this account allows right now. Your current key is unchanged and keeps "
+                "working. Try again later, for example when no trade is open.")
+
+
+def _busy(account=False) -> HTTPException:
+    return HTTPException(status_code=503, detail=BUSY_ACCOUNT if account else BUSY, headers={"Retry-After": "60"})
+
+
+def _answered(answers) -> bool:
+    """Without a status there was no reply, and the request may still be on its way."""
+    return not any(isinstance(a, BaseException) and getattr(a, "status", None) is None for a in answers)
+
+
+async def _probe(token: str, claimed: dict | None = None) -> dict:
+    """Validate a token with read-only calls and return the verified identity + capabilities.
+
+    ``claimed`` is the connection whose token this should replace. No request leaves before it is counted for every
+    account it can belong to (see enrollment.py). A token of another account is refused after the first two."""
     capabilities: dict[str, bool] = {}
+    room = enrollment.Enrollment(lambda: get_store().engine, engine.account_key(claimed) if claimed else None)
     async with make_client(token) as client:
         try:
-            details, account = await asyncio.gather(client.platform_details(), client.account())
-        except api.Unauthorized:
-            raise HTTPException(status_code=422, detail="Match-Trader rejected this token. Create a new read-only token and try again.") from None
-        except api.Forbidden:
-            raise HTTPException(status_code=422, detail="This token is not permitted to read the account. API access may not be enabled by your broker.") from None
-        except api.RateLimited:
-            raise HTTPException(status_code=429, detail="Match-Trader rate limit reached. Try again in a minute.") from None
-        except api.MatchTraderApiError:
-            raise HTTPException(status_code=502, detail="Could not verify the token with Match-Trader right now.") from None
+            await room.open()
+        except enrollment.NoRoom as exc:
+            raise _busy(exc.claimed) from None
+        # Both, also when one fails: the other one has left as well.
+        answers = await asyncio.gather(client.platform_details(), client.account(), return_exceptions=True)
+        failed = [answer for answer in answers if isinstance(answer, BaseException)]
+        if failed:
+            await room.close(_answered(answers))        # whose they were stays unknown
+            for exc in failed:
+                if not isinstance(exc, api.MatchTraderApiError):
+                    raise exc
+            kinds = {type(exc) for exc in failed}
+            if api.Unauthorized in kinds:
+                raise HTTPException(status_code=422, detail="Match-Trader rejected this token. Create a new read-only token and try again.")
+            if api.Forbidden in kinds:
+                raise HTTPException(status_code=422, detail="This token is not permitted to read the account. API access may not be enabled by your broker.")
+            if api.RateLimited in kinds:
+                raise HTTPException(status_code=429, detail="Match-Trader rate limit reached. Try again in a minute.")
+            raise HTTPException(status_code=502, detail="Could not verify the token with Match-Trader right now.")
+        details, account = answers
         capabilities["account"] = True
         host = _platform_host(details.platformUrl)
-        over = None
-        if host:
-            # The key names its account only in those two replies. Count them and the next five with the account's
-            # own polling, which may already be running for a key that is being replaced.
-            key = engine.account_key(dict(platform_host=host, external_login=account.login))
-            try:
-                over = await ratelimit.budget_for(key).share(lambda: get_store().engine).charge(
-                    "/v1/platform-details", "/v1/account", *ratelimit.MONITOR_ROUND)
-            except ratelimit.BudgetExhausted:
-                raise HTTPException(status_code=503, detail="Could not verify the token right now. Try again in a minute.") from None
+        identity = {
+            "platform_host": host or "unverified",
+            "external_login": account.login, "broker_name": details.brokerName, "platform_url": details.platformUrl,
+            "account_currency": account.currency, "account_type": account.accountType,
+            "account_created_ms": account.createTime,
+        }
+        mismatch = claimed is not None and engine.account_key(identity) != engine.account_key(claimed)
+        if host is None:
+            # Nobody's count to put more requests in, and such a connection is never synced.
+            await room.close(True)
+        elif mismatch:
+            await room.identified(engine.account_key(identity), more=False)
+        if mismatch:
+            raise HTTPException(status_code=409, detail="That token belongs to a different trading account. Nothing was changed.")
+        if host is None:
+            return {"identity": identity, "identity_verified": False, "capabilities": capabilities}
         now_ms = int(time.time() * 1000)
         probes = {
             "summary": client.account_summary,
@@ -129,11 +166,13 @@ async def _probe(token: str) -> dict:
             "closed_positions": lambda: client.closed_positions(now_ms - 60_000, now_ms, limit=1),
             "ledgers": lambda: client.ledgers(now_ms - 60_000, now_ms, limit=1),
         }
+        try:
+            await room.identified(engine.account_key(identity))
+        except enrollment.NoRoom:
+            raise _busy() from None
         # Side by side: on a slow link the verification time is one round trip, not five.
         answers = await asyncio.gather(*(call() for call in probes.values()), return_exceptions=True)
-        # Without a status there was no reply, and it may still be on its way.
-        if over:
-            over(not any(isinstance(answer, BaseException) and getattr(answer, "status", None) is None for answer in answers))
+        await room.close(_answered(answers))
         for name, answer in zip(probes, answers):
             if not isinstance(answer, BaseException):
                 capabilities[name] = True
@@ -145,16 +184,7 @@ async def _probe(token: str) -> dict:
                 raise HTTPException(status_code=502, detail="Could not verify the token with Match-Trader right now.") from None
             else:
                 raise answer
-    return {
-        "identity": {
-            "platform_host": _platform_host(details.platformUrl) or "unverified",
-            "external_login": account.login, "broker_name": details.brokerName, "platform_url": details.platformUrl,
-            "account_currency": account.currency, "account_type": account.accountType,
-            "account_created_ms": account.createTime,
-        },
-        "identity_verified": _platform_host(details.platformUrl) is not None,
-        "capabilities": capabilities,
-    }
+    return {"identity": identity, "identity_verified": True, "capabilities": capabilities}
 
 
 def _public(connection: dict, sync_state: dict | None = None, coverage: dict | None = None) -> dict:
@@ -295,7 +325,7 @@ async def rotate(connection_id: int, body: TokenBody, principal: Principal = Dep
     connection = await _owned(store, connection_id, principal)
     token = _submitted_token(body)
     _throttle(principal.user_id)
-    probe = await _probe(token)
+    probe = await _probe(token, connection)
     identity = probe["identity"]
     if (identity["platform_host"], identity["external_login"]) != (connection["platform_host"], connection["external_login"]):
         raise HTTPException(status_code=409, detail="That token belongs to a different trading account. Nothing was changed.")

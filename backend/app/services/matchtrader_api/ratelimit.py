@@ -9,7 +9,8 @@ global ceiling that is not published. This limiter therefore:
 
 Decisions are made in-process, against everybody's requests: ``share`` attaches the account's
 durable count (request_ledger.py), so a restart, a crash or an overlapping deployment cannot
-forget what was sent. Every production path attaches it. Without it (unit tests, models) the
+forget what was sent. Every production path attaches it. Linking and replacing a key count in the same
+table, before the account is known (enrollment.py). Without the durable count (unit tests, models) the
 budget counts its own process only.
 """
 from __future__ import annotations
@@ -25,7 +26,7 @@ from contextlib import asynccontextmanager, suppress
 from app.services.matchtrader_api import config
 from app.services.matchtrader_api.monitor_schedule import MonitorSchedule, WAKE_SECONDS
 from app.services.matchtrader_api.position_feed import PositionFeed
-from app.services.matchtrader_api.request_ledger import LEAVE_SECONDS, TRAVEL_SECONDS, UNCERTAIN_SECONDS, RequestLedger, Unavailable
+from app.services.matchtrader_api.request_ledger import LEAVE_SECONDS, TRAVEL_SECONDS, RequestLedger, Unavailable
 from app.services.matchtrader_api.reservation import Reservation
 
 ENDPOINT_LIMITS_PER_MINUTE = {
@@ -233,33 +234,6 @@ class AccountRateBudget:
             await self.ledger.commit(prepare, undo)
         except Unavailable:
             raise CountUnavailable(path, config.FAST_OPEN_SECONDS) from None
-
-    async def charge(self, *paths):
-        """Count requests of a person linking a key. They are few, and must not be refused for our own
-        polling, so everything else gives way to them instead. Call the result once they are over, with whether
-        every one was answered. Until then they count as if they were still on their way."""
-        charged = []
-
-        def prepare():
-            at = self._clock() + LEAVE_SECONDS + UNCERTAIN_SECONDS
-            for path in paths:
-                self._count((path, "*"), at)
-                charged.append((path, at, self.ledger.admitted(path)))
-
-        def undo():
-            self.ledger.unsent([entry for _, _, entry in charged])
-            for path, at, _ in charged:
-                self._forget((path, "*"), at)
-            charged.clear()
-
-        def over(replied):
-            for path, at, entry in charged:
-                self._forget((path, "*"), at)
-                self._over((path, "*"), entry, replied)
-            charged.clear()
-
-        await self._commit("*", prepare, undo)
-        return over
 
     def _still_fits(self, held) -> bool:
         """After learning of other processes' requests, with the reservation already counted."""
