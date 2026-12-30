@@ -51,6 +51,12 @@ def test_shared_ceiling(ctx, monkeypatch, operation):
 - Keep rounding up and counting from response headers for now. Counting from dispatch alone loses coverage for slow responses. Verify slow-response capacity separately. A 20-second grace period is a model assumption. The 10-second TCP user timeout is conditional on platform support and cannot bound downstream queues. Direct transport skips environment proxies. Verify direct egress in isolated QA before promoting. No production network or proxy test.
 - The virtual PostgreSQL comparison exercises the real statements with a substituted timestamp. It checks consistency under the selected times. It cannot prove timing under real clock jumps or arbitrary scheduling delays. A separate local network namespace was unavailable, so the kernel packet-loss experiment was not independently repeated.
 
+## Extended synthetic restart run
+
+An additional 366 broker, reservation, shared stop and scheduling tests passed (518 focused repository tests total). The command `python -m tests.stress_shared_stop 60 60 restarts` exercised 180 synthetic account-hours, 1,646 process kills and 1,661 overlaps. In this workload, both departures and modeled arrivals peaked at 30 overall and 14 position reads per minute. This workload excludes the link and rotate reproductions above. The longest clean-account position gap was 10.7 seconds with restarts, and ledger age reached 63.9 seconds, beyond the 60-second freshness limit. Retain stale-data refusal.
+
+The synthetic adapter deliberately allows unconditional changes. The simulator flagged one overwrite among 164 applied stop changes. This does not describe a real trade or a successful production write. Leave the actual adapter interlock in place. Capacity improvements do not resolve simultaneous manual edits.
+
 ## Telegram sign-in · separate draft #371
 
 Backend-only delta `438ed705` on #306 `e826a574`. [Telegram's documented example](https://core.telegram.org/bots/telegram-login) distinguishes OIDC subject and numeric profile ID. The parent bound the session and workspace to the subject. The new code requires the verified top-level numeric profile ID and retains the signed subject and nonce requirements. There is no fallback to usernames or nested IDs.
