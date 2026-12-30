@@ -3449,8 +3449,9 @@ def scraped_position_keys(rows, active):
             if len(matches) > 1:
                 return None, False
             if not matches and len(slots) == 1 and len(peers) == 1:
-                # A scale-in and a replacement cannot be distinguished by entry.
-                return None, False
+                # Refresh the sole display slot. A changed entry cannot prove a close.
+                matches = [slots[0]["position_key"]]
+                identifiable = False
             if matches:
                 key = matches[0]
             else:
@@ -3532,6 +3533,13 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
                     await deactivate_missing_positions(trading_account_id=normalized_account["id"],
                                                       seen_position_keys=keys, allow_empty_snapshot=not keys, conn=conn)
                 heartbeat_view = {**data.model_dump(), "positionsReconciled": reconcile}
+                # Only the server can assign an episode. Keep the receipt key stable
+                # across concurrent tabs, worker restarts and transient failures.
+                prior = {a.get("type"): a for a in prev.get("alerts") or []}
+                for warning in heartbeat_view["alerts"] or []:
+                    old = prior.get(warning.get("type"), {})
+                    warning["episode"] = (old.get("episode") if old.get("level") == warning.get("level")
+                                          else received.isoformat())
                 prior_time = observed_time(prev.get("timestamp"))
                 prior_receipt = observed_time(prev.get("received_at"))
                 discarded = prev.get("discardedFutureTimestamp")
@@ -3549,22 +3557,31 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
             if cached.get("_owner") != tg_uid or received_iso >= (cached.get("last_attempt_at") or cached.get("last_updated") or ""):
                 account_data_store[account_id] = {**heartbeat_view, "telegramUserId": tg_uid,
                                                   "_owner": tg_uid, "last_updated": received_iso}
-    prev_alerts = {a.get("type"): a.get("level") for a in (prev.get("alerts") or [])}
-    if not tg_uid:
-        logger.info("Extension heartbeat without telegramUserId account=%s", account_id)
-
+    from app.services import community_bot, guardian_cards, telegram_limits
     import re
-    from app.services import guardian_cards, telegram_limits
     visual = telegram_limits.released(tg_uid)
     allowed = await telegram_limits.connector_allowed(tg_uid)
     alerts_fired = 0
-    for alert in data.alerts if current else []:
-        if allowed and prev_alerts.get(alert.get("type")) != alert.get("level"):
-            alerts_fired += 1
-            if visual:
-                await telegram_limits.extension_warning(tg_uid, account_id, alert)
+    for alert in (heartbeat_view["alerts"] or []) if current and allowed else []:
+        episode = alert.get("episode")
+        if not episode:
+            continue
+        kind, level = alert.get("type"), alert.get("level")
+        key = hashlib.sha256(str((account_id, kind, level, episode)).encode()).hexdigest()
+        message = alert.get("message", "") + f"\n\n<i>Account: {account_id}</i>"
+        if visual:
+            labels = {"daily_loss": "Daily loss", "overall_loss": "Overall loss", "risk_per_trade_idea": "Trade risk"}
+            if kind not in labels or level not in ("warn", "danger", "critical"):
                 continue
-            await send_telegram(alert.get("message", "") + f"\n\n<i>Account: {account_id}</i>", chat_id=notify_chat)
+            if not await telegram_limits.connector_allowed(tg_uid, account_id):
+                continue
+            message = guardian_cards.Notice("halt" if level == "critical" else "risk", labels[kind],
+                telegram_limits.masked(account_id), f"{received:%H:%M UTC} · Extension estimate. No orders blocked.")
+        try:
+            alerts_fired += int(bool(await community_bot.deliver(tg_uid, "extension_warning:" + key, message,
+                require_subscription=False, parse_mode="HTML", settle_permanent_failures=True)))
+        except Exception as exc:
+            logger.warning("Extension warning unavailable (%s)", type(exc).__name__)
 
     # Closed-trade alerts go through community_bot.deliver: receipt and send in one transaction.
     # * Delivered: receipt committed; replays of the same close are suppressed.
@@ -3583,17 +3600,19 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
     for ct in data.closedTrades:
         if not telegram_configured:
             break
-        pnl = ct.get("pnl") or 0; icon = "✅" if pnl > 0 else "❌"
+        pnl = ct.get("pnl")
+        result = "Result unavailable" if pnl is None else f"{pnl:+.2f}"
+        icon = "ℹ️" if not pnl else ("✅" if pnl > 0 else "❌")
         # Percentages only against limits the extension actually reported; never an assumed default.
         usage_line = " | ".join([limit_usage_text("Daily", ct.get("dailyLossUsed"), ct.get("dailyLossLimit")),
                                  limit_usage_text("Overall", ct.get("overallLossUsed"), ct.get("overallLossLimit"))])
         bal = ct.get("balanceAfter"); bal_line = f"Balance: ${bal:,.2f}\n" if bal else ""
-        message = f"{icon} <b>Trade Closed</b>\nAccount: {account_id}\n{ct.get('symbol','?')} {ct.get('direction','?')} | <b>{'+'if pnl>=0 else ''}{pnl:.2f}</b>\n{bal_line}{usage_line}"
+        message = f"{icon} <b>Trade Closed</b>\nAccount: {account_id}\n{ct.get('symbol','?')} {ct.get('direction','?')} | <b>{result}</b>\n{bal_line}{usage_line}"
         if visual:
             symbol = str(ct.get("symbol") or "")
             if not re.fullmatch(r"[A-Za-z0-9._-]{1,24}",symbol):
                 symbol = "Position"
-            message = guardian_cards.Notice("loss" if pnl<0 else "closed",f"Net {pnl:+,.2f}",
+            message = guardian_cards.Notice("loss" if pnl and pnl < 0 else "closed", result if pnl is None else f"Net {pnl:+,.2f}",
                 f"{symbol} · {telegram_limits.masked(account_id)}",
                 "Extension close. No orders blocked.")
         try:
