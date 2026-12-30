@@ -164,6 +164,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-29 Pacific · Guardian request accounting and Telegram identity follow-up
+
+**Changes needed on #365.** At `fa78d750` both prior request ceilings passed, but a link during fast monitoring startup can take the 14th position poll. Claude owns the fix. Preserve the broker write interlocks. No live tightening or public rollout. [Independent reproduction and cutover evidence](docs/qa-evidence/2026-12-29-guardian-priority-and-session-cutover.md).
+
+**#371 backend corrections at `8dbf7be8`.** 181 local checks passed including all 52 independent cases. Session and pairing cutover requires explicit approval because it would sign users out and require extension re-pairing. Historical ownership resolution, independent re-review and compatible Telegram browser flow remain outstanding. Activation HOLD. No frontend, provider, production or live execution changes.
+
 ### 2026-12-29 · FundingPips telemetry and fee reconciliation
 
 **Synthetic acceptance advanced. Release HOLD.** Codex prepared three independent review scopes on main `2ebc901d`. The earlier frozen candidates are unchanged.
@@ -241,17 +247,29 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 - Local PostgreSQL 16.2 and mocked delivery passed 18 focused tests. A separate synthetic replay matched recovery and cap events on 2,500 shuffled paths (100,000 fills). No provider, production data or real Telegram delivery tested.
 - Before activation, review the rules and per-account thresholds, snapshot gaps, storage volume, retention and consent. Only the existing eligible advisory profile gets behavioral notices. No release authority or change to the simultaneous-edit blocker.
 
+### 2026-12-29 Pacific · Linking counts before it sends, #371 reviewed
+
+**HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `fa78d7503461f2a179cc0975258601c3e6180c75`, based on #364 at `715b0529`. Needs a non-Claude review. No merge, deployment, activation or provider contact.
+
+- **Both of Codex's sequences reproduced (35 and 37 requests) and fixed.** The first two reads of a key now count for every account until its owner is known, before they leave. Two uncounted cases closed as well: keys that fail early, and platforms without a usable address.
+- **Limits held** in 180 modelled account-hours with 13,549 link attempts, 1,638 kills and 1,648 overlaps, and in 200 seconds of real processes on PostgreSQL: 30 requests and 14 position reads at most.
+- **Cost:** no key can be linked or replaced while its account has an open trade under fast monitoring. One account without room holds up every new key, and four reads of bad keys a minute hold up everybody's.
+- Checks on that commit: all hosted workflows and Vercel passed. PostgreSQL 16 and 18 each passed 2,274 with two skips.
+- **[#371](https://github.com/herauralite/trading-platform/pull/371) at `438ed705`: the identity change passes. Turning on OIDC sign-in is NO-GO.** Signing in erases stored names, every sign-in blocks the server while it fetches keys, and the redirect in #306 asks for a flow Telegram does not list. See the [review](docs/qa-evidence/2026-12-29-pr371-review.md).
+- **Remaining:** Codex re-review of #365. Findings 1 to 4 of #371. Simultaneous stop edits stay blocked.
+
 ### 2026-12-28 UTC · Guardian execution hardening and #367 review
 
-**HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `553d0e391a32e40eae6c9cd18aa1628ba8f375fc`, based on #364 at `715b0529`. Backend and docs only. Needs a non-Claude review. No merge, deployment, activation or provider contact.
+**HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `79bf1483f40bb2eadfcc0766a1dc9ce9aab4d9ea`, based on #364 at `715b0529`. Backend and docs only. Needs a non-Claude review. No merge, deployment, activation or provider contact.
 
-- **Request accounting: now shared by every process, awaiting re-review.** Counters lived in memory, so a restart began at zero. In synthetic runs with kills and overlapping deployments up to 47 requests left in one minute against a ceiling of 30. Now at most 30, with 14 position reads. Each request is written to PostgreSQL before it leaves. If that fails, nothing is sent. This adds one table, `mtapi_request_windows`.
-- **Monitoring after a restart:** a poll can come a few seconds late. Longest modelled gap 7.2 seconds, 4.9 without restarts. Ledgers stayed below 56 seconds at the default interval.
-- **Capacity unchanged:** at the default interval 456 changes went out and 9 were abandoned in 1,000 quiet minutes, 373 and 29 with charts and imports. None fit at 10 to 18 seconds. Keep `TALITRADE_MT_API_LIVE_INTERVAL_SECONDS` at 29 or more for any pilot.
+- **Request timing: both of Codex's counterexamples reproduced and corrected, awaiting re-review.** Ends are rounded up, so no 31st request fits before a full minute. A request without a reply now counts 20 seconds longer, in its own process as well.
+- **Departures are guaranteed, arrivals are modelled.** At most 30 requests and 14 position reads leave in any minute, across processes. The old 20 second travel assumption was not defensible: in an isolated network test a request arrived 52 seconds after its process was killed. Reads now have a total deadline and the kernel gives up after 10 seconds. What the provider's own network does stays unknown.
+- **Cost:** none for position polls while replies take under 1.6 seconds. With 1 to 3 second replies about one poll a minute is up to 1.6 seconds late and almost no stop change fits. At the default interval 454 changes went out and 7 were abandoned in 1,000 quiet minutes, 356 and 37 with charts and imports. Keep `TALITRADE_MT_API_LIVE_INTERVAL_SECONDS` at 29 or more for any pilot.
 - **Simultaneous stop edits: blocked.** No conditional update is documented. Three adapter locks still refuse every production stop change.
-- Checks on that commit: all hosted workflows and Vercel passed. PostgreSQL 16 and 18 each passed 2,186 with two skips. Local runs passed on both with Python 3.12 and 3.13.
-- **[#367](https://github.com/herauralite/trading-platform/pull/367) re-reviewed at `62557743`: changes needed before private testing.** 11 of 14 findings cleared, three partially. New regression: scaling in now reads as a losing streak. **[#369](https://github.com/herauralite/trading-platform/pull/369) at `99bc936b`: pass** as a manual tool, pending #367 and the owner's decision on 7 and 90 days. See the [re-review](docs/qa-evidence/2026-12-28-pr367-rereview.md).
-- **Remaining:** Codex re-review of #365. Codex fixes for N1, B7 and B5 in #367. The founder reviews and sends the [drafted provider inquiry](https://github.com/herauralite/trading-platform/blob/553d0e391a32e40eae6c9cd18aa1628ba8f375fc/docs/GUARDIAN_PROVIDER_INQUIRY.md) and reads the account-wide request limit. Private stop-tightening acceptance stays NO-GO until a server-side guarantee is demonstrated.
+- Checks on that commit: all hosted workflows and Vercel passed. PostgreSQL 16 and 18 each passed 2,239 with two skips. Local runs passed on both with Python 3.12 and 3.13.
+- **[#367](https://github.com/herauralite/trading-platform/pull/367) at `4bd6a3da`: pass for private shadow testing.** All 14 findings and N1, N2 and N4 cleared. N3 partially. No open MEDIUM. Positions closed by hand still read as several losses. **[#369](https://github.com/herauralite/trading-platform/pull/369) at `88e21852`: pass** as a manual tool. No deletion is authorized. See the [review](docs/qa-evidence/2026-12-29-pr367-pr369-review.md) and the [one before it](docs/qa-evidence/2026-12-28-pr367-rereview.md).
+- All three together: no conflicts, 2,275 and 2,274 passed on PostgreSQL 16 and 18, no failure.
+- **Remaining:** Codex re-review of #365. LOW notes N3, N5 and N6 in #367. The first deployment overlaps with a version that does not share the count. The founder reviews and sends the [drafted provider inquiry](https://github.com/herauralite/trading-platform/blob/79bf1483f40bb2eadfcc0766a1dc9ce9aab4d9ea/docs/GUARDIAN_PROVIDER_INQUIRY.md) and reads the account-wide request limit. Private stop-tightening acceptance stays NO-GO until a server-side guarantee is demonstrated.
 
 ### 2026-12-27 Pacific · Automatic Risk Center
 
