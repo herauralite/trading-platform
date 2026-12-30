@@ -838,3 +838,26 @@ def test_concurrent_website_signins_consume_fresh_login_only_once(ctx, monkeypat
         assert next(res for res in replies if res.status_code == 200).json()["ok"]
 
     run(ctx, scenario)
+
+
+def test_oidc_preserves_widget_names_and_requires_extension_repair(ctx, monkeypatch):
+    import hashlib
+    from app.core import ingest_auth
+
+    async def scenario():
+        await ctx.exec("INSERT INTO users (telegram_user_id, first_name, last_name) VALUES (:u,'Ada','Lee')", u=ALICE)
+        old = "tti_old_synthetic_pairing"
+        await ctx.exec("""INSERT INTO integration_tokens (user_id, scope, token_hash, expires_at)
+                          VALUES (:u, 'extension_ingest', :h, NOW() + interval '1 day')""",
+                       u=ALICE, h=hashlib.sha256(old.encode()).hexdigest())
+        assert await ingest_auth.resolve_extension_token(old) is None
+        for name in ("Ada Lee", None, " "):
+            monkeypatch.setattr(main, "verify_telegram_oidc_id_token",
+                                lambda token, nonce: {"id": int(ALICE), "sub": "subject", "name": name})
+            body = await ctx.sign_in_oidc(ALICE)
+            assert body["user"]["firstName"] == "Ada"
+            names = await ctx.q("SELECT first_name, last_name FROM users WHERE telegram_user_id = :u", u=ALICE)
+            assert (names[0]["first_name"], names[0]["last_name"]) == ("Ada", "Lee")
+        fresh = await ctx.pair(ALICE)
+        assert await ingest_auth.resolve_extension_token(fresh) == ALICE
+    run(ctx, scenario)
