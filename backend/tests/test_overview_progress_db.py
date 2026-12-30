@@ -48,11 +48,12 @@ def test_progress_totals_today_from_every_stored_entry_with_the_saved_profile(ct
         t0 = int(d0.timestamp() * 1000)
         acct = ctx.broker.accounts[TOKEN_A]
         acct["account"]["createTime"] = int(time.time() * 1000) - 5 * 86_400_000
+        acct["ledgers"] = [{"id": "F", "type": "DEPOSIT", "amount": 100000, "timestamp": acct["account"]["createTime"] + 1000}]
         acct["summary"].update(balance=104000, equity=103500, profit=-500)
         acct["closed"] = [closed("a1", "PX", t0 + 60_000, net="120.25"),            # a position closed in two parts today
                           closed("a2", "PX", t0 + 120_000, net="-20.25"),
                           closed("b1", "PY", t0 + 180_000, net="-310"),
-                          closed("y1", "PZ", t0 - 60_000, net="999")]               # yesterday 23:59 local: not today
+                          closed("y1", "PZ", t0 - 60_000, net="4210")]               # yesterday 23:59 local: not today
         cid = (await connect(ctx)).json()["connection"]["id"]
         await rounds(ctx, 3)
         acct["closed"].append(closed("a1", "PX", t0 + 60_000, net="120.25"))         # the broker sends a1 again

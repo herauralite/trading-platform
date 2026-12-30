@@ -848,6 +848,13 @@ def reconcile(f: Facts, cash: Cash) -> dict:
     opening = cash.funding["amount"] if cash.funding else Decimal(0)
     # An incomplete trade breakdown cannot establish an additional debit or credit.
     booked = [c for c in cash.unknown if not c.get("warning_only")]
+    # A single proven open swap is already reflected in live equity.
+    # Charging it to closed history would manufacture a balance mismatch.
+    # Keep the ledger unconfirmed until the opening credit is verified.
+    if cash.ambiguous_opening and any(c.get("fee_residual") for c in booked):
+        size = D((((f.profile or {}).get("size") or {}).get("amount")))
+        if size and _static_funding_check(f, cash, size) == "matched_open_swap":
+            booked = [c for c in booked if not (c.get("fee_residual") and c["amount"] == f.positions[0]["swap"])]
     rebuilt = opening + flow_sum(deposits) + flow_sum(withdrawals) + flow_sum(booked) + trades_net
     diff = (f.balance - rebuilt) if f.balance is not None else None
     adds_up = None if diff is None else abs(diff) < TOLERANCE
@@ -901,7 +908,7 @@ def build(f: Facts, tz_name: str) -> dict:
         ) and r.get("status") not in ("unavailable", "unconfirmed") and not r.get("measurement_issue"):
             unconfirm(r, "Imported history does not match the broker balance. Check missing or duplicate entries.")
             r["alert_eligible"] = False
-            r["measurement_issue"] = "balance_mismatch"
+            r.update(measurement_issue="balance_mismatch", fraction=None, ratio_percent=None)
         if r.get("dashboard_day"):
             out["definitions"] = {**out["definitions"], "dashboard_daily": "Current broker equity minus the daily threshold entered from FundingPips. Monitoring only. Expires at the earlier winter cutoff."}
             key = "dashboard_daily"
