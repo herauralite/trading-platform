@@ -164,6 +164,17 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-29 Pacific · Linking counts before it sends, #371 reviewed
+
+**HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `fa78d7503461f2a179cc0975258601c3e6180c75`, based on #364 at `715b0529`. Needs a non-Claude review. No merge, deployment, activation or provider contact.
+
+- **Both of Codex's sequences reproduced (35 and 37 requests) and fixed.** The first two reads of a key now count for every account until its owner is known, before they leave. Two uncounted cases closed as well: keys that fail early, and platforms without a usable address.
+- **Limits held** in 180 modelled account-hours with 13,549 link attempts, 1,638 kills and 1,648 overlaps, and in 200 seconds of real processes on PostgreSQL: 30 requests and 14 position reads at most.
+- **Cost:** no key can be linked or replaced while its account has an open trade under fast monitoring. One account without room holds up every new key, and four reads of bad keys a minute hold up everybody's.
+- Checks on that commit: all hosted workflows and Vercel passed. PostgreSQL 16 and 18 each passed 2,274 with two skips.
+- **[#371](https://github.com/herauralite/trading-platform/pull/371) at `438ed705`: the identity change passes. Turning on OIDC sign-in is NO-GO.** Signing in erases stored names, every sign-in blocks the server while it fetches keys, and the redirect in #306 asks for a flow Telegram does not list. See the [review](docs/qa-evidence/2026-12-29-pr371-review.md).
+- **Remaining:** Codex re-review of #365. Findings 1 to 4 of #371. Simultaneous stop edits stay blocked.
+
 ### 2026-12-28 UTC · Guardian execution hardening and #367 review
 
 **HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `79bf1483f40bb2eadfcc0766a1dc9ce9aab4d9ea`, based on #364 at `715b0529`. Backend and docs only. Needs a non-Claude review. No merge, deployment, activation or provider contact.
