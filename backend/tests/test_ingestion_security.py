@@ -1,6 +1,7 @@
 """P0 security regression tests: ingestion, extension and journal routes must be
 authenticated and scoped to accounts the caller owns."""
 import asyncio
+from datetime import datetime, timezone
 import os
 
 import httpx
@@ -51,16 +52,18 @@ def world(monkeypatch):
                 raise AccountOwnershipError("owned by someone else")
             existing.add(user_id)
 
-    async def upsert(payload):
+    from contextlib import nullcontext
+    monkeypatch.setattr(main_mod, "heartbeat_transaction", lambda *_: nullcontext((None, {}, [])))
+    async def upsert(payload, **kwargs):
         claim(payload.get("user_id"), payload.get("external_account_id"))
         w["writes"].append(("account", payload.get("user_id"), payload.get("external_account_id")))
         return {"id": 7, "external_account_id": payload.get("external_account_id"), "user_id": payload.get("user_id")}
 
-    async def snapshot(payload):
+    async def snapshot(payload, **kwargs):
         w["writes"].append(("snapshot", payload.get("user_id"), payload.get("external_account_id")))
         return True
 
-    async def position(payload):
+    async def position(payload, **kwargs):
         w["writes"].append(("position", payload.get("user_id"), payload.get("external_account_id")))
         return "US30|buy|na"
 
@@ -159,7 +162,7 @@ def call(method, path, *, headers=None, json=None, content=None):
 
 
 def heartbeat(account=ALICE_ACCT, **extra):
-    return {"accountId": account, "accountType": "2_step_master", "accountSize": 10000, "balance": 10100, "equity": 10090,
+    return {"accountId": account, "timestamp": datetime.now(timezone.utc).isoformat(), "accountType": "2_step_master", "accountSize": 10000, "balance": 10100, "equity": 10090,
             "positions": [{"symbol": "US30", "side": "buy"}], "hasPositions": True, "alerts": [], "closedTrades": [], **extra}
 
 
