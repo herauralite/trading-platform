@@ -65,3 +65,14 @@ def test_failed_warning_retries_on_next_heartbeat(ctx):
             assert len(ctx.telegram) == count
         assert ctx.telegram_attempts == 2
     run(ctx, scenario)
+
+def test_equal_same_second_closes_remain_distinct_on_replay(ctx):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        for index in (0, 1, 0, 1):
+            res = await ctx.http.post("/extension/trade", headers=bearer(token), json=dict(
+                accountId=A, source="scraper", closedAt="2026-12-02T10:00:00Z",
+                symbol="US30", direction="Buy", pnl=-22, closeOccurrence=index))
+            assert res.status_code == 200 and res.json()["persisted"]
+        assert len(await ctx.q("SELECT id FROM trades")) == 2
+    run(ctx, scenario)

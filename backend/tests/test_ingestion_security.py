@@ -137,6 +137,12 @@ def world(monkeypatch):
         return {"account_id": acct_id, "eligible": False, "balance": acct.get("balance")}
 
     monkeypatch.setattr(main_mod, "send_telegram", tg)
+    from app.services import community_bot
+
+    async def deliver(uid, key, message, **kwargs):
+        await tg(message, chat_id=uid)
+        return True
+    monkeypatch.setattr(community_bot, "deliver", deliver)
 
     async def persist_hb(**kwargs):
         w["writes"].append(("heartbeat", kwargs["user_id"], kwargs["trading_account_id"]))

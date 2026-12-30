@@ -1932,17 +1932,17 @@ async def ingest_trade(payload: dict[str, Any]) -> bool:
                 symbol, direction, volume, open_price, close_price, pnl,
                 balance_after, equity_after,
                 daily_loss_used, daily_loss_limit,
-                overall_loss_used, overall_loss_limit, closed_at, source,
+                overall_loss_used, overall_loss_limit, closed_at, source, close_occurrence,
                 connector_type, open_time, fees, tags, source_metadata, import_provenance
             ) VALUES (
                 :account_id, :account_type, :account_size,
                 :symbol, :direction, :volume, :open_price, :close_price, :pnl,
                 :balance_after, :equity_after,
                 :daily_loss_used, :daily_loss_limit,
-                :overall_loss_used, :overall_loss_limit, :closed_at, :source,
+                :overall_loss_used, :overall_loss_limit, :closed_at, :source, :close_occurrence,
                 :connector_type, :open_time, :fees, CAST(:tags AS jsonb), CAST(:source_metadata AS jsonb), CAST(:import_provenance AS jsonb)
             )
-            ON CONFLICT (account_id, symbol, direction, closed_at, pnl) DO UPDATE SET
+            ON CONFLICT (account_id, symbol, direction, closed_at, pnl, close_occurrence) DO UPDATE SET
                 connector_type = COALESCE(EXCLUDED.connector_type, trades.connector_type),
                 open_time = COALESCE(EXCLUDED.open_time, trades.open_time),
                 fees = COALESCE(EXCLUDED.fees, trades.fees),
@@ -1953,6 +1953,7 @@ async def ingest_trade(payload: dict[str, Any]) -> bool:
             "account_id": account["external_account_id"],
             "account_type": payload.get("account_type") or account.get("account_type"),
             "account_size": account_size,
+            "close_occurrence": payload.get("close_occurrence", 0),
             "symbol": payload.get("symbol"),
             "direction": payload.get("side"),
             "volume": payload.get("size"),

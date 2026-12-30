@@ -397,6 +397,7 @@ async def ensure_trades_table():
                 overall_loss_limit FLOAT,
                 closed_at          TIMESTAMPTZ,
                 logged_at          TIMESTAMPTZ DEFAULT NOW(),
+                close_occurrence INTEGER NOT NULL DEFAULT 0 CHECK (close_occurrence >= 0),
                 source             TEXT
             )
         """))
@@ -405,7 +406,7 @@ async def ensure_trades_table():
             await conn.execute(text("""
                 ALTER TABLE trades
                 ADD CONSTRAINT trades_dedup
-                UNIQUE (account_id, symbol, direction, closed_at, pnl)
+                UNIQUE (account_id, symbol, direction, closed_at, pnl, close_occurrence)
             """))
         logger.info("trades_dedup constraint added")
     except Exception:
@@ -1073,7 +1074,7 @@ async def db_insert_trade(trade_dict: dict):
                 :dailyLossUsed, :dailyLossLimit,
                 :overallLossUsed, :overallLossLimit, :closedAt, :source
             )
-            ON CONFLICT (account_id, symbol, direction, closed_at, pnl) DO NOTHING
+            ON CONFLICT DO NOTHING
         """), {k: trade_dict.get(k) for k in [
             "accountId", "accountType", "accountSize", "symbol", "direction", "volume",
             "openPrice", "closePrice", "pnl", "balanceAfter", "equityAfter",
@@ -3340,6 +3341,7 @@ class TradeData(ExtensionAccountTelemetry):
     overallLossUsed: float | None = None
     overallLossLimit: float | None = None
     closedAt: str | None = None
+    closeOccurrence: int = Field(default=0, strict=True, ge=0, le=9999)
     source: str | None = "realtime"
 
     @field_validator("pnl", mode="before")
@@ -3653,8 +3655,10 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
 @app.post("/extension/trade")
 async def log_trade(trade: TradeData, principal: Principal = Depends(ingest_auth.require_ingest_principal)):
     payload = trade.dict()
+    if trade.closeOccurrence and (trade.source != "scraper" or not observed_time(trade.closedAt) or not trade.symbol or not trade.direction):
+        raise HTTPException(422, "An occurrence needs a dated scraper trade")
     payload["accountId"] = await ingest_auth.authorize_account_write(principal.user_id, payload.get("accountId"))
-    persisted = await ingest_trade({"user_id": principal.user_id, "connector_type": "fundingpips_extension", "external_account_id": payload.get("accountId"), "account_type": payload.get("accountType"), "account_size": payload.get("accountSize"), "account_size_source": payload.get("accountSizeSource"), "symbol": payload.get("symbol"), "side": payload.get("direction"), "size": payload.get("volume"), "entry_price": payload.get("openPrice"), "exit_price": payload.get("closePrice"), "close_time": payload.get("closedAt"), "pnl": payload.get("pnl"), "balance_after": payload.get("balanceAfter"), "equity_after": payload.get("equityAfter"), "daily_loss_used": payload.get("dailyLossUsed"), "daily_loss_limit": payload.get("dailyLossLimit"), "overall_loss_used": payload.get("overallLossUsed"), "overall_loss_limit": payload.get("overallLossLimit"), "source": payload.get("source") if payload.get("source") in ALLOWED_EXTENSION_TRADE_SOURCES else "scraper", "source_metadata": {"legacy_route": "/extension/trade"}})
+    persisted = await ingest_trade({"user_id": principal.user_id, "connector_type": "fundingpips_extension", "external_account_id": payload.get("accountId"), "account_type": payload.get("accountType"), "account_size": payload.get("accountSize"), "account_size_source": payload.get("accountSizeSource"), "symbol": payload.get("symbol"), "side": payload.get("direction"), "size": payload.get("volume"), "entry_price": payload.get("openPrice"), "exit_price": payload.get("closePrice"), "close_time": payload.get("closedAt"), "close_occurrence": trade.closeOccurrence, "pnl": payload.get("pnl"), "balance_after": payload.get("balanceAfter"), "equity_after": payload.get("equityAfter"), "daily_loss_used": payload.get("dailyLossUsed"), "daily_loss_limit": payload.get("dailyLossLimit"), "overall_loss_used": payload.get("overallLossUsed"), "overall_loss_limit": payload.get("overallLossLimit"), "source": payload.get("source") if payload.get("source") in ALLOWED_EXTENSION_TRADE_SOURCES else "scraper", "source_metadata": {"legacy_route": "/extension/trade"}})
     return {"status": "ok", "persisted": persisted}
 
 
