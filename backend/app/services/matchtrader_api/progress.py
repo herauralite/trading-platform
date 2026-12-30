@@ -898,7 +898,7 @@ def build(f: Facts, tz_name: str) -> dict:
         r.setdefault("alert_eligible", False)
         if out["reconciliation"]["status"] == "mismatch" and (
             r["id"] in ("daily_loss", "overall_drawdown") or r.get("kind") == "target"
-        ) and r.get("status") != "unavailable":
+        ) and r.get("status") not in ("unavailable", "unconfirmed") and not r.get("measurement_issue"):
             unconfirm(r, "Imported history does not match the broker balance. Check missing or duplicate entries.")
             r["alert_eligible"] = False
             r["measurement_issue"] = "balance_mismatch"

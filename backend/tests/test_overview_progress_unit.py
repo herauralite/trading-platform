@@ -33,6 +33,9 @@ def facts(profile=None, **kw):
               cash=[{"id": "L0", "type": "DEPOSIT", "amount": Decimal("100000"), "at": CREATED}], profile=profile, setup_enabled=True)
     for k, v in kw.items():
         setattr(f, k, v)
+    if "balance" in kw and f.balance is not None and "all_trades" not in kw and "cash" not in kw:
+        # Model the closed result behind a synthetic balance change.
+        f.all_trades["net"] = f.balance - Decimal("100000")
     return f
 
 
@@ -161,10 +164,12 @@ def test_unknown_phase_and_missing_size_offer_the_matching_action():
 def test_cash_after_funding_never_counts_as_progress():
     f = facts(evaluation(target=money(10000)), balance=Decimal("105000"))
     f.cash.append({"id": "L1", "type": "DEPOSIT", "amount": Decimal("2000"), "at": NOW - timedelta(days=3)})
+    f.all_trades["net"] -= Decimal("2000")
     r = row(pg.build(f, "UTC"), "phase_target")
     assert r["current"] == "3000.00" and r["cash_excluded"] == "2000.00"              # 105,000 - 100,000 - 2,000 deposited
     f = facts(evaluation(target=money(10000)), balance=Decimal("103000"))
     f.cash.append({"id": "W1", "type": "WITHDRAWAL", "amount": Decimal("-1500"), "at": NOW - timedelta(days=3)})
+    f.all_trades["net"] -= Decimal("-1500")
     assert row(pg.build(f, "UTC"), "phase_target")["current"] == "4500.00"           # the 1,500 withdrawn was not a trading loss
     r = row(pg.build(facts(evaluation(target=money(10000)), balance=Decimal("98500")), "UTC"), "phase_target")
     assert r["current"] == "-1500.00" and r["status_label"] == "Below starting point" and r["fraction"] == 0.0
@@ -189,6 +194,7 @@ def test_a_first_deposit_outside_the_funding_window_is_counted_neither_way():
 def test_a_later_deposit_after_an_identified_opening_is_still_cash():
     f = facts(evaluation(target=money(10000)), balance=Decimal("106000"))
     f.cash.append({"id": "L1", "type": "DEPOSIT", "amount": Decimal("2000"), "at": CREATED + timedelta(days=5)})
+    f.all_trades["net"] -= Decimal("2000")
     r = row(pg.build(f, "UTC"), "phase_target")
     assert r["current"] == "4000.00" and r["cash_excluded"] == "2000.00" and r["status"] == "in_progress"
 
@@ -201,9 +207,11 @@ def test_targets_are_unconfirmed_without_the_cash_history_behind_them():
     assert out["overview"]["state"] == "unconfirmed"                                # never "Target reached" on incomplete cash history
     f = facts(evaluation(target=money(4000)), balance=Decimal("104500"))
     f.cash.append({"id": "X", "type": "ADJUSTMENT", "amount": Decimal("12"), "at": NOW - timedelta(days=1)})
+    f.all_trades["net"] -= Decimal("12")
     assert row(pg.build(f, "UTC"), "phase_target")["status_label"] == "Unconfirmed"
     f = facts(evaluation(current=2, phaseStart={"phase": 2, "amount": "100000"}, target=money(4000)), balance=Decimal("104500"))
     f.cash.append({"id": "D2", "type": "DEPOSIT", "amount": Decimal("500"), "at": NOW - timedelta(days=4)})
+    f.all_trades["net"] -= Decimal("500")
     assert row(pg.build(f, "UTC"), "phase_target")["status_label"] == "Unconfirmed"  # cash during an evaluation with an unknown phase start date
 
 
@@ -243,6 +251,7 @@ def test_a_withdrawal_needs_the_cycle_start_and_later_cash_is_taken_out():
     f = facts(master(goal={"id": "payout"}, payoutTarget=money(4000)), balance=Decimal("101500"))
     w_at = NOW - timedelta(days=20)
     f.cash.append({"id": "W1", "type": "WITHDRAWAL", "amount": Decimal("-3200"), "at": w_at})
+    f.all_trades["net"] -= Decimal("-3200")
     r = row(pg.build(f, "UTC"), "payout_target")
     assert not r["measurable"] and r["action"]["flow"] == "cycle" and r["action"]["withdrawal"] == "3200.00"
     f.profile["master"]["firmMin"] = money(500)
@@ -250,9 +259,11 @@ def test_a_withdrawal_needs_the_cycle_start_and_later_cash_is_taken_out():
     del f.profile["master"]["firmMin"]
     f.profile["master"]["cycleStart"] = {"amount": "100000", "after": pg.iso(w_at)}
     f.cash.append({"id": "D1", "type": "DEPOSIT", "amount": Decimal("500"), "at": NOW - timedelta(days=5)})
+    f.all_trades["net"] -= Decimal("500")
     r = row(pg.build(f, "UTC"), "payout_target")
     assert r["measurable"] and r["current"] == "1000.00" and r["baseline"]["kind"] == "confirmed_cycle_start"   # 101,500 - 100,000 - 500
     f.cash.append({"id": "W2", "type": "WITHDRAWAL", "amount": Decimal("-500"), "at": NOW - timedelta(days=1)})
+    f.all_trades["net"] -= Decimal("-500")
     assert not row(pg.build(f, "UTC"), "payout_target")["measurable"]       # a newer withdrawal: confirm again
 
 
@@ -431,6 +442,7 @@ def test_static_drawdown_on_equity_and_balance_with_cash_taken_out():
     assert r["definition"] == "static_drawdown"
     f = facts(overall("static", "balance"), balance=Decimal("94000"), equity=Decimal("94000"))
     f.cash.append({"id": "W", "type": "WITHDRAWAL", "amount": Decimal("-2000"), "at": NOW - timedelta(days=2)})
+    f.all_trades["net"] -= Decimal("-2000")
     r = row(pg.build(f, "UTC"), "overall_drawdown")
     assert r["used"] == "4000.00" and r["cash_excluded"] == "-2000.00"               # the 2,000 payout is not drawdown
     r = row(pg.build(facts(overall("static", None)), "UTC"), "overall_drawdown")
@@ -449,6 +461,7 @@ def test_trailing_balance_peak_is_rebuilt_from_trades_in_time_order():
 def test_trailing_balance_ignores_payouts_when_finding_the_peak():
     f = facts(overall("trailing", "balance", money(5000, "amount", "high_water")), balance=Decimal("101200"), equity=Decimal("101200"))
     f.cash.append({"id": "W", "type": "WITHDRAWAL", "amount": Decimal("-3000"), "at": NOW - timedelta(days=10)})
+    f.all_trades["net"] -= Decimal("-3000")
     f.peak = {"total": Decimal("4200"), "nulls": 0, "events": 40, "max_cum": Decimal("4200"), "peak_at": NOW - timedelta(days=1)}
     r = row(pg.build(f, "UTC"), "overall_drawdown")
     assert r["used"] == "0.00" and r["reference"]["amount"] == "104200.00"          # the payout is not a 3,000 drawdown

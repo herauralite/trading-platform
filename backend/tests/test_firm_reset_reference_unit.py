@@ -35,6 +35,8 @@ def account(*, balance, equity, closed_today="0", before=None, after=None, open_
     f = facts(prof or profile(), balance=D(balance), equity=D(equity), floating=D(equity) - D(balance), now=now, summary_at=now - timedelta(seconds=10),
               account_created_at=created, closed=cov(earliest_ms=int(created.timestamp() * 1000) - 1), ledgers=cov(earliest_ms=int(created.timestamp() * 1000) - 1),
               cash=cash if cash is not None else [{"id": "F", "type": "DEPOSIT", "amount": D("50000"), "at": created}], positions=list(positions))
+    # The reset fixture includes the cumulative realized result since funding.
+    f.all_trades["net"] = D(balance) - sum(item["amount"] for item in f.cash)
     # Set feed stamps against the scenario clock, including seasonal and boundary cases.
     f.closed.synced_at = f.ledgers.synced_at = now - timedelta(seconds=12)
     f.broker_name = broker
