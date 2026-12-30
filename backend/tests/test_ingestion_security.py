@@ -77,7 +77,7 @@ def world(monkeypatch):
     async def trade(payload):
         key = (payload.get("external_account_id"), payload.get("symbol"), payload.get("side"), str(payload.get("close_time")), payload.get("pnl"))
         duplicate = any(wr[0] == "trade" and wr[3] == key for wr in w["writes"])
-        if not duplicate:  # mirrors the UNIQUE(account_id, symbol, direction, closed_at, pnl) upsert
+        if not duplicate:  # mirrors the UNIQUE(account_id, symbol, direction, closed_at, pnl, close_occurrence) upsert
             w["writes"].append(("trade", payload.get("user_id"), payload.get("external_account_id"), key, payload.get("source")))
         return True
 
@@ -397,7 +397,7 @@ def test_trade_upsert_keeps_its_database_dedupe_and_owner_guard():
     import inspect
     from app.services import connector_ingest as ci
 
-    assert "ON CONFLICT (account_id, symbol, direction, closed_at, pnl)" in inspect.getsource(ci.ingest_trade)
+    assert "ON CONFLICT (account_id, symbol, direction, closed_at, pnl, close_occurrence)" in inspect.getsource(ci.ingest_trade)
     upsert_sql = inspect.getsource(ci._upsert_trading_account_row)
     assert "user_id = COALESCE(trading_accounts.user_id, EXCLUDED.user_id)" in upsert_sql  # owner never overwritten
     assert "AccountOwnershipError" in upsert_sql
