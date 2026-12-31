@@ -1,0 +1,68 @@
+name: Isolated FundingPips browser and accounting
+on:
+  pull_request:
+    paths: ['backend/**', 'extension/**', 'qa/fp/**', '.github/workflows/fp-combined.yml']
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [fourthBrowser, fourthModel, fourth16, fourth18, fourthWebkit, third16, third18, thirdBrowser, thirdModel, thirdGaps, browser, model, history, prior, upgrade, migration16]
+    services:
+      postgres:
+        image: postgres:${{ (matrix.suite == 'fourth16' || matrix.suite == 'migration16' || matrix.suite == 'third16') && '16' || '18' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d talitrade_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install -r backend/requirements.txt pytest pytest-asyncio aiosqlite playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Match dump and restore clients to the disposable server
+        if: matrix.suite == 'fourth18'
+        run: |
+          mkdir -p "$RUNNER_TEMP/pg-tools"
+          for client in pg_dump psql; do
+            printf '#!/bin/bash\nexec docker exec -i %s %s "$@"\n' '${{ job.services.postgres.id }}' "$client" > "$RUNNER_TEMP/pg-tools/$client"
+            chmod +x "$RUNNER_TEMP/pg-tools/$client"
+          done
+          echo "$RUNNER_TEMP/pg-tools" >> "$GITHUB_PATH"
+      - working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost/test_db
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+          TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED: 'false'
+          LEGACY_CONTENT_JS: ../qa/fp/legacy.js
+          MODEL_CASES: '150'
+          SUITE: ${{ matrix.suite }}
+        run: |
+          cp ../qa/fp/test_*.py tests/
+          case "$SUITE" in
+            fourthBrowser) python -m pytest -q --tb=short -rs tests/test_fp_fourth.py ;;
+            fourthModel) python -m pytest -q --tb=short -rs tests/test_model_fourth.py tests/test_reset_alert.py ;;
+            fourth16|fourth18) python -m pytest -q --tb=short -rs tests/test_fp_migration_fourth.py ;;
+            fourthWebkit) sudo apt-get update -qq && sudo apt-get install -y webkit2gtk-driver xvfb && pip install selenium && ENGINE=webkit xvfb-run -a python -m pytest -q --tb=short -rs tests/test_fp_fourth.py ;;
+            thirdBrowser) python -m pytest -q --tb=short -rs tests/test_fp_third.py ;;
+            third16|third18) python -m pytest -q --tb=short -rs tests/test_fp_migration_third.py ;;
+            thirdModel) python -m pytest -q --tb=short -rs tests/test_model_third.py -k 'not hole and not A3' ;;
+            thirdGaps) python -m pytest -q --tb=short -rs tests/test_model_third.py -k 'hole or A3' ;;
+            browser) python -m pytest -q --tb=short -rs tests/test_fp_recheck.py -k 'not 740_rows and not update_from' ;;
+            model) python -m pytest -q --tb=short -rs tests/test_fp_model_recheck.py tests/test_pr373_model.py ;;
+            history) python -m pytest -q --tb=short -rs tests/test_fp_recheck.py -k '740_rows' ;;
+            upgrade) python -m pytest -q --tb=short -rs tests/test_fp_recheck.py -k 'update_from' ;;
+            migration16) python -m pytest -q --tb=short -rs tests/test_fp_recheck.py -k 'cutover or database_change' ;;
+            prior) python -m pytest -q --tb=short -rs tests/test_fp_review.py ;;
+          esac

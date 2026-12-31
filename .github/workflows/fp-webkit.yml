@@ -1,0 +1,55 @@
+name: FundingPips WebKit replay
+on:
+  pull_request:
+    paths: ['backend/**', 'extension/**', 'qa/fp/**', '.github/workflows/fp-webkit.yml']
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9]
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d talitrade_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install -r backend/requirements.txt pytest pytest-asyncio aiosqlite playwright==1.51.0
+      - working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost/test_db
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+          TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED: 'false'
+          LEGACY_CONTENT_JS: ../qa/fp/legacy.js
+          MODEL_CASES: '150'
+          SHARD: ${{ matrix.shard }}
+          ENGINE: webkit
+        run: |
+          cp ../qa/fp/test_*.py tests/
+          sudo apt-get update -qq
+          sudo apt-get install -y webkit2gtk-driver xvfb
+          pip install selenium
+          xvfb-run -a python - <<'PYTEST'
+          import os, pytest
+          class Partition:
+              def pytest_collection_modifyitems(self, items):
+                  if len(items) != 74:
+                      raise pytest.UsageError(f"Expected 74 probes, collected {len(items)}")
+                  items[:] = items[int(os.environ["SHARD"])::10]
+          raise SystemExit(pytest.main(["-v", "--tb=short", "-rs", "tests/test_fp_fourth.py"], plugins=[Partition()]))
+          PYTEST
