@@ -685,3 +685,15 @@ test('enclosing ownership permits a reversal, isolated child markers never prove
     assert.ok(restored.alerts.some(a=>a.type==='daily_loss'))
   }
 })
+
+test('a missing size is not a pending program change',async()=>{
+  const x=loadExtension(async()=>ok())
+  x.useAccountPage(onePosition(1000001,100000,'US30'))
+  await x.poll()
+  x.useAccountPage(onePosition(1000002,48000,'XAUUSD').replace('2-Step Phase 1 100K','2-Step Master'))
+  await x.poll()
+  await x.poll()
+  assert.equal(x.payloads.at(-1).balance,48000)
+  assert.equal(x.payloads.at(-1).accountSize,null)
+  assert.deepEqual(x.payloads.at(-1).closedTrades,[])
+})

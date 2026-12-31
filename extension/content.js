@@ -635,7 +635,7 @@ async function pollOnce(config) {
   // program label moved first, quarantine the first conflicting reading
   // under the new login until the financial panel itself catches up.
   if (changedSize && !switching && !bound && changed) state.splitSize = size;
-  if (switching && changedSize && !bound && state.splitSize === size &&
+  if (switching && changedSize && !bound && size != null && state.splitSize === size &&
       state.splitReading == null && data.balance !== size) state.splitReading = data.balance;
   const inconsistent = switching && changedSize &&
     (previous.balance === data.balance || state.splitReading === data.balance);
