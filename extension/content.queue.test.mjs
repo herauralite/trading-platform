@@ -611,3 +611,41 @@ test('an explicitly account-bound full turnover can still report a close',async(
   }
   assert.deepEqual(x.sent(),[[],['US30']])
 })
+
+test('copied positions do not identify the owner, and stale attributes block output',async()=>{
+  const x=loadExtension(async()=>ok(),{liveRules:true})
+  x.useAccountPage(onePosition(1000001,103000,'US30'),null,'1000001')
+  await x.poll()
+  for (const owner of ['1000001',null,'1000001']) {
+    x.useAccountPage(onePosition(1000002,97500,'US30'),null,owner)
+    await x.poll()
+    assert.equal(x.payloads.at(-1).balance,null)
+    assert.deepEqual(x.payloads.at(-1).alerts,[])
+  }
+  x.useAccountPage(onePosition(1000002,97500,'US30'),null,'1000002')
+  await x.poll()
+  assert.equal(x.payloads.at(-1).balance,97500)
+  assert.deepEqual(x.payloads.at(-1).closedTrades,[])
+})
+
+test('never assign the combined change across an unobserved turnover to the old trade',async()=>{
+  const x=loadExtension(async()=>ok(),{liveRules:true})
+  x.useAccountPage(onePosition(1000001,100000,'US30'))
+  await x.poll()
+  x.useAccountPage(onePosition(1000001,99600,'GOLD'))
+  await x.poll()
+  x.useAccountPage('Account 1000001\nBalance 100500\nEquity 100500\nOpen Positions 0',null,'1000001')
+  await x.poll()
+  assert.equal(x.payloads.at(-1).balance,100500)
+  assert.deepEqual(x.payloads.at(-1).closedTrades,[])
+})
+
+test('unrelated disabled buttons leave the financial panel readable',async()=>{
+  const x=loadExtension(async()=>ok())
+  x.useAccountPage(onePosition(1000001,100000,'US30'))
+  for(const label of ['Account settings','Demo','Live chat']){
+    x.disabledSelector(label)
+    await x.poll()
+  }
+  assert.deepEqual(x.payloads.map(p=>p.balance),[100000,100000,100000])
+})

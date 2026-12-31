@@ -217,12 +217,19 @@ function tryExpandHeaderMetrics() {
 
 
 // ─── Account config detection ─────────────────────────────────────────────────
-// A disabled selector can already show the next login while the old
-// account's portfolio is still rendered. Gate the history timer as well.
+// Ignore unrelated disabled controls such as Live chat. A visible blocking
+// overlay can hide a stale panel even without any readable loading text.
 function changingAccount() {
-  const selectors = document.querySelectorAll?.('button:disabled, [aria-disabled="true"]') || [];
-  return [...selectors].some(el => /^(?:accounts?\b|demo\b|live\b)/i.test((el.innerText || '').trim())) ||
-    /^\s*loading (?:account|portfolio)\b/im.test(document.body?.innerText || "");
+  const selectors = document.querySelectorAll?.('button:disabled, [aria-disabled="true"], .select--disabled') || [];
+  if ([...selectors].some(el => /^(?:accounts?|.*\b\d{7})$/i.test((el.innerText || '').trim()))) return true;
+  if (/^\s*(?:loading (?:account|portfolio)|switching account|please wait|loading)(?:\.{3}|…)?\s*$/im.test(document.body?.innerText || "")) return true;
+  return [...(document.body?.children || [])].some(el => {
+    const rect = el.getBoundingClientRect();
+    return rect.width >= window.innerWidth && rect.height >= window.innerHeight &&
+      window.getComputedStyle(el).position === 'fixed' &&
+      (el.matches('[aria-busy="true"],[role="progressbar"]') ||
+       el.querySelector('.spinner,[role="progressbar"],[aria-busy="true"]'));
+  });
 }
 
 function readHeaderLogin() {
@@ -287,26 +294,34 @@ function detectAccountConfig() {
 
 
 // ─── Page data extraction ─────────────────────────────────────────────────────
-// Find a panel that actually carries the login next to its readings.
- // A page-wide selector cannot prove which login owns an old panel.
+// Resolve ownership on the smallest financial subtree. A stale attribute
+// must not be bypassed by walking up to a matching header or body text.
+function panelOwner(panel) {
+  const owners = new Set();
+  for (const el of [panel, ...(panel?.querySelectorAll?.('[data-account-id]') || [])]) {
+    const id = el?.getAttribute?.('data-account-id');
+    if (id != null) owners.add(id);
+  }
+  return owners.size === 0 ? null : owners.size === 1 ? [...owners][0] : 'conflict';
+}
+
 function accountPanel(id) {
   if (!document.createTreeWalker) return null;
   const walker = document.createTreeWalker(document.body, 4);
+  const matches = new Set();
   for (let node; (node = walker.nextNode());) {
     if (!/\bBalance\b/i.test(node.nodeValue)) continue;
     for (let el = node.parentElement; el && el !== document.body; el = el.parentElement) {
       const text = el.innerText || '';
-      if (!/\bBalance\b/i.test(text) || !/\bEquity\b/i.test(text) || !/Open Positions/i.test(text)) continue;
+      if (!/\bBalance\b/i.test(text) || !/\bEquity\b/i.test(text)) continue;
+      const owner = panelOwner(el);
       const label = text.match(/(?:^|\n)\s*(?:account(?:[ \t]+id)?|demo|live)[\s:#]*(\d{7})\s*(?:\n|$)/i);
-      if (label?.[1] === id || el.getAttribute('data-account-id') === id) return el;
-      // A separate header can identify a single otherwise unlabelled panel.
-      if (!label && !el.getAttribute('data-account-id') &&
-          readHeaderLogin()?.[1] === id &&
-          (document.body.innerText.match(/^\s*Balance\b/gim) || []).length === 1) return el;
+      if (owner != null && owner !== id || label && label[1] !== id) return null;
+      if (owner === id || label || readHeaderLogin()?.[1] === id) matches.add(el);
       break;
     }
   }
-  return null;
+  return matches.size === 1 ? [...matches][0] : null;
 }
 
 function extractData(config, panel) {
@@ -555,6 +570,7 @@ async function poll() {
   if (!config.accountId) {
     state.candidatePanel = state.scrapeConfig = null;
     state.unsettled = Boolean(state.lastPanel || changingAccount());
+    if (state.unsettled) state.observationGap = true;
     return;
   }
   pollInFlight = true;
@@ -580,41 +596,45 @@ async function pollOnce(config) {
   const panel = accountPanel(config.accountId);
   const switching = previous && previous.id !== config.accountId;
   let data = extractData(config, panel);
-  // Compare immutable snapshots, even when the page reuses DOM nodes.
-  // Ignore floating P&L and volume reductions in position identity.
-  const legs = data.positions.map(p => JSON.stringify([p.symbol,p.direction,p.openPrice])).sort();
+  const bound = panelOwner(panel) === config.accountId;
   const size = config.accountSize;
-  const sample = JSON.stringify([config.accountId, size, config.accountType, data.balance, data.openPositionCount, legs]);
+  const book = JSON.stringify(data.positions.map(p =>
+    JSON.stringify([p.symbol,p.direction,p.openPrice,p.volume])).sort());
+  const sample = JSON.stringify([config.accountId, size, config.accountType, data.balance, data.openPositionCount, book]);
   const repeat = state.candidatePanel === sample;
-  const replaced = previous?.legs.length && legs.length && !data.positions.some(p =>
-    previous.sides.has(JSON.stringify([p.symbol,p.direction])));
   const changedSize = previous && previous.size !== size;
-  const staleLegs = switching && previous.legs.length && legs.some(k => previous.legs.includes(k));
-  const sameBalance = switching && previous.balance === data.balance;
-  const crossed = switching && changedSize && size && previous.size;
-  const conflicting = crossed && (sameBalance ||
-    (Math.abs(data.balance - previous.balance) <= Math.abs(data.balance - size) && !replaced));
-  const partial = data.balance == null || data.equity == null;
-  const panelOwner = panel?.getAttribute?.('data-account-id');
-  const bound = panelOwner === config.accountId;
-  // Disjoint books can be a new account arriving before its header.
-  // Don't infer a close or overwrite the previous snapshot in that case.
-  const mixed = !bound && previous && !switching &&
-    (replaced || (changedSize && (!repeat || previous.balance !== data.balance && !previous.legs.length)));
-  const pending = switching && (!panel || partial || (!bound &&
-    (staleLegs || conflicting || (!repeat && !(size && data.balance === size && !sameBalance)))));
-  if (mixed || pending || (previous?.bound && !panel) || (panelOwner && !bound)) {
-    if (!switching && previous?.config) config = previous.config;
-    state.candidatePanel = panel && !partial ? sample : null;
-    // Header moved ahead of the account panel. No closes, baseline, or alerts.
+  const unchanged = previous && previous.balance === data.balance && previous.book === book;
+  const missing = !panel && !!document.createTreeWalker;
+  // A label-only snapshot cannot distinguish a turnover from a future
+  // login's figures. Never replay a balance delta across an ownership gap.
+  const changed = previous && !switching && previous.balance !== data.balance;
+  const sides = data.positions.map(p => JSON.stringify([p.symbol,p.direction]));
+  const turnover = previous?.count && sides.length &&
+    !sides.some(side => previous.sides.includes(side));
+  const repeatedOwner = switching && unchanged && (changedSize || previous.count || data.balance !== size);
+  const inconsistent = switching && changedSize && size && previous.size &&
+    Math.abs(data.balance - previous.balance) < Math.abs(data.balance - size);
+  const transition = switching && (repeatedOwner || inconsistent ||
+    (!repeat && (data.balance !== size || unchanged)));
+  const uncertain = !bound && (previous?.bound || transition ||
+    (!switching && turnover) || ((changed || changedSize) && !switching && !repeat));
+  if (missing || uncertain || (switching && (data.balance == null || data.equity == null))) {
+    if (!state.observationGap) console.warn('TaliTrade: monitoring paused until account ownership is clear');
+    state.candidatePanel = panel ? sample : null;
     state.unsettled = config.accountId;
     state.scrapeConfig = null;
+    state.observationGap = true;
     data = {balance:null, equity:null, profit:null, openPositionCount:null, hasPositions:null, positions:[]};
   } else {
+    if (state.observationGap) {
+      state.lastBalance = null;
+      state.openTrades = {};
+      state.lastPositions = [];
+      state.observationGap = false;
+    }
     state.unsettled = null;
     state.candidatePanel = null;
-    state.lastPanel = {legs, sides:new Set(data.positions.map(p => JSON.stringify([p.symbol,p.direction]))), id:config.accountId, balance:data.balance, size:config.accountSize, panel, config,
-      bound:Boolean(switching || previous?.bound)};
+    state.lastPanel = {book, sides, id:config.accountId, balance:data.balance, size, count:data.openPositionCount, bound};
     if (state.openingBalanceAccountId !== config.accountId || state.openingBalanceDate !== observedAt.slice(0,10)) state.openingBalance = null;
     detectTradeEvents(data, config);
   }
@@ -954,7 +974,8 @@ async function scrapeAndSyncHistory(config) {
 }
 
 async function readHistory(config) {
-  const stillSelected = () => !state.unsettled && state.scrapeConfig === config &&
+  const stillSelected = () => !state.unsettled &&
+    (!state.lastPanel?.bound || panelOwner(accountPanel(config.accountId)) === config.accountId) && state.scrapeConfig === config &&
     detectAccountConfig().accountId === config.accountId &&
     (!state.lastPanel || state.lastPanel.id === config.accountId);
   if (state.scrapeConfig?.accountId !== config.accountId) state.historyScraped = false;
