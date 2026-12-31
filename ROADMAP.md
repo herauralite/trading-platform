@@ -181,6 +181,14 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 **#371 backend corrections at `8dbf7be8`.** 181 local checks passed including all 52 independent cases. Session and pairing cutover requires explicit approval because it would sign users out and require extension re-pairing. Historical ownership resolution, independent re-review and compatible Telegram browser flow remain outstanding. Activation HOLD. No frontend, provider, production or live execution changes.
 
+### 2026-12-30 Pacific · FundingPips historical close cutover
+
+**Synthetic migration PASS, release HOLD.** Supersedes the 40 → 80 legacy finding below only for histories with verified mappings. #372 `11f52fa7` and #374 `56448df1` require the coordinated schema and client cutover in backend/migrations/fp_close_occurrence.md. Old scraper payloads without an explicit occurrence are rejected on both trade routes. #373 `5f3a8080` and #375 `a5ae0a92` unchanged.
+
+[QA-only #379](https://github.com/herauralite/trading-platform/pull/379) at `01001caf` combined #372–374. [Acceptance](https://github.com/herauralite/trading-platform/actions/runs/52919313002) passed 175 checks across six jobs including six repeated on PostgreSQL 16. [Backend](https://github.com/herauralite/trading-platform/actions/runs/52919313101) passed 1,502 with two skips (private bot DB, Python 3.13 TLS). Synthetic Chromium 1.2 payloads seeded the legacy schema directly. UTC, Los Angeles and Tokyo each preserved all 40 IDs, amounts and expected UTC times through two 1.3 reads including Paris. A new close reached 41. Rehearsed 500-row preservation, equal closes, summer offsets, unaffected connectors, invalid/missing/stale manifests and late constraint collision rollback on PostgreSQL 16 and 18. No real broker or production access.
+
+Before any rollout obtain independent review, verify actual provider display times, original browser zones and per-row evidence. Hold any unknown, undated or colliding history for reconciliation. Rehearse backup restoration, fence writers, retire old clients, verify real page switching and compare the provider ledger under separate authorization. No merges, deployment or execution approval.
+
 ### 2026-12-30 Pacific · Paused key replacement and FundingPips recheck
 
 **Synthetic acceptance only.** This supersedes the paused picker gap and the five second-review findings below for these commits. All candidates remain drafts. Execution stayed disabled in testing. No rollout or real account acceptance.
