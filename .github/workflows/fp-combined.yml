@@ -30,6 +30,15 @@ jobs:
       - run: |
           pip install -r backend/requirements.txt pytest pytest-asyncio aiosqlite playwright==1.51.0
           python -m playwright install --with-deps chromium
+      - name: Match dump and restore clients to the disposable server
+        if: matrix.suite == 'fourth18'
+        run: |
+          mkdir -p "$RUNNER_TEMP/pg-tools"
+          for client in pg_dump psql; do
+            printf '#!/bin/bash\nexec docker exec -i %s %s "$@"\n' '${{ job.services.postgres.id }}' "$client" > "$RUNNER_TEMP/pg-tools/$client"
+            chmod +x "$RUNNER_TEMP/pg-tools/$client"
+          done
+          echo "$RUNNER_TEMP/pg-tools" >> "$GITHUB_PATH"
       - working-directory: backend
         env:
           DATABASE_URL: postgresql+asyncpg://test:test@localhost/test_db
@@ -43,7 +52,7 @@ jobs:
           cp ../qa/fp/test_*.py tests/
           case "$SUITE" in
             fourthBrowser) python -m pytest -q --tb=short -rs tests/test_fp_fourth.py ;;
-            fourthModel) python -m pytest -q --tb=short -rs tests/test_model_fourth.py ;;
+            fourthModel) python -m pytest -q --tb=short -rs tests/test_model_fourth.py tests/test_reset_alert.py ;;
             fourth16|fourth18) python -m pytest -q --tb=short -rs tests/test_fp_migration_fourth.py ;;
             fourthWebkit) sudo apt-get update -qq && sudo apt-get install -y webkit2gtk-driver xvfb && pip install selenium && ENGINE=webkit xvfb-run -a python -m pytest -q --tb=short -rs tests/test_fp_fourth.py ;;
             thirdBrowser) python -m pytest -q --tb=short -rs tests/test_fp_third.py ;;
