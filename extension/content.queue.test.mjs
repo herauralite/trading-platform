@@ -542,3 +542,13 @@ test('a separate header with collapsed whitespace can identify one panel', async
   }
   assert.deepEqual(x.payloads.map(p=>p.balance), [100000,50000])
 })
+
+test('a loading account cannot publish the previous history or first balance', async () => {
+  const x=loadExtension(async()=>ok())
+  const page=id=>'2-Step Master 100K\nAccount '+id+'\nBalance 97000\nEquity 97000\nOpen Positions 0'
+  x.useAccountPage(page(1000001))
+  await x.poll()
+  x.useAccountPage('Loading account\n'+page(1000002))
+  await x.poll()
+  assert.equal(x.payloads.length,1)
+})
