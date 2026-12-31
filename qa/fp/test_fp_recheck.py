@@ -135,27 +135,57 @@ def test_open_R4_the_order_of_the_list_does_not_change_which_copy_is_which(ctx):
     run(ctx, scenario)
 
 
-@pytest.mark.parametrize("zone,extra", [("UTC", 0), ("America/Los_Angeles", 40), ("Asia/Tokyo", 40)])
-def test_what_an_update_from_the_published_version_does_to_a_stored_history(ctx, zone, extra):      # noqa: F811
-    """1.2 stored closing times in the computer's own time zone, 1.3 as UTC. Asserts what happens, not what should."""
+@pytest.mark.parametrize("zone", ["UTC", "America/Los_Angeles", "Asia/Tokyo"])
+def test_update_from_legacy_preserves_ids_times_and_money(ctx, zone):
     from tests import test_fp_review as base
-    if not LEGACY:
-        pytest.skip("LEGACY_CONTENT_JS")
+    from datetime import datetime, timezone
+    assert LEGACY
 
     async def scenario():
-        rows, new = [trade(n, closed=f"25.12.2026 10:00:{n:02d}") for n in range(40)], base.CONTENT
-        base.CONTENT = Path(LEGACY).read_text()
+        rows = [trade(n, closed=f"25.12.2026 10:00:{n:02d}") for n in range(40)]
+        new, base.CONTENT = base.CONTENT, Path(LEGACY).read_text()
         try:
             async with tab(ctx, zone=zone) as me:
-                old = len(await history(me, grid(rows)))
+                await send(ctx, me.token, beat())
+                # Capture actual browser output. Seed the old schema without
+                # allowing a retired client through the new endpoint.
+                await me.page.evaluate("""()=>{chrome.runtime.sendMessage=async m=>{
+                    sent.push(m);return {ok:true,status:200,body:{persisted:true}}}}""")
+                await history(me, grid(rows))
+                payloads = await me.page.evaluate("sent.filter(m=>m.op==='trade').map(m=>m.payload)")
+                assert len(payloads) == 40
+                assert (await ctx.http.post("/extension/trade", headers=bearer(me.token), json=payloads[0])).status_code == 409
         finally:
             base.CONTENT = new
+        await old_database(ctx)
+        async with ctx.db.begin() as conn:
+            for p in payloads:
+                assert p["accountId"] == A and p["source"] == "scraper"
+                await conn.execute(text("""INSERT INTO trades(account_id,symbol,direction,pnl,closed_at,source,connector_type)
+                    VALUES (:accountId,:symbol,:direction,:pnl,:at,'scraper','fundingpips_extension')"""),
+                    dict(p, at=datetime.fromisoformat(p["closedAt"])))
+        query = "SELECT id,account_id,symbol,direction,pnl,closed_at FROM trades ORDER BY pnl"
+        before = [dict(x) for x in await ctx.q(query)]
+        expected = [dict(x, closed_at=datetime(2026,12,25,10,0,i,tzinfo=timezone.utc)) for i,x in enumerate(before)]
+        assert len(before) == 40 and (before == expected) == (zone == "UTC")
+        await script(ctx, "BEGIN;"+ MANIFEST + f"""INSERT INTO fp_reviewed_closes
+            SELECT id,account_id,closed_at,'{zone}',TIMESTAMPTZ '2026-12-25 10:00Z' + floor(pnl)*interval '1 second' FROM trades;
+            """ + MIGRATION.read_text().replace("BEGIN;", "", 1))
+        assert [dict(x) for x in await ctx.q(query)] == expected
+        for browser_zone in (zone, "Europe/Paris"):
+            async with tab(ctx, zone=browser_zone) as me:
+                assert len(await history(me, grid(rows))) == 40
+                assert any(op == "trade" for op,_,_ in me.answers)
+                assert all(code == 200 and body.get("persisted") for op,code,body in me.answers if op == "trade")
+                assert [dict(x) for x in await ctx.q(query)] == expected
         async with tab(ctx, zone=zone) as me:
-            both = len(await history(me, grid(rows)))
-        print(zone, "stored by 1.2:", old, "after 1.3:", both)
-        assert (old, both) == (40, 40 + extra)
+            assert len(await history(me, grid(rows + [trade(40)]))) == 41
     run(ctx, scenario)
 
+
+MANIFEST = """CREATE TEMP TABLE fp_reviewed_closes(trade_id integer PRIMARY KEY, account_id text NOT NULL,
+ original timestamptz NOT NULL, browser_zone text NOT NULL, canonical timestamptz NOT NULL) ON COMMIT DROP;
+"""
 
 # ── warnings ────────────────────────────────────────────────────────────────
 CRITICAL = dict(type="daily_loss", level="critical", message="Daily loss critical")
@@ -231,7 +261,11 @@ ALTER TABLE trades ADD CONSTRAINT trades_dedup UNIQUE (account_id, symbol, direc
 async def script(c, sql):
     async with c.db.connect() as conn:
         driver = (await conn.get_raw_connection()).driver_connection
-        await driver.execute(sql)
+        try:
+            await driver.execute(sql)
+        finally:
+            if driver.is_in_transaction():
+                await driver.execute("ROLLBACK")
 
 
 async def old_database(c):
@@ -262,7 +296,7 @@ def test_the_database_change_keeps_rows_and_takes_equal_closes(ctx):      # noqa
         await main.ensure_trades_table()                            # the new backend starts before the script was run
         assert not await ctx.q("SELECT 1 FROM information_schema.columns WHERE table_name='trades' AND column_name='close_occurrence'")
         print("new backend on the old table:", await post(ctx, token), await post(ctx, token, closeOccurrence=1))
-        await script(ctx, MIGRATION.read_text())
+        await script(ctx, "BEGIN;" + MANIFEST + """INSERT INTO fp_reviewed_closes SELECT id,account_id,closed_at,'UTC',closed_at FROM trades;""" + MIGRATION.read_text().replace("BEGIN;", "", 1))
         assert await ctx.q("SELECT md5(string_agg(concat_ws('|',id,account_id,symbol,pnl,closed_at),',' ORDER BY id)) AS h, count(*) AS n FROM trades") == before
         assert [await post(ctx, token, closeOccurrence=n) for n in (0, 1, 0, 1, 1)] == [200] * 5
         assert (await ctx.q("SELECT count(*) AS n FROM trades WHERE pnl=-2950"))[0]["n"] == 2
@@ -272,6 +306,7 @@ def test_the_database_change_keeps_rows_and_takes_equal_closes(ctx):      # noqa
             again = "accepted"
         except Exception as exc:
             again = type(exc).__name__
+        assert again != "accepted"
         async with ctx.db.connect() as conn:                    # refused as a whole
             assert await conn.scalar(text("SELECT count(*) FROM trades")) == 502
         print("the script a second time:", again)
@@ -327,4 +362,46 @@ def test_open_R5_in_the_browser_an_unreadable_moment_does_not_repeat_the_warning
                 await me.poll()
             print("ten polls, messages:", Counter(m.split("\n")[0] for _, m in ctx.telegram))
             assert len(ctx.telegram) == 1
+    run(ctx, scenario)
+
+
+@pytest.mark.parametrize("case", ["no_manifest", "stale", "wrong_zone", "collision", "mixed"])
+def test_cutover_rollback_and_scope(ctx, case):
+    from datetime import datetime, timezone
+    async def scenario():
+        await old_database(ctx)
+        await script(ctx, """INSERT INTO trades(account_id,symbol,direction,pnl,closed_at,source,connector_type) VALUES
+        ('A','DJI30','Buy',-20,'2026-07-01 17:00Z','scraper','fundingpips_extension'),
+        ('B','DJI30','Buy',-20,'2026-07-01 01:00Z','scraper','fundingpips_extension'),
+        ('A','DJI30','Buy',-20,'2026-07-01 10:00Z','realtime','fundingpips_extension'),
+        ('C','DJI30','Buy',-20,'2026-07-01 17:00Z','scraper','other');""")
+        sql = "SELECT id,account_id,source,closed_at,pnl FROM trades ORDER BY id"
+        before = [dict(r) for r in await ctx.q(sql)]
+        evidence = MANIFEST + """INSERT INTO fp_reviewed_closes
+        SELECT id,account_id,closed_at,CASE WHEN account_id='A' THEN 'America/Los_Angeles' ELSE 'Asia/Tokyo' END,
+        '2026-07-01 10:00Z' FROM trades WHERE connector_type='fundingpips_extension' AND source='scraper';"""
+        if case == "no_manifest":
+            evidence = ""
+        if case == "stale":
+            evidence += "UPDATE fp_reviewed_closes SET original=original+interval '1 second';"
+        if case == "wrong_zone":
+            evidence += "UPDATE fp_reviewed_closes SET browser_zone='UTC';"
+        if case == "mixed":
+            # Remove the conflict while retaining an unrelated realtime trade.
+            await script(ctx, "UPDATE trades SET pnl=5 WHERE source='realtime'")
+            before = [dict(r) for r in await ctx.q(sql)]
+        change = MIGRATION.read_text().replace("BEGIN;", "BEGIN;"+evidence, 1)
+        if case == "mixed":
+            await script(ctx, change)
+            assert [dict(r) for r in await ctx.q(sql)] == [
+                dict(r,closed_at=datetime(2026,7,1,10,tzinfo=timezone.utc)) if i < 2 else r
+                for i,r in enumerate(before)]
+        else:
+            from asyncpg import PostgresError
+            with pytest.raises(PostgresError) as err:
+                await script(ctx, change)
+            assert err.value.sqlstate == ("23505" if case == "collision" else "P0001")
+            assert [dict(r) for r in await ctx.q(sql)] == before
+            assert not await ctx.q("SELECT 1 FROM information_schema.columns WHERE table_name='trades' AND column_name='close_occurrence'")
+            assert await ctx.q("SELECT 1 FROM pg_constraint WHERE conname='trades_dedup' AND array_length(conkey,1)=5")
     run(ctx, scenario)

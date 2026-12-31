@@ -11,10 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [browser, model, history, prior]
+        suite: [browser, model, history, prior, upgrade, migration16]
     services:
       postgres:
-        image: postgres:18
+        image: postgres:${{ matrix.suite == 'migration16' && '16' || '18' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: talitrade_test
@@ -44,6 +44,8 @@ jobs:
           case "$SUITE" in
             browser) python -m pytest -q --tb=short -rs tests/test_fp_recheck.py -k 'not 740_rows and not update_from' ;;
             model) python -m pytest -q --tb=short -rs tests/test_fp_model_recheck.py tests/test_pr373_model.py ;;
-            history) python -m pytest -q --tb=short -rs tests/test_fp_recheck.py -k '740_rows or update_from' ;;
+            history) python -m pytest -q --tb=short -rs tests/test_fp_recheck.py -k '740_rows' ;;
+            upgrade) python -m pytest -q --tb=short -rs tests/test_fp_recheck.py -k 'update_from' ;;
+            migration16) python -m pytest -q --tb=short -rs tests/test_fp_recheck.py -k 'cutover or database_change' ;;
             prior) python -m pytest -q --tb=short -rs tests/test_fp_review.py ;;
           esac

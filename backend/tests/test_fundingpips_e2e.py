@@ -143,7 +143,7 @@ def heartbeat(account=ACCT_A, **overrides):
 def trade(account=ACCT_A, **overrides):
     body = {"accountId": account, "accountType": "2_step_phase1", "accountSize": 100000, "symbol": "US30",
             "direction": "Buy", "volume": 1.0, "openPrice": 42000.5, "closePrice": 42050.5, "pnl": 50.0,
-            "closedAt": "2026-11-20T14:30:00.000Z", "source": "scraper"}
+            "closedAt": "2026-11-20T14:30:00.000Z", "closeOccurrence": 0, "source": "scraper"}
     body.update(overrides)
     return body
 
@@ -979,4 +979,16 @@ def test_clock_attempt_keeps_accepted_history_and_freshness(ctx, offset, paused)
             assert bool(fresh["clock_warning_at"]) == paused
             assert fresh["last_attempt_at"] > fresh["accepted_received_at"]
         assert ack["stateAccepted"] is False and ack["telegramLinked"] is True
+    run(ctx, scenario)
+
+
+def test_retired_local_time_history_cannot_reinsert_old_keys(ctx):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        await ctx.http.post("/extension/data", headers=bearer(token), json=heartbeat())
+        old = trade()
+        del old["closeOccurrence"]
+        for endpoint in ("/extension/trade", "/journal/trade"):
+            assert (await ctx.http.post(endpoint, headers=bearer(token), json=old)).status_code == 409
+        assert not await ctx.q("SELECT 1 FROM trades")
     run(ctx, scenario)
