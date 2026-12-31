@@ -4,6 +4,8 @@ from datetime import datetime,timezone,timedelta
 from playwright.sync_api import sync_playwright
 ROOT=pathlib.Path(__file__).resolve().parent.parent/'dist'
 site='https://www.talitrade.com'
+import subprocess,sys
+subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name("rotation-responsive-qa.py"))],check=True)
 with sync_playwright() as pw:
  for engine in [pw.chromium,pw.webkit]:
   browser=engine.launch()
