@@ -91,21 +91,6 @@ def test_combined(held, monkeypatch, case):
                 else:await el.click()
             await click('[data-page="accounts"]')
             await click('[data-open="add"]')
-            if case=='paused_ui':
-                await page.wait_for_selector('#linkToken')
-                assert await page.locator('[data-existing-accounts]').count()==0
-                print('PAUSED no replacement option in Add account',flush=True)
-                job=str(uuid.uuid4())
-                res=await c.http.post(target,headers=access,json={'rotation_id':job,'token':NEW})
-                assert res.status_code==202
-                for _ in range(60):
-                    result=(await c.http.get(P+f'/{cid}/rotations/'+job,headers=access)).json()
-                    if result['status']!='pending':break
-                    await asyncio.sleep(0.2)
-                assert result['status']=='succeeded' and result['connection']['status']=='paused'
-                assert await stored(c,cid)==('paused',NEW)
-                await b.close()
-                return
             await click('[data-existing-accounts]')
             await click(f'[data-existing-key="mtapi:{cid}"]')
             await page.fill('#linkToken',TOKEN_B if case=='wrong' else NEW)
@@ -130,11 +115,13 @@ def test_combined(held, monkeypatch, case):
             success=case not in ('pause','wrong')
             expected='API key replaced' if success else 'Key not replaced'
             await page.locator('#dialog').filter(has_text=expected).wait_for(timeout=49000)
+            if case=='paused_ui':
+                assert 'Sync remains paused' in await page.locator('#dialog').inner_text()
             assert posts==[202],posts
             result=await c.http.get(status,headers=access)
             assert result.json()['status']==({'pause':'cancelled','wrong':'failed'}.get(case,'succeeded'))
             assert NEW not in result.text and TOKEN_A not in result.text
-            assert await stored(c,cid)==('paused' if case=='pause' else 'active',NEW if success else TOKEN_A)
+            assert await stored(c,cid)==('paused' if case in ('pause','paused_ui') else 'active',NEW if success else TOKEN_A)
             assert not errors,errors
             assert all(method=='GET' for method,*_ in c.broker.requests)
             print('COMBINED',case,expected,posts,result.json()['status'],flush=True)

@@ -1638,6 +1638,7 @@ test('duplicate connect offers existing Guardian account without silently rotati
 for(const [label,settings,expected] of [
  ['lost acknowledgment',{lost:true},'API key replaced'],
  ['paused',{paused:true},'Sync remains paused'],
+ ['starts paused',{paused:true,initial:'paused'},'Sync remains paused'],
  ['deferred',{jobs:['deferred']},'Verification was deferred'],
  ['failed',{jobs:['failed']},'Verification failed'],
  ['cancelled',{jobs:['cancelled']},'Replacement was cancelled'],
@@ -1652,11 +1653,12 @@ for(const [label,settings,expected] of [
   const opt={ordinary:true,saved:true,jobs:['succeeded'],reads:[],...settings};
   let release;
   if(label==='closed')opt.wait=new Promise(resolve=>{release=resolve});
-  const {w,posts,puts}=await founderSetup('active',opt);
+  const {w,posts,puts}=await founderSetup(opt.initial||'active',opt);
   try{
    await w.eval('openConnectionForm()');
    click(w,'[data-existing-accounts]');
    click(w,'[data-existing-key="mtapi:7"]');
+   if(settings.initial)await until(()=>q(w,'#dialog').textContent.includes('stay paused'));
    if(!settings.pending){
     await until(()=>q(w,'#connectAccountForm'));
     const f=q(w,'#connectAccountForm');
