@@ -471,7 +471,7 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w):
               and row.get("alert_eligible") is False)
     if not paused and not (w and w.source == "verified" and w.equity_at == sample):
         return
-    prefix = f"daily-coverage:{cid}:{generation}:"
+    prefix = f"risk:coverage:{cid}:{generation}:"
     key = prefix + ("paused" if paused else "resumed")
     async with bot.engine.begin() as conn:
         args = dict(uid=uid, cid=cid, gen=generation, sample=sample,
@@ -503,8 +503,8 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w):
         "coverage_pause" if paused else "coverage_resume",
         "Opening balance unverified" if paused else "Daily reference verified",
         "Daily loss · " + masked(login),
-        "Daily warnings paused. Check your firm dashboard. No orders blocked."
-        if paused else "Daily warnings resumed. Check your firm dashboard. No orders blocked.")
+        f"{sample:%H:%M UTC} · Daily warnings paused. Check your firm dashboard. No orders blocked."
+        if paused else f"{sample:%H:%M UTC} · Daily warnings resumed. Check your firm dashboard. No orders blocked.")
     async with httpx.AsyncClient(timeout=5) as client:
         await cards.send(bot, client, uid, notice)
 

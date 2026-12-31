@@ -7,12 +7,14 @@ from sqlalchemy import text
 
 from app.services import community_bot as bot, telegram_limits as limits
 from app.services.matchtrader_api import config
+from tests.test_history_import import rounds
 from tests.test_matchtrader_api_db import ALICE, BOB, connect, ctx, pytestmark, run_db  # noqa: F401
 
 
 def test_coverage_transition_claims(ctx, monkeypatch):
     async def scenario():
         cid = (await connect(ctx)).json()["connection"]["id"]
+        await rounds(ctx)
         monkeypatch.setattr(bot, "engine", ctx.db)
         monkeypatch.setattr(limits, "running", lambda uid: True)
         monkeypatch.setenv(config.FIRM_RESET_PILOT_VAR, f"{cid}:{ALICE}")
