@@ -554,7 +554,7 @@ async function poll() {
   const config = detectAccountConfig();
   if (!config.accountId) {
     state.candidatePanel = state.scrapeConfig = null;
-    state.unsettled = true;
+    state.unsettled = Boolean(state.lastPanel || changingAccount());
     return;
   }
   pollInFlight = true;
@@ -586,7 +586,8 @@ async function pollOnce(config) {
   const size = config.accountSize;
   const sample = JSON.stringify([config.accountId, size, config.accountType, data.balance, data.openPositionCount, legs]);
   const repeat = state.candidatePanel === sample;
-  const replaced = previous?.legs.length && legs.length && !legs.some(k => previous.legs.includes(k));
+  const replaced = previous?.legs.length && legs.length && !data.positions.some(p =>
+    previous.sides.has(JSON.stringify([p.symbol,p.direction])));
   const changedSize = previous && previous.size !== size;
   const staleLegs = switching && previous.legs.length && legs.some(k => previous.legs.includes(k));
   const sameBalance = switching && previous.balance === data.balance;
@@ -612,7 +613,7 @@ async function pollOnce(config) {
   } else {
     state.unsettled = null;
     state.candidatePanel = null;
-    state.lastPanel = {legs, id:config.accountId, balance:data.balance, size:config.accountSize, panel, config,
+    state.lastPanel = {legs, sides:new Set(data.positions.map(p => JSON.stringify([p.symbol,p.direction]))), id:config.accountId, balance:data.balance, size:config.accountSize, panel, config,
       bound:Boolean(switching || previous?.bound)};
     if (state.openingBalanceAccountId !== config.accountId || state.openingBalanceDate !== observedAt.slice(0,10)) state.openingBalance = null;
     detectTradeEvents(data, config);
