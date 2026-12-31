@@ -1,0 +1,35 @@
+name: Synthetic combined key replacement
+on:
+  pull_request:
+    paths: ['backend/tests/qa375_combined.py', '.github/workflows/qa375-combined.yml']
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d talitrade_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install -r backend/requirements.txt pytest pytest-asyncio aiosqlite playwright==1.51.0
+          python -m playwright install --with-deps chromium webkit
+      - working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost/test_db
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+          TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED: 'false'
+        run: python -m pytest -q -s --tb=short tests/qa375_combined.py
