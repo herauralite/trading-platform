@@ -181,6 +181,15 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 **#371 backend corrections at `8dbf7be8`.** 181 local checks passed including all 52 independent cases. Session and pairing cutover requires explicit approval because it would sign users out and require extension re-pairing. Historical ownership resolution, independent re-review and compatible Telegram browser flow remain outstanding. Activation HOLD. No frontend, provider, production or live execution changes.
 
+### 2026-12-31 Pacific · Independent re-review of #372–375
+
+**HOLD #372–374 and the 1.2 history cutover.** This supersedes the readiness interpretation of the synthetic pass below. The owner supplied Claude's report and three probe files. Codex verified the seven refs, inspected the probes and checked the #373 predicate in isolation. The browser, migration and suite results below are reviewer-reported. No new acceptance run or production verification.
+
+- First address #373 `5f3a8080`. An older gap can mask a balance discrepancy. The reviewer saw a missing 5,500 loss reported as zero and a duplicate 2,600 loss reported as a breach. Require unconfirmed status and no alert eligibility on failed balance reconciliation regardless of gap category. Exercise old trade and ledger gaps, imports and actual alert selection with a synthetic recipient.
+- #372 `11f52fa7` needs a shared daily baseline and verified recovery across tabs and reloads. Check both legacy trade aliases for missing and unknown sources. #374 `56448df1` needs account-bound observations with reused panels, header-only identity and either order of delayed updates. Repeated readings alone cannot prove ownership. Obtain separately authorized redacted switch evidence before real acceptance.
+- Migration checks consistency, not the original browser zone. A plausible wrong manifest doubled four rows to eight on reread. Collisions or undated rows can block the entire cutover. Preserve originals and test per-account isolation, independently sourced close times, daylight-saving boundaries, incomplete provider history and rollback after new writes. No migration method approved.
+- #375 `a5ae0a92` passed independent frontend review with #365 `c638c460`. Backend self-review remains insufficient. Resolve the extension manifest conflict and decide entry-control scope before combining builds. Evidence refs #378 `b869e936` and #379 `01001caf`. No authorization for activation, deployment or public release.
+
 ### 2026-12-30 Pacific · FundingPips historical close cutover
 
 **Synthetic migration PASS, release HOLD.** Supersedes the 40 → 80 legacy finding below only for histories with verified mappings. #372 `11f52fa7` and #374 `56448df1` require the coordinated schema and client cutover in backend/migrations/fp_close_occurrence.md. Old scraper payloads without an explicit occurrence are rejected on both trade routes. #373 `5f3a8080` and #375 `a5ae0a92` unchanged.
