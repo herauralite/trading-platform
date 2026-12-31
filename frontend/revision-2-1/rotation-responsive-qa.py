@@ -25,10 +25,17 @@ def snapshot(i):
        daily_pnl=dict(day_end=(fixed+timedelta(days=1)).isoformat(),status="verified",value=0),
        rows=[dict(id=k,status="within",measurable=True,stale=False,remaining=400,limit=500) for k in ("daily_loss","overall_drawdown")]))
 import sys
-import hashlib, subprocess
+import hashlib
 base='47c8634735f9b13d6045d3c0930d6f193cd3d801'
-subprocess.run(['git','fetch','--no-tags','--depth=1','origin',base],check=True)
-original=subprocess.check_output(['git','show',base+':frontend/revision-2-1/index.html']).decode()
+# The isolated runner mounts a source tree without .git. Reverse the four
+# additive hunks and the hidden selector, checking both exact GitHub copies.
+raw=(ROOT/'index.html').read_bytes()
+assert hashlib.sha256(raw).hexdigest()=='91666694a873e2c8f6cb6b500fb3813f7771b250de0abce6a2d2d0d10b4ec270'
+lines=raw.decode().splitlines(keepends=True)
+for first,count in [(5311,1),(5280,13),(5205,59),(5083,1)]:
+    del lines[first-1:first-1+count]
+original=''.join(lines).replace('#rotationCheck[hidden],','')
+assert hashlib.sha256(original.encode()).hexdigest()=='030d2ade818bbf980dab0d92b1a53b0cf7b4b7a2d5e6e647ac68d54c80b5962d'
 fixed=datetime(2026,12,30,16,0,tzinfo=timezone.utc)
 def stamp():return fixed.isoformat()
 images={}
