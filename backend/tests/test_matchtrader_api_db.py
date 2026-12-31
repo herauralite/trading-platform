@@ -25,7 +25,7 @@ from app.core.auth_session import create_session_token  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.matchtrader_api import client as api, config, crypto, engine as sync_engine, ratelimit, read_models, routes, worker  # noqa: E402
 from app.services.matchtrader_api.store import DROP_ORDER, IdentityConflict, SqlStore, StaleWriter, now_utc  # noqa: E402
-from tests.mt_fakes import TOKEN_A, TOKEN_B, FakeBroker, closed, configure_keys, position  # noqa: E402
+from tests.mt_fakes import TOKEN_A, TOKEN_B, FakeBroker, closed, configure_keys, position, minute_passes  # noqa: E402
 
 URL = os.getenv("TALITRADE_TEST_DATABASE_URL", "")
 _db_name = URL.rsplit("/", 1)[-1].split("?")[0].lower()
@@ -50,7 +50,7 @@ def ctx(monkeypatch):
     monkeypatch.setenv("TALITRADE_MT_API_INITIAL_BACKFILL_DAYS", "0")   # tests that want the automatic backfill turn it on
     sync_engine._turn.clear()
     monkeypatch.setenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE", "1000")   # tests that exercise the account cap set their own
-    ratelimit._budgets.clear()
+    minute_passes()
     routes._CONNECT_ATTEMPTS.clear()
     c = SimpleNamespace(broker=FakeBroker(), owners={}, store=None, db=None, http=None)
     c.factory = lambda token, budget=None: api.MatchTraderApiClient(token, budget=budget, transport=c.broker.transport())
@@ -67,15 +67,15 @@ def ctx(monkeypatch):
 
 def run_db(c, scenario):
     async def main():
-        c.db = create_async_engine(URL, poolclass=NullPool)
+        # Every test builds all tables anew. On a slow disk waiting for each of those commits took most of the time.
+        c.db = create_async_engine(URL, poolclass=NullPool, connect_args={"server_settings": {"synchronous_commit": "off"}})
         async with c.db.begin() as conn:
             for table in DROP_ORDER:
                 await conn.execute(text(f"DROP TABLE IF EXISTS {table} CASCADE"))
             await conn.execute(text("DROP TABLE IF EXISTS trades"))
             await conn.execute(text("CREATE TABLE trades (id SERIAL PRIMARY KEY, account_id TEXT, symbol TEXT, direction TEXT, volume DOUBLE PRECISION, close_price DOUBLE PRECISION, pnl DOUBLE PRECISION, closed_at TIMESTAMPTZ, source TEXT, balance_after DOUBLE PRECISION)"))
         c.store = SqlStore(lambda: c.db)
-        await c.store.ensure_schema()
-        await c.store.ensure_schema()  # idempotent
+        await c.store.ensure_schema()      # that a second time changes nothing is tested in test_async_rotation.py
         from app.services.account_setup.store import SetupStore
         await SetupStore(lambda: c.db).ensure_schema()
         async with c.db.begin() as conn:
@@ -146,7 +146,7 @@ def test_connect_rejects_bad_tokens_and_reports_missing_capabilities(ctx):
         res = await connect(ctx)
         body = res.json()["connection"]
         assert body["status"] == "forbidden" and body["status_detail"] == "missing_capabilities:closed_positions"
-        assert body["capabilities"]["closed_positions"] is False and body["capabilities"]["positions"] is True
+        assert body["capabilities"]["closed_positions"] is False and "positions" not in body["capabilities"]      # left to the first poll
         before = len(ctx.broker.requests)
         assert (await ctx.http.post(f"{P}/{body['id']}/sync", headers=auth(ALICE))).status_code == 409
         assert await worker.run_due_once(ctx.store, client_factory=ctx.factory) == 0
@@ -166,7 +166,9 @@ def test_unverifiable_platform_identity_becomes_pending_review_and_is_not_synced
     run_db(ctx, scenario)
 
 
-def test_connect_is_throttled_per_user(ctx):
+def test_connect_is_throttled_per_user(ctx, monkeypatch):
+    monkeypatch.setattr(routes.enrollment, "UNKNOWN_READS", 100)     # rejected keys have a limit of their own, see test_link_accounting.py
+
     async def scenario():
         codes = [(await connect(ctx, token="bad-token-" + "y" * 30)).status_code for _ in range(7)]
         assert codes == [422] * 5 + [429] * 2
@@ -354,12 +356,12 @@ def test_positions_are_replaced_only_from_a_successful_full_response(ctx):
 
         for failure in ((500, {}), (403, {}), (429, {"Retry-After": "1"})):
             ctx.broker.fail["/v1/positions"] = failure
-            ratelimit._budgets.clear()
+            minute_passes()
             out = await sync(ctx, cid, history=False)
             assert out["positions"] in ("transient", "forbidden", "rate_limited") and out["summary"] == "ok"
             assert len(await q(ctx, "SELECT 1 FROM mtapi_positions")) == 2            # never cleared by a failure
         ctx.broker.fail.clear()
-        ratelimit._budgets.clear()
+        minute_passes()
         account["positions"] = "not-a-list"                                           # broken envelope
         assert (await sync(ctx, cid, history=False))["positions"] == "contract"
         assert len(await q(ctx, "SELECT 1 FROM mtapi_positions")) == 2
@@ -464,7 +466,7 @@ def test_backfill_bisects_saturated_ranges_survives_restart_and_reports_coverage
 
         passes = 0
         while (await ctx.store.coverage(cid))["closed_positions"]["queued_intervals"] and passes < 60:
-            ratelimit._budgets.clear()                                      # stand-in for time passing between passes
+            minute_passes()                                      # stand-in for time passing between passes
             await sync(ctx, cid, live=False, owner=f"restart-{passes}")    # a fresh worker each time == restart safety
             passes += 1
         cov = (await ctx.store.coverage(cid))["closed_positions"]
@@ -485,7 +487,7 @@ def test_backfill_gap_is_reported_and_never_called_complete(ctx):
         ctx.broker.accounts[TOKEN_A]["closed"] = [closed(f"d{i}", f"P{i}", t) for i in range(620)]   # 620 closes in ONE millisecond
         await ctx.http.post(f"{P}/{cid}/backfill", headers=auth(ALICE), json={"from_ms": t - 1000})
         for n in range(80):
-            ratelimit._budgets.clear()
+            minute_passes()
             await sync(ctx, cid, live=False, owner=f"w{n}")
             if not (await ctx.store.coverage(cid))["closed_positions"]["queued_intervals"]:
                 break
@@ -652,7 +654,7 @@ def test_snapshot_reports_stale_failed_and_forbidden_states(ctx):
         ctx.broker.fail["/v1/ledgers"] = (403, {})
         await sync(ctx, cid)
         ctx.broker.fail["/v1/positions"] = (500, {})
-        ratelimit._budgets.clear()
+        minute_passes()
         await sync(ctx, cid, now=NOW + 1000, history=False)
         snap = (await ctx.http.get(f"{P}/{cid}/snapshot", headers=auth(ALICE))).json()
         assert snap["freshness"]["positions"]["status"] == "degraded" and snap["freshness"]["positions"]["last_error"] == "transient"
@@ -665,7 +667,7 @@ def test_snapshot_reports_stale_failed_and_forbidden_states(ctx):
         assert snap["connection"]["display_state"] == "delayed" and snap["summary"] is not None   # shown, but marked stale
         del ctx.broker.accounts[TOKEN_A]
         ctx.broker.fail.clear()
-        ratelimit._budgets.clear()
+        minute_passes()
         await sync(ctx, cid, now=NOW + 2000)
         snap = (await ctx.http.get(f"{P}/{cid}/snapshot", headers=auth(ALICE))).json()
         assert snap["connection"]["status"] == "needs_reauth" and snap["connection"]["display_state"] == "needs_reauth"
@@ -879,7 +881,7 @@ def test_refresh_without_a_worker_is_refused_not_silently_queued(ctx, monkeypatc
         res = await ctx.http.post(f"{P}/{cid}/sync", headers=auth(ALICE))
         assert res.status_code == 503 and (await ctx.store.get_sync_request(cid))["state"] == "completed"   # still the earlier, finished request
         listing = (await ctx.http.get(P, headers=auth(ALICE))).json()
-        assert listing["service"] == {"secure_storage": True, "worker": False, "connect_enabled": True, "accepting_connections": False, "market_data": False, "account_setup": True}
+        assert listing["service"] == {"secure_storage": True, "worker": False, "connect_enabled": True, "accepting_connections": False, "market_data": False, "async_rotation": True, "account_setup": True}
         assert len(listing["connections"]) == 1                                    # existing accounts stay visible
 
     run_db(ctx, scenario)
@@ -973,11 +975,10 @@ def test_worker_reschedules_history_sooner_while_a_backlog_remains(ctx, monkeypa
 
 
 def test_backfill_that_runs_out_of_rate_budget_waits_and_is_not_a_failure(ctx, monkeypatch):
-    monkeypatch.setenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE", "6")
-
     async def scenario():
         cid = (await connect(ctx)).json()["connection"]["id"]
-        ratelimit._budgets.clear()                                               # the connect probe used this account's budget
+        monkeypatch.setenv("TALITRADE_MT_API_GLOBAL_PER_MINUTE", "6")
+        minute_passes()                                               # the connect probe used this account's budget
         outcome = await sync(ctx, cid)
         assert outcome["summary"] == "ok" and outcome["closed_positions"] == "ok" and outcome["ledgers"] == "ok"
         states = await ctx.store.get_sync_state(cid)
@@ -1140,7 +1141,7 @@ def test_one_unit_per_pass_with_new_windows_arriving_still_finishes_backfill_and
         served, queued_incremental = [], []
         for i in range(40):
             now = base + i * 60_000                                       # a minute passes: a new recent window every pass
-            ratelimit._budgets.clear()                                    # ...and with it the per-minute rate window
+            minute_passes()                                    # ...and with it the per-minute rate window
             if i and i % 5 == 0:
                 account["closed"].append(closed(f"new{i}", f"N{i}", now - 5_000))   # trades keep closing meanwhile
             before = {r[0]: r[1] for r in await q(ctx, "SELECT kind, COUNT(*) FROM mtapi_history_intervals WHERE status <> 'queued' GROUP BY kind")}
@@ -1334,7 +1335,7 @@ def test_live_refresh_gap_stays_within_the_documented_bound_during_a_slow_import
         factory = lambda token, budget=None: api.MatchTraderApiClient(token, budget=budget, transport=slow)   # noqa: E731
         ctx.broker.accounts[TOKEN_A]["closed"] = [closed(f"u{i}", f"P{i}", real_now - 6 * 86_400_000 + i * 700_000) for i in range(600)]
         await connect(ctx)                                                # (the connect probe goes through the plain transport)
-        ratelimit._budgets.clear()
+        minute_passes()
         deadline = time.monotonic() + 9
         while time.monotonic() < deadline:                                # exactly what worker_loop does: a round, then the idle wait
             await worker.run_due_once(ctx.store, client_factory=factory)
@@ -1366,6 +1367,7 @@ def test_guardian_fast_positions(ctx, monkeypatch):
         async with ctx.db.begin() as conn:
             await conn.execute(text("DELETE FROM telegram_guardian_pilot WHERE user_id=:u"), {"u":ALICE})
         cid = (await connect(ctx)).json()["connection"]["id"]
+        minute_passes()                                     # linking spent seven reads
         assert not await g.command(BOB, "/guardian_fast", 1)
         assert "No change" in await g.command(ALICE, "/guardian_fast", 1)
         await g.command(ALICE, "/guardian_on", 2)
@@ -1470,3 +1472,198 @@ def test_guardian_immediate_close(ctx, monkeypatch):
         assert "Both re-entries took 90s or less" in sent[0] and "No orders blocked" in sent[0]
 
     run_db(ctx, scenario)
+
+
+@pytest.mark.parametrize("watching", [False, True])
+def test_live_stop_watch_keeps_fast_polls_during_an_import(ctx, monkeypatch, watching):
+    from datetime import datetime, timezone
+    from app.services.matchtrader_api import ratelimit, store as store_module
+    c = ctx
+
+    async def state(store, opened):
+        return dict(observed=datetime.now(timezone.utc), catchup=True, shadow_priority=False, sizes={},
+                    summary_at=None, history_at=None, ledgers_at=None)
+
+    async def scenario():
+        cid = (await connect(c)).json()["connection"]["id"]
+        monkeypatch.setattr(store_module, "guardian_state", state)
+        key, = await q(c, "SELECT platform_host||'|'||external_login FROM mtapi_connections WHERE id=:id", id=cid)
+        budget = ratelimit.budget_for(key[0])
+        if watching:
+            budget.watch_execution()
+        await worker.run_due_once(c.store, client_factory=c.factory)
+        (wait,), = await q(c, "SELECT extract(epoch FROM next_live_sync_at-now()) FROM mtapi_connections WHERE id=:id", id=cid)
+        assert (float(wait) < 7) is watching and budget.fast_polling() is watching
+
+    run_db(c, scenario)
+
+
+def test_published_schedule_is_what_the_worker_does(ctx, monkeypatch):
+    """The capacity forecast replays this schedule, so every due time in it has to be the worker's own."""
+    from datetime import datetime, timedelta, timezone
+    from app.services.matchtrader_api import config, engine as engine_module, ratelimit, store as store_module
+    c, ages, catchup = ctx, dict(summary=0.0, pending=0.0, trades=0.0, ledgers=0.0), [False]
+    orders = [None]
+    monkeypatch.setenv("TALITRADE_MT_API_LIVE_INTERVAL_SECONDS", "18")
+    monkeypatch.setattr(engine_module, "_guarded_ledgers", lambda *_: True)
+
+    async def state(store, opened):
+        now = datetime.now(timezone.utc)
+        ago = lambda name: now - timedelta(seconds=ages[name])
+        return dict(observed=now, catchup=catchup[0], shadow_priority=False, sizes={},
+                    summary_at=ago("summary"), history_at=ago("trades"), ledgers_at=ago("ledgers"),
+                    pending_at=ago("pending"), pending_error=orders[0])
+
+    async def scenario():
+        cid = (await connect(c)).json()["connection"]["id"]
+        monkeypatch.setattr(store_module, "guardian_state", state)
+        key, = await q(c, "SELECT platform_host||'|'||external_login FROM mtapi_connections WHERE id=:id", id=cid)
+        budget = ratelimit.budget_for(key[0])
+
+        async def run(**kind):
+            budget._calls.clear()
+            budget.watch_execution()
+            broker.requests.clear()
+            await engine_module.sync_connection(c.store, cid, client_factory=c.factory, schedule=True, **kind)
+            return sorted(path[4:] for _, path, _, _ in broker.requests), budget._schedule
+
+        broker = c.broker
+        full = ["account-summary", "pending-orders", "positions"]
+        assert set(full) <= set((await run(live=True, history=False))[0])       # first pass in this process
+        every = budget._schedule
+        assert (every.fast, every.step, every.equity_every) == (True, config.FAST_OPEN_SECONDS, 17)
+        assert (every.trades_every, every.extra_every, every.ledgers_every) == (29, 15, 29)
+        # Just before and just after each published due time.
+        for name, limit, reads in (("summary", every.equity_every, ["account-summary", "pending-orders"]),
+                                   ("trades", every.extra_every, ["closed-positions"]),
+                                   ("ledgers", every.ledgers_every, ["ledgers"])):
+            for late in (-0.5, 0.5):
+                ages.update(summary=0.0, trades=0.0, ledgers=0.0)
+                ages[name] = limit + late
+                got, _ = await run(live=True, history=False)
+                assert got == sorted(["positions"] + (reads if late > 0 else [])), (name, late)
+        ages.update(summary=0.0, trades=0.0, ledgers=0.0)
+
+        # Orders put off by our own limiter come with the next poll. After a provider error they keep their turn.
+        ages["pending"] = every.equity_every + 0.5
+        assert (await run(live=True, history=False))[0] == ["pending-orders", "positions"]
+        orders[0] = "transient"
+        assert (await run(live=True, history=False))[0] == ["positions"]
+        orders[0], ages["pending"] = None, 0.0
+
+        # A failing equity read repeats with every poll, and the forecast knows until it works again.
+        ages["summary"] = 60.0
+        broker.fail["/v1/account-summary"] = (500, {})
+        assert (await run(live=True, history=False))[1].equity_failing is True
+        del broker.fail["/v1/account-summary"]
+        assert (await run(live=True, history=False))[1].equity_failing is False
+        ages["summary"] = 0.0
+
+        # Around a daily reset every poll reads equity, and the forecast expects exactly that.
+        now = datetime.now(timezone.utc)
+        for minutes, sampling in ((-14, True), (-16, False)):
+            before = now + timedelta(minutes=minutes)
+            monkeypatch.setattr(engine_module, "equity_reset_bounds", lambda *_, b=before: (b, b + timedelta(days=1)))
+            got, plan = await run(live=True, history=False)
+            assert (got == full) is sampling and plan.equity_each_poll(budget._clock()) is sampling
+        monkeypatch.setattr(engine_module, "equity_reset_bounds", lambda *_: None)
+
+        # The next routine pass, with and without an import, on the shared clock.
+        for queued, watching, expected in ((False, True, 120), (True, True, 60), (True, False, 20)):
+            await q(c, "SELECT 1")
+            async with c.db.begin() as conn:
+                await conn.execute(text("DELETE FROM mtapi_history_intervals WHERE connection_id=:id"), {"id": cid})
+            catchup[0] = queued
+            monkeypatch.setattr(c.store, "has_queued_intervals", lambda _, queued=queued: _result(queued))
+            budget._calls.clear()
+            budget.watch_execution()
+            if not watching:
+                budget._execution_until = 0.0
+            await engine_module.sync_connection(c.store, cid, client_factory=c.factory, schedule=True, live=False, history=True)
+            assert budget._schedule.routine_at <= budget._clock()                # this pass itself was due
+            if watching:
+                _, after = await run(live=True, history=False)
+                assert after.routine_every == expected
+                assert expected - 3 < after.routine_at - budget._clock() < expected + 3
+            else:
+                (wait,), = await q(c, "SELECT extract(epoch FROM next_history_sync_at-now()) FROM mtapi_connections WHERE id=:id", id=cid)
+                assert expected - 1 < float(wait) < expected + 3
+
+    async def _result(value):
+        return value
+
+    run_db(c, scenario)
+
+
+@pytest.mark.parametrize("resource,path", [("ledgers", "/v1/ledgers"), ("closed_positions", "/v1/closed-positions"),
+                                           ("pending_orders", "/v1/pending-orders"), ("summary", "/v1/account-summary")])
+def test_a_read_our_own_limiter_put_off_is_not_a_failed_sync(ctx, monkeypatch, resource, path):
+    """Nothing was sent, so nothing failed. Recording a failure paused Guardian and muted loss alerts at once,
+    and put the retry off for a whole interval. A refusal by the provider still counts as one."""
+    from datetime import datetime, timedelta, timezone
+    from app.services.guardian_pro import policy
+    from app.services.matchtrader_api import engine as engine_module, ratelimit, read_models, store as store_module
+    c, late, reserve = ctx, [False], ratelimit.AccountRateBudget.reserve
+    monkeypatch.setattr(engine_module, "_guarded_ledgers", lambda *_: True)
+
+    async def state(store, opened):
+        now = datetime.now(timezone.utc)
+        rows = {r.resource: r for r in await q(c, "SELECT * FROM mtapi_sync_state WHERE connection_id=:id", id=opened["id"])}
+        ago = lambda name, column: getattr(rows[name], column) - timedelta(seconds=31 * late[0])
+        return dict(observed=now, catchup=False, shadow_priority=False, sizes={}, summary_at=ago("summary", "snapshot_at"),
+                    history_at=ago("closed_positions", "last_attempt_at"), ledgers_at=ago("ledgers", "last_attempt_at"),
+                    pending_at=ago("pending_orders", "snapshot_at"), pending_error=rows["pending_orders"].last_error_code)
+
+    def refuse(self, asked, **kind):
+        if asked == path:
+            raise ratelimit.BudgetExhausted(asked, 4)
+        return reserve(self, asked, **kind)
+
+    async def scenario():
+        cid = (await connect(c)).json()["connection"]["id"]
+        await engine_module.sync_connection(c.store, cid, client_factory=c.factory, live=True, history=True)
+        monkeypatch.setattr(store_module, "guardian_state", state)
+
+        async def run():
+            c.broker.requests.clear()
+            for budget in ratelimit._budgets.values():
+                budget._calls.clear()
+                budget._blocked_until.clear()
+                budget.watch_execution()
+            await engine_module.sync_connection(c.store, cid, client_factory=c.factory, live=True, history=False, schedule=True)
+            row, = await q(c, "SELECT * FROM mtapi_sync_state WHERE connection_id=:id AND resource=:r", id=cid, r=resource)
+            return row, [p for _, p, _, _ in c.broker.requests]
+
+        before, _ = await run()
+        late[0] = True                                      # everything is due
+        monkeypatch.setattr(ratelimit.AccountRateBudget, "reserve", refuse)
+        after, asked = await run()
+        assert path not in asked and "/v1/positions" in asked
+        assert after.last_error_code is None and after.consecutive_failures == 0, "a read we never sent was a failure"
+        assert (after.last_attempt_at, after.last_success_at) == (before.last_attempt_at, before.last_success_at)
+        now = datetime.now(timezone.utc)
+        states = {r.resource: dict(r._mapping) for r in await q(c, "SELECT * FROM mtapi_sync_state WHERE connection_id=:id", id=cid)}
+        fresh = dict(freshness=read_models._freshness(states, {}, now), server_time=now.isoformat())
+        for name in ("summary", "positions"):
+            policy._stamp(fresh, name, now)                 # a live watch carries on
+        monkeypatch.setattr(ratelimit.AccountRateBudget, "reserve", reserve)
+        after, asked = await run()                          # the very next poll asks again
+        assert path in asked and after.last_success_at > before.last_success_at
+
+        if resource == "summary":                           # a refused poll comes back as soon as there is room
+            for room_in, expected in ((1.5, 1.5), (40, 6.0)):
+                def full(self, asked, **kind):
+                    if asked == "/v1/positions":
+                        raise ratelimit.BudgetExhausted(asked, room_in)
+                    return reserve(self, asked, **kind)
+                monkeypatch.setattr(ratelimit.AccountRateBudget, "reserve", full)
+                await run()
+                (seconds,), = await q(c, "SELECT extract(epoch FROM next_live_sync_at - now()) FROM mtapi_connections WHERE id=:id", id=cid)
+                assert expected - 1 < float(seconds) <= expected
+            monkeypatch.setattr(ratelimit.AccountRateBudget, "reserve", reserve)
+
+        c.broker.fail[path] = (429, {})
+        after, asked = await run()
+        assert path in asked and after.last_error_code == "rate_limited" and after.consecutive_failures == 1
+
+    run_db(c, scenario)

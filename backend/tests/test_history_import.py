@@ -8,7 +8,7 @@ import httpx
 from sqlalchemy import text
 
 from app.services.matchtrader_api import history_import, market, ratelimit, worker
-from tests.mt_fakes import TOKEN_A, closed
+from tests.mt_fakes import TOKEN_A, closed, minute_passes
 from tests.test_matchtrader_api_db import ALICE, BOB, P, auth, connect, ctx, pytestmark, q, run_db  # noqa: F401
 
 DAY = 86_400_000
@@ -19,7 +19,7 @@ async def rounds(c, n=1):
     for _ in range(n):
         async with c.db.begin() as conn:
             await conn.execute(text("UPDATE mtapi_connections SET next_history_sync_at = NOW(), next_live_sync_at = NOW()"))
-        ratelimit._budgets.clear()
+        minute_passes()
         await worker.run_due_once(c.store, client_factory=c.factory)
 
 

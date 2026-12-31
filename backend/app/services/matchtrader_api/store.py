@@ -25,7 +25,7 @@ from typing import Any, Callable
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from app.services.matchtrader_api import schemas
+from app.services.matchtrader_api import request_ledger, rotations, schemas
 from app.services.matchtrader_api.backfill import COMPLETE, GAP, SPLIT, WINDOW
 
 RESOURCES = ("summary", "positions", "pending_orders", "closed_positions", "ledgers")
@@ -34,6 +34,14 @@ HISTORY_RESOURCES = ("closed_positions", "ledgers")
 
 class IdentityConflict(Exception):
     """The verified external account is already bound to a connection."""
+
+
+class PassRunning(Exception):
+    """A sync pass holds the account. Taking it away now would lose what that pass has just read."""
+
+
+class RotationFenced(Exception):
+    """The key replacement ended before its swap: cancelled, or given up as abandoned. Nothing was stored."""
 
 
 class StaleWriter(Exception):
@@ -99,6 +107,8 @@ def _rows_json(rows: list[dict]) -> str:
 
 
 DDL = [
+    request_ledger.DDL,
+    request_ledger.SEED,
     """CREATE TABLE IF NOT EXISTS mtapi_connections (
         id SERIAL PRIMARY KEY,
         user_id TEXT NOT NULL,
@@ -211,6 +221,7 @@ DDL = [
         first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (connection_id, uid)
     )""",
+    *rotations.DDL,
     "CREATE INDEX IF NOT EXISTS idx_mtapi_closed_time ON mtapi_closed_positions (connection_id, close_time)",
     # Cash movements. Kept separate from trade performance: never summed with closed-position P&L.
     """CREATE TABLE IF NOT EXISTS mtapi_ledgers (
@@ -268,7 +279,7 @@ _CANCEL_REQUESTS = """UPDATE mtapi_sync_requests SET state = 'cancelled', detail
 
 SAMPLE_RETENTION_DAYS = 35
 
-DROP_ORDER = ["mtapi_firm_day_references", "mtapi_balance_samples", "mtapi_history_imports", "mtapi_market_price_basis", "mtapi_market_feeds", "mtapi_market_candles", "mtapi_market_quotes", "mtapi_market_symbols", "mtapi_sync_requests", "mtapi_history_intervals", "mtapi_ledgers", "mtapi_closed_positions", "mtapi_pending_orders",
+DROP_ORDER = ["mtapi_request_windows", "mtapi_key_rotations", "mtapi_firm_day_references", "mtapi_balance_samples", "mtapi_history_imports", "mtapi_market_price_basis", "mtapi_market_feeds", "mtapi_market_candles", "mtapi_market_quotes", "mtapi_market_symbols", "mtapi_sync_requests", "mtapi_history_intervals", "mtapi_ledgers", "mtapi_closed_positions", "mtapi_pending_orders",
               "mtapi_positions", "mtapi_account_summary", "mtapi_sync_state", "mtapi_credentials", "mtapi_connections"]
 
 
@@ -409,6 +420,7 @@ class FastOps:
                 RETURNING q.request_id, q.attempts)
             SELECT c.*, {rules} AS daily_rules, cr.ciphertext, cr.generation AS credential_generation,
                    (SELECT request_id FROM r) AS request_id, (SELECT attempts FROM r) AS request_attempts,
+                   EXTRACT(EPOCH FROM c.next_history_sync_at - NOW()) AS history_due_in,
                    EXTRACT(EPOCH FROM c.next_live_sync_at - NOW()) AS live_due_in     -- on the database clock: no app/database clock skew
             FROM c LEFT JOIN mtapi_credentials cr ON cr.connection_id = c.id
         """, {"id": connection_id, "o": owner, "ttl": ttl_seconds, "claim": claim_request})
@@ -715,19 +727,51 @@ class SqlStore(FastOps):
             """), {"id": connection_id, "s": status, "d": detail, "bump": 1 if bump_generation else 0, "only_from": list(only_from or ())})
             if result.rowcount and bump_generation:
                 await conn.execute(text("UPDATE mtapi_credentials SET generation = (SELECT generation FROM mtapi_connections WHERE id = :id) WHERE connection_id = :id"), {"id": connection_id})
+            if result.rowcount and status != "needs_reauth":
+                # The owner acted, or the account stopped for a reason a new key does not mend. A rejected key it does.
+                await conn.execute(text(rotations.CANCEL), {"id": connection_id})
             if result.rowcount and cancel_requests:
                 await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "connection_changed"})
         return bool(result.rowcount)
 
+    async def connected(self, platform_host: str, external_login: str) -> bool:
+        """Whether anybody already has this account. The unique index still decides."""
+        return bool(await self._one("SELECT 1 FROM mtapi_connections WHERE platform_host = :h AND external_login = :l AND status <> 'disconnected' LIMIT 1",
+                                    {"h": platform_host, "l": external_login}))
+
+    async def fast_consent(self, user_id: str) -> bool:
+        """Whether this person's active accounts are polled at the fast pace, whatever has been polled so far. See guardian_state."""
+        from app.services.guardian_alerts import owner
+        if owner() != user_id or not (await self._one("SELECT to_regclass('telegram_guardian_pilot') IS NOT NULL AS there", {}))[0]["there"]:
+            return False
+        return bool(await self._one("SELECT 1 FROM telegram_guardian_pilot WHERE user_id = :u AND enabled_since IS NOT NULL AND fast_since IS NOT NULL", {"u": user_id}))
+
+    async def positions_refused(self, connection_id: int) -> bool:
+        """The provider does not permit position reads, and never answered one. Linking left that to the first poll."""
+        rows = await self._one("""SELECT 1 FROM mtapi_connections c WHERE c.id = :id AND c.status = 'active' AND c.capabilities->'positions' IS NULL
+            AND NOT EXISTS (SELECT 1 FROM mtapi_sync_state s WHERE s.connection_id = c.id AND s.resource = 'positions' AND s.last_success_at IS NOT NULL)""",
+                               {"id": connection_id})
+        return bool(rows) and await self.set_status(connection_id, "forbidden", "missing_capabilities:positions", only_from=("active",), cancel_requests=False)
+
     async def rotate_credential(self, connection_id: int, *, expected_owner: str, expected_generation: int,
                                 encrypt: Callable[[int], str], key_version: Callable[[str], str], token_hint: str, capabilities: dict,
-                                account_created_ms: int | None = None) -> dict:
+                                account_created_ms: int | None = None, first_poll_in: float = 0.0, between_passes: bool = True,
+                                rotation: rotations.Rotation | None = None) -> dict:
+        """Swap the key in one transaction. Until it commits the current one is in use, afterwards the new one.
+
+        An active account keeps its schedule, so its next poll comes when it was due and simply uses the new key.
+        ``between_passes``: refuse with PassRunning rather than cut a running pass off. Without it that pass is fenced.
+        A connection its owner paused stays paused. Anything else becomes active.
+        ``rotation``: the operation this belongs to. It ends as succeeded together with the swap, or both do not happen.
+        ``first_poll_in``: for one that was not polled. The check just read positions, in the place of its first poll."""
         created_ms = plausible_creation_ms(account_created_ms)
+        blob = encrypt(connection_id)
         async with self.engine.begin() as conn:
             # A sync can populate the birth timestamp after the route's ownership
             # read. Check under the row lock before touching credentials or leases.
             current = (await conn.execute(text("""
-                SELECT CAST(EXTRACT(EPOCH FROM account_created_at)*1000 AS BIGINT) AS created_ms
+                SELECT CAST(EXTRACT(EPOCH FROM account_created_at)*1000 AS BIGINT) AS created_ms, status,
+                       lease_owner IS NOT NULL AND lease_expires_at > NOW() AS leased
                 FROM mtapi_connections WHERE id=:id AND user_id=:owner AND generation=:generation
                   AND status <> 'disconnected' FOR UPDATE
             """), {"id": connection_id, "owner": expected_owner, "generation": expected_generation})).first()
@@ -735,25 +779,36 @@ class SqlStore(FastOps):
                 raise StaleWriter()
             if current.created_ms is not None and current.created_ms != created_ms:
                 raise IdentityConflict()
+            if current.leased and between_passes and current.status == "active":
+                raise PassRunning()
+            keep = current.status == "active" and not current.leased
             row = (await conn.execute(text("""
                 UPDATE mtapi_connections
-                SET generation = generation + 1, status = 'active', status_detail = NULL, token_hint = :hint,
+                SET generation = generation + 1, token_hint = :hint,
+                    status_detail = CASE WHEN status = 'paused' THEN status_detail END,
+                    status = CASE WHEN status = 'paused' THEN status ELSE 'active' END,
                     account_created_at = COALESCE(account_created_at, to_timestamp(CAST(:created AS bigint) / 1000.0)),
                     capabilities = CAST(:caps AS jsonb), lease_owner = NULL, lease_expires_at = NULL,
-                    next_live_sync_at = NOW(), next_history_sync_at = NOW(), updated_at = NOW()
+                    next_live_sync_at = CASE WHEN CAST(:keep AS boolean) THEN next_live_sync_at ELSE NOW() + make_interval(secs => CAST(:wait AS double precision)) END,
+                    next_history_sync_at = CASE WHEN CAST(:keep AS boolean) THEN next_history_sync_at ELSE NOW() + make_interval(secs => CAST(:wait AS double precision)) END,
+                    updated_at = NOW()
                 WHERE id = :id AND user_id = :owner AND generation = :generation
                     AND status <> 'disconnected' RETURNING *
             """), {"id": connection_id, "owner": expected_owner, "generation": expected_generation,
-                   "hint": token_hint, "caps": json.dumps(capabilities), "created": created_ms})).mappings().first()
+                   "hint": token_hint, "caps": json.dumps(capabilities), "created": created_ms, "wait": first_poll_in, "keep": keep})).mappings().first()
             if not row:
                 raise StaleWriter()
-            blob = encrypt(connection_id)
             await conn.execute(text("""
                 INSERT INTO mtapi_credentials (connection_id, ciphertext, key_version, generation) VALUES (:id, :c, :k, :g)
                 ON CONFLICT (connection_id) DO UPDATE SET ciphertext = EXCLUDED.ciphertext, key_version = EXCLUDED.key_version,
                     generation = EXCLUDED.generation, created_at = NOW()
             """), {"id": connection_id, "c": blob, "k": key_version(blob), "g": row["generation"]})
-            await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "token_replaced"})
+            if not keep:        # otherwise a refresh somebody asked for is simply done with the new key
+                await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "token_replaced"})
+            # Last, and under the connection's lock: whoever finds the lease expired waits for this commit first.
+            if rotation and not (await conn.execute(text(rotations.SUCCEED), {
+                    "id": connection_id, "rotation": rotation.rotation_id, "runner": rotation.runner, "state": row["status"]})).rowcount:
+                raise RotationFenced()
             return dict(row)
 
     async def disconnect(self, connection_id: int) -> bool:
@@ -767,6 +822,7 @@ class SqlStore(FastOps):
             await conn.execute(text("DELETE FROM mtapi_credentials WHERE connection_id = :id"), {"id": connection_id})
             await conn.execute(text("UPDATE mtapi_history_intervals SET status = 'cancelled' WHERE connection_id = :id AND status = 'queued'"), {"id": connection_id})
             await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "disconnected"})
+            await conn.execute(text(rotations.CANCEL), {"id": connection_id})
         return bool(result.rowcount)
 
     # ── leases ───────────────────────────────────────────────────────────────
@@ -1275,6 +1331,7 @@ async def guardian_state(store, opened):
                            AND peer.disconnected_at IS NULL AND right(peer.external_login,4)=:suffix)
                     ELSE false END AS shadow_match,
                t.last_attempt_at AS history_at, l.last_attempt_at AS ledgers_at, s.snapshot_at AS positions_at,
+               o.snapshot_at AS pending_at, o.last_error_code AS pending_error,
                EXISTS (SELECT 1 FROM mtapi_history_intervals h WHERE h.connection_id=c.id
                        AND h.status='queued' AND h.kind IN ('backfill','reconcile')) AS catchup,
                x.external_id, x.volume
@@ -1283,6 +1340,7 @@ async def guardian_state(store, opened):
         LEFT JOIN mtapi_sync_state t ON t.connection_id=c.id AND t.resource='closed_positions'
         LEFT JOIN mtapi_sync_state l ON l.connection_id=c.id AND l.resource='ledgers'
         LEFT JOIN mtapi_sync_state s ON s.connection_id=c.id AND s.resource='positions'
+        LEFT JOIN mtapi_sync_state o ON o.connection_id=c.id AND o.resource='pending_orders'
         LEFT JOIN mtapi_positions x ON x.connection_id=c.id
         WHERE p.user_id=:u AND p.enabled_since IS NOT NULL AND p.fast_since IS NOT NULL
         AND c.status='active' AND c.id=:id AND c.generation=:generation

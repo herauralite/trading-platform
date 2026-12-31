@@ -16,7 +16,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/
 os.environ.setdefault("SECRET_KEY", "test-secret-key")
 
 from app.services.matchtrader_api import client as api, config, market, ratelimit, worker  # noqa: E402
-from tests.mt_fakes import TOKEN_A, TOKEN_B, FakeBroker, market_candle, market_quote, market_symbol  # noqa: E402
+from tests.mt_fakes import TOKEN_A, TOKEN_B, FakeBroker, market_candle, market_quote, market_symbol, minute_passes  # noqa: E402
 from tests.test_matchtrader_api_db import ALICE, BOB, P, auth, connect, ctx, pytestmark as needs_database, q, run_db, sync  # noqa: E402,F401
 
 T0 = 1_794_600_000_000          # a fixed provider time (epoch ms); synthetic
@@ -359,7 +359,7 @@ def test_closed_market_permission_denied_throttling_and_revoked_token_are_report
 
         # The instrument disappears at the broker: that chart feed is dropped instead of being retried forever.
         mkt.broker.fail.clear()
-        ratelimit._budgets.clear()
+        minute_passes()
         account["symbols"] = [s for s in account["symbols"] if s["symbol"] != "EURUSD"]
         async with mkt.db.begin() as conn:
             await conn.execute(text("UPDATE mtapi_market_feeds SET next_due_at = NOW() WHERE key LIKE 'candles:%'"))
@@ -389,7 +389,7 @@ def test_market_polling_cannot_starve_account_sync_or_bypass_the_rate_budget(mkt
 
     async def scenario():
         cid = (await connect(mkt)).json()["connection"]["id"]
-        ratelimit._budgets.clear()
+        minute_passes()
         await mkt.http.get(f"{P}/{cid}/market/ticker", headers=auth(ALICE))
         await market_round(mkt)                                                          # symbols + quotes: 2 low-priority calls
         market_calls = lambda: len([r for r in mkt.broker.requests if r[1] in ("/v1/symbols", "/v1/quotes", "/v1/candles")])   # noqa: E731
@@ -406,7 +406,7 @@ def test_market_polling_cannot_starve_account_sync_or_bypass_the_rate_budget(mkt
         assert len(mkt.broker.requests) - 7 <= 8                                         # 7 probe calls at connect; then never above the cap
 
         # The worker round does account work first and market work last.
-        ratelimit._budgets.clear()
+        minute_passes()
         async with mkt.db.begin() as conn:
             await conn.execute(text("UPDATE mtapi_connections SET next_live_sync_at = NOW()"))
         await make_due(mkt)

@@ -271,10 +271,15 @@ async def test_fast_poll_to_history_to_cooldown(linked, monkeypatch):
     assert not broker.writes
 
 
+@pytest.mark.parametrize("tied", [False, True])
 @pytest.mark.asyncio
 @db_marks[1]
-async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
-    """Exercise the worker and actual data stores using only an in-memory provider."""
+async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch, tied):
+    """Exercise the worker and actual data stores using only an in-memory provider.
+
+    ``tied`` stamps the balance and positions of one pass alike, as a fast machine can. Neither was read
+    after the other, so that balance must not settle a recheck.
+    """
     import asyncio
     from tests.mt_fakes import configure_keys, TOKEN_A
     from app.services import guardian_alerts
@@ -355,6 +360,18 @@ async def test_worker_round_trip_and_observation_timeout(linked, monkeypatch):
     # The balance is read after the close as well, so this one pass already proves the loss.
     assert result["positions"] == result["closed_positions"] == result["summary"] == "ok"
     assert (await entry_guard.browser(key))["state"] == "cooldown"
+
+    if tied:
+        clock, last = engine.now_utc, [engine.now_utc()]
+
+        def coarse():
+            # Calls less than 100 microseconds apart share one stamp. Nothing is moved further than that.
+            now = clock()
+            if not timedelta(0) <= now - last[0] < timedelta(microseconds=100):
+                last[0] = now
+            return last[0]
+
+        monkeypatch.setattr(engine, "now_utc", coarse)
 
     async def stalled(*args):
         await asyncio.sleep(10)

@@ -364,7 +364,7 @@ async def open_day(conn, params, f, window, proof):
     require(observed and timedelta(0) <= f.now - observed["stamp"] < MAX_POSITION_AGE)
     stamp = observed["stamp"]
     if observed["recheck_after"]:
-        require(min(f.closed.synced_at, f.ledgers.synced_at, f.summary_at) >= observed["recheck_after"])
+        require(min(f.closed.synced_at, f.ledgers.synced_at, f.summary_at) > observed["recheck_after"])
     rows = (await conn.execute(text("""SELECT position_id,symbol,volume,open_time,close_time,net_profit
         FROM mtapi_closed_positions WHERE connection_id=:id ORDER BY close_time LIMIT 1001"""), params)).mappings().all()
     samples = list((await conn.execute(text("""SELECT observed_at,equity,balance FROM mtapi_balance_samples

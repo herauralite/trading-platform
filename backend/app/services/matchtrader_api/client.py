@@ -10,15 +10,19 @@ Hard guarantees enforced here, independent of what the token is permitted to do:
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import socket
 import time
 import logging
+from contextlib import nullcontext
 from typing import Any
 
 import httpx
 
 from app.services.matchtrader_api import schemas
 from app.services.matchtrader_api.ratelimit import AccountRateBudget
+from app.services.matchtrader_api.request_ledger import REPLY_SECONDS
 
 logger = logging.getLogger("app.matchtrader_api")
 
@@ -32,7 +36,23 @@ ALLOWED_PATHS = frozenset({
 CANDLE_INTERVALS = ("M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1")
 CANDLE_LIMIT_MAX = 750
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
-TIMEOUT = httpx.Timeout(connect=5.0, read=15.0, write=5.0, pool=5.0)
+TIMEOUT = httpx.Timeout(connect=5.0, read=15.0, write=5.0, pool=5.0)     # each phase. REPLY_SECONDS bounds them all
+# After a cancellation, and even after our process is killed, the kernel keeps resending what it was given: for
+# minutes by default. This is how long it may try. It must stay well under request_ledger.TRAVEL_SECONDS.
+UNDELIVERED_SECONDS = 10
+
+
+def direct_transport() -> httpx.AsyncBaseTransport:
+    """Straight to the broker, without a proxy that could deliver on its own schedule."""
+    options = []
+    try:
+        option = (socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT, UNDELIVERED_SECONDS * 1000)
+        with socket.socket() as probe:
+            probe.setsockopt(*option)
+        options.append(option)
+    except (AttributeError, OSError):       # not Linux. Requests still work, only this bound is missing
+        logger.warning("matchtrader undelivered requests cannot be bounded on this system")
+    return httpx.AsyncHTTPTransport(verify=True, socket_options=options)
 
 
 class MatchTraderApiError(Exception):
@@ -99,7 +119,7 @@ class MatchTraderApiClient:
         self._budget = budget
         self.timings: list[tuple[str, float]] = []   # (path, seconds) per request: durations only, for pass metrics
         self._http = httpx.AsyncClient(
-            base_url=BASE_URL, timeout=TIMEOUT, follow_redirects=False, verify=True, transport=transport,
+            base_url=BASE_URL, timeout=TIMEOUT, follow_redirects=False, verify=True, transport=transport or direct_transport(),
             headers={"Accept": "application/json", "User-Agent": "TaliTrade-ReadOnly/1.0"},
         )
 
@@ -118,15 +138,21 @@ class MatchTraderApiClient:
     async def _get(self, path: str, params: list[tuple[str, Any]] | None = None, *, low_priority: bool = False, live: bool = False) -> Any:
         if path not in ALLOWED_PATHS:
             raise ValueError(f"path not allowed: {path}")
-        if self._budget is not None:
-            self._budget.reserve(path, low_priority=low_priority and not live, live=live)  # counts failures too
         request = self._http.build_request("GET", path, params=params, headers={"Authorization": f"Bearer {self.__token.reveal()}"})
+        # Counts failures too, for every process, before the request leaves.
+        admitted = (nullcontext() if self._budget is None else
+                    self._budget.request(path, low_priority=low_priority and not live, live=live))
         started = time.monotonic()
         try:
-            response = await self._http.send(request, stream=True)
-        except httpx.HTTPError as exc:
+            async with admitted as asked:
+                started = time.monotonic()
+                async with asyncio.timeout(REPLY_SECONDS):
+                    response = await self._http.send(request, stream=True)
+        except (httpx.HTTPError, TimeoutError) as exc:
             self.timings.append((path, time.monotonic() - started))
-            raise TransientError(path, None, type(exc).__name__) from None
+            # Our own deadline goes by the HTTP library's name for it, which callers already know.
+            name = type(exc).__name__ if isinstance(exc, httpx.HTTPError) else httpx.TimeoutException.__name__
+            raise TransientError(path, None, name) from None
         try:
             if self._budget is not None:
                 self._budget.observe_headers(path, _int_header(response, "X-RateLimit-Remaining-Endpoint"), _int_header(response, "X-RateLimit-Remaining-Global"))
@@ -144,9 +170,12 @@ class MatchTraderApiClient:
         status = response.status_code
         if status == 200:
             try:
-                return json.loads(body.decode("utf-8"))
+                parsed = json.loads(body.decode("utf-8"))
             except (ValueError, UnicodeDecodeError):
                 raise ContractError(path, status, "invalid_json") from None
+            if path == "/v1/positions" and not params and self._budget is not None:
+                self._budget.feed.publish(asked, bytes(body))
+            return parsed
         problem_type = None
         try:  # RFC 9457 problem details: branch on status + stable ``type``, never on ``detail`` prose
             parsed = json.loads(body.decode("utf-8"))

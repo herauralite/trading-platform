@@ -15,7 +15,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/
 os.environ.setdefault("SECRET_KEY", "test-secret-key")
 
 from app.services.matchtrader_api import config, market, ratelimit  # noqa: E402
-from tests.mt_fakes import TOKEN_A, TOKEN_B, market_candle, market_quote, market_symbol  # noqa: E402
+from tests.mt_fakes import TOKEN_A, TOKEN_B, market_candle, market_quote, market_symbol, minute_passes  # noqa: E402
 from tests.test_matchtrader_api_db import ALICE, BOB, P, auth, connect, ctx, pytestmark as needs_database, q, run_db  # noqa: E402,F401
 from tests.test_matchtrader_market import calls, make_due, market_round  # noqa: E402
 
@@ -116,7 +116,7 @@ def live(ctx, monkeypatch):
     monkeypatch.setenv("TALITRADE_MT_API_MARKET_DATA_ENABLED", "true")
     monkeypatch.setenv("TALITRADE_MT_API_MARKET_LIVE_ENABLED", "true")
     seed_us30(ctx.broker.accounts[TOKEN_A])
-    ratelimit._budgets.clear()
+    minute_passes()
     return ctx
 
 

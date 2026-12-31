@@ -128,6 +128,7 @@ def service_status(user_id: str | None = None) -> dict:
     status["accepting_connections"] = all(status.values())
     status["market_data"] = market_data_enabled() and worker_enabled()   # informational; not part of accepting_connections
     from app.services.account_setup import config as setup_config
+    status["async_rotation"] = status["secure_storage"]                  # replacing a key can go on after the page is closed
     status["account_setup"] = setup_config.enabled()                     # the dashboard offers account setup only when this is on
     return status
 
@@ -159,6 +160,8 @@ def lease_seconds() -> int:
 
 # Fast monitoring targets. The entry guard checks its freshness limits against these same numbers.
 FAST_OPEN_SECONDS, FAST_FLAT_SECONDS, FAST_FULL_SECONDS = 4.4, 6.0, 29
+HANDOFF_OPEN_SECONDS = 4.8      # while a replacement key is checked. Makes room for its one position read beside the current key's polls
+HANDOFF_SECONDS = 90.0          # longest a replacement waits for safe moments. Then the current key simply stays
 FAST_TRADES_SECONDS = 15        # guarded accounts, while the request budget has room: finds a trade opened and closed between two position reads
 FAST_ALLOWANCE_SECONDS = 3      # request time and worker wake-up
 

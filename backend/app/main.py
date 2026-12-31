@@ -93,7 +93,7 @@ from app.core import admin_auth
 from app.core import health
 from app.core import schema_lock
 from app.core import ingest_auth
-from app.services.matchtrader_api import config as mt_api_config, routes as mt_api_routes, worker as mt_api_worker
+from app.services.matchtrader_api import config as mt_api_config, rotations as mt_api_rotations, routes as mt_api_routes, worker as mt_api_worker
 from app.services.matchtrader_api.store import SqlStore as MtApiStore
 from app.services.account_setup import config as setup_config, routes as setup_routes
 from app.services.account_setup.store import SetupStore
@@ -1555,6 +1555,7 @@ async def lifespan(app: FastAPI):
         # Give tasks a bounded window to unwind (release leases, close clients) before the process exits.
         if tasks:
             await asyncio.wait(tasks, timeout=10)
+        await mt_api_rotations.stop()
         logger.info("Shutting down.")
 
 

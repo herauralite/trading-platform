@@ -29,9 +29,11 @@ import time
 import uuid
 from collections import deque
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Any, Callable
 
 from app.services.matchtrader_api import backfill, client as api, config, crypto, ratelimit, read_models
+from app.services.matchtrader_api.monitor_schedule import MonitorSchedule, backlog_seconds
 from app.services.matchtrader_api.store import HISTORY_RESOURCES, SqlStore, StaleWriter, now_utc
 
 logger = logging.getLogger("app.matchtrader_api")
@@ -64,6 +66,8 @@ def _guarded(opened, connection_id):
 
 
 def default_client_factory(token: str, budget: ratelimit.AccountRateBudget):
+    if budget.ledger is None:
+        raise RuntimeError("requests must be counted with every other process")
     return api.MatchTraderApiClient(token, budget=budget)
 
 
@@ -109,6 +113,17 @@ class _Stop(Exception):
 
 
 _REQUEST_STATES = {"ok": "completed", "partial": "partial"}
+
+
+def equity_sample_in(rules, observed_at):
+    """Seconds until fast polls start and stop reading equity every time, around the nearest reset."""
+    from app.services.matchtrader_api.progress import ESTIMATE_WINDOW
+    bounds = equity_reset_bounds(rules, observed_at)
+    if not bounds:
+        return None
+    before, after = bounds
+    reset = before if observed_at - before <= ESTIMATE_WINDOW else after
+    return tuple((edge - observed_at).total_seconds() for edge in (reset - ESTIMATE_WINDOW, reset + ESTIMATE_WINDOW))
 
 
 def _error_code(exc: Exception) -> str:
@@ -317,7 +332,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
             await finish_open_request("failed", "credential_unreadable")
             return outcome
         capabilities = opened.get("capabilities") or {}
-        budget = ratelimit.budget_for(account_key(opened))
+        budget = ratelimit.budget_for(account_key(opened)).share(lambda: store.engine)
         async with client_factory(token, budget) as client:
             del token
 
@@ -325,15 +340,28 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
             fast = await guardian_state(store, opened) if schedule else None
             if schedule:
                 catchup = bool(fast and fast["catchup"])
-                if catchup and not fast.get("shadow_priority"):
+                # A live stop watch needs the same protected polling as a shadow session, which is always
+                # off while execution is on. Routine polls during an import would starve it of samples.
+                priority = bool(fast and (fast.get("shadow_priority") or budget.watching()))
+                if catchup and not priority:
                     fast = None
-                if fast and fast.get("shadow_priority"):
+                if fast and priority:
                     budget.set_fast_monitor(True, catchup=catchup, shadow=True)
                 else:
                     budget.set_fast_monitor(bool(fast), catchup=catchup)
                 if fast:
                     # A restart can cut this pass short. Resume at the fast cadence, not the routine one.
                     live_interval = config.FAST_FLAT_SECONDS
+                clock = budget._clock()
+                sample = equity_sample_in(opened.get("daily_rules"), now_utc())
+                until_routine = 0.0 if history else float(opened.get("history_due_in") or 0.0)
+                plan = MonitorSchedule.current(
+                    bool(fast), catchup=catchup, watching=budget.watching(), pending=capabilities.get("pending_orders", True),
+                    guarded=bool(fast) and _guarded(opened, connection_id),
+                    ledgers=bool(fast) and _guarded_ledgers(opened, connection_id),
+                    routine_at=clock + until_routine,
+                    **({"sample": tuple(clock + edge for edge in sample)} if sample else {}))
+                budget.set_schedule(plan)
             urgent = ()             # history resources to read incrementally in this pass
 
             async def live_pass(into: dict, *, final: bool) -> None:
@@ -346,18 +374,26 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 # Preserve complete manual, reset-window and periodic account reads.
                 # The first pass in a process reads everything: a restart has already aged the equity reading.
                 if fast and live and final and not request and connection_id in _resumed and fast["summary_at"] and (
-                    0 <= (fast["observed"] - fast["summary_at"]).total_seconds() < config.fast_full_seconds()
+                    0 <= (fast["observed"] - fast["summary_at"]).total_seconds() < plan.equity_every
                     and not needs_equity_sample(opened.get("daily_rules"), now_utc())
                 ):
-                    wanted = [("positions", client.positions)]
+                    # Orders our own limiter put off are read now, not with the next equity reading.
+                    late = (fast["pending_at"] and not fast["pending_error"]
+                            and (fast["observed"] - fast["pending_at"]).total_seconds() >= plan.equity_every)
+                    wanted = wanted[1:] if late else [("positions", client.positions)]
                 fetched_at = {name: now_utc() for name, _ in wanted}
                 answers = await asyncio.gather(*(call() for _, call in wanted), return_exceptions=True)
                 values: dict[str, Any] = {}
 
+                deferred = set()
+
                 def record(name, answer) -> None:
+                    deferred.discard(name)
                     if isinstance(answer, BaseException):
                         if not isinstance(answer, Exception):
                             raise answer
+                        if isinstance(answer, ratelimit.BudgetExhausted):
+                            deferred.add(name)      # our own limiter: nothing was sent, so nothing failed
                         into[name] = _failure_code(answer)
                         if into[name] == "internal":
                             logger.error("matchtrader sync step failed connection=%s resource=%s error_type=%s", connection_id, name, type(answer).__name__)
@@ -377,31 +413,40 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                         # The provider can drop a position before listing its closed trade. A balance read
                         # after that disagrees with history, so the guard waits instead of missing the loss.
                         # One read beside the positions is no proof: it may predate the close.
-                        if len(wanted) == 1:
+                        if all(name != "summary" for name, _ in wanted):
                             wanted.append(("summary", client.account_summary))
                         values.pop("summary", None)
                         fetched_at["summary"] = now_utc()
                         record("summary", *await asyncio.gather(client.account_summary(), return_exceptions=True))
+                if schedule and "summary" in into:
+                    # Repeated with every poll until it works. A local refusal sent nothing and counts as due.
+                    budget.set_schedule(replace(plan, equity_failing=into["summary"] not in ("ok", "rate_limited")))
                 if "unauthorized" in into.values():
                     await store.set_status(connection_id, "needs_reauth", "unauthorized", only_from=("active",), cancel_requests=False)
                     verdict = _request_verdict(into)
                     await finish_open_request(verdict["state"], verdict["detail"], verdict["resources"])
                     raise _Stop()
+                if into["positions"] == "forbidden" and await store.positions_refused(connection_id):
+                    await finish_open_request("failed", "forbidden", _request_verdict(into)["resources"])
+                    raise _Stop()
                 # Only accelerate after a confirmed open position. Flat or failed
                 # reads retain the pilot cadence. Never postpone a reset sample.
                 interval = config.live_interval_seconds() + live_jitter
                 if fast:
-                    interval = config.FAST_OPEN_SECONDS if values.get("positions") else config.FAST_FLAT_SECONDS
+                    interval = budget.open_pace() if values.get("positions") else config.FAST_FLAT_SECONDS
+                    refused = answers[[name for name, _ in wanted].index("positions")]
+                    if isinstance(refused, ratelimit.BudgetExhausted):
+                        # Our own count has no room, usually just after a restart. Poll as soon as it has.
+                        interval = min(interval, max(0.25, refused.retry_in))
                 live_interval = next_equity_poll_delay(
                     opened.get("daily_rules"), fetched_at["positions"], interval)
                 if fast and live and final and "positions" in values:
                     # Catch round trips completed entirely between two snapshots.
-                    due = lambda at, limit=config.FAST_FULL_SECONDS: not at or (fast["observed"]-at).total_seconds() >= limit
+                    due = lambda at, limit: not at or (fast["observed"]-at).total_seconds() >= limit
                     # The earlier read is an extra. It gives way when a chart or an import uses the budget.
-                    extra = _guarded(opened, connection_id) and budget.has_room()
-                    trades = config.FAST_TRADES_SECONDS if extra else config.FAST_FULL_SECONDS
+                    trades = plan.extra_every if plan.extra_every and budget.has_room() else plan.trades_every
                     urgent = ("closed_positions",) if reduced or due(fast["history_at"], trades) else ()
-                    if due(fast["ledgers_at"]) and _guarded_ledgers(opened, connection_id):
+                    if plan.ledgers_every and due(fast["ledgers_at"], plan.ledgers_every):
                         urgent += ("ledgers",)
                     if urgent:
                         final = False  # retain the same lease through the incremental history read
@@ -416,7 +461,7 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
                 try:
                     await store.save_live(connection_id, generation, owner, config.lease_seconds(),
                                           summary=values.get("summary"), positions=values.get("positions"), pending=values.get("pending_orders"),
-                                          results={name: into[name] for name, _ in wanted}, fetched_at=fetched_at, finish_request=finishing,
+                                          results={name: into[name] for name, _ in wanted if name not in deferred}, fetched_at=fetched_at, finish_request=finishing,
                                           release=final, live_in=next_live_in(),
                                           keep_sample=("summary" in values and (config.firm_reset_enabled(connection_id, opened.get("user_id"))
                                                        or _trial_sample(opened, connection_id)
@@ -449,7 +494,8 @@ async def _run_pass(store, session, connection_id, owner, client_factory, live, 
         if not released:
             history_in = None
             if schedule and history:
-                wait = config.history_backlog_interval_seconds() if metrics.get("history_backlog") else config.history_interval_seconds()
+                watching = ratelimit.budget_for(account_key(opened)).watching()
+                wait = backlog_seconds(watching) if metrics.get("history_backlog") else config.history_interval_seconds()
                 history_in = wait + live_jitter
             try:
                 await store.close_pass(connection_id, owner, live_in=next_live_in(), history_in=history_in, pass_seconds=time.monotonic() - pass_started,
@@ -564,9 +610,11 @@ async def _history_pass(store, client, opened, generation, owner, capabilities, 
                 if kind != "incremental":
                     low_priority_paused = True    # backfill yields to live traffic; not an error
                     continue
+                # Our own limiter deferred this. Nothing was sent, so it is neither an attempt nor a failure. Recording
+                # one paused Guardian and muted loss alerts, and put the retry off for a whole interval. The age of
+                # the last good read still grows, and every freshness check still sees that.
                 status[resource] = _error_code(exc)
                 blocked.add(resource)
-                await store.record_failure(connection_id, resource, status[resource])
                 continue
             except api.MatchTraderApiError as exc:
                 status[resource] = _error_code(exc)

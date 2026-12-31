@@ -9,9 +9,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -19,8 +21,9 @@ from pydantic import BaseModel, Field, SecretStr
 
 from app.core import auth_rate_limit, ingest_auth
 from app.core.ingest_auth import Principal
-from app.services.matchtrader_api import history_import, market, worker, client as api, config, crypto, engine, ratelimit, read_models, reconcile, reference
-from app.services.matchtrader_api.store import IdentityConflict, SqlStore, StaleWriter
+from app.services import guardian_shadow
+from app.services.matchtrader_api import history_import, market, worker, client as api, config, crypto, engine, enrollment, ratelimit, read_models, reconcile, reference, rotations
+from app.services.matchtrader_api.store import IdentityConflict, PassRunning, RotationFenced, SqlStore, StaleWriter
 
 logger = logging.getLogger("app.matchtrader_api")
 
@@ -33,6 +36,7 @@ def require_enabled() -> None:
 router = APIRouter(prefix="/connectors/matchtrader-api", tags=["matchtrader-api"], dependencies=[Depends(require_enabled)])
 
 REQUIRED_CAPABILITIES = ("account", "summary", "positions", "closed_positions")
+PATHS = dict(zip(("positions", "summary", "pending_orders", "closed_positions", "ledgers"), ratelimit.MONITOR_ROUND))
 _CONNECT_ATTEMPTS: dict[str, deque] = defaultdict(deque)
 CONNECT_ATTEMPT_LIMIT, CONNECT_ATTEMPT_WINDOW = 5, 600.0
 
@@ -95,52 +99,143 @@ def _platform_host(platform_url: str | None) -> str | None:
     return host or None
 
 
-async def _probe(token: str) -> dict:
-    """Validate a token with read-only calls and return the verified identity + capabilities."""
+BUSY = "Could not verify the token right now. Try again in a minute."
+
+
+KEPT = " Nothing was replaced. Your current key is unchanged."
+BUSY_ACCOUNT = ("There was no safe moment to replace the key without interrupting monitoring." + KEPT + " Try again in a few minutes.")
+SHADOW = ("A Guardian simulation is following this account, and a new key would end it." + KEPT + " Replace it when the simulation is over.")
+CHANGED = "This connection was paused, disconnected or changed while the new key was being checked. The new key was not saved."
+REJECTED = "Match-Trader rejected this token. Create a new read-only token and try again."
+LACKING = "The replacement key lacks required access. Your previous key is unchanged."
+UNDER_WAY = "Another replacement of this key is being checked." + KEPT + " Wait for its result first."
+UNCONFIRMED = "We could not confirm whether the new key was saved. Reload to see which key is in use before you delete the old one."
+SWAP_SECONDS = 25.0             # how long a verified key waits for a moment between two passes: longer than a killed worker's lease
+ORDINARY_WAIT_SECONDS = 5.0     # the same without fast monitoring. Then the pass is cut off and runs again at once
+
+
+def _busy(account=False) -> HTTPException:
+    return HTTPException(status_code=503, detail=BUSY_ACCOUNT if account else BUSY, headers={"Retry-After": "60"})
+
+
+def _taken() -> HTTPException:
+    return HTTPException(status_code=409, detail="This trading account is already connected. If it is yours, replace its token instead.")
+
+
+def _answered(answers) -> bool:
+    """Without a status there was no reply, and the request may still be on its way."""
+    return not any(isinstance(a, BaseException) and getattr(a, "status", None) is None for a in answers)
+
+
+def _required(claimed: dict) -> set[str]:
+    """What a replacement key must be able to do: everything we need, and nothing the current one can do may go."""
+    return {*REQUIRED_CAPABILITIES, *(k for k in ("ledgers", "pending_orders") if (claimed.get("capabilities") or {}).get(k))}
+
+
+async def _probe(token: str, claimed: dict | None = None, *, watched: bool | None = False, still=None) -> dict:
+    """Validate a token with read-only calls and return the verified identity + capabilities.
+
+    ``claimed`` is the connection whose token this should replace. No request leaves before it is counted for every
+    account it can belong to (see enrollment.py). A token of another account, or a new token for an account that is
+    already connected, is refused after the first two. ``watched``: polled at the fast pace, now or at any moment.
+    ``still``: see enrollment.Enrollment.
+
+    The current key of a claimed account keeps polling all the while. Whatever the new one does, right or wrong, slow
+    or never, no poll waits for it or is replaced by it."""
+    room = enrollment.Enrollment(lambda: get_store().engine, engine.account_key(claimed) if claimed else None, watched=watched, still=still)
+    try:
+        return await _checks(token, claimed, room)
+    finally:
+        if claimed:
+            await room.finish()
+
+
+async def _checks(token: str, claimed: dict | None, room: enrollment.Enrollment) -> dict:
     capabilities: dict[str, bool] = {}
     async with make_client(token) as client:
         try:
-            details, account = await asyncio.gather(client.platform_details(), client.account())
-        except api.Unauthorized:
-            raise HTTPException(status_code=422, detail="Match-Trader rejected this token. Create a new read-only token and try again.") from None
-        except api.Forbidden:
-            raise HTTPException(status_code=422, detail="This token is not permitted to read the account. API access may not be enabled by your broker.") from None
-        except api.RateLimited:
-            raise HTTPException(status_code=429, detail="Match-Trader rate limit reached. Try again in a minute.") from None
-        except api.MatchTraderApiError:
-            raise HTTPException(status_code=502, detail="Could not verify the token with Match-Trader right now.") from None
+            await room.open()
+        except enrollment.NoRoom as exc:
+            raise _busy(claimed is not None) from None
+        # Both, also when one fails: the other one has left as well.
+        answers = await asyncio.gather(client.platform_details(), client.account(), return_exceptions=True)
+        failed = [answer for answer in answers if isinstance(answer, BaseException)]
+        if failed:
+            await room.close(_answered(answers))        # whose they were stays unknown
+            for exc in failed:
+                if not isinstance(exc, api.MatchTraderApiError):
+                    raise exc
+            kinds = {type(exc) for exc in failed}
+            if api.Unauthorized in kinds:
+                raise HTTPException(status_code=422, detail=REJECTED)
+            if api.Forbidden in kinds:
+                raise HTTPException(status_code=422, detail="This token is not permitted to read the account. API access may not be enabled by your broker.")
+            if api.RateLimited in kinds:
+                raise HTTPException(status_code=429, detail="Match-Trader rate limit reached. Try again in a minute.")
+            raise HTTPException(status_code=502, detail="Could not verify the token with Match-Trader right now.")
+        details, account = answers
         capabilities["account"] = True
+        host = _platform_host(details.platformUrl)
+        identity = {
+            "platform_host": host or "unverified",
+            "external_login": account.login, "broker_name": details.brokerName, "platform_url": details.platformUrl,
+            "account_currency": account.currency, "account_type": account.accountType,
+            "account_created_ms": account.createTime,
+        }
+        mismatch = claimed is not None and engine.account_key(identity) != engine.account_key(claimed)
+        if host is None:
+            # Nobody's count to put more requests in, and such a connection is never synced.
+            await room.close(True)
+        elif mismatch or claimed is None and await get_store().connected(host, account.login):
+            await room.identified(engine.account_key(identity), more=False)
+            if not mismatch:
+                raise IdentityConflict()
+        if mismatch:
+            raise HTTPException(status_code=409, detail="That token belongs to a different trading account. Nothing was changed.")
+        if host is None:
+            return {"identity": identity, "identity_verified": False, "capabilities": capabilities}
         now_ms = int(time.time() * 1000)
         probes = {
             "summary": client.account_summary,
-            "positions": client.positions,
             "pending_orders": client.pending_orders,
             "closed_positions": lambda: client.closed_positions(now_ms - 60_000, now_ms, limit=1),
             "ledgers": lambda: client.ledgers(now_ms - 60_000, now_ms, limit=1),
         }
-        # Side by side: on a slow link the verification time is one round trip, not five.
-        answers = await asyncio.gather(*(call() for call in probes.values()), return_exceptions=True)
-        for name, answer in zip(probes, answers):
-            if not isinstance(answer, BaseException):
-                capabilities[name] = True
-            elif isinstance(answer, api.Forbidden):
-                capabilities[name] = False
-            elif isinstance(answer, api.Unauthorized):
-                raise HTTPException(status_code=422, detail="Match-Trader rejected this token. Create a new read-only token and try again.") from None
-            elif isinstance(answer, api.MatchTraderApiError):
-                raise HTTPException(status_code=502, detail="Could not verify the token with Match-Trader right now.") from None
-            else:
-                raise answer
-    return {
-        "identity": {
-            "platform_host": _platform_host(details.platformUrl) or "unverified",
-            "external_login": account.login, "broker_name": details.brokerName, "platform_url": details.platformUrl,
-            "account_currency": account.currency, "account_type": account.accountType,
-            "account_created_ms": account.createTime,
-        },
-        "identity_verified": _platform_host(details.platformUrl) is not None,
-        "capabilities": capabilities,
-    }
+
+        async def ask(probes):
+            # Side by side: on a slow link the verification time is one round trip, not four.
+            answers = await asyncio.gather(*(call() for call in probes.values()), return_exceptions=True)
+            await room.close(_answered(answers))
+            for name, answer in zip(probes, answers):
+                if not isinstance(answer, BaseException):
+                    capabilities[name] = True
+                elif isinstance(answer, api.Forbidden):
+                    capabilities[name] = False
+                elif isinstance(answer, api.Unauthorized):
+                    raise HTTPException(status_code=422, detail=REJECTED) from None
+                elif isinstance(answer, api.MatchTraderApiError):
+                    raise HTTPException(status_code=502, detail="Could not verify the token with Match-Trader right now.") from None
+                else:
+                    raise answer
+
+        try:
+            if not claimed:
+                await room.identified(engine.account_key(identity))
+                await ask(probes)           # positions is proved by its first poll
+                return {"identity": identity, "identity_verified": True, "capabilities": capabilities}
+            await room.identified(engine.account_key(identity), more=False)
+            # A few at a time, whenever the current key's reads leave room. Positions last: such reads are the scarcest,
+            # so only a key that has everything else gets one.
+            for wanted in (probes, {"positions": client.positions}):
+                paths = {path: name for name, path in PATHS.items() if name in wanted}
+                while paths:
+                    now = await room.some(tuple(paths))
+                    await ask({name: wanted[name] for name in map(paths.pop, now)})
+                    if any(capabilities.get(name) is False for name in _required(claimed)):
+                        raise HTTPException(422, LACKING)
+        except enrollment.NoRoom:
+            raise _busy(claimed is not None) from None
+    return {"identity": identity, "identity_verified": True, "capabilities": capabilities}
 
 
 def _public(connection: dict, sync_state: dict | None = None, coverage: dict | None = None) -> dict:
@@ -186,10 +281,14 @@ async def connect(body: TokenBody, principal: Principal = Depends(ingest_auth.re
         raise HTTPException(status_code=503, detail="New Match-Trader connections are not open on this server yet")
     _throttle(principal.user_id)
     started = time.monotonic()
-    probe = await _probe(token)
+    try:
+        probe = await _probe(token)
+    except IdentityConflict:
+        logger.warning("matchtrader connect conflict user=%s", principal.user_id)
+        raise _taken() from None
     verified = time.monotonic()
     identity, capabilities = probe["identity"], probe["capabilities"]
-    missing = [name for name in REQUIRED_CAPABILITIES if not capabilities.get(name)]
+    missing = [name for name in REQUIRED_CAPABILITIES if name != "positions" and not capabilities.get(name)]
     status, detail = "active", None
     if not probe["identity_verified"]:
         status, detail = "pending_review", "platform_identity_unverified"  # never synced, never linked
@@ -213,7 +312,7 @@ async def connect(body: TokenBody, principal: Principal = Depends(ingest_auth.re
             queue_first_sync=True, backfill_range=(cutoff - days * 86_400_000 - 1, cutoff + 1) if days else None)
     except IdentityConflict:
         logger.warning("matchtrader connect conflict user=%s", principal.user_id)
-        raise HTTPException(status_code=409, detail="This trading account is already connected. If it is yours, replace its token instead.") from None
+        raise _taken() from None
     stored = time.monotonic()
     timings = {"verify_seconds": round(verified - started, 3), "store_seconds": round(stored - verified, 3)}
     logger.info("matchtrader connection created id=%s user=%s status=%s verify_seconds=%s store_seconds=%s",
@@ -230,16 +329,19 @@ async def connect(body: TokenBody, principal: Principal = Depends(ingest_auth.re
 @router.get("/connections")
 async def list_connections(response: Response, view: str = "full", principal: Principal = Depends(ingest_auth.require_session_principal)):
     """``view=cards`` is what the dashboard loads on every start: readiness + switcher cards, in
-    two queries. The default view adds per-connection sync state and history coverage."""
+    three queries. The default view adds per-connection sync state and history coverage."""
     _private(response)
     cards = await get_read_models().list_owned(principal.user_id)
-    if view == "cards":
-        return {"service": config.service_status(principal.user_id), "connections": [{"id": card["id"], "card": card} for card in cards]}
     store = get_store()
+    # So that a reopened page can go on watching a key replacement it did not start itself.
+    replacing = {cid: {"pending_rotation_id": rotation} for cid, rotation in (await rotations.pending(store.engine, principal.user_id)).items()} if cards else {}
+    if view == "cards":
+        return {"service": config.service_status(principal.user_id),
+                "connections": [{"id": card["id"], "card": card, **replacing.get(card["id"], {})} for card in cards]}
     connections = await store.list_connections(principal.user_id)
     cards = {card["id"]: card for card in cards}
     return {"service": config.service_status(principal.user_id),
-            "connections": [{**_public(c, await store.get_sync_state(c["id"]), await store.coverage(c["id"])), "card": cards.get(c["id"])} for c in connections]}
+            "connections": [{**_public(c, await store.get_sync_state(c["id"]), await store.coverage(c["id"])), "card": cards.get(c["id"]), **replacing.get(c["id"], {})} for c in connections]}
 
 
 @router.get("/connections/{connection_id}/snapshot")
@@ -274,14 +376,112 @@ async def get_trades(connection_id: int, response: Response, limit: int = 50, cu
     return page
 
 
+class RotateBody(TokenBody):
+    # Checked in the handler, like the token: a schema error would echo what was sent.
+    rotation_id: Any = None
+
+
+def _rotation_outcome(exc: BaseException) -> tuple[str, str]:
+    """What the end of a verification means for its operation. Codes only, never the provider's words or ours."""
+    if isinstance(exc, HTTPException):
+        if exc.detail == CHANGED:
+            return "cancelled", "connection_changed"
+        if exc.detail == SHADOW:
+            return "deferred", "simulation"
+        if exc.status_code in (409, 422):
+            return "failed", "other_account" if exc.status_code == 409 else "rejected"
+        return "deferred", "no_room" if exc.detail == BUSY_ACCOUNT else "unavailable"
+    if isinstance(exc, TimeoutError):
+        return "deferred", "timeout"
+    return "deferred", "interrupted"
+
+
 @router.post("/connections/{connection_id}/rotate")
-async def rotate(connection_id: int, body: TokenBody, principal: Principal = Depends(ingest_auth.require_session_principal)):
-    await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.PROVIDER_CONNECT)
+async def rotate(connection_id: int, body: RotateBody, response: Response, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    """Replace the key. The current one keeps monitoring until the new one is verified.
+
+    With ``rotation_id`` (chosen by the client) this answers 202 at once and the work goes on without it. Look at
+    ``GET .../rotations/{rotation_id}`` for the result. The same id again starts nothing, whatever became of it.
+    Without one, the answer is the result, as it always was. Either way there is one replacement per connection at a
+    time (423), and closing the page stops neither."""
+    _private(response)
+    asynchronous = "rotation_id" in body.model_fields_set
+    rotation_id = body.rotation_id if asynchronous else str(uuid.uuid4())
+    if not rotations.valid_id(rotation_id):
+        raise HTTPException(status_code=422, detail="rotation_id must be a version 4 UUID")
     store = get_store()
+    if asynchronous:
+        known = await rotations.find(store.engine, connection_id, rotation_id, principal.user_id)
+        if known:
+            response.status_code = 202
+            return rotations.public(known)
+    await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.PROVIDER_CONNECT)
     connection = await _owned(store, connection_id, principal)
     token = _submitted_token(body)
+    if not crypto.is_configured():
+        raise HTTPException(status_code=503, detail="Token storage is not configured on this server")
     _throttle(principal.user_id)
-    probe = await _probe(token)
+    try:
+        task = await rotations.begin(lambda: get_store().engine, connection, rotation_id,
+                                     lambda rotation: _replace(token, connection, rotation), _rotation_outcome)
+    except rotations.Pending:
+        raise HTTPException(status_code=423, detail=UNDER_WAY) from None
+    except rotations.Gone:
+        raise HTTPException(status_code=409, detail=CHANGED) from None
+    except rotations.Full:
+        raise HTTPException(status_code=429, detail=BUSY, headers={"Retry-After": "60"}) from None
+    if not asynchronous:
+        try:
+            return {"ok": True, "connection": _public(await asyncio.shield(task))}
+        except (TimeoutError, rotations.Stopped):
+            # Given up from outside, perhaps in the instant of the swap. The operation knows.
+            ended = await rotations.find(store.engine, connection_id, rotation_id, principal.user_id)
+            updated = await store.get_connection(connection_id)
+            if ended and ended["status"] == "succeeded" and updated:
+                return {"ok": True, "connection": _public(updated)}
+            if ended and ended["status"] == "cancelled":
+                raise HTTPException(status_code=409, detail=CHANGED) from None
+            raise _busy(True) from None
+    response.status_code = 202
+    known = None if task else await rotations.find(store.engine, connection_id, rotation_id, principal.user_id)
+    return rotations.public(known) if known else {"rotation_id": rotation_id, "connection_id": connection_id, "status": "pending"}
+
+
+@router.get("/connections/{connection_id}/rotations/{rotation_id}")
+async def rotation_status(connection_id: int, rotation_id: str, response: Response,
+                          principal: Principal = Depends(ingest_auth.require_session_principal)):
+    _private(response)
+    row = await rotations.find(get_store().engine, connection_id, rotation_id, principal.user_id) if rotations.valid_id(rotation_id) else None
+    if row is None:
+        raise HTTPException(status_code=404, detail="Replacement not found", headers={"Cache-Control": "no-store"})      # the same whether it is somebody else's
+    return rotations.public(row)
+
+
+async def _replace(token: str, connection: dict, rotation: rotations.Rotation) -> dict:
+    """Verify the key and swap it in. Returns the connection, or raises the answer for whoever waits."""
+    connection_id, owner, store = connection["id"], connection["user_id"], get_store()
+    # Its polls can use every position read from the next moment on, also before the first one was seen.
+    clock = asyncio.get_running_loop().time
+    fast = config.worker_enabled() and await store.fast_consent(owner)
+    if fast and connection["status"] == "active" and guardian_shadow.follows(connection):
+        raise HTTPException(status_code=409, detail=SHADOW)
+
+    async def still() -> bool | None:
+        """Whether the account is polled fast, or None once its current key stopped working. Raises if its owner acted."""
+        nonlocal connection
+        now = await store.get_connection(connection_id)
+        if now and now["user_id"] == owner and now["generation"] == connection["generation"] + 1 \
+                and connection["status"] == "active" and now["status"] == "needs_reauth":
+            # Only a rejected poll does this in a single step. The new key is now the way back, so do not wait for polls.
+            connection = now
+        if not now or (now["generation"], now["status"]) != (connection["generation"], connection["status"]):
+            raise enrollment.Changed()
+        return None if now["status"] == "needs_reauth" else fast and now["status"] == "active"
+
+    try:
+        probe = await _probe(token, connection, still=still)
+    except enrollment.Changed:
+        raise HTTPException(status_code=409, detail=CHANGED) from None
     identity = probe["identity"]
     if (identity["platform_host"], identity["external_login"]) != (connection["platform_host"], connection["external_login"]):
         raise HTTPException(status_code=409, detail="That token belongs to a different trading account. Nothing was changed.")
@@ -289,21 +489,44 @@ async def rotate(connection_id: int, body: TokenBody, principal: Principal = Dep
     if (not probe["identity_verified"] or any(
             identity[key] != connection[key] for key in ("broker_name", "account_currency", "account_type"))):
         raise HTTPException(409, "Account identity changed. Nothing was replaced.")
-    required = set(REQUIRED_CAPABILITIES)
-    required.update(k for k in ("ledgers", "pending_orders") if connection["capabilities"].get(k))
-    if not all(probe["capabilities"].get(k) is True for k in required):
-        raise HTTPException(422, "The replacement key lacks required access. Your previous key is unchanged.")
-    try:
-        updated = await store.rotate_credential(connection_id, expected_owner=principal.user_id,
-                                                expected_generation=connection["generation"],
-                                                encrypt=_encryptor(token, principal.user_id, identity),
-                                                key_version=crypto.key_version_of, token_hint=crypto.mask_token(token), capabilities=probe["capabilities"],
-                                                account_created_ms=identity.get("account_created_ms"))
-    except IdentityConflict:
-        raise HTTPException(409, "The account opening time could not be verified. Nothing was replaced.") from None
-    except StaleWriter:
-        raise HTTPException(status_code=404, detail="Connection not found") from None
-    return {"ok": True, "connection": _public(updated)}
+    if not all(probe["capabilities"].get(k) is True for k in _required(connection)):
+        raise HTTPException(422, LACKING)
+    blob = _encryptor(token, owner, identity)(connection_id)
+    # Between two passes, so what the current key has just read is kept. The next poll comes on time with the new one.
+    give_up = clock() + (SWAP_SECONDS if fast else ORDINARY_WAIT_SECONDS)
+    while True:
+        try:
+            await still()
+            updated = await store.rotate_credential(connection_id, expected_owner=owner,
+                                                    expected_generation=connection["generation"], encrypt=lambda _: blob,
+                                                    key_version=crypto.key_version_of, token_hint=crypto.mask_token(token), capabilities=probe["capabilities"],
+                                                    account_created_ms=identity.get("account_created_ms"),
+                                                    first_poll_in=config.FAST_OPEN_SECONDS if fast else 0.0,
+                                                    between_passes=fast or clock() < give_up,
+                                                    rotation=rotation)
+            return updated
+        except PassRunning:
+            if fast and clock() >= give_up:
+                raise _busy(True) from None
+            await asyncio.sleep(0.1)
+        except IdentityConflict:
+            raise HTTPException(409, "The account opening time could not be verified. Nothing was replaced.") from None
+        except StaleWriter:
+            continue        # changed since the last look: by its owner, which ends this, or because the current key just died
+        except (enrollment.Changed, RotationFenced):
+            raise HTTPException(status_code=409, detail=CHANGED) from None
+        except Exception as exc:
+            # The swap and the word "succeeded" are one transaction. A lost reply to the commit does not say whether it
+            # happened, but the operation does.
+            logger.error("matchtrader key replacement interrupted id=%s error_type=%s", connection_id, type(exc).__name__)
+            try:
+                ended = await rotations.find(store.engine, connection_id, rotation.rotation_id, owner)
+                updated = await store.get_connection(connection_id)
+            except Exception:
+                raise HTTPException(status_code=503, detail=UNCONFIRMED) from None
+            if ended and ended["status"] == "succeeded" and updated:
+                return updated
+            raise HTTPException(status_code=503, detail="The new key could not be saved." + KEPT + " Try again.") from None
 
 
 @router.post("/connections/{connection_id}/pause")
