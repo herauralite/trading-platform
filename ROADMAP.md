@@ -183,7 +183,7 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 ### 2026-12-30 · Revision 2.1 key replacement
 
-[Frontend draft #375](https://github.com/herauralite/trading-platform/pull/375) at `176cf435` builds on #365 at `47c86347`. Fourteen synthetic Node scenarios passed with mocked requests and timers. Claude owns the asynchronous backend on #365 and an independent re-review of #372–374. See the [contract and verification handoff](docs/qa-evidence/2026-12-30-async-rotation.md). Keep the drafts separate. Integrated acceptance is pending. No live actions or production changes authorized.
+[Frontend draft #375](https://github.com/herauralite/trading-platform/pull/375) at `54366cb0` builds on #365 at `47c86347`. Fourteen synthetic Node scenarios passed with mocked requests and timers. Claude owns the asynchronous backend on #365 and an independent re-review of #372–374. See the [contract and verification handoff](docs/qa-evidence/2026-12-30-async-rotation.md). Keep the drafts separate. Integrated acceptance is pending. No live actions or production changes authorized.
 
 ### 2026-12-30 · FundingPips independent review follow-up
 

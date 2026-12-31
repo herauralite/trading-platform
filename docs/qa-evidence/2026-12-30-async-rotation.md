@@ -4,7 +4,7 @@ Read AGENTS.md, ROADMAP.md, docs/RELEASE_VERIFICATION.md and the linked evidence
 
 ## A. Implement asynchronous replacement on #365
 
-Start at 47c8634735f9b13d6045d3c0930d6f193cd3d801. Read #375 at 176cf4350e497e40a45d2baa22d0a3be3f3f2e75. The 30-second browser timeout is shorter than the existing verification. Match this contract exactly.
+Start at 47c8634735f9b13d6045d3c0930d6f193cd3d801. Read #375 at 54366cb023ec99f946c544075b7f38d44c693664. The 30-second browser timeout is shorter than the existing verification. Match this contract exactly.
 
 
 
