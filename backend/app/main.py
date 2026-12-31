@@ -3708,6 +3708,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
 @app.post("/extension/trade")
 async def log_trade(trade: TradeData, principal: Principal = Depends(ingest_auth.require_ingest_principal)):
     payload = trade.dict()
+    payload["accountId"] = await ingest_auth.authorize_account_write(principal.user_id, payload.get("accountId"))
     # 1.2 sent local-time scraper rows without an occurrence. After UTC
     # cutover even a single old tab could recreate the pre-migration key.
     if ("closeOccurrence" not in trade.model_fields_set and
@@ -3715,7 +3716,6 @@ async def log_trade(trade: TradeData, principal: Principal = Depends(ingest_auth
         raise HTTPException(409, "Update the FundingPips extension before importing history")
     if trade.closeOccurrence and (trade.source != "scraper" or not observed_time(trade.closedAt) or not trade.symbol or not trade.direction):
         raise HTTPException(422, "An occurrence needs a dated scraper trade")
-    payload["accountId"] = await ingest_auth.authorize_account_write(principal.user_id, payload.get("accountId"))
     from sqlalchemy.exc import DBAPIError
     try:
         persisted = await ingest_trade({"user_id": principal.user_id, "connector_type": "fundingpips_extension", "external_account_id": payload.get("accountId"), "account_type": payload.get("accountType"), "account_size": payload.get("accountSize"), "account_size_source": payload.get("accountSizeSource"), "symbol": payload.get("symbol"), "side": payload.get("direction"), "size": payload.get("volume"), "entry_price": payload.get("openPrice"), "exit_price": payload.get("closePrice"), "close_time": payload.get("closedAt"), "close_occurrence": trade.closeOccurrence, "pnl": payload.get("pnl"), "balance_after": payload.get("balanceAfter"), "equity_after": payload.get("equityAfter"), "daily_loss_used": payload.get("dailyLossUsed"), "daily_loss_limit": payload.get("dailyLossLimit"), "overall_loss_used": payload.get("overallLossUsed"), "overall_loss_limit": payload.get("overallLossLimit"), "source": payload.get("source") if payload.get("source") in ALLOWED_EXTENSION_TRADE_SOURCES else "scraper", "source_metadata": {"legacy_route": "/extension/trade"}})
