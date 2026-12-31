@@ -181,6 +181,16 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 **#371 backend corrections at `8dbf7be8`.** 181 local checks passed including all 52 independent cases. Session and pairing cutover requires explicit approval because it would sign users out and require extension re-pairing. Historical ownership resolution, independent re-review and compatible Telegram browser flow remain outstanding. Activation HOLD. No frontend, provider, production or live execution changes.
 
+### 2026-12-31 Pacific · FundingPips corrections and January 1 scope
+
+**Synthetic PASS. Public launch and real-data cutover remain HOLD.** See [January 1 decisions and proposed waitlist copy](docs/qa-evidence/2027-01-01-launch.md). No merges, rollout, production inspection, broker traffic, real messages or activation. Revision 2.1 unchanged.
+
+- #373 `780282b0` treats any failed balance sum as unsafe regardless of history gap type. All 18 third-round model probes passed. This checks alert eligibility, not live delivery. Offsetting omissions can still evade a balance check.
+- #372 `0c89a84a` persists a shared first-observed UTC reference under the account lock, filters internal receipt state, and checks the legacy import contract after ownership. Extension estimates are not the provider's confirmed daily limits. The migration requires independently sourced closes and isolates unresolved logins. Held histories remain in place and must be excluded from use. SQL cannot authenticate either evidence file.
+- #374 `6f4faeb0` handles reused panels and separate headers and rejects inconsistent size transitions. 35 local Node tests passed. Switch timing, especially similar accounts with ambiguous data, requires independent authorized provider observation. Keep #365's extension controls separate.
+- [Baseline probes](https://github.com/herauralite/trading-platform/actions/runs/53005788828) reproduced ten browser and five migration failures on the prior telemetry. [Combined #379](https://github.com/herauralite/trading-platform/actions/runs/53006991726) at `3088e06f` passed 282 checks across eleven jobs including cross-version repeats. All 27 third-round browser probes and 31 migration probes per PostgreSQL version passed. Migration fixtures were adapted for the independent provider register, correct spring gap outcome and per-account holds. [Backend](https://github.com/herauralite/trading-platform/actions/runs/53006991652) passed 1,507 with two environment skips (private bot DB and Python 3.13 TLS). All workflows on these four heads passed.
+- Next obtain independent re-review, provider evidence, a ledger comparison and a restore rehearsal before any approved migration. Keep the prior access restrictions until the owner accepts all release gates.
+
 ### 2026-12-31 Pacific · Independent re-review of #372–375
 
 **HOLD #372–374 and the 1.2 history cutover.** This supersedes the readiness interpretation of the synthetic pass below. The owner supplied Claude's report and three probe files. Codex verified the seven refs, inspected the probes and checked the #373 predicate in isolation. The browser, migration and suite results below are reviewer-reported. No new acceptance run or production verification.
