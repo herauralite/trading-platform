@@ -228,9 +228,9 @@ def held(limited, monkeypatch):      # noqa: F811
     """A monitored account. ``gate`` stops the new key at a path until it is let go."""
     c = limited
     monkeypatch.setattr(config, "HANDOFF_SECONDS", 6.0)
-    # These run in real time. Without the extra spare request a quiet account has room at once. What it is for is
-    # measured above and in stress_shared_stop.py.
-    monkeypatch.setattr(enrollment, "HANDOFF_SPARE", 0)
+    # These run in real time and are about who holds which key. With more requests a minute there is room at once.
+    # Waiting for it at 30 is measured above and in stress_shared_stop.py.
+    monkeypatch.setenv(rl.GLOBAL_PER_MINUTE_ENV, "45")
     c.broker.accounts[NEW] = c.broker.accounts[TOKEN_A]
     c.at, c.go, c.path, c.refuse = asyncio.Event(), asyncio.Event(), None, {}
 
@@ -435,8 +435,18 @@ def test_pause_disconnect_and_replacement_in_the_same_instant(held, monkeypatch)
     monkeypatch.setattr(routes.auth_rate_limit, "check_user", nothing)
 
     async def scenario():
-        ends = Counter()
-        for n in range(24):
+        ends, begun, over, real = Counter(), asyncio.Event(), asyncio.Event(), routes.SqlStore.rotate_credential
+
+        async def swap(*args, **kwargs):
+            begun.set()
+            try:
+                return await real(*args, **kwargs)
+            finally:
+                over.set()
+
+        monkeypatch.setattr(routes.SqlStore, "rotate_credential", swap)
+        for n in range(18):
+            begun.clear(), over.clear()
             await two_minutes(c)
             cid = await linked(c)                   # not monitored fast, so the last check comes at once
             await two_minutes(c)
@@ -445,7 +455,9 @@ def test_pause_disconnect_and_replacement_in_the_same_instant(held, monkeypatch)
             async def later(call):
                 while not [1 for _, path, *_ in c.broker.requests[sent:] if path == POS]:
                     await asyncio.sleep(0.001)
-                await asyncio.sleep(0.003 * (n // 2))       # around the swap
+                # Just before the swap, together with it, or just after.
+                if n % 3:
+                    await [begun, over][n % 3 - 1].wait()
                 return await call
 
             act = c.http.post(f"{P}/{cid}/pause", headers=auth(ALICE)) if stop == "pause" else c.http.delete(f"{P}/{cid}", headers=auth(ALICE))
@@ -612,6 +624,7 @@ def test_consent_counts_before_the_first_poll_also_for_the_first_two_reads(held,
         await consent(c, monkeypatch)
         c.broker.requests.clear()
         monkeypatch.setattr(config, "HANDOFF_SECONDS", 0.4)
+        monkeypatch.setenv(rl.GLOBAL_PER_MINUTE_ENV, "30")
         await spend(c, KEY_A, 4, ("/v1/quotes",))                   # enough for polling at full pace, not for two more
         assert (await rotate(c, cid, NEW)).status_code == 503 and not c.broker.requests
 
