@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import text
 
 from app.services import guardian_shadow
-from app.services.matchtrader_api import client as api, config, crypto, engine, enrollment, ratelimit as rl, request_ledger as rq, routes, worker
+from app.services.matchtrader_api import client as api, config, crypto, engine, enrollment, ratelimit as rl, request_ledger as rq, rotations, routes, worker
 from tests.mt_fakes import TOKEN_A, TOKEN_B, count_settled, minute_passes, position
 from tests.test_link_accounting import KEY_A, KEY_B, counted, limited, linked, rotate, spend  # noqa: F401
 from tests.test_link_priority import CLOSED, LEDGERS, PENDING, POS, SUMMARY, Monitored, consent
@@ -308,7 +308,7 @@ def test_the_current_key_polls_until_the_new_one_has_proved_everything(held, mon
             # The new key is nowhere but in the memory of this request.
             assert (await q(c, "SELECT count(*) FROM mtapi_credentials"))[0][0] == 1
             if path != POS:
-                task.cancel()
+                await rotations.stop()                              # the process goes away. See test_async_rotation.py
                 await asyncio.gather(task, return_exceptions=True)
                 await two_minutes(c)
         before, = await q(c, "SELECT next_live_sync_at, next_history_sync_at FROM mtapi_connections")
@@ -736,7 +736,7 @@ def test_two_new_keys_for_one_account_never_mix(held, monkeypatch):
         c.broker.accounts[other] = c.broker.accounts[TOKEN_A]
         answers = await asyncio.gather(rotate(c, cid, NEW), rotate(c, cid, other))
         codes = [a.status_code for a in answers]
-        assert codes.count(200) <= 1 and set(codes) <= {200, 409, 503}      # the room may not be enough for either
+        assert sorted(codes) == [200, 423]      # one at a time
         assert await stored(c, cid) == ("active", [NEW, other][codes.index(200)] if 200 in codes else TOKEN_A)
         assert (await q(c, "SELECT generation FROM mtapi_connections"))[0][0] == 1 + codes.count(200)
 

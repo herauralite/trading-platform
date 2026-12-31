@@ -128,6 +128,7 @@ def service_status(user_id: str | None = None) -> dict:
     status["accepting_connections"] = all(status.values())
     status["market_data"] = market_data_enabled() and worker_enabled()   # informational; not part of accepting_connections
     from app.services.account_setup import config as setup_config
+    status["async_rotation"] = status["secure_storage"]                  # replacing a key can go on after the page is closed
     status["account_setup"] = setup_config.enabled()                     # the dashboard offers account setup only when this is on
     return status
 

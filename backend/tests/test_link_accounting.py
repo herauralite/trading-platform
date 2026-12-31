@@ -17,7 +17,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
-from app.services.matchtrader_api import client as api, config, engine, enrollment, ratelimit as rl, request_ledger as rq, routes
+from app.services.matchtrader_api import client as api, config, engine, enrollment, ratelimit as rl, request_ledger as rq, rotations, routes
 from tests import stress_shared_stop as stress
 from tests.mt_fakes import TOKEN_A, TOKEN_B
 from tests.test_matchtrader_api_db import ALICE, BOB, P, auth, connect, ctx, pytestmark as needs_db, q, run_db  # noqa: F401
@@ -260,7 +260,7 @@ def test_a_replacement_given_up_halfway_stays_counted(limited, monkeypatch, stag
         monkeypatch.setattr(routes, "make_client", lambda token: api.MatchTraderApiClient(token, transport=httpx.MockTransport(stuck)))
         task = asyncio.create_task(rotate(c, cid, TOKEN_A))
         await reached.wait()
-        task.cancel()
+        await rotations.stop()          # the person going away would not end it
         await asyncio.gather(task, return_exceptions=True)
         left = 2 if stage == "identity" else 6
         assert sum((await counted(c, KEY_A)).values()) == 6 + left      # position reads were never asked for

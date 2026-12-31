@@ -25,7 +25,7 @@ from typing import Any, Callable
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from app.services.matchtrader_api import request_ledger, schemas
+from app.services.matchtrader_api import request_ledger, rotations, schemas
 from app.services.matchtrader_api.backfill import COMPLETE, GAP, SPLIT, WINDOW
 
 RESOURCES = ("summary", "positions", "pending_orders", "closed_positions", "ledgers")
@@ -38,6 +38,10 @@ class IdentityConflict(Exception):
 
 class PassRunning(Exception):
     """A sync pass holds the account. Taking it away now would lose what that pass has just read."""
+
+
+class RotationFenced(Exception):
+    """The key replacement ended before its swap: cancelled, or given up as abandoned. Nothing was stored."""
 
 
 class StaleWriter(Exception):
@@ -217,6 +221,7 @@ DDL = [
         first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (connection_id, uid)
     )""",
+    *rotations.DDL,
     "CREATE INDEX IF NOT EXISTS idx_mtapi_closed_time ON mtapi_closed_positions (connection_id, close_time)",
     # Cash movements. Kept separate from trade performance: never summed with closed-position P&L.
     """CREATE TABLE IF NOT EXISTS mtapi_ledgers (
@@ -274,7 +279,7 @@ _CANCEL_REQUESTS = """UPDATE mtapi_sync_requests SET state = 'cancelled', detail
 
 SAMPLE_RETENTION_DAYS = 35
 
-DROP_ORDER = ["mtapi_request_windows", "mtapi_firm_day_references", "mtapi_balance_samples", "mtapi_history_imports", "mtapi_market_price_basis", "mtapi_market_feeds", "mtapi_market_candles", "mtapi_market_quotes", "mtapi_market_symbols", "mtapi_sync_requests", "mtapi_history_intervals", "mtapi_ledgers", "mtapi_closed_positions", "mtapi_pending_orders",
+DROP_ORDER = ["mtapi_request_windows", "mtapi_key_rotations", "mtapi_firm_day_references", "mtapi_balance_samples", "mtapi_history_imports", "mtapi_market_price_basis", "mtapi_market_feeds", "mtapi_market_candles", "mtapi_market_quotes", "mtapi_market_symbols", "mtapi_sync_requests", "mtapi_history_intervals", "mtapi_ledgers", "mtapi_closed_positions", "mtapi_pending_orders",
               "mtapi_positions", "mtapi_account_summary", "mtapi_sync_state", "mtapi_credentials", "mtapi_connections"]
 
 
@@ -722,6 +727,9 @@ class SqlStore(FastOps):
             """), {"id": connection_id, "s": status, "d": detail, "bump": 1 if bump_generation else 0, "only_from": list(only_from or ())})
             if result.rowcount and bump_generation:
                 await conn.execute(text("UPDATE mtapi_credentials SET generation = (SELECT generation FROM mtapi_connections WHERE id = :id) WHERE connection_id = :id"), {"id": connection_id})
+            if result.rowcount and status != "needs_reauth":
+                # The owner acted, or the account stopped for a reason a new key does not mend. A rejected key it does.
+                await conn.execute(text(rotations.CANCEL), {"id": connection_id})
             if result.rowcount and cancel_requests:
                 await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "connection_changed"})
         return bool(result.rowcount)
@@ -747,12 +755,14 @@ class SqlStore(FastOps):
 
     async def rotate_credential(self, connection_id: int, *, expected_owner: str, expected_generation: int,
                                 encrypt: Callable[[int], str], key_version: Callable[[str], str], token_hint: str, capabilities: dict,
-                                account_created_ms: int | None = None, first_poll_in: float = 0.0, between_passes: bool = True) -> dict:
+                                account_created_ms: int | None = None, first_poll_in: float = 0.0, between_passes: bool = True,
+                                rotation: rotations.Rotation | None = None) -> dict:
         """Swap the key in one transaction. Until it commits the current one is in use, afterwards the new one.
 
         An active account keeps its schedule, so its next poll comes when it was due and simply uses the new key.
         ``between_passes``: refuse with PassRunning rather than cut a running pass off. Without it that pass is fenced.
         A connection its owner paused stays paused. Anything else becomes active.
+        ``rotation``: the operation this belongs to. It ends as succeeded together with the swap, or both do not happen.
         ``first_poll_in``: for one that was not polled. The check just read positions, in the place of its first poll."""
         created_ms = plausible_creation_ms(account_created_ms)
         blob = encrypt(connection_id)
@@ -795,14 +805,11 @@ class SqlStore(FastOps):
             """), {"id": connection_id, "c": blob, "k": key_version(blob), "g": row["generation"]})
             if not keep:        # otherwise a refresh somebody asked for is simply done with the new key
                 await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "token_replaced"})
+            # Last, and under the connection's lock: whoever finds the lease expired waits for this commit first.
+            if rotation and not (await conn.execute(text(rotations.SUCCEED), {
+                    "id": connection_id, "rotation": rotation.rotation_id, "runner": rotation.runner, "state": row["status"]})).rowcount:
+                raise RotationFenced()
             return dict(row)
-
-    async def holding(self, connection_id: int, ciphertext: str) -> dict | None:
-        """The connection if exactly this key is stored. The lock waits for a commit whose reply was lost."""
-        async with self.engine.begin() as conn:
-            row = (await conn.execute(text("SELECT * FROM mtapi_connections WHERE id = :id FOR UPDATE"), {"id": connection_id})).mappings().first()
-            stored = await conn.scalar(text("SELECT ciphertext FROM mtapi_credentials WHERE connection_id = :id"), {"id": connection_id})
-        return dict(row) if row and stored == ciphertext else None
 
     async def disconnect(self, connection_id: int) -> bool:
         """Stop syncing and delete the stored credential. Imported history is retained."""
@@ -815,6 +822,7 @@ class SqlStore(FastOps):
             await conn.execute(text("DELETE FROM mtapi_credentials WHERE connection_id = :id"), {"id": connection_id})
             await conn.execute(text("UPDATE mtapi_history_intervals SET status = 'cancelled' WHERE connection_id = :id AND status = 'queued'"), {"id": connection_id})
             await conn.execute(text(_CANCEL_REQUESTS), {"id": connection_id, "why": "disconnected"})
+            await conn.execute(text(rotations.CANCEL), {"id": connection_id})
         return bool(result.rowcount)
 
     # ── leases ───────────────────────────────────────────────────────────────
