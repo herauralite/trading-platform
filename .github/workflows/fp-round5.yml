@@ -1,0 +1,83 @@
+name: Isolated FundingPips round five
+on:
+  pull_request:
+    paths: ['qa/round5/**', '.github/workflows/fp-round5.yml']
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [accounting, migration16, migration18, chrome0, chrome1, chrome2, chrome3, webkit0, webkit1, webkit2, webkit3, webkit4, webkit5, webkit6, webkit7]
+    services:
+      postgres:
+        image: postgres:${{ matrix.suite == 'migration16' && '16' || '18' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d talitrade_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 9a5b07b5108ce2122aebefb0310edd637824418f
+          path: source374
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1e86dccb096c24b1ab833cc361de829da2268d07
+          path: source373
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          cp source374/extension/content*.js extension/
+          cp source373/backend/app/services/{telegram_limits,guardian_cards}.py backend/app/services/
+          cp source373/backend/tests/test_daily_coverage_transition.py backend/tests/
+          cp qa/fp/test_*.py backend/tests/
+          cp qa/round5/test_*.py backend/tests/
+          pip install -r backend/requirements.txt pytest pytest-asyncio aiosqlite playwright==1.51.0
+      - if: startsWith(matrix.suite, 'chrome')
+        run: python -m playwright install --with-deps chromium
+      - if: startsWith(matrix.suite, 'webkit')
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y webkit2gtk-driver xvfb
+          pip install selenium
+      - working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost/test_db
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+          TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED: 'false'
+          TALITRADE_GUARDIAN_PRO_HALT: 'true'
+          LEGACY_CONTENT_JS: ../qa/fp/legacy.js
+          MODEL_CASES: '150'
+          SUITE: ${{ matrix.suite }}
+        run: |
+          case "$SUITE" in
+            accounting) python -m pytest -v --tb=short -rs tests/test_daily_coverage_transition.py tests/test_model_fifth.py tests/test_model_fourth.py tests/test_reset_alert.py ;;
+            migration*) python -m pytest -v --tb=short -rs tests/test_fp_migration_fifth.py ;;
+            *) xvfb-run -a python - <<'PYTEST'
+          import os, pytest
+          suite = os.environ['SUITE']
+          if suite.startswith('webkit'):
+              os.environ['ENGINE']='webkit'
+          class Partition:
+              def pytest_collection_modifyitems(self, items):
+                  if len(items) != 156:
+                      raise pytest.UsageError(f"Expected 156 cases, got {len(items)}")
+                  items[:] = items[int(suite[-1])::(8 if 'ENGINE' in os.environ else 4)]
+          raise SystemExit(pytest.main(["-v","--tb=short","-rs","tests/test_fp_fifth.py","tests/test_fp_fourth.py"],plugins=[Partition()]))
+          PYTEST
+              ;;
+          esac
