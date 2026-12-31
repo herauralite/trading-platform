@@ -11,10 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [browser, model, history, prior, upgrade, migration16]
+        suite: [thirdBrowser, third16, third18, thirdModel, thirdGaps]
     services:
       postgres:
-        image: postgres:${{ matrix.suite == 'migration16' && '16' || '18' }}
+        image: postgres:${{ (matrix.suite == 'migration16' || matrix.suite == 'third16') && '16' || '18' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: talitrade_test
@@ -42,6 +42,10 @@ jobs:
         run: |
           cp ../qa/fp/test_*.py tests/
           case "$SUITE" in
+            thirdBrowser) python -m pytest -q --tb=short -rs tests/test_fp_third.py ;;
+            third16|third18) python -m pytest -q --tb=short -rs tests/test_fp_migration_third.py ;;
+            thirdModel) python -m pytest -q --tb=short -rs tests/test_model_third.py -k 'not hole and not A3' ;;
+            thirdGaps) python -m pytest -q --tb=short -rs tests/test_model_third.py -k 'hole or A3' ;;
             browser) python -m pytest -q --tb=short -rs tests/test_fp_recheck.py -k 'not 740_rows and not update_from' ;;
             model) python -m pytest -q --tb=short -rs tests/test_fp_model_recheck.py tests/test_pr373_model.py ;;
             history) python -m pytest -q --tb=short -rs tests/test_fp_recheck.py -k '740_rows' ;;

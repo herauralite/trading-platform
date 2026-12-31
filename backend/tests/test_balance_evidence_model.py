@@ -395,3 +395,31 @@ def test_unresolved_fee_with_subcent_error(ctx, monkeypatch):      # noqa: F811
             print("   ", x)
         assert by and not wrong
     model(ctx, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize("resource", ["closed_positions", "ledgers"])
+@pytest.mark.parametrize("case", ["a loss of 5,500 is missing", "a loss of 2,600 is there twice"])
+def test_old_gap_cannot_confirm_bad_daily_loss(ctx, monkeypatch, resource, case):      # noqa: F811
+    """One day of old history could not be imported, four days ago. Today's trades are wrong and the balance shows it."""
+    async def scenario(j):
+        real, at = j.c.http.get, j.reset + timedelta(hours=1)
+
+        async def get(url, **k):
+            if url.endswith("/progress"):
+                async with j.c.db.begin() as conn:
+                    await conn.execute(text("DELETE FROM mtapi_history_intervals WHERE status='gap'"))
+                    await conn.execute(text("INSERT INTO mtapi_history_intervals(connection_id,resource,range_from,range_to,status,kind) VALUES (:c,:r,:a,:b,'gap','backfill')"),
+                                       dict(c=j.cid, r=resource, a=int((time.time() - 4 * 86400) * 1000), b=int((time.time() - 3 * 86400) * 1000)))
+            return await real(url, **k)
+        monkeypatch.setattr(j.c.http, "get", get)
+        w = World(random.Random(1), j.now, j.reset, fills=0)
+        w.entries = [w.entries[0]]
+        value = D(-5500) if "missing" in case else D(-2600)
+        w.fills = [Fill("a", "a", at, value, D(0), D(0), value)]
+        rec, rows, wrong = await judged(j, w, [] if "missing" in case else w.fills + [replace(w.fills[0], uid="b")])
+        day = rows["daily_loss"]
+        assert rec["adds_up"] is False
+        assert day["status"] == "unconfirmed" and not day["alert_eligible"]
+        assert not wrong
+    model(ctx, monkeypatch, scenario)
+
