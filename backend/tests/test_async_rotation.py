@@ -122,17 +122,19 @@ def test_without_secure_storage_it_is_not_offered(held, monkeypatch):
     run_db(c, scenario)
 
 
-@pytest.mark.parametrize("bad", ["", "x", 7, None, ["a"], {"token": "t"}, "A" * 5000, "00000000-0000-1000-8000-000000000000",
-                                 "00000000-0000-4000-7000-000000000000", str(uuid.UUID(int=0)), "6E9C1D0A-3F43-4B5E-9A7B-2B1B7B3E3C11",
-                                 "6e9c1d0a-3f43-4b5e-9a7b-2b1b7b3e3c11\n"])
-def test_an_unusable_id_starts_nothing_and_echoes_nothing(held, bad):
+UNUSABLE = ["", "x", 7, None, ["a"], {"token": "t"}, "A" * 5000, "00000000-0000-1000-8000-000000000000", "00000000-0000-4000-7000-000000000000",
+            str(uuid.UUID(int=0)), "6E9C1D0A-3F43-4B5E-9A7B-2B1B7B3E3C11", "6e9c1d0a-3f43-4b5e-9a7b-2b1b7b3e3c11\n"]
+
+
+def test_an_unusable_id_starts_nothing_and_echoes_nothing(held):
     c = held
 
     async def scenario():
         cid = await linked(c)
         sent = len(c.broker.requests)
-        res = await ask(c, cid, bad)
-        assert res.status_code == 422 and NEW not in res.text and isinstance(res.json()["detail"], str) and len(res.text) < 200
+        for bad in UNUSABLE:
+            res = await ask(c, cid, bad)
+            assert res.status_code == 422 and NEW not in res.text and isinstance(res.json()["detail"], str) and len(res.text) < 200, bad
         assert len(c.broker.requests) == sent and not await q(c, "SELECT 1 FROM mtapi_key_rotations")
 
     run_db(c, scenario)
