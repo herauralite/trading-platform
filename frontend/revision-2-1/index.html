@@ -458,7 +458,7 @@ body.reduce .station:hover .coin,body.reduce .profile-avatar:hover,body.reduce .
 }
 @media(max-width:520px){#keyGuide canvas:not([hidden]){height:auto}}
 #connectAccountForm .tokenHelp{font-size:12px;line-height:1.5;color:var(--muted);margin:0}
-#connectNotice:empty,#linkRules [role=alert]:empty{display:none}
+#rotationCheck[hidden],#connectNotice:empty,#linkRules [role=alert]:empty{display:none}
 #linkRules .verifiedCard{border:none;margin:0;padding:0;background:none}
 #linkRules .verifiedCard summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;min-height:32px}
 #linkRules .verifiedCard summary::-webkit-details-marker{display:none}
@@ -5308,6 +5308,7 @@ async function submitConnection(e,existing){
   }catch(e){if(storedToken()!==token)return;if(e.status===401){rejectSession(token);return;}if(epoch===entryEpoch){
       if(e.status===409&&!existing&&linkedChoices().length){connectionBusy=false;linkedAccess();return}
       notice.textContent=e.status===409?(existing?'Account changed or key belongs to another login. Nothing changed.':'This login cannot be added. Check active and archived accounts.'):
+        existing&&e.status===423?'Another replacement is pending. Reopen this login to check its status.':
         existing&&e.status===422?'Key verification failed. Check permissions. The previous key is unchanged.':'Connection not confirmed. Check your account list before retrying.';
     }workspaceRetryAt=0;void refreshWorkspace();}
   finally{body=null;connectionBusy=false;if(form.isConnected)for(const el of form.elements)el.disabled=false;}
