@@ -546,6 +546,7 @@ def run(seed, minutes, conditional, linking=False, **options):
     clock = SimpleNamespace(monotonic=loop.time, time=lambda: EPOCH + loop.time())
     old, adapter.time = adapter.time, clock
     interval = random.Random(f"interval:{seed}").choice(INTERVALS)
+    random.seed(seed)                   # the shared count waits a random moment after a lost race
     try:
         async def everything():
             accounts, extra = [Account(n, seed, loop, conditional) for n in range(3)], []

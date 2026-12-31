@@ -343,6 +343,22 @@ def test_a_key_that_lacks_anything_changes_nothing(held, monkeypatch, path, answ
 
 
 @needs_db
+@pytest.mark.parametrize("trades,mark,pace", [(1, False, config.FAST_OPEN_SECONDS), (1, True, WIDE), (0, True, FLAT)])
+def test_the_worker_polls_at_the_wider_pace_while_the_mark_is_there(held, monkeypatch, trades, mark, pace):
+    c = held
+
+    async def scenario():
+        cid = await monitored(c, monkeypatch, trades)
+        if mark:
+            await enrollment.transact(c.db, lambda rows, now: {rq.row_key(KEY_A): [["handoff:x", rq.WAITING, now + 60, rq.HANDOFF]]})
+        await poll(c, cid)
+        (wait,), = await q(c, "SELECT extract(epoch FROM next_live_sync_at-now())::float FROM mtapi_connections")
+        assert pace - 0.35 < wait <= pace
+
+    run_db(c, scenario)
+
+
+@needs_db
 def test_the_swap_waits_for_the_running_poll_and_keeps_what_it_read(held, monkeypatch):
     c = held
 
