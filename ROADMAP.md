@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-31 Pacific · FundingPips round 5, founding gate update
+
+Codex checked Claude's supplied synthetic review against current GitHub heads. [Decision and next tests](docs/qa-evidence/2027-01-01-launch.md). No rerun or live acceptance claimed.
+
+- #373 `9222939a` passes engineering. Prioritize a subscriber-only coverage notice for unverified daily warnings, pending founder decision. #372 `f1304c34` passes engineering but historical imports remain held for independent evidence and safe handling of duplicate or undated rows.
+- #374 `7b59f9e1` and #379 `2f81da45` remain blocked. Claude reports 42 failures in 82 new cases per engine. Withdraw single-account warning acceptance because a complete turnover can silence monitoring. Establish snapshot ownership before attributing financial changes.
+- January 1 stays announcement-only pending founder approval. No production access, real trades, Telegram sends, activation or runtime changes.
+
 ### 2026-12-31 Pacific · Founding access and consent rehearsal
 
 Codex · [January 1 plan](docs/qa-evidence/2027-01-01-launch.md) · reviewed main `2ebc901dd44654357899b2a0dd798850a1ea0a4e`. Drafts only. No member contact, production access, frontend changes, provider requests or execution activation.
