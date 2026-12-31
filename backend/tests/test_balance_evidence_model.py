@@ -361,3 +361,37 @@ def test_unpriced_older_fill_cannot_hide_a_missing_loss(ctx, monkeypatch):
         assert rows["daily_loss"]["status"] == "unconfirmed"
         assert not rows["daily_loss"]["alert_eligible"] and not wrong
     model(ctx, monkeypatch, scenario)
+
+
+def test_unresolved_fee_with_subcent_error(ctx, monkeypatch):      # noqa: F811
+    """One of them can turn "mismatch" into "incomplete". Is anything confirmed then? Only a sum that comes out right may be missed."""
+    async def scenario(j):
+        rnd, tried, wrong, unseen, by = random.Random(99), 0, [], 0, Counter()
+        while tried < max(600, 4 * CASES):
+            w, (a, b) = World(rnd, j.now, j.reset, standalone=0.2, rebates=0.2), rnd.sample(KINDS, 2)
+            one = damage(rnd, w, a)
+            if one is None:
+                continue
+            half = World(random.Random(0), j.now, j.reset, fills=0)
+            half.fills, half.entries, half.own = one[0], one[1], w.own
+            try:
+                both = damage(rnd, half, b)
+            except TypeError:           # the first error took the result the second one needs
+                continue
+            if both is None:
+                continue
+            tried += 1
+            if (a, b) != ("net under a cent off", "fee row missing"):
+                continue
+            rec, rows, bad = await judged(j, w, *both)
+            by[rec["status"]] += 1
+            if bad:
+                cancels = rec["difference"] is not None and abs(D(rec["difference"])) < D("0.01")
+                unseen += cancels
+                if not cancels:
+                    wrong.append((a, b, rec["status"], rec["difference"], rec["gaps"], bad))
+        print(f"tried {tried} {dict(by)} wrongly confirmed {len(wrong)}, and {unseen} whose errors cancel out")
+        for x in wrong[:6]:
+            print("   ", x)
+        assert by and not wrong
+    model(ctx, monkeypatch, scenario)

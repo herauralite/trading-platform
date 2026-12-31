@@ -887,10 +887,12 @@ def build(f: Facts, tz_name: str) -> dict:
     if out["reconciliation"].get("fee_entries"):
         out["definitions"] = {**DEFINITIONS, "fee_entries": FEE_DEFINITION}
     rec = out["reconciliation"]
-    # An unpriced trade can explain part of a difference but cannot prove
+    # An unresolved fee or an unpriced trade can explain part of a difference but cannot prove
     # the remainder. Keep the diagnostic incomplete and withhold confirmation.
     unsafe_balance = rec["status"] == "mismatch" or (
-        rec["adds_up"] is False and "trades_without_result" in rec["gaps"]
+        rec["adds_up"] is False and any(
+            gap in rec["gaps"] for gap in ("trades_without_result", "fee_entries_unresolved")
+        )
     )
     if unsafe_balance:
         out["daily_pnl"].update(status="partial", coverage="gaps")
