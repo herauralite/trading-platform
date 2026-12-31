@@ -41,10 +41,23 @@ function clearTelegramUserIdCache() {
   _telegramUserIdLoaded = false;
 }
 
+// The worker bounds its fetch at 20s. A missing browser API reply must also release the poll.
+const BROWSER_REPLY_TIMEOUT_MS = 30000;
+async function waitForBrowserReply(promise) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('browser_reply_timeout')), BROWSER_REPLY_TIMEOUT_MS);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function getTelegramUserId() {
   if (_telegramUserIdLoaded) return _cachedTelegramUserId;
   try {
-    const result = await chrome.storage.local.get(TALI_STORAGE_KEY);
+    const result = await waitForBrowserReply(chrome.storage.local.get(TALI_STORAGE_KEY));
     setCachedTelegramUserId(result[TALI_STORAGE_KEY]);
     return _cachedTelegramUserId;
   } catch(e) { return null; }
@@ -57,7 +70,7 @@ let _warnedNotSignedIn = false;
 async function taliApi(op, payload) {
   let reply;
   try {
-    reply = await chrome.runtime.sendMessage({ type: 'TALI_API', op, payload });
+    reply = await waitForBrowserReply(chrome.runtime.sendMessage({ type: 'TALI_API', op, payload }));
   } catch (e) {
     throw new Error('relay_unavailable');
   }
@@ -101,8 +114,8 @@ async function ensureAccountLinked(accountId, accountType, accountSize, accountL
   try {
     const res = await taliApi('link', {
       account_id:   accountId,
-      account_type: accountType  || '',
-      account_size: accountSize  || 0,   // 0 not '' — FastAPI expects int
+      account_type: accountType ?? null,
+      account_size: accountSize ?? null,
       label:        accountLabel || accountId,
     });
     if (!res) throw new Error('not_signed_in');
@@ -134,7 +147,7 @@ const THRESHOLDS = { warn: 0.50, danger: 0.80, critical: 0.90 };
 // ─── State ────────────────────────────────────────────────────────────────────
 const state = {
   // Alert dedup — tracks last fired level per type per account
-  lastAlerts:   {},
+
 
   // Live trade tracking — for risk calc and Telegram close notifications
   openTrades:       {},   // `${symbol}_${direction}` → trade details
@@ -166,12 +179,11 @@ const state = {
 
 
 // ─── Utilities ────────────────────────────────────────────────────────────────
-function parseMoneyLoose(raw) {
-  if (raw == null) return null;
-  const cleaned = String(raw).replace(/[^\d.+\-]/g, '');
-  if (!cleaned || cleaned === '+' || cleaned === '-') return null;
-  const n = parseFloat(cleaned);
-  return Number.isFinite(n) ? n : null;
+function parseAmount(raw) {
+  const text = String(raw ?? '').trim();
+  if (!/^[+-]?\$?(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:\.\d+)?$/.test(text)) return null;
+  const value = Number(text.replace(/[$,\s]/g,''));
+  return Number.isFinite(value) ? value : null;
 }
 
 function tryExpandHeaderMetrics() {
@@ -208,92 +220,103 @@ function tryExpandHeaderMetrics() {
 function detectAccountConfig() {
   const text = document.body.innerText;
 
-  // Account ID — 7-digit number in the page (format FundingPips uses)
-  const idMatch = text.match(/\b(\d{7})\b/);
-  const accountId = idMatch ? idMatch[1] : null;
+  // A standalone ticket or price must never become the account identity.
+  const selectors = [...text.matchAll(/^[ \t]*(?:account(?:[ \t]+id)?|demo|live)[ \t:#]*(?:\r?\n[ \t]*)?(\d{7})[ \t]*$/gim)];
+  const ids = new Set(selectors.map(m => m[1]));
+  const accountId = ids.size === 1 ? selectors[0][1] : null;
 
-  // Label / phase name
-  let accountLabel = '';
-  for (const p of [/Evaluation-[\w-]+/i, /Student\s+\d+K/i, /Master[\w\s-]*/i]) {
-    const m = text.match(p);
-    if (m) { accountLabel = m[0]; break; }
+  // Labels come only from the account header, never from the history grid.
+  const header = (document.querySelector('header')?.innerText || text.split(/\r?\n/, 1)[0] || '').slice(0, 500);
+  const accountLabel = header.match(/\b(?:Evaluation-[\w-]+|Student +\d+K|Master)\b/i)?.[0] || '';
+  const sizes = [...header.matchAll(/\b(\d{1,4})[ \t]*K\b/gi)];
+  const sizeMatch = sizes.length === 1 ? sizes[0] : null;
+  const accountSize = sizeMatch && Number(sizeMatch[1]) > 0 ? Number(sizeMatch[1]) * 1000 : null;
+  const lbl = header.toLowerCase();
+  const step = lbl.match(/\b([12])[- ]?step\b/);
+  const master = /\bmaster\b/.test(lbl);
+  const phase = /\bphase[- ]?([12])\b/.exec(lbl)?.[1];
+  let accountType = null;
+  if (/\bzero\b/.test(lbl)) accountType = 'zero_master';
+  else if (step?.[1] === '1' && master) accountType = '1step_master';
+  else if (step?.[1] === '1' && phase === '1') accountType = '1_step_phase1';
+  else if (step?.[1] === '2') {
+    const pro = /\bpro\b/.test(lbl);
+    if (master) accountType = pro ? '2_step_pro_master' : '2_step_master';
+    else if (phase) accountType = (pro ? '2_step_pro_phase' : '2_step_phase') + phase;
   }
-
-  // Account size from label or page header
-  const sizeMap = [
-    { re: /200k/i, size: 200000 }, { re: /100k/i, size: 100000 },
-    { re: /50k/i,  size: 50000  }, { re: /25k/i,  size: 25000  },
-    { re: /10k/i,  size: 10000  }, { re: /5k/i,   size: 5000   },
-  ];
-  let accountSize = 10000;
-  const searchText = accountLabel + ' ' + text.slice(0, 500);
-  for (const { re, size } of sizeMap) {
-    if (re.test(searchText)) { accountSize = size; break; }
-  }
-
-  // Account type from label keywords
-  const lbl = accountLabel.toLowerCase();
-  let accountType = '2step_master';
-  if      (lbl.includes('zero'))                                    accountType = 'zero_master';
-  else if (lbl.includes('pro') && lbl.includes('master'))           accountType = '2steppro_master';
-  else if (lbl.includes('pro'))                                     accountType = '2steppro_eval';
-  else if (lbl.includes('1step') || lbl.includes('1-step'))        accountType = '1step_master';
-  else if (lbl.includes('master'))                                  accountType = '2step_master';
-  else if (lbl.includes('phase') || lbl.includes('student') || lbl.includes('evaluation'))
-                                                                    accountType = '2step_eval';
-
-  const isMaster = accountType.includes('master');
-  const rules    = ACCOUNT_RULES[accountType] || ACCOUNT_RULES['eval'];
+  if (new Set([...lbl.matchAll(/\b([12])[- ]?step\b/g)].map(m => m[1])).size > 1 ||
+      new Set([...lbl.matchAll(/\bphase[- ]?([12])\b/g)].map(m => m[1])).size > 1 ||
+      (master && phase) || (/\bzero\b/.test(lbl) && (step || phase))) accountType = null;
+  const isMaster = Boolean(accountType?.includes('master'));
+  const ruleKey = {
+    '2_step_master': '2step_master', '2_step_pro_master': '2steppro_master',
+    '2_step_phase1': '2step_eval', '2_step_phase2': '2step_eval',
+    '2_step_pro_phase1': '2steppro_eval', '2_step_pro_phase2': '2steppro_eval',
+  }[accountType] || accountType;
+  const rules = ACCOUNT_RULES[ruleKey];
 
   return {
     accountId, accountSize, accountType, accountLabel, isMaster,
-    trailingOverall: rules.trailingOverall,
+    accountSizeSource: accountSize === null ? 'unknown' : 'reported',
+    accountTypeSource: accountType === null ? 'unknown' : 'reported',
+    trailingOverall: Boolean(rules?.trailingOverall),
     limits: {
-      dailyLoss:  accountSize * rules.dailyLossPct,
-      overallLoss: accountSize * rules.overallLossPct,
-      tradeIdea:  getTradeIdeaLimit(accountSize, isMaster),
+      dailyLoss:  accountSize != null && rules ? accountSize * rules.dailyLossPct : null,
+      overallLoss: accountSize != null && rules ? accountSize * rules.overallLossPct : null,
+      tradeIdea:  accountSize != null && rules ? getTradeIdeaLimit(accountSize, isMaster) : null,
     },
   };
 }
 
 
 // ─── Page data extraction ─────────────────────────────────────────────────────
-function extractData(config) {
-  const text = document.body.innerText;
-
-  // Profit (floating P&L on open positions)
-  let profit = null;
-  const profitMatch = text.match(/Profit\s*\n?\s*([+-]?\d[\d\s]*\.?\d*)/i);
-  if (profitMatch) profit = parseFloat(profitMatch[1].replace(/\s/g, ''));
-
-  // Balance
-  let balance = null;
-  const balMatch = text.match(/Balance\s+([\d\s]+\.?\d*)\s*\n/i);
-  if (balMatch) balance = parseFloat(balMatch[1].replace(/\s/g, ''));
-  if (!balance) {
-    const fb = text.match(/Balance[^\n]*\n\s*([\d\s,]+\.?\d{2})/i);
-    if (fb) balance = parseFloat(fb[1].replace(/[\s,]/g, ''));
+// Find a panel that actually carries the login next to its readings.
+ // A page-wide selector cannot prove which login owns an old panel.
+function accountPanel(id) {
+  if (!document.createTreeWalker) return null;
+  const walker = document.createTreeWalker(document.body, 4);
+  for (let node; (node = walker.nextNode());) {
+    if (!/\bBalance\b/i.test(node.nodeValue)) continue;
+    for (let el = node.parentElement; el && el !== document.body; el = el.parentElement) {
+      const text = el.innerText || '';
+      if (!/\bBalance\b/i.test(text) || !/\bEquity\b/i.test(text) || !/Open Positions/i.test(text)) continue;
+      const label = text.match(/(?:^|\n)\s*(?:account(?:[ \t]+id)?|demo|live)[\s:#]*(\d{7})\s*(?:\n|$)/i);
+      if (label?.[1] === id || el.getAttribute('data-account-id') === id) return el;
+      break;
+    }
   }
+  return null;
+}
 
-  // Equity
-  let equity = null;
-  const eqMatch = text.match(/Equity\s+([\d\s]+\.?\d*)/i);
-  if (eqMatch) equity = parseFloat(eqMatch[1].replace(/\s/g, ''));
+function extractData(config, panel) {
+  const text = (panel || document.body).innerText;
 
-  // Open positions list
-  let openPositionCount = 0;
-  const posCountMatch = text.match(/Open Positions\s*\n?\s*(\d+)/i);
-  if (posCountMatch) openPositionCount = parseInt(posCountMatch[1]);
+  // Consume exactly one complete value. Ambiguous readings stay unknown.
+  const lines = text.split(/\r?\n/).map(line => line.trim());
+  function reading(label, count = false) {
+    const values = new Set();
+    for (let i = 0; i < lines.length; i++) {
+      const match = lines[i].match(label);
+      if (!match) continue;
+      const raw = match[1] || lines[i+1] || '';
+      if (count && !/^\d+$/.test(raw)) return null;
+      const value = count ? Number(raw) : parseAmount(raw);
+      if (!Number.isFinite(value) || (count && !Number.isSafeInteger(value))) return null;
+      values.add(value);
+    }
+    return values.size === 1 ? [...values][0] : null;
+  }
+  const balance = reading(/^Balance\b[\s:]*(.*)$/i);
+  const equity = reading(/^Equity\b[\s:]*(.*)$/i);
+  const profit = reading(/^Profit\b[\s:]*(.*)$/i);
+  const openPositionCount = reading(/^Open Positions\b[\s:]*(.*)$/i, true);
 
   const positions = [];
-  const posPattern = /([A-Z0-9]{3,10})\n(Buy|Sell)\n([\d.]+)\n([\d.]+)\n(?:TP:[^\n]+\n)?(?:SL:[^\n]+\n)?([+-]?[\d.]+)/gi;
-  let m;
-  while ((m = posPattern.exec(text)) !== null) {
-    positions.push({
-      symbol:    m[1], direction: m[2],
-      volume:    parseFloat(m[3]), openPrice: parseFloat(m[4]),
-      profit:    parseFloat(m[5]),
-    });
+  const posPattern = /^([A-Z0-9][A-Z0-9._\/-]{1,31})\n(Buy|Sell)\n([^\n]+)\n([^\n]+)\n(?:TP:[^\n]+\n)?(?:SL:[^\n]+\n)?([^\n]+)$/gim;
+  for (const m of lines.join('\n').matchAll(posPattern)) {
+    const [volume, openPrice, profit] = m.slice(3).map(parseAmount);
+    if (!(volume > 0 && openPrice > 0 && profit !== null)) continue;
+    positions.push({symbol:m[1], direction:m[2], volume, openPrice, profit});
   }
 
   // Try to expand the header dropdown if balance/equity are hidden
@@ -301,11 +324,15 @@ function extractData(config) {
     /* next poll will catch the revealed values */
   }
 
-  // Fallbacks
-  const derived = (config?.accountId && state.derivedBalances[config.accountId]) || config?.accountSize || null;
-  if (balance == null) balance = derived ?? state.lastBalance;
-  if (equity == null && balance != null && profit != null) equity = balance + profit;
 
+  // An unread count is sent as an explicit null, never left out. A backend with the provenance contract (#202) reads
+  // null as unknown. An older backend rejects null (422) and keeps its stored positions; were the fields left out it
+  // would default them to false/0 and mark every stored open position closed.
+  if (openPositionCount == null) return { profit, balance, equity, hasPositions: null, openPositionCount: null, positions };
+  // A count that the parsed rows do not match is a partial snapshot (a row the pattern missed, or one still rendering).
+  // hasPositions is then sent as null: an older backend rejects it (422) instead of reading the listed rows as complete
+  // and closing every stored position missing from them; a backend with #202 keeps the count and reconciles nothing.
+  if (openPositionCount !== positions.length) return { profit, balance, equity, hasPositions: null, openPositionCount, positions };
   return { profit, balance, equity, hasPositions: openPositionCount > 0, openPositionCount, positions };
 }
 
@@ -314,8 +341,33 @@ function extractData(config) {
 // Purpose: track open/close state for risk calc + queue Telegram close alerts.
 // NOT a DB writer — the scraper owns the trades table.
 function detectTradeEvents(data, config) {
+  if (state.positionAccountId !== config.accountId) {
+    state.lossHistoryByAccount ??= new Map();
+    if (state.positionAccountId) state.lossHistoryByAccount.set(state.positionAccountId, state.recentLosses);
+    const cutoff = Date.now() - 600_000;
+    for (const [accountId, losses] of state.lossHistoryByAccount) {
+      const recent = losses.filter(loss => loss.closedAt > cutoff);
+      if (recent.length) state.lossHistoryByAccount.set(accountId, recent);
+      else state.lossHistoryByAccount.delete(accountId);
+    }
+    state.recentLosses = state.lossHistoryByAccount.get(config.accountId) || [];
+    state.lossHistoryByAccount.delete(config.accountId);
+    state.positionAccountId = config.accountId;
+    state.lastPositions = [];
+    state.openTrades = {};
+    state.lastBalance = null;
+    state.lastProfit = null;
+  }
   const { positions, balance, profit } = data;
   const now = new Date().toISOString();
+
+  // Match one displayed leg at a time. A reduction in a basket cannot
+  // identify the closed leg or establish how to apportion the balance delta.
+  const countSide = (rows, p) => rows.filter(x => x.symbol === p.symbol && x.direction === p.direction).length;
+  if (data.openPositionCount === positions.length && state.lastPositions.some(p =>
+      countSide(positions, p) > 0 && countSide(positions, p) < countSide(state.lastPositions, p))) {
+    state.recentLosses.push({ loss: null, closedAt: Date.now() });
+  }
 
   // Detect opened positions
   positions.forEach(pos => {
@@ -330,17 +382,22 @@ function detectTradeEvents(data, config) {
     }
   });
 
-  // Detect closed positions
-  state.lastPositions.forEach(prev => {
-    const key       = `${prev.symbol}_${prev.direction}`;
-    const stillOpen = positions.find(p => p.symbol === prev.symbol && p.direction === prev.direction);
-    if (stillOpen || !state.openTrades[key]) return;
+  // An incomplete scrape cannot establish that a position closed.
+  if (data.openPositionCount !== positions.length) return;
 
-    const openInfo  = state.openTrades[key];
-    // P&L = balance delta; fall back to last known floating profit if balance unavailable
-    const closedPnl = (balance != null && state.lastBalance != null)
-      ? balance - state.lastBalance
-      : (prev.profit ?? 0);
+  // Only history can apportion a balance change between multiple closes.
+  const closed = state.lastPositions.filter(prev =>
+    !positions.some(p => p.symbol === prev.symbol && p.direction === prev.direction));
+  closed.forEach(prev => {
+    const key = `${prev.symbol}_${prev.direction}`;
+    const openInfo = state.openTrades[key];
+    if (!openInfo) return;
+    if (closed.length !== 1 || !Number.isFinite(balance) || !Number.isFinite(state.lastBalance)) {
+      delete state.openTrades[key];
+      state.recentLosses.push({ loss: null, closedAt: Date.now() });
+      return;
+    }
+    const closedPnl = balance - state.lastBalance;
 
     console.log(`TaliTrade: CLOSED ${prev.direction} ${prev.symbol} P&L: $${closedPnl.toFixed(2)}`);
 
@@ -357,13 +414,13 @@ function detectTradeEvents(data, config) {
       symbol:        prev.symbol,
       direction:     prev.direction,
       volume:        prev.volume,
-      openPrice:     openInfo.openPrice,
+      openPrice:     prev.openPrice,
       pnl:           parseFloat(closedPnl.toFixed(2)),
       balanceAfter:  balance,
       dailyLossUsed: state.openingBalance != null && balance != null
                        ? Math.max(0, state.openingBalance - balance) : null,
       dailyLossLimit:  config.limits.dailyLoss,
-      overallLossUsed: balance != null ? Math.max(0, config.accountSize - balance) : null,
+      overallLossUsed: balance != null && config.accountSize != null ? Math.max(0, config.accountSize - balance) : null,
       overallLossLimit: config.limits.overallLoss,
     });
 
@@ -384,18 +441,19 @@ function getLevel(pct) {
   return null;
 }
 
-function calcTradeRisk(positions, profit, config) {
-  if (!config.limits.tradeIdea) return null;
+function calcTradeRisk(data, config) {
+  const {positions, openPositionCount} = data;
+  if (!config.limits.tradeIdea || openPositionCount !== positions.length ||
+      positions.some(position => !Number.isFinite(position.profit))) return null;
 
   let floatingLoss = 0;
   if (positions.length > 0) {
     positions.forEach(p => { if (p.profit < 0) floatingLoss += Math.abs(p.profit); });
-  } else if (profit !== null && profit < 0) {
-    floatingLoss = Math.abs(profit);
   }
 
   const now = Date.now();
   state.recentLosses = state.recentLosses.filter(l => now - l.closedAt < 600_000);
+  if (state.recentLosses.some(l => l.loss == null)) return null;
   const recentClosed = state.recentLosses.reduce((s, l) => s + l.loss, 0);
   const combined     = floatingLoss + recentClosed;
 
@@ -412,64 +470,56 @@ function checkRules(data, config) {
   const { profit, balance, equity, positions } = data;
   const { accountId, limits, isMaster } = config;
 
-  if (!state.lastAlerts[accountId]) {
-    state.lastAlerts[accountId] = { riskPerTrade: null, dailyLoss: null, overallLoss: null };
-  }
-  const last = state.lastAlerts[accountId];
+  // Repeat active levels. The backend owns delivery receipts and retries.
+
 
   // Trade idea risk (master accounts only)
   if (isMaster) {
-    const risk = calcTradeRisk(positions, profit, config);
+    const risk = calcTradeRisk(data, config);
     if (risk) {
       const level = getLevel(risk.pct);
-      if (level && level !== last.riskPerTrade) {
+      if (level) {
         const msgs = {
           warn:     `⚠️ RISK PER TRADE IDEA — 50%\nLoss: $${risk.combined.toFixed(2)} / $${risk.limit}\nRemaining: $${risk.remaining.toFixed(2)}\nAccount: ${accountId}`,
           danger:   `🔴 RISK PER TRADE IDEA — 75%\nLoss: $${risk.combined.toFixed(2)} / $${risk.limit}\nRemaining: $${risk.remaining.toFixed(2)}\n⛔ DO NOT add!\nAccount: ${accountId}`,
           critical: `🚨 BREACH IMMINENT!\nRisk: $${risk.combined.toFixed(2)} / $${risk.limit}\nOnly $${risk.remaining.toFixed(2)} left!\n🚨 CLOSE ALL — Account: ${accountId}`,
         };
         alerts.push({ type: 'risk_per_trade_idea', level, message: msgs[level] });
-        last.riskPerTrade = level;
       }
-      if (!level) last.riskPerTrade = null;
     }
   }
 
   // Daily loss — based on opening balance (correct), not floating equity
   const dailyUsed = state.openingBalance != null && balance != null
     ? Math.max(0, state.openingBalance - balance) : null;
-  if (dailyUsed !== null) {
+  if (dailyUsed !== null && limits.dailyLoss > 0) {
     const pct   = dailyUsed / limits.dailyLoss;
     const rem   = (limits.dailyLoss - dailyUsed).toFixed(2);
     const level = getLevel(pct);
-    if (level && level !== last.dailyLoss) {
+    if (level) {
       const msgs = {
         warn:     `⚠️ DAILY LOSS 50%\n$${dailyUsed.toFixed(2)} / $${limits.dailyLoss}\nRemaining: $${rem}\nAccount: ${accountId}`,
         danger:   `🔴 DAILY LOSS 80%\n$${dailyUsed.toFixed(2)} / $${limits.dailyLoss}\nRemaining: $${rem}\nAccount: ${accountId}`,
         critical: `🚨 DAILY LOSS 90%+\n$${dailyUsed.toFixed(2)} / $${limits.dailyLoss}\nOnly $${rem} left!\n🚨 STOP — Account: ${accountId}`,
       };
       alerts.push({ type: 'daily_loss', level, message: msgs[level] });
-      last.dailyLoss = level;
     }
-    if (!level) last.dailyLoss = null;
   }
 
   // Overall loss
-  if (balance !== null) {
+  if (limits.overallLoss > 0 && balance !== null) {
     const used  = Math.max(0, config.accountSize - balance);
     const pct   = used / limits.overallLoss;
     const rem   = (limits.overallLoss - used).toFixed(2);
     const level = getLevel(pct);
-    if (level && level !== last.overallLoss) {
+    if (level) {
       const msgs = {
         warn:     `⚠️ OVERALL LOSS 50%\n$${used.toFixed(2)} / $${limits.overallLoss}\nBuffer: $${rem}\nAccount: ${accountId}`,
         danger:   `🔴 OVERALL LOSS 80%\n$${used.toFixed(2)} / $${limits.overallLoss}\nBuffer: $${rem}\nAccount: ${accountId}`,
         critical: `🚨 ACCOUNT CRITICAL\n$${used.toFixed(2)} / $${limits.overallLoss}\nOnly $${rem} left!\nAccount: ${accountId}`,
       };
       alerts.push({ type: 'overall_loss', level, message: msgs[level] });
-      last.overallLoss = level;
     }
-    if (!level) last.overallLoss = null;
   }
 
   return alerts;
@@ -477,12 +527,58 @@ function checkRules(data, config) {
 
 
 // ─── Main poll loop ───────────────────────────────────────────────────────────
+let pollInFlight = false;
 async function poll() {
+  if (pollInFlight) return;
   const config = detectAccountConfig();
   if (!config.accountId) return;
+  pollInFlight = true;
+  try {
+    await pollOnce(config);
+  } finally {
+    pollInFlight = false;
+  }
+}
 
-  const data = extractData(config);
-  detectTradeEvents(data, config);
+async function pollOnce(config) {
+  const previous = state.lastPanel;
+  if (previous && previous.id !== config.accountId && document.body.isConnected) {
+    // Let separately rendered selector and panel settle, then re-read both.
+    state.unsettled = config.accountId;
+    state.scrapeConfig = null;
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const again = detectAccountConfig();
+    if (again.accountId !== config.accountId) return;
+    config = again;
+  }
+  const observedAt = new Date().toISOString();
+  const panel = accountPanel(config.accountId);
+  const switching = previous && previous.id !== config.accountId;
+  let data = extractData(config, panel);
+  // After switching, insist on a newly rendered account-bound panel.
+  // Quarantine the first sample unless it matches the new account's
+  // reported starting size. Matching balances alone never prove a switch.
+  const candidate = state.candidatePanel;
+  const repeat = candidate?.id === config.accountId && candidate.panel === panel;
+  const fresh = panel && panel !== previous?.panel && !previous?.panel?.isConnected;
+  const complete = data.balance != null && data.equity != null &&
+    data.openPositionCount === data.positions.length;
+  const ambiguous = data.balance === previous?.balance && config.accountSize !== previous?.size;
+  const settled = switching && fresh && complete && !ambiguous &&
+    (repeat || (data.balance === config.accountSize && data.balance !== previous.balance));
+  if ((switching && !settled) || (previous?.bound && !panel)) {
+    state.candidatePanel = fresh && complete && !ambiguous ? {id:config.accountId,panel} : null;
+    // Header moved ahead of the account panel. No closes, baseline, or alerts.
+    state.unsettled = config.accountId;
+    state.scrapeConfig = null;
+    data = {balance:null, equity:null, profit:null, openPositionCount:null, hasPositions:null, positions:[]};
+  } else {
+    state.unsettled = null;
+    state.candidatePanel = null;
+    state.lastPanel = {id:config.accountId, balance:data.balance, size:config.accountSize, panel,
+      bound:Boolean(switching || previous?.bound)};
+    detectTradeEvents(data, config);
+  }
 
   // Opening balance — captured once per calendar day per account.
   // This is the correct daily loss basis: how far balance has dropped today.
@@ -496,15 +592,15 @@ async function poll() {
     console.log(`TaliTrade: Opening balance $${data.balance} set for ${config.accountId} on ${todayStr}`);
   }
 
-  const alerts  = checkRules(data, config);
-  const risk    = calcTradeRisk(data.positions, data.profit, config);
+  const alerts  = state.unsettled ? [] : checkRules(data, config);
+  const risk    = calcTradeRisk(data, config);
   const dailyUsed   = state.openingBalance != null && data.balance != null
     ? Math.max(0, state.openingBalance - data.balance) : null;
-  const overallUsed = data.balance != null
+  const overallUsed = data.balance != null && config.accountSize != null
     ? Math.max(0, config.accountSize - data.balance) : null;
 
   // Snapshot pending notifications — cleared only after successful send
-  const closedTrades = [...state.pendingNotifications];
+  const closedTrades = state.pendingNotifications.filter(trade => trade.accountId === config.accountId);
 
   const telegramUserId = await getTelegramUserId();
 
@@ -515,6 +611,8 @@ async function poll() {
     accountId:        config.accountId,
     accountType:      config.accountType,
     accountSize:      config.accountSize,
+    accountSizeSource: config.accountSizeSource,
+    accountTypeSource: config.accountTypeSource,
     accountLabel:     config.accountLabel,
     isMaster:         config.isMaster,
     hasPositions:     data.hasPositions,
@@ -525,22 +623,22 @@ async function poll() {
       combined:    risk.combined, floatingLoss: risk.floatingLoss,
       recentClosed: risk.recentClosed, remaining: risk.remaining,
       limit:       risk.limit, pct: Math.round(risk.pct * 100), applicable: true,
-    } : { applicable: false },
+    } : (config.accountType && !config.isMaster ? { applicable: false } : null),
     dailyLoss: {
       used:      dailyUsed,
-      remaining: dailyUsed != null ? config.limits.dailyLoss - dailyUsed : null,
+      remaining: dailyUsed != null && config.limits.dailyLoss > 0 ? config.limits.dailyLoss - dailyUsed : null,
       limit:     config.limits.dailyLoss,
-      pct:       dailyUsed != null ? Math.round(dailyUsed / config.limits.dailyLoss * 100) : null,
+      pct:       dailyUsed != null && config.limits.dailyLoss > 0 ? Math.round(dailyUsed / config.limits.dailyLoss * 100) : null,
     },
     overallLoss: {
       used:      overallUsed,
-      remaining: overallUsed != null ? config.limits.overallLoss - overallUsed : null,
+      remaining: overallUsed != null && config.limits.overallLoss > 0 ? config.limits.overallLoss - overallUsed : null,
       limit:     config.limits.overallLoss,
-      pct:       overallUsed != null ? Math.round(overallUsed / config.limits.overallLoss * 100) : null,
+      pct:       overallUsed != null && config.limits.overallLoss > 0 ? Math.round(overallUsed / config.limits.overallLoss * 100) : null,
       trailing:  config.trailingOverall,
     },
     alerts,
-    timestamp:       new Date().toISOString(),
+    timestamp:       observedAt,
     url:             window.location.href,
     telegramUserId,  // null if user hasn't linked Telegram yet
   };
@@ -548,7 +646,7 @@ async function poll() {
   // Auto-link account to Telegram user (no-op if already done this session or not logged in)
   ensureAccountLinked(config.accountId, config.accountType, config.accountSize, config.accountLabel);
 
-  console.log(`TaliTrade [${config.accountId}] ${config.accountType} ${config.accountSize/1000}K:`, {
+  console.log(`TaliTrade [${config.accountId}] ${config.accountType} ${config.accountSize==null?'size unknown':config.accountSize/1000+'K'}:`, {
     balance: data.balance, equity: data.equity, profit: data.profit,
     daily:   dailyUsed   != null ? `$${dailyUsed.toFixed(2)}/$${config.limits.dailyLoss}` : 'N/A',
     overall: overallUsed != null ? `$${overallUsed.toFixed(2)}/$${config.limits.overallLoss}` : 'N/A',
@@ -644,11 +742,22 @@ async function waitForClosedPositionsReadiness({ timeoutMs = 6000, pollMs = 250 
   };
 }
 
+// FundingPips history is interpreted as a UTC display clock. Never use
+// the operating system locale to parse a broker timestamp.
+function historyTime(raw) {
+  const m = raw?.match(/^(\d{2})[.\/-](\d{2})[.\/-](\d{4})[\s,]+(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return null;
+  const iso = m[3]+'-'+m[2]+'-'+m[1]+'T'+m[4]+':'+m[5]+':'+(m[6] || '00')+'.000Z';
+  const time = new Date(iso);
+  return Number.isFinite(time.valueOf()) && time.toISOString() === iso ? iso : null;
+}
+
 function scrapeClosedPositionRows() {
   const container = getClosedPositionsRoot();
   if (!container) return [];
 
-  const acctSz = state.scrapeConfig?.accountSize || 10000;
+  const acctSz = state.scrapeConfig?.accountSize ?? null;
+  const withinSize = (value) => Number.isFinite(value) && (acctSz === null || Math.abs(value) <= acctSz);
   const rows   = [];
 
   const rowSelectors = [
@@ -701,67 +810,30 @@ function scrapeClosedPositionRows() {
 
     // Numeric suffix values in grid order: Volume | OpenPrice | ClosePrice | [Swap] | Profit
     const suffixVals = [...row.querySelectorAll('ui-suffix [data-testid="ui-suffix"], [data-testid="ui-suffix"]')]
-      .map(el => el.innerText?.replace(/[^\d.\-+]/g, '').trim())
-      .filter(v => v && v !== '');
-
-    const volume    = suffixVals[0] ? parseFloat(suffixVals[0]) : null;
-    const openPrice = suffixVals[1] ? parseFloat(suffixVals[1]) : null;
-    const closePrice= suffixVals[2] ? parseFloat(suffixVals[2]) : null;
-
-    // ── Profit extraction ────────────────────────────────────────────────────
-    // Key insight: index CFD prices (DJI30 ~47k, NAS100 ~21k) are always larger
-    // than account_size. P&L on a funded account is always << account_size.
-    // We use this to cleanly separate close price from profit.
-    let profit = null;
-
-    // 1. Element with color class (FundingPips puts ui-color-success/danger on the profit span)
-    const colorEl = row.querySelector(
-      '[class*="color-success"],[class*="color-danger"],' +
-      '[class*="txt-success"],[class*="txt-danger"],' +
-      '[class*="positive"],[class*="negative"]'
-    );
-    if (colorEl) {
-      const v = parseMoneyLoose(colorEl.innerText?.trim());
-      if (v !== null && Math.abs(v) <= acctSz) profit = v;
-    }
-
-    // 2. Explicitly signed value (reliable for losses — always show the minus sign)
-    if (profit === null) {
-      const signed = text.match(/[+\-]\s*\d[\d,.]*(?:\.\d+)?/g) || [];
-      if (signed.length) {
-        const v = parseMoneyLoose(signed[signed.length - 1]);
-        if (v !== null && Math.abs(v) <= acctSz) profit = v;
-      }
-    }
-
-    // 3. Scan suffixVals from the end — take the last value that fits within accountSize
-    //    Works regardless of whether FundingPips renders 4 or 5 columns (with/without swap)
-    if (profit === null) {
-      for (let i = suffixVals.length - 1; i >= 0; i--) {
-        const v = parseMoneyLoose(suffixVals[i]);
-        if (v !== null && Math.abs(v) <= acctSz) { profit = v; break; }
-      }
-    }
-
-    // Hard reject — if value is still price-sized, skip the row entirely
-    if (profit !== null && Math.abs(profit) > acctSz) {
-      console.warn(`TaliTrade: Rejected suspicious pnl=${profit} for ${symbol}`);
-      profit = null;
-    }
+      .map(el => parseAmount(el.innerText));
+    const [volume, openPrice, closePrice] = suffixVals;
+    // Dates, swap, price, volume and colour alone cannot establish realized P&L.
+    const profitCell = row.querySelector('[data-testid="profit"], [data-testid="closed-position-profit"]');
+    const profit = profitCell ? parseAmount(profitCell.innerText)
+      : suffixVals.length === 5 ? suffixVals.at(-1) : null;
+    if (!withinSize(profit) || ![volume, openPrice, closePrice].every(n => n > 0)) return;
 
     // Close time — take the LAST timestamp in the row (open time comes first)
     const timePats  = text.match(/\d{2}[.\/\-]\d{2}[.\/\-]\d{4}[\s,]+\d{2}:\d{2}(?::\d{2})?/g) || [];
-    const closeTime = timePats.length ? timePats[timePats.length - 1].trim() : null;
+    const closeTime = timePats.length === 2 ? historyTime(timePats[1]) : null;
+    if (!closeTime || !direction) return;
+    const rowSlot = row.getAttribute?.('aria-rowindex') || row.style?.top || null;
 
     if (!symbol || profit === null) return;
-    rows.push({ symbol, direction, volume, openPrice, closePrice, closeTime, profit });
+    rows.push({ symbol, direction, volume, openPrice, closePrice, closeTime, profit, rowSlot });
   });
 
+  rows.incomplete = rows.length !== rowEls.length;
   return rows;
 }
 
 function makeTradeKey(row) {
-  return `${row.symbol}_${row.direction}_${row.closeTime}_${row.profit}`;
+  return JSON.stringify([row.symbol, row.direction, row.closeTime, row.profit, row.occurrence || 0]);
 }
 
 function resolveClosedPositionsScrollTarget() {
@@ -826,7 +898,22 @@ function resolveClosedPositionsScrollTarget() {
 }
 
 async function scrapeAndSyncHistory(config) {
-  // Store config for scrapeClosedPositionRows profit sanity guard
+  if (!config.accountId || state.unsettled || state.historyRunning === config.accountId) return;
+  state.historyRunning = config.accountId;
+  try {
+    // A list that moves underneath the scan has no stable row ordinals.
+    // Discard it before posting and allow one fresh pass from the top.
+    if (await readHistory(config) === 'moved' && !state.unsettled &&
+        detectAccountConfig().accountId === config.accountId) await readHistory(config);
+  }
+  finally { if (state.historyRunning === config.accountId) state.historyRunning = null; }
+}
+
+async function readHistory(config) {
+  const stillSelected = () => !state.unsettled && state.scrapeConfig === config &&
+    detectAccountConfig().accountId === config.accountId &&
+    (!state.lastPanel || state.lastPanel.id === config.accountId);
+  if (state.scrapeConfig?.accountId !== config.accountId) state.historyScraped = false;
   state.scrapeConfig = config;
 
   // Wait briefly for the Closed Positions UI to mount on startup.
@@ -837,6 +924,7 @@ async function scrapeAndSyncHistory(config) {
     console.warn('TaliTrade: closed positions tab not found');
     return;
   }
+  if (!stillSelected()) return;
   closedTab.click();
   await new Promise(r => setTimeout(r, 500)); // allow lazy table mount after tab switch
 
@@ -872,85 +960,74 @@ async function scrapeAndSyncHistory(config) {
   // Wait for Angular to render the rows
   await new Promise(r => setTimeout(r, 1500));
 
-  // Scroll through the virtualized list to load ALL rows
-  const allRowsMap = new Map(); // key → row, deduped
+  // Merge overlapping pages. The ordinal is local to an equal-close group,
+  // never a change to its timestamp. Re-reading a page cannot add another copy.
+  const rows = [];
+  const slots = new Map(), occupied = new Map();
   const scrollContainer = resolveClosedPositionsScrollTarget();
-
-  if (scrollContainer) {
-    let lastCount = -1;
-    let staleRounds = 0;
-    scrollContainer.scrollTop = 0;
-    await new Promise(r => setTimeout(r, 400));
-
-    while (staleRounds < 3) {
-      const batch = scrapeClosedPositionRows();
-      batch.forEach(row => {
-        const k = makeTradeKey(row);
-        if (!allRowsMap.has(k)) allRowsMap.set(k, row);
-      });
-
-      if (allRowsMap.size === lastCount) {
-        staleRounds++;
-      } else {
-        staleRounds = 0;
-        lastCount = allRowsMap.size;
-      }
-
-      // Scroll down by one page height.
-      // Some virtualized lists only react to wheel events, so dispatch one as backup.
-      const step = Math.max(240, scrollContainer.clientHeight || 400);
-      const before = scrollContainer.scrollTop;
-      scrollContainer.scrollTop += step;
-      scrollContainer.dispatchEvent(new WheelEvent('wheel', { deltaY: step, bubbles: true }));
-      if (scrollContainer.scrollTop === before) {
-        scrollContainer.scrollBy?.({ top: step, behavior: 'auto' });
-        scrollContainer.dispatchEvent(new Event('scroll', { bubbles: true }));
-      }
-      await new Promise(r => setTimeout(r, 600));
-
-      const atBottom = (scrollContainer.scrollTop + scrollContainer.clientHeight) >= (scrollContainer.scrollHeight - 4);
-      if (atBottom && staleRounds >= 1) break;
+  state.historyScraped = false;
+  let complete = true;
+  const extent = scrollContainer?.scrollHeight;
+  if (scrollContainer) scrollContainer.scrollTop = 0;
+  for (let page = 0; ; page++) {
+    if (!stillSelected() || page >= 5000) return;
+    await new Promise(r => setTimeout(r, 500));
+    let batch = scrapeClosedPositionRows();
+    for (let retry = 0; retry < 12 && (!batch.length || batch.incomplete); retry++) {
+      await new Promise(r => setTimeout(r, 150));
+      if (!stillSelected()) return;
+      batch = scrapeClosedPositionRows();
     }
-
-    // Reset scroll to top so the UI looks normal
-    scrollContainer.scrollTop = 0;
-  }
-
-  const rows = allRowsMap.size > 0 ? [...allRowsMap.values()] : scrapeClosedPositionRows();
-
-  if (!rows.length) {
-    if (!state.historyScraped) {
-      console.log('TaliTrade: No closed positions found (new account?)');
-      state.historyScraped = true;
+    if (!batch.length || !stillSelected()) return;
+    if (scrollContainer?.scrollHeight !== extent) return 'moved';
+    if (batch.incomplete) complete = false;
+    const local = new Map();
+    for (const row of batch) {
+      const key = makeTradeKey(row);
+      if (row.rowSlot) {
+        if (occupied.has(row.rowSlot) && occupied.get(row.rowSlot) !== key) return 'moved';
+        occupied.set(row.rowSlot, key);
+      }
+      const nth = local.get(key) || 0;
+      local.set(key, nth + 1);
+      const slot = row.rowSlot || 'ordinal-' + nth;
+      if (!slots.has(key)) slots.set(key, new Set());
+      const seen = slots.get(key);
+      if (seen.has(slot)) continue;
+      row.occurrence = seen.size;
+      seen.add(slot);
+      rows.push(row);
     }
-    return;
+    if (!scrollContainer) break;
+    const {scrollTop, clientHeight, scrollHeight} = scrollContainer;
+    if (clientHeight <= 0) {
+      if (scrollHeight > 0) return;
+      complete = false;
+      break;
+    }
+    if (scrollTop + clientHeight >= scrollHeight - 1) break;
+    scrollContainer.scrollTop += Math.max(1, Math.floor(clientHeight * .8));
+    if (scrollContainer.scrollTop <= scrollTop) return;
   }
+  if (!stillSelected()) return;
+  if (scrollContainer) scrollContainer.scrollTop = 0;
 
   console.log(`TaliTrade: Scraped ${rows.length} closed positions`);
-
-  // Update derived balance from scraped history
-  const derivedBal = config.accountSize + rows.reduce((sum, r) => sum + (Number.isFinite(r.profit) ? r.profit : 0), 0);
-  state.derivedBalances[config.accountId] = parseFloat(derivedBal.toFixed(2));
-  if (state.lastBalance == null) state.lastBalance = state.derivedBalances[config.accountId];
 
   // POST each unseen trade to the backend
   let sent = 0;
   for (const row of rows) {
-    const key = makeTradeKey(row);
+    if (!stillSelected()) return;
+    const key = config.accountId + ":" + makeTradeKey(row);
     if (state.scrapedTradeKeys.has(key)) continue;
 
-    let closedAt = null;
-    if (row.closeTime) {
-      try {
-        const normalized = row.closeTime.replace(/(\d{2})[.\/](\d{2})[.\/](\d{4})/, '$3-$2-$1');
-        closedAt = new Date(normalized).toISOString();
-      } catch (e) { /* leave null */ }
-    }
-
+    const closedAt = row.closeTime;
     const trade = {
       accountId:        config.accountId,
       accountType:      config.accountType,
       accountSize:      config.accountSize,
+      accountSizeSource: config.accountSizeSource,
+      accountTypeSource: config.accountTypeSource,
       symbol:           row.symbol,
       direction:        row.direction,
       volume:           row.volume,
@@ -964,13 +1041,15 @@ async function scrapeAndSyncHistory(config) {
       overallLossUsed:  null,
       overallLossLimit: config.limits.overallLoss,
       closedAt,
+      closeOccurrence: row.occurrence,
       source: 'scraper',
     };
 
     try {
       const res = await taliApi('trade', trade);
-      if (!res) break;  // not signed in: leave trades unsynced so they retry later
-      if (!res.ok) {
+      if (!res) return;  // not signed in: leave trades unsynced so they retry later
+      if (!res.ok || (await res.json()).persisted !== true) {
+        complete = false;
         // Do not mark as synced: a rejected trade (e.g. expired sign-in) must be retried.
         console.warn(`TaliTrade: extension/trade returned HTTP ${res.status}`);
         continue;
@@ -978,12 +1057,13 @@ async function scrapeAndSyncHistory(config) {
       state.scrapedTradeKeys.add(key);
       sent++;
     } catch (e) {
+      complete = false;
       console.error('TaliTrade: Failed to sync closed position', e);
     }
   }
 
   if (sent > 0) console.log(`TaliTrade: Synced ${sent} new trades to backend`);
-  state.historyScraped = true;
+  if (stillSelected()) state.historyScraped = complete;
 }
 
 
