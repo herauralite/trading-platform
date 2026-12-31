@@ -217,11 +217,19 @@ function tryExpandHeaderMetrics() {
 
 
 // ─── Account config detection ─────────────────────────────────────────────────
+function readHeaderLogin() {
+  const header = document.querySelector?.('header')?.innerText || '';
+  return header.match(/(?:^|\n|\b\d{1,4}K[ \t]+)(?:account(?:[ \t]+id)?|demo|live)[ \t:#]+(\d{7})[ \t]*$/i);
+}
+
 function detectAccountConfig() {
   const text = document.body.innerText;
 
   // A standalone ticket or price must never become the account identity.
+  // Header whitespace can collapse into a single line (e.g. "100K Account 1234567").
+  const headerLogin = readHeaderLogin();
   const selectors = [...text.matchAll(/^[ \t]*(?:account(?:[ \t]+id)?|demo|live)[ \t:#]*(?:\r?\n[ \t]*)?(\d{7})[ \t]*$/gim)];
+  if (headerLogin) selectors.push(headerLogin);
   const ids = new Set(selectors.map(m => m[1]));
   const accountId = ids.size === 1 ? selectors[0][1] : null;
 
@@ -283,9 +291,8 @@ function accountPanel(id) {
       const label = text.match(/(?:^|\n)\s*(?:account(?:[ \t]+id)?|demo|live)[\s:#]*(\d{7})\s*(?:\n|$)/i);
       if (label?.[1] === id || el.getAttribute('data-account-id') === id) return el;
       // A separate header can identify a single otherwise unlabelled panel.
-      const header = document.querySelector?.('header')?.innerText || '';
       if (!label && !el.getAttribute('data-account-id') &&
-          header.split(/\r?\n/).some(line => /^(?:account|demo|live)[\s:#]+(\d{7})$/i.exec(line.trim())?.[1] === id) &&
+          readHeaderLogin()?.[1] === id &&
           (document.body.innerText.match(/^\s*Balance\b/gim) || []).length === 1) return el;
       break;
     }
@@ -575,6 +582,7 @@ async function pollOnce(config) {
   const eligible = switching && panel && complete && !wrongSize && !ambiguous && size;
   const settled = eligible && (repeat || (data.balance === size && data.balance !== previous.balance));
   if (wrongSize || (switching && !settled) || (previous?.bound && !panel)) {
+    if (!switching && previous?.config) config = previous.config;
     state.candidatePanel = eligible ? {id:config.accountId, size, balance:data.balance, panel} : null;
     // Header moved ahead of the account panel. No closes, baseline, or alerts.
     state.unsettled = config.accountId;
@@ -583,7 +591,7 @@ async function pollOnce(config) {
   } else {
     state.unsettled = null;
     state.candidatePanel = null;
-    state.lastPanel = {id:config.accountId, balance:data.balance, size:config.accountSize, panel,
+    state.lastPanel = {id:config.accountId, balance:data.balance, size:config.accountSize, panel, config,
       bound:Boolean(switching || previous?.bound)};
     if (state.openingBalanceAccountId !== config.accountId || state.openingBalanceDate !== observedAt.slice(0,10)) state.openingBalance = null;
     detectTradeEvents(data, config);
@@ -651,7 +659,7 @@ async function pollOnce(config) {
   };
 
   // Auto-link account to Telegram user (no-op if already done this session or not logged in)
-  ensureAccountLinked(config.accountId, config.accountType, config.accountSize, config.accountLabel);
+  if (!state.unsettled) ensureAccountLinked(config.accountId, config.accountType, config.accountSize, config.accountLabel);
 
   console.log(`TaliTrade [${config.accountId}] ${config.accountType} ${config.accountSize==null?'size unknown':config.accountSize/1000+'K'}:`, {
     balance: data.balance, equity: data.equity, profit: data.profit,
