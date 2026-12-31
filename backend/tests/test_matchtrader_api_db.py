@@ -67,15 +67,15 @@ def ctx(monkeypatch):
 
 def run_db(c, scenario):
     async def main():
-        c.db = create_async_engine(URL, poolclass=NullPool)
+        # Every test builds all tables anew. On a slow disk waiting for each of those commits took most of the time.
+        c.db = create_async_engine(URL, poolclass=NullPool, connect_args={"server_settings": {"synchronous_commit": "off"}})
         async with c.db.begin() as conn:
             for table in DROP_ORDER:
                 await conn.execute(text(f"DROP TABLE IF EXISTS {table} CASCADE"))
             await conn.execute(text("DROP TABLE IF EXISTS trades"))
             await conn.execute(text("CREATE TABLE trades (id SERIAL PRIMARY KEY, account_id TEXT, symbol TEXT, direction TEXT, volume DOUBLE PRECISION, close_price DOUBLE PRECISION, pnl DOUBLE PRECISION, closed_at TIMESTAMPTZ, source TEXT, balance_after DOUBLE PRECISION)"))
         c.store = SqlStore(lambda: c.db)
-        await c.store.ensure_schema()
-        await c.store.ensure_schema()  # idempotent
+        await c.store.ensure_schema()      # that a second time changes nothing is tested in test_async_rotation.py
         from app.services.account_setup.store import SetupStore
         await SetupStore(lambda: c.db).ensure_schema()
         async with c.db.begin() as conn:
