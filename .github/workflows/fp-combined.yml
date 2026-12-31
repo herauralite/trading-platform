@@ -11,10 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [third16, third18, thirdBrowser, thirdModel, thirdGaps, browser, model, history, prior, upgrade, migration16]
+        suite: [fourthBrowser, fourthModel, fourth16, fourth18, fourthWebkit, third16, third18, thirdBrowser, thirdModel, thirdGaps, browser, model, history, prior, upgrade, migration16]
     services:
       postgres:
-        image: postgres:${{ (matrix.suite == 'migration16' || matrix.suite == 'third16') && '16' || '18' }}
+        image: postgres:${{ (matrix.suite == 'fourth16' || matrix.suite == 'migration16' || matrix.suite == 'third16') && '16' || '18' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: talitrade_test
@@ -42,6 +42,10 @@ jobs:
         run: |
           cp ../qa/fp/test_*.py tests/
           case "$SUITE" in
+            fourthBrowser) python -m pytest -q --tb=short -rs tests/test_fp_fourth.py ;;
+            fourthModel) python -m pytest -q --tb=short -rs tests/test_model_fourth.py ;;
+            fourth16|fourth18) python -m pytest -q --tb=short -rs tests/test_fp_migration_fourth.py ;;
+            fourthWebkit) sudo apt-get update -qq && sudo apt-get install -y webkit2gtk-driver xvfb && pip install selenium && ENGINE=webkit xvfb-run -a python -m pytest -q --tb=short -rs tests/test_fp_fourth.py ;;
             thirdBrowser) python -m pytest -q --tb=short -rs tests/test_fp_third.py ;;
             third16|third18) python -m pytest -q --tb=short -rs tests/test_fp_migration_third.py ;;
             thirdModel) python -m pytest -q --tb=short -rs tests/test_model_third.py -k 'not hole and not A3' ;;

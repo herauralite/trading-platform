@@ -217,12 +217,21 @@ function tryExpandHeaderMetrics() {
 
 
 // ─── Account config detection ─────────────────────────────────────────────────
+// A disabled selector can already show the next login while the old
+// account's portfolio is still rendered. Gate the history timer as well.
+function changingAccount() {
+  const selectors = document.querySelectorAll?.('button:disabled, [aria-disabled="true"]') || [];
+  return [...selectors].some(el => /^(?:accounts?\b|demo\b|live\b)/i.test((el.innerText || '').trim())) ||
+    /^\s*loading (?:account|portfolio)\b/im.test(document.body?.innerText || "");
+}
+
 function readHeaderLogin() {
   const header = document.querySelector?.('header')?.innerText || '';
   return header.match(/(?:^|\n|\b\d{1,4}K[ \t]+)(?:account(?:[ \t]+id)?|demo|live)[ \t:#]+(\d{7})[ \t]*$/i);
 }
 
 function detectAccountConfig() {
+  if (changingAccount()) return {};
   const text = document.body.innerText;
 
   // A standalone ticket or price must never become the account identity.
@@ -543,7 +552,11 @@ let pollInFlight = false;
 async function poll() {
   if (pollInFlight) return;
   const config = detectAccountConfig();
-  if (!config.accountId) return;
+  if (!config.accountId) {
+    state.candidatePanel = state.scrapeConfig = null;
+    state.unsettled = true;
+    return;
+  }
   pollInFlight = true;
   try {
     await pollOnce(config);
@@ -567,23 +580,31 @@ async function pollOnce(config) {
   const panel = accountPanel(config.accountId);
   const switching = previous && previous.id !== config.accountId;
   let data = extractData(config, panel);
-  // Panel nodes may be reused. Repetition alone cannot validate a different
-  // login when readings still fit the previous account better.
-  const candidate = state.candidatePanel;
-  const repeat = candidate?.id === config.accountId && candidate.size === config.accountSize &&
-    candidate.balance === data.balance && candidate.panel === panel;
-  const complete = data.balance != null && data.equity != null &&
-    data.openPositionCount === data.positions.length;
+  // Compare immutable snapshots, even when the page reuses DOM nodes.
+  // Ignore floating P&L and volume reductions in position identity.
+  const legs = data.positions.map(p => JSON.stringify([p.symbol,p.direction,p.openPrice])).sort();
   const size = config.accountSize;
-  const crossed = previous?.size && size && previous.size !== size;
-  const wrongSize = crossed && (!switching ||
-    Math.abs(data.balance - previous.balance) <= Math.abs(data.balance - size));
-  const ambiguous = data.balance === previous?.balance && size !== previous?.size;
-  const eligible = switching && panel && complete && !wrongSize && !ambiguous && size;
-  const settled = eligible && (repeat || (data.balance === size && data.balance !== previous.balance));
-  if (wrongSize || (switching && !settled) || (previous?.bound && !panel)) {
+  const sample = JSON.stringify([config.accountId, size, config.accountType, data.balance, data.openPositionCount, legs]);
+  const repeat = state.candidatePanel === sample;
+  const replaced = previous?.legs.length && legs.length && !legs.some(k => previous.legs.includes(k));
+  const changedSize = previous && previous.size !== size;
+  const staleLegs = switching && previous.legs.length && legs.some(k => previous.legs.includes(k));
+  const sameBalance = switching && previous.balance === data.balance;
+  const crossed = switching && changedSize && size && previous.size;
+  const conflicting = crossed && (sameBalance ||
+    (Math.abs(data.balance - previous.balance) <= Math.abs(data.balance - size) && !replaced));
+  const partial = data.balance == null || data.equity == null;
+  const panelOwner = panel?.getAttribute?.('data-account-id');
+  const bound = panelOwner === config.accountId;
+  // Disjoint books can be a new account arriving before its header.
+  // Don't infer a close or overwrite the previous snapshot in that case.
+  const mixed = !bound && previous && !switching &&
+    (replaced || (changedSize && (!repeat || previous.balance !== data.balance && !previous.legs.length)));
+  const pending = switching && (!panel || partial || (!bound &&
+    (staleLegs || conflicting || (!repeat && !(size && data.balance === size && !sameBalance)))));
+  if (mixed || pending || (previous?.bound && !panel) || (panelOwner && !bound)) {
     if (!switching && previous?.config) config = previous.config;
-    state.candidatePanel = eligible ? {id:config.accountId, size, balance:data.balance, panel} : null;
+    state.candidatePanel = panel && !partial ? sample : null;
     // Header moved ahead of the account panel. No closes, baseline, or alerts.
     state.unsettled = config.accountId;
     state.scrapeConfig = null;
@@ -591,7 +612,7 @@ async function pollOnce(config) {
   } else {
     state.unsettled = null;
     state.candidatePanel = null;
-    state.lastPanel = {id:config.accountId, balance:data.balance, size:config.accountSize, panel, config,
+    state.lastPanel = {legs, id:config.accountId, balance:data.balance, size:config.accountSize, panel, config,
       bound:Boolean(switching || previous?.bound)};
     if (state.openingBalanceAccountId !== config.accountId || state.openingBalanceDate !== observedAt.slice(0,10)) state.openingBalance = null;
     detectTradeEvents(data, config);
@@ -866,16 +887,6 @@ function resolveClosedPositionsScrollTarget() {
 
   const isScrollable = (el) => !!el && ((el.scrollHeight - el.clientHeight) > 20);
 
-  // Some FundingPips builds keep the scroll container on a parent wrapper.
-  let parent = root.parentElement;
-  while (parent) {
-    if (isScrollable(parent)) {
-      console.log(`TaliTrade: closed positions scroll target parent = ${parent.tagName.toLowerCase()}${parent.className ? '.' + parent.className.toString().replace(/\s+/g, '.') : ''}`);
-      return parent;
-    }
-    parent = parent.parentElement;
-  }
-
   const candidates = [
     '.cdk-virtual-scroll-viewport',
     '.ui-list__inner-container',
@@ -914,11 +925,22 @@ function resolveClosedPositionsScrollTarget() {
     return best;
   }
 
+  // Some FundingPips builds keep the scroll container on a parent wrapper.
+  let parent = root.parentElement;
+  while (parent && parent !== document.body && parent !== document.documentElement) {
+    if (isScrollable(parent)) {
+      console.log(`TaliTrade: closed positions scroll target parent = ${parent.tagName.toLowerCase()}${parent.className ? '.' + parent.className.toString().replace(/\s+/g, '.') : ''}`);
+      return parent;
+    }
+    parent = parent.parentElement;
+  }
+
   console.warn('TaliTrade: no scrollable closed positions container found; using root element');
   return root;
 }
 
 async function scrapeAndSyncHistory(config) {
+  if (changingAccount() || (state.historyRetry?.get(config.accountId) || 0) > Date.now()) return;
   if (!config.accountId || state.unsettled || state.historyRunning === config.accountId) return;
   state.historyRunning = config.accountId;
   try {
@@ -1071,6 +1093,11 @@ async function readHistory(config) {
       if (!res) return;  // not signed in: leave trades unsynced so they retry later
       if (!res.ok || (await res.json()).persisted !== true) {
         complete = false;
+        if (res.status === 409) {
+          state.historyRetry ??= new Map();
+          state.historyRetry.set(config.accountId, Date.now() + 300000);
+          return;
+        }
         // Do not mark as synced: a rejected trade (e.g. expired sign-in) must be retried.
         console.warn(`TaliTrade: extension/trade returned HTTP ${res.status}`);
         continue;
