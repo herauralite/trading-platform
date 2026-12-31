@@ -155,8 +155,22 @@ async function founderSetup(status,options={}){
   if(path==='/auth/me/avatar'&&options.avatar)return options.avatar(opts,reply)
   if(path==='/auth/me'&&options.photo)return reply({user:{telegram_user_id:'900000001',first_name:'Test',photo_url:options.photo},accounts:[]})
   if(path==='/discipline/founder-access')return options.ordinary||options.revoked?reply({},404):reply({allowed:true});
-  if(path.endsWith('/connections')&&(opts.method||'GET')==='GET')return reply({service:{accepting_connections:true},connections:state?[{card:card()}]:[]});
+  if(path.endsWith('/connections')&&(opts.method||'GET')==='GET')return reply({service:{accepting_connections:true,async_rotation:!!options.jobs},connections:state?[{card:card(),pending_rotation_id:options.pending}]:[]});
   if(path==='/account-setup/profiles')return reply({profiles:options.listed?[{connection_id:7,version:1,profile:options.listed}]:[]});
+  if(options.jobs&&path.endsWith('/rotate')){
+    posts.push(path);
+    const {token,rotation_id}=JSON.parse(opts.body);
+    options.correct=token===brokerInput;
+    options.pending=rotation_id;
+    if(options.lost)throw Error('response lost');
+    return reply({rotation_id,connection_id:7,status:'pending'},202)
+  }
+  if(options.jobs&&path.includes('/rotations/')){
+    options.reads.push([path,opts.method,opts.body]);
+    const status=options.jobs.shift()??'pending';
+    if(options.wait)await options.wait;
+    return reply({rotation_id:options.mismatch?'other':options.pending,connection_id:options.other?8:7,status,connection:{id:7,status:options.paused?'paused':'active'}})
+  }
   if(path.endsWith('/connections')||path.endsWith('/rotate')){
     posts.push(path);assert.deepEqual(JSON.parse(opts.body),{token:brokerInput});
     if(options.reject)return reply({},409);
@@ -1620,3 +1634,51 @@ test('duplicate connect offers existing Guardian account without silently rotati
   assert.deepEqual(posts,['/connectors/matchtrader-api/connections']);
  }finally{w.close()}
 });
+
+for(const [label,settings,expected] of [
+ ['lost acknowledgment',{lost:true},'API key replaced'],
+ ['paused',{paused:true},'Sync remains paused'],
+ ['starts paused',{paused:true,initial:'paused'},'Sync remains paused'],
+ ['deferred',{jobs:['deferred']},'Verification was deferred'],
+ ['failed',{jobs:['failed']},'Verification failed'],
+ ['cancelled',{jobs:['cancelled']},'Replacement was cancelled'],
+ ['foreign connection',{other:true},'Replacement not confirmed'],
+ ['foreign job',{mismatch:true},'Replacement not confirmed'],
+ ['unknown state',{jobs:['unexpected']},'Replacement not confirmed'],
+ ['delayed',{jobs:['pending','succeeded']},'API key replaced'],
+ ['resume',{pending:'12345678-1234-4321-8123-123456789012'},'API key replaced'],
+ ['closed',{},'closed']
+]){
+ test('async replacement · '+label,async()=>{
+  const opt={ordinary:true,saved:true,jobs:['succeeded'],reads:[],...settings};
+  let release;
+  if(label==='closed')opt.wait=new Promise(resolve=>{release=resolve});
+  const {w,posts,puts}=await founderSetup(opt.initial||'active',opt);
+  try{
+   await w.eval('openConnectionForm()');
+   click(w,'[data-existing-accounts]');
+   click(w,'[data-existing-key="mtapi:7"]');
+   if(settings.initial)await until(()=>q(w,'#dialog').textContent.includes('stay paused'));
+   if(!settings.pending){
+    await until(()=>q(w,'#connectAccountForm'));
+    const f=q(w,'#connectAccountForm');
+    f.elements.token.value=brokerInput;
+    f.elements.confirmReplacement.click();
+    f.requestSubmit();
+    assert.equal(f.elements.token.value,'');
+   }
+   await until(()=>opt.reads.length);
+   if(release){
+    w.eval('closeDialog()');release();await pause(30);
+    assert.equal(q(w,'#overlay').hidden,true)
+   }else await until(()=>q(w,'#dialog').textContent.includes(expected));
+   if(!settings.pending)assert.equal(opt.correct,true);
+   assert.equal(posts.length,settings.pending?0:1);
+   assert.equal(opt.reads.length,label==='delayed'?2:1);
+   for(const read of opt.reads)assert.deepEqual(read,['/connectors/matchtrader-api/connections/7/rotations/'+opt.pending,'GET',undefined]);
+   assert.equal(puts.length,0);
+   assert.ok(!w.document.documentElement.innerHTML.includes(brokerInput));
+   assert.ok(!Object.values(w.localStorage).includes(brokerInput));
+  }finally{w.close()}
+ })
+}
