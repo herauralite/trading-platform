@@ -81,7 +81,8 @@ function loadExtension(respond, options = {}) {
       sandbox.grid = {querySelectorAll: () => [row]}
       return vm.runInContext('getClosedPositionsRoot = () => grid; state.scrapeConfig = {accountSize:100000}; scrapeClosedPositionRows()', sandbox)
     },
-    useAccountPage: (text) => {
+    useAccountPage: (text, header) => {
+      if (header) sandbox.document.querySelector = selector => selector === 'header' ? {innerText:header} : null
       sandbox.document.body.innerText = text
       const panel = {innerText:text,getAttribute:()=>null}
       sandbox.document.createTreeWalker = () => {
@@ -530,4 +531,14 @@ test('stale 100K readings never become the new 50K login by repetition', async (
   }
   assert.equal(x.payloads.at(-1).balance,48750)
   assert.equal(x.payloads.at(-1).dailyLoss.used,null)
+})
+
+test('a separate header with collapsed whitespace can identify one panel', async () => {
+  const x = loadExtension(async()=>ok())
+  for (const [id,size] of [[1000001,100],[1000002,50]]) {
+    const header = '2-Step Phase 1 '+size+'K Account '+id
+    x.useAccountPage(header+'\nBalance '+size+'000\nEquity '+size+'000\nOpen Positions 0',header)
+    await x.poll()
+  }
+  assert.deepEqual(x.payloads.map(p=>p.balance), [100000,50000])
 })
