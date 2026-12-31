@@ -3676,6 +3676,10 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
 @app.post("/extension/trade")
 async def log_trade(trade: TradeData, principal: Principal = Depends(ingest_auth.require_ingest_principal)):
     payload = trade.dict()
+    # 1.2 sent local-time scraper rows without an occurrence. After UTC
+    # cutover even a single old tab could recreate the pre-migration key.
+    if trade.source == "scraper" and "closeOccurrence" not in trade.model_fields_set:
+        raise HTTPException(409, "Update the FundingPips extension before importing history")
     if trade.closeOccurrence and (trade.source != "scraper" or not observed_time(trade.closedAt) or not trade.symbol or not trade.direction):
         raise HTTPException(422, "An occurrence needs a dated scraper trade")
     payload["accountId"] = await ingest_auth.authorize_account_write(principal.user_id, payload.get("accountId"))

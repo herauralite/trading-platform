@@ -65,7 +65,7 @@ def heartbeat(account, **overrides):
 
 def trade(account, closed_at="2026-12-08T10:00:00+00:00"):
     return {"accountId": account, "accountType": "2_step_phase1", "accountSize": 100000, "symbol": "US30", "direction": "Buy",
-            "volume": 1.0, "openPrice": 42000.0, "closePrice": 42010.0, "pnl": 10.0, "closedAt": closed_at, "source": "scraper"}
+            "volume": 1.0, "openPrice": 42000.0, "closePrice": 42010.0, "pnl": 10.0, "closedAt": closed_at, "closeOccurrence": 0, "source": "scraper"}
 
 
 class Ctx:

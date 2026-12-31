@@ -153,7 +153,7 @@ def test_extension_trade_compatibility(monkeypatch):
         "closePrice": 39050,
         "pnl": 25,
         "closedAt": "2026-04-16T10:00:00Z",
-        "source": "scraper",
+        "closeOccurrence": 0, "source": "scraper",
     })
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
