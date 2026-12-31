@@ -43,7 +43,7 @@ pytestmark = pytest.mark.skipif(not URL or not ("test" in _db_name or "disposabl
 
 ALICE, BOB = "5550001", "5550002"
 ACCT_A, ACCT_B = "FP-1000001", "FP-2000002"
-APP_TABLES = ("account_snapshots", "connector_configs", "connector_events", "connector_lifecycle", "connector_sync_runs",
+APP_TABLES = ("fp_history_holds", "account_snapshots", "connector_configs", "connector_events", "connector_lifecycle", "connector_sync_runs",
               "integration_tokens", "mt5_bridge_accounts", "mt5_pairing_tokens", "mt5_trusted_bridges", "positions",
               "prop_accounts", "public_api_beta_connections", "telegram_alert_preferences", "telegram_alert_receipts",
               "trades", "trading_accounts", "tradingview_webhook_connections", "users")
@@ -988,6 +988,9 @@ def test_retired_local_time_history_cannot_reinsert_old_keys(ctx):
         await ctx.http.post("/extension/data", headers=bearer(token), json=heartbeat())
         old = trade()
         del old["closeOccurrence"]
+        for source in (None, "unknown", "Scraper"):
+            assert (await ctx.http.post("/extension/trade", headers=bearer(token), json=dict(old, source=source))).status_code == 409
+        del old["source"]
         for endpoint in ("/extension/trade", "/journal/trade"):
             assert (await ctx.http.post(endpoint, headers=bearer(token), json=old)).status_code == 409
         assert not await ctx.q("SELECT 1 FROM trades")

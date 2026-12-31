@@ -32,7 +32,7 @@ def sanitize(data: dict[str, Any]) -> dict[str, Any]:
 
 
 async def persist_heartbeat(*, trading_account_id: int, user_id: str, data: dict[str, Any], received_at: datetime, conn=None) -> None:
-    hb = {**sanitize(data), "_warningEpisodes": data.get("_warningEpisodes", {}), "received_at": received_at.astimezone(timezone.utc).isoformat()}
+    hb = {**sanitize(data), "_dailyBasis": data.get("_dailyBasis", {}), "_warningEpisodes": data.get("_warningEpisodes", {}), "received_at": received_at.astimezone(timezone.utc).isoformat()}
     async with (_engine().begin() if conn is None else nullcontext(conn)) as conn:
         await conn.execute(text("""
             UPDATE trading_accounts

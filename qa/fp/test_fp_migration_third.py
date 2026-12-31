@@ -90,7 +90,12 @@ def manifest(rows, truth, zone_of, canonical=None):
         z = zone_of(r)
         to = canonical(r) if canonical else truth[(r["account_id"], float(r["pnl"]))]
         lines.append(f"({r['id']},'{r['account_id']}','{r['closed_at'].isoformat()}','{z}','{to.isoformat()}')")
-    return TABLE + "INSERT INTO fp_reviewed_closes VALUES " + ",".join(lines) + ";"
+    # Independent synthetic provider register, never inferred from the zone.
+    proof = [f"({r['id']},'{r['account_id']}','{truth[(r['account_id'], float(r['pnl']))].isoformat()}')" for r in rows
+             if r["source"] == "scraper" and r["connector_type"] in (None, "fundingpips_extension")]
+    return (TABLE + "INSERT INTO fp_reviewed_closes VALUES " + ",".join(lines) + ";"
+            "CREATE TEMP TABLE fp_provider_closes(trade_id integer PRIMARY KEY,account_id text NOT NULL, displayed_utc timestamptz NOT NULL);"
+            "INSERT INTO fp_provider_closes VALUES " + ",".join(proof) + ";")
 
 
 async def migrate(c, prefix=""):
@@ -177,18 +182,19 @@ def test_the_hour_that_comes_twice(ctx, monkeypatch):      # noqa: F811
 
 
 def test_the_hour_that_does_not_exist(ctx, monkeypatch):      # noqa: F811
-    """Displayed 02:30, stored as 03:30 local. The truth is refused. The wrong canonical that fits the arithmetic is taken."""
+    """Displayed 02:30, stored as 03:30 local. Only the independently observed 02:30 is acceptable."""
     async def scenario():
         rows = [trade(1, closed=shown("08.03", "02:30:00"))]
         value = (A, float(rows[0]["v"][4]))
         await old_rows(ctx, monkeypatch, (rows, "America/Los_Angeles", ALICE, A))
         before = await rows_of(ctx)
-        true = await migrate(ctx, manifest(before, {value: utc(shown("08.03", "02:30:00"))}, lambda r: "America/Los_Angeles"))
-        assert await rows_of(ctx) == before
-        false = await migrate(ctx, manifest(before, {value: utc(shown("08.03", "03:30:00"))}, lambda r: "America/Los_Angeles"))
+        proof = {value: utc(shown("08.03", "02:30:00"))}
+        false = await migrate(ctx, manifest(before, proof, lambda r: "America/Los_Angeles", lambda r: utc(shown("08.03", "03:30:00"))))
+        assert false.startswith("Raise") and await rows_of(ctx) == before
+        assert await migrate(ctx, manifest(before, proof, lambda r: "America/Los_Angeles")) == "done"
         await with_new(ctx, rows, "UTC")
-        print("missing hour: true evidence:", true, "| one hour off:", false, "| rows after a reread", len(await rows_of(ctx)))
-        assert true.startswith("Raise") and false == "done" and len(await rows_of(ctx)) == 2
+        got = await rows_of(ctx)
+        assert len(got) == 1 and got[0]["closed_at"] == proof[value]
     run(ctx, scenario)
 
 
@@ -203,12 +209,12 @@ def test_open_M1_evidence_that_agrees_with_itself_but_is_wrong(ctx, monkeypatch,
         await old_rows(ctx, monkeypatch, (rows, real, ALICE, A))
         before = await rows_of(ctx)
         derived = lambda r: r["closed_at"].astimezone(ZoneInfo(told)).replace(tzinfo=timezone.utc)      # noqa: E731
-        got = await migrate(ctx, manifest(before, {}, lambda r: told, derived))
+        got = await migrate(ctx, manifest(before, {(A, float(r["v"][4])): utc(shown("15.07", f"{h:02d}:30:00")) for r,h in zip(rows,(1,9,17,23))}, lambda r: told, derived))
         after = await rows_of(ctx)
         days = sum(a["closed_at"].date() != utc(shown("15.07", "00:00:00")).date() for a in after)
         await with_new(ctx, rows, real)
         print(f"written in {real}, told {told}: {got}; on a wrong day {days} of 4; after one reread {len(await rows_of(ctx))} rows for 4 closes")
-        assert got != "done"
+        assert got != "done" and before == after
     run(ctx, scenario)
 
 
@@ -250,6 +256,10 @@ def test_open_M2_one_history_imported_from_two_zones(ctx, monkeypatch):      # n
         got = await migrate(ctx, manifest(before, truth, lambda r: "UTC" if r["account_id"] == B else "America/Los_Angeles" if r["id"] in ids[:4] else "Asia/Tokyo"))
         print("rows for 4 closes:", len(ids), "|", got)
         assert await rows_of(ctx) == before and got == "done"
+        assert [r["account_id"] for r in await ctx.q("SELECT account_id FROM fp_history_holds")] == [A]
+        assert await post(ctx, await ctx.pair(ALICE), closeOccurrence=0) == 409
+        assert await post(ctx, await ctx.pair(BOB), accountId=B, closeOccurrence=0) == 200
+        assert len(await rows_of(ctx)) == len(before)+1
     run(ctx, scenario)
 
 
@@ -310,7 +320,7 @@ def test_old_programs_after_it_and_the_way_back(ctx, monkeypatch):      # noqa: 
         await script(ctx, "BEGIN; ALTER TABLE trades DROP CONSTRAINT trades_dedup; ALTER TABLE trades DROP COLUMN close_occurrence; DELETE FROM trades; INSERT INTO trades SELECT * FROM backup_trades; ALTER TABLE trades ADD CONSTRAINT trades_dedup UNIQUE (account_id,symbol,direction,closed_at,pnl); COMMIT")
         assert await rows_of(ctx) == before
         # Dropping only the column is not a way back once there are equal closes.
-        assert codes["scraper"] == 409
+        assert all(codes[s] == 409 for s in ("scraper","None","Scraper","history"))
     run(ctx, scenario)
 
 

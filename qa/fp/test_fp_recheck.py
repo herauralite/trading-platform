@@ -168,7 +168,8 @@ def test_update_from_legacy_preserves_ids_times_and_money(ctx, zone):
         before = [dict(x) for x in await ctx.q(query)]
         expected = [dict(x, closed_at=datetime(2026,12,25,10,0,i,tzinfo=timezone.utc)) for i,x in enumerate(before)]
         assert len(before) == 40 and (before == expected) == (zone == "UTC")
-        await script(ctx, "BEGIN;"+ MANIFEST + f"""INSERT INTO fp_reviewed_closes
+        await script(ctx, "BEGIN;"+ MANIFEST + f"""INSERT INTO fp_provider_closes SELECT id,account_id,TIMESTAMPTZ '2026-12-25 10:00Z' + floor(pnl)*interval '1 second' FROM trades;
+            INSERT INTO fp_reviewed_closes
             SELECT id,account_id,closed_at,'{zone}',TIMESTAMPTZ '2026-12-25 10:00Z' + floor(pnl)*interval '1 second' FROM trades;
             """ + MIGRATION.read_text().replace("BEGIN;", "", 1))
         assert [dict(x) for x in await ctx.q(query)] == expected
@@ -183,7 +184,8 @@ def test_update_from_legacy_preserves_ids_times_and_money(ctx, zone):
     run(ctx, scenario)
 
 
-MANIFEST = """CREATE TEMP TABLE fp_reviewed_closes(trade_id integer PRIMARY KEY, account_id text NOT NULL,
+MANIFEST = """CREATE TEMP TABLE fp_provider_closes(trade_id integer PRIMARY KEY, account_id text NOT NULL, displayed_utc timestamptz NOT NULL) ON COMMIT DROP;
+CREATE TEMP TABLE fp_reviewed_closes(trade_id integer PRIMARY KEY, account_id text NOT NULL,
  original timestamptz NOT NULL, browser_zone text NOT NULL, canonical timestamptz NOT NULL) ON COMMIT DROP;
 """
 
@@ -296,7 +298,7 @@ def test_the_database_change_keeps_rows_and_takes_equal_closes(ctx):      # noqa
         await main.ensure_trades_table()                            # the new backend starts before the script was run
         assert not await ctx.q("SELECT 1 FROM information_schema.columns WHERE table_name='trades' AND column_name='close_occurrence'")
         print("new backend on the old table:", await post(ctx, token), await post(ctx, token, closeOccurrence=1))
-        await script(ctx, "BEGIN;" + MANIFEST + """INSERT INTO fp_reviewed_closes SELECT id,account_id,closed_at,'UTC',closed_at FROM trades;""" + MIGRATION.read_text().replace("BEGIN;", "", 1))
+        await script(ctx, "BEGIN;" + MANIFEST + """INSERT INTO fp_provider_closes SELECT id,account_id,'2026-12-01 10:00Z' FROM trades; INSERT INTO fp_reviewed_closes SELECT id,account_id,closed_at,'UTC',closed_at FROM trades;""" + MIGRATION.read_text().replace("BEGIN;", "", 1))
         assert await ctx.q("SELECT md5(string_agg(concat_ws('|',id,account_id,symbol,pnl,closed_at),',' ORDER BY id)) AS h, count(*) AS n FROM trades") == before
         assert [await post(ctx, token, closeOccurrence=n) for n in (0, 1, 0, 1, 1)] == [200] * 5
         assert (await ctx.q("SELECT count(*) AS n FROM trades WHERE pnl=-2950"))[0]["n"] == 2
@@ -377,7 +379,7 @@ def test_cutover_rollback_and_scope(ctx, case):
         ('C','DJI30','Buy',-20,'2026-07-01 17:00Z','scraper','other');""")
         sql = "SELECT id,account_id,source,closed_at,pnl FROM trades ORDER BY id"
         before = [dict(r) for r in await ctx.q(sql)]
-        evidence = MANIFEST + """INSERT INTO fp_reviewed_closes
+        evidence = MANIFEST + """INSERT INTO fp_provider_closes SELECT id,account_id,\'2026-07-01 10:00Z\' FROM trades WHERE connector_type=\'fundingpips_extension\' AND source=\'scraper\'; INSERT INTO fp_reviewed_closes
         SELECT id,account_id,closed_at,CASE WHEN account_id='A' THEN 'America/Los_Angeles' ELSE 'Asia/Tokyo' END,
         '2026-07-01 10:00Z' FROM trades WHERE connector_type='fundingpips_extension' AND source='scraper';"""
         if case == "no_manifest":
@@ -404,4 +406,20 @@ def test_cutover_rollback_and_scope(ctx, case):
             assert [dict(r) for r in await ctx.q(sql)] == before
             assert not await ctx.q("SELECT 1 FROM information_schema.columns WHERE table_name='trades' AND column_name='close_occurrence'")
             assert await ctx.q("SELECT 1 FROM pg_constraint WHERE conname='trades_dedup' AND array_length(conkey,1)=5")
+    run(ctx, scenario)
+
+
+def test_cutover_can_defer_undated_login_without_blocking_another(ctx):
+    async def scenario():
+        await old_database(ctx)
+        await script(ctx, """INSERT INTO trades(account_id,symbol,direction,pnl,closed_at,source) VALUES
+            ('U','DJI30','Buy',-10,NULL,'scraper'),('V','DJI30','Buy',5,'2026-07-01 17:00Z','scraper');""")
+        evidence = MANIFEST + """CREATE TEMP TABLE fp_defer(account_id text PRIMARY KEY);
+            INSERT INTO fp_defer VALUES ('U');
+            INSERT INTO fp_provider_closes SELECT id,account_id,'2026-07-01 10:00Z' FROM trades WHERE account_id='V';
+            INSERT INTO fp_reviewed_closes SELECT id,account_id,closed_at,'America/Los_Angeles','2026-07-01 10:00Z' FROM trades WHERE account_id='V';"""
+        await script(ctx, MIGRATION.read_text().replace("BEGIN;", "BEGIN;"+evidence, 1))
+        assert await ctx.q("SELECT 1 FROM fp_history_holds WHERE account_id='U'")
+        assert await ctx.q("SELECT 1 FROM trades WHERE account_id='U' AND closed_at IS NULL")
+        assert await ctx.q("SELECT 1 FROM trades WHERE account_id='V' AND closed_at='2026-07-01 10:00Z'")
     run(ctx, scenario)

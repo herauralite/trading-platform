@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [thirdBrowser, third16, third18, thirdModel, thirdGaps]
+        suite: [thirdBrowser, third16, third18, thirdModel, thirdGaps, browser, model, history, prior, upgrade, migration16]
     services:
       postgres:
         image: postgres:${{ (matrix.suite == 'migration16' || matrix.suite == 'third16') && '16' || '18' }}

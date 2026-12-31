@@ -205,7 +205,7 @@ def test_each_level_once_and_again_after_a_real_recovery(ctx):      # noqa: F811
 def test_the_receipts_are_not_shown_to_anybody_else(ctx):      # noqa: F811
     async def scenario():
         await send(ctx, await ctx.pair(ALICE), beat(alerts=[CRITICAL]))
-        print("own view carries the internal field:", "_warningEpisodes" in json.dumps(await view(ctx, ALICE)))
+        assert "_warningEpisodes" not in json.dumps(await view(ctx, ALICE))
         assert A not in json.dumps(await view(ctx, BOB))
     run(ctx, scenario)
 
