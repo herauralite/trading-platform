@@ -164,6 +164,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-31 Pacific · Daily coverage and FundingPips ownership follow-up
+
+Codex · [evidence and release restrictions](docs/qa-evidence/2027-01-01-launch.md). #373 `4cce5f2d` implements subscriber pause and recovery notices. All four standard workflows passed. Q1 passed. Original financial probes count new coverage cards as money alerts, 54 failures. A separate version with explicit coverage assertions passed 82/82. Independent review still needed.
+
+#374 `ad6746c2` passed 45 local queue and observation checks. HOLD on unmarked panels, where turnover and stale ownership can render identical data. [#382](https://github.com/herauralite/trading-platform/pull/382) records the two-engine replay and migration failures. #372 real history, extension, enrollment and execution remain held. No deployment, real messages, production access or trades.
+
 ### 2026-12-31 Pacific · FundingPips round 5, founding gate update
 
 Codex checked Claude's supplied synthetic review against current GitHub heads. [Decision and next tests](docs/qa-evidence/2027-01-01-launch.md). No rerun or live acceptance claimed.
