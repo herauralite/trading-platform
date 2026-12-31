@@ -243,9 +243,19 @@ function detectAccountConfig() {
 
   // A standalone ticket or price must never become the account identity.
   // Header whitespace can collapse into a single line (e.g. "100K Account 1234567").
+  const active = document.querySelectorAll?.('button[data-testid="active-account-button"]') || [];
+  if (active.length) {
+    const button = active[0];
+    const names = button.querySelectorAll('[data-testid="trading-account-name"]');
+    if (active.length !== 1 || button.disabled || button.getAttribute('aria-expanded') === 'true' ||
+        button.getAttribute('aria-disabled') === 'true' || names.length !== 1 ||
+        !button.getClientRects().length || !names[0].getClientRects().length ||
+        !/^\d{7}$/.test(names[0].innerText.trim())) return {};
+  }
   const headerLogin = readHeaderLogin();
   const selectors = [...text.matchAll(/^[ \t]*(?:account(?:[ \t]+id)?|demo|live)[ \t:#]*(?:\r?\n[ \t]*)?(\d{7})[ \t]*$/gim)];
   if (headerLogin) selectors.push(headerLogin);
+  if (active.length) selectors.push([null,active[0].querySelector('[data-testid="trading-account-name"]').innerText.trim()]);
   const ids = new Set(selectors.map(m => m[1]));
   const accountId = ids.size === 1 ? selectors[0][1] : null;
 
@@ -298,9 +308,14 @@ function detectAccountConfig() {
 // must not be bypassed by walking up to a matching header or body text.
 function panelOwner(panel) {
   const owners = new Set();
-  for (const el of [panel, ...(panel?.querySelectorAll?.('[data-account-id]') || [])]) {
-    const id = el?.getAttribute?.('data-account-id');
+  // Only identifiers enclosing all readings can grant ownership. A marker
+  // on an individual row can contradict it, but cannot authorize the rest.
+  for (let el = panel; el && el !== document.body; el = el.parentElement) {
+    const id = el.getAttribute?.('data-account-id');
     if (id != null) owners.add(id);
+  }
+  for (const el of panel?.querySelectorAll?.('[data-account-id]') || []) {
+    if (!owners.has(el.getAttribute('data-account-id'))) return 'conflict';
   }
   return owners.size === 0 ? null : owners.size === 1 ? [...owners][0] : 'conflict';
 }
@@ -589,7 +604,11 @@ async function pollOnce(config) {
     state.scrapeConfig = null;
     await new Promise(resolve => setTimeout(resolve, 500));
     const again = detectAccountConfig();
-    if (again.accountId !== config.accountId) return;
+    if (again.accountId !== config.accountId) {
+      state.observationGap = true;
+      state.candidatePanel = null;
+      return;
+    }
     config = again;
   }
   const observedAt = new Date().toISOString();
@@ -612,8 +631,14 @@ async function pollOnce(config) {
   const turnover = previous?.count && sides.length &&
     !sides.some(side => previous.sides.includes(side));
   const repeatedOwner = switching && unchanged && (changedSize || previous.count || data.balance !== size);
-  const inconsistent = switching && changedSize && size && previous.size &&
-    Math.abs(data.balance - previous.balance) < Math.abs(data.balance - size);
+  // Size is a rule input, never a proxy for account identity. If the
+  // program label moved first, quarantine the first conflicting reading
+  // under the new login until the financial panel itself catches up.
+  if (changedSize && !switching && !bound && changed) state.splitSize = size;
+  if (switching && changedSize && !bound && state.splitSize === size &&
+      state.splitReading == null && data.balance !== size) state.splitReading = data.balance;
+  const inconsistent = switching && changedSize &&
+    (previous.balance === data.balance || state.splitReading === data.balance);
   const transition = switching && (repeatedOwner || inconsistent ||
     (!repeat && (data.balance !== size || unchanged)));
   const uncertain = !bound && (previous?.bound || transition ||
@@ -632,6 +657,7 @@ async function pollOnce(config) {
       state.lastPositions = [];
       state.observationGap = false;
     }
+    state.splitSize = state.splitReading = null;
     state.unsettled = null;
     state.candidatePanel = null;
     state.lastPanel = {book, sides, id:config.accountId, balance:data.balance, size, count:data.openPositionCount, bound};

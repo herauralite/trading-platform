@@ -84,10 +84,12 @@ function loadExtension(respond, options = {}) {
     disabledSelector: (label) => {
       sandbox.document.querySelectorAll = sel => label && sel.includes('disabled') ? [{innerText:label}] : []
     },
-    useAccountPage: (text, header, owner=null) => {
+    useAccountPage: (text, header, owner=null, container=null, child=null) => {
       if (header) sandbox.document.querySelector = selector => selector === 'header' ? {innerText:header} : null
       sandbox.document.body.innerText = text
       const panel = {innerText:text,getAttribute:k=>k==='data-account-id'?owner:null}
+      if (container) panel.parentElement = {getAttribute:()=>container}
+      if (child) panel.querySelectorAll = () => [{getAttribute:()=>child}]
       sandbox.document.createTreeWalker = () => {
         let next = {nodeValue:text,parentElement:panel}
         return {nextNode:()=>{const item=next;next=null;return item}}
@@ -648,4 +650,38 @@ test('unrelated disabled buttons leave the financial panel readable',async()=>{
     await x.poll()
   }
   assert.deepEqual(x.payloads.map(p=>p.balance),[100000,100000,100000])
+})
+
+test('scaled balances are not matched to the nearest account size',async()=>{
+  for (const [from,to,value] of [[10,5,10500],[100,50,76000]]) {
+    const x=loadExtension(async()=>ok())
+    const page=(size,id,b)=>'2-Step Master '+size+'K\nAccount '+id+'\nBalance '+b+'\nEquity '+b+'\nOpen Positions 0'
+    x.useAccountPage(page(from,1000001,from*1000))
+    await x.poll()
+    x.useAccountPage(page(to,1000002,value))
+    await x.poll()
+    await x.poll()
+    assert.equal(x.payloads.at(-1).balance,value)
+  }
+})
+
+test('enclosing ownership permits a reversal, isolated child markers never prove ownership',async()=>{
+  for (const symbol of ['XAUUSD','US30']) {
+    const x=loadExtension(async()=>ok(),{liveRules:true})
+    const id='1000001'
+    x.useAccountPage(onePosition(id,100000,'US30'),null,null,id)
+    await x.poll()
+    const next=onePosition(id,94800,symbol).replace('Buy','Sell')
+    for (const [parent,child] of [[null,id],['1000002',id],[id,'1000002']]) {
+      x.useAccountPage(next,null,null,parent,child)
+      await x.poll()
+      assert.equal(x.payloads.at(-1).balance,null)
+    }
+    x.useAccountPage(next,null,null,id)
+    await x.poll()
+    const restored=x.payloads.at(-1)
+    assert.equal(restored.balance,94800)
+    assert.deepEqual(restored.closedTrades,[])
+    assert.ok(restored.alerts.some(a=>a.type==='daily_loss'))
+  }
 })
