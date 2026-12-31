@@ -37,7 +37,7 @@ def test_combined(held, monkeypatch, case):
         status_url=P+f'/{cid}/rotations/00000000-0000-4000-8000-000000000000'
         assert (await c.http.get(status_url,headers=access)).status_code==404
         assert (await c.http.post(target,headers=auth(BOB),json={'token':NEW})).status_code==404
-        assert await stored(c,cid)==('active',TOKEN_A)
+        assert await stored(c,cid)==('paused' if case=='paused_ui' else 'active',TOKEN_A)
         print('CONTRACT async supported, unknown id 404, other owner refused',flush=True)
         jobs=[]
         posts=[]
@@ -93,8 +93,17 @@ def test_combined(held, monkeypatch, case):
             await click('[data-open="add"]')
             if case=='paused_ui':
                 await page.wait_for_selector('#linkToken')
-                print('PAUSED visible linked selector',await page.locator('[data-existing-accounts]').count(),flush=True)
-                assert await stored(c,cid)==('paused',TOKEN_A)
+                assert await page.locator('[data-existing-accounts]').count()==0
+                print('PAUSED no replacement option in Add account',flush=True)
+                job=str(uuid.uuid4())
+                res=await c.http.post(target,headers=access,json={'rotation_id':job,'token':NEW})
+                assert res.status_code==202
+                for _ in range(60):
+                    result=(await c.http.get(P+f'/{cid}/rotations/'+job,headers=access)).json()
+                    if result['status']!='pending':break
+                    await asyncio.sleep(0.2)
+                assert result['status']=='succeeded' and result['connection']['status']=='paused'
+                assert await stored(c,cid)==('paused',NEW)
                 await b.close()
                 return
             await click('[data-existing-accounts]')
