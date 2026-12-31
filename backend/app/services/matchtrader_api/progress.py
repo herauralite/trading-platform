@@ -878,6 +878,34 @@ def reconcile(f: Facts, cash: Cash) -> dict:
     }
 
 
+def _day_reconciles(f: Facts, row: dict) -> bool:
+    """An old import gap must not veto an independently balanced firm day."""
+    fd, rs = f.firm_day, f.reset
+    ref = row.get("reference") or {}
+    if (row["id"] != "daily_loss" or not fd or not rs or ref.get("status") != "verified"
+            or not row.get("alert_eligible") or ref.get("reset_uncertain") or ref.get("reset_conflict")
+            or fee_attribution(f) is not None or rs["reset_at"] != fd["start"]):
+        return False
+    reset = fd["start"]
+    if not all(r.covers(reset, fd["cut"]) == "verified" and _current_history(f, r, since=reset)
+               for r in (f.closed, f.ledgers)):
+        return False
+    # Do not use a stored reconstruction to prove itself. Require the
+    # original broker observation or two equal readings straddling reset.
+    opening = f.balance - fd["net"] - (D(row.get("cash_since_reset")) or Decimal(0))
+    if ref.get("source") == "firm_record":
+        firm = rs.get("firm") or {}
+        return firm.get("balance") == opening and firm.get("equity") is not None
+    if ref.get("source") != "history_no_open_positions" or rs.get("closed_unknown"):
+        return False
+    def matches(sample):
+        return (sample and sample.get("open_positions") == 0 and
+                sample["balance"] == sample["equity"] == opening and
+                abs(sample["at"] - reset) <= timedelta(seconds=60))
+    before, after = rs.get("before"), rs.get("after")
+    return bool(matches(before) and (before["at"] == reset or matches(after)))
+
+
 def build(f: Facts, tz_name: str) -> dict:
     out = {"currency": f.currency, "server_time": iso(f.now), "time_zone": tz_name, "definitions": DEFINITIONS,
            "features": {"firm_reset": bool(f.firm_reset_enabled)},
@@ -906,10 +934,11 @@ def build(f: Facts, tz_name: str) -> dict:
             key = "daily_loss_higher"
         # Explicit on every row: only a verified, fresh daily reference can ever feed an alert.
         r.setdefault("alert_eligible", False)
-        if unsafe_balance and (
+        if unsafe_balance and not _day_reconciles(f, r) and (
             r["id"] in ("daily_loss", "overall_drawdown") or r.get("kind") == "target"
         ) and r.get("status") not in ("unavailable", "unconfirmed") and not r.get("measurement_issue"):
-            unconfirm(r, "Imported history does not match the broker balance. Check missing or duplicate entries.")
+            unconfirm(r, "Daily warnings paused. The opening balance could not be verified independently."
+                      if r["id"] == "daily_loss" else "Imported history does not match the broker balance. Check missing or duplicate entries.")
             r["alert_eligible"] = False
             r.update(measurement_issue="balance_mismatch", fraction=None, ratio_percent=None)
         if r.get("dashboard_day"):
@@ -1505,7 +1534,9 @@ def daily_loss_higher(f: Facts, fr: dict, size: Decimal | None, row: dict, cash:
     adj_equity = f.equity - flow_sum(cash_today)
     floor = baseline - limit
     used = max(baseline - adj_equity, Decimal(0))
-    remaining = adj_equity - floor
+    # Keep displayed debits and room additive in cents for the alert
+    # integrity check. Preserve excess equity when usage is clamped to zero.
+    remaining = (D(money(limit)) - D(money(used)) if used > 0 else adj_equity - floor)
     row.update({"measurable": True, "limit": money(limit), "limit_percent": pct(limit_pct), "used": money(used), "remaining": money(remaining),
                 "floor": money(floor), "measured_on": "equity", "equity_now": money(f.equity), "equity_at": iso(f.summary_at),
                 "realized_since_reset": money(fd["net"]), "open_pnl": money(f.floating),

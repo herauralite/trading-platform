@@ -423,3 +423,22 @@ def test_old_gap_cannot_confirm_bad_daily_loss(ctx, monkeypatch, resource, case)
         assert not wrong
     model(ctx, monkeypatch, scenario)
 
+
+@pytest.mark.parametrize("offset", [None, 0, 1])
+def test_day_needs_independent_reset_evidence_during_backfill(ctx, monkeypatch, offset):
+    async def scenario(j):
+        w = World(random.Random(1), j.now, j.reset, fills=0)
+        w.entries = [w.entries[0]]
+        w.fills = [Fill("today", "today", j.reset + timedelta(hours=1), D(-4600), D(0), D(0), D(-4600)),
+                   Fill("old", "old", j.reset - timedelta(days=12), D(-250), D(0), D(0), D(-250))]
+        async with j.c.db.begin() as conn:
+            await conn.execute(text("DELETE FROM mtapi_balance_samples WHERE connection_id=:c"), {"c": j.cid})
+            if offset is not None:
+                await conn.execute(text("""INSERT INTO mtapi_balance_samples
+                    (connection_id,observed_at,balance,equity,open_positions)
+                    VALUES (:c,:t,:b,:b,0)"""), {"c": j.cid, "t": j.reset, "b": SIZE-250+offset})
+        rec, rows, wrong = await judged(j, w, w.fills[:1])
+        assert not wrong and rec["adds_up"] is False
+        assert rows["daily_loss"]["alert_eligible"] is (offset == 0)
+        assert rows["overall_drawdown"]["status"] not in CONFIRMED
+    model(ctx, monkeypatch, scenario)
