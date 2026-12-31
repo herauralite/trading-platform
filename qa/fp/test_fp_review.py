@@ -415,7 +415,14 @@ def test_switching_during_the_history_read_stores_nothing_for_the_other_account(
         async with tab(ctx) as me:
             await me.show(grid([trade(n) for n in range(40)]))
             await me.page.evaluate(RENDER)
-            await me.page.evaluate(f"()=>{{setTimeout(()=>{{document.querySelector('pre').textContent='Account {A2}\\nBalance 1.00'}},6000);return ext.scrapeAndSyncHistory(ext.detectAccountConfig())}}")
+            # Synchronize to page traversal, not elapsed time. Keep the zero-write assertion.
+            await me.page.evaluate("""id=>{
+                document.querySelector('.cdk-virtual-scroll-viewport').addEventListener('scroll',()=>{
+                    document.querySelector('pre').textContent='Account '+id+'\\nBalance 1.00'
+                },{once:true})
+                return ext.scrapeAndSyncHistory(ext.detectAccountConfig())
+            }""", A2)
+            assert await me.page.evaluate("ext.detectAccountConfig().accountId") == A2
             assert not await ctx.q("SELECT 1 FROM trades")
     run(ctx, scenario)
 
@@ -569,4 +576,23 @@ def test_without_a_subscription_nothing_is_sent_and_nothing_is_kept_back(ctx, mo
             sent, answer = await me.poll()
             assert len(sent["closedTrades"]) == 1 and answer["closedTradesDisabled"] == 1 and answer["closedTradesDelivered"] == 0 and not ctx.telegram
             assert (await me.poll())[0]["closedTrades"] == []
+    run(ctx, scenario)
+
+
+def test_switch_after_first_accepted_row_keeps_only_original_owner(ctx):
+    async def scenario():
+        async with tab(ctx) as me:
+            await me.show(grid([trade(n) for n in range(40)]))
+            await me.page.evaluate(RENDER)
+            await me.page.evaluate("""id=>{
+                const send = chrome.runtime.sendMessage
+                chrome.runtime.sendMessage = async m=>{
+                    const answer = await send(m)
+                    if(m.op==='trade') document.querySelector('pre').textContent='Account '+id+'\\nBalance 1.00'
+                    return answer
+                }
+                return ext.scrapeAndSyncHistory(ext.detectAccountConfig())
+            }""", A2)
+            assert await me.page.evaluate("ext.detectAccountConfig().accountId") == A2
+            assert [str(r["account_id"]) for r in await ctx.q("SELECT account_id FROM trades")] == [A]
     run(ctx, scenario)
