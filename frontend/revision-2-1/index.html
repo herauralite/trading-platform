@@ -5045,7 +5045,7 @@ function runSetupFlow(ctx,{edit=false}={}){
   move(['e8','pipster'].includes(initial.firm)&&ctx.profile?.status==='in_progress'||needsSplit(initial)||waitingForModel()||S.presetQuestions(initial).length&&!customRules?0:S.firstStep(initial));
 }
 function linkedChoices(){
-  return accounts.filter(a=>/^mtapi:[1-9]\d*$/.test(a.id)&&['active','needs_reauth'].includes(a.connectionStatus));
+  return accounts.filter(a=>/^mtapi:[1-9]\d*$/.test(a.id)&&['active','paused','needs_reauth'].includes(a.connectionStatus));
 }
 function linkedAccess(){
   if(connectionBusy||!workspaceAccepted||!acceptedToken||acceptedToken!==storedToken())return;
@@ -5053,7 +5053,7 @@ function linkedAccess(){
   openDialog('Use a linked account','<p class="small muted">Keep your history, journal and rules. Select the exact login before entering a key.</p>'+
     choices.map(a=>'<section class="verifiedCard"><h3>'+esc(a.firm)+' · #'+esc(a.number)+'</h3><p>'+esc(a.type)+' · '+esc(a.currency)+'</p>'+
       (a.connectionStatus==='active'?btn('Guardian Pro','data-existing-pro="'+esc(a.id)+'"','primary'):'')+
-      btn(a.connectionStatus==='active'?'Replace API key':'Reconnect','data-existing-key="'+esc(a.id)+'"','link')+'</section>').join('')+
+      btn(a.connectionStatus==='needs_reauth'?'Reconnect':'Replace API key','data-existing-key="'+esc(a.id)+'"','link')+'</section>').join('')+
     '<p class="tokenHelp">Guardian Pro checks live access for this login. Replacing a key updates sync only. It cannot start a live watch.</p>');
   for(const b of $('#dialog').querySelectorAll('[data-existing-pro],[data-existing-key]'))b.onclick=e=>{
     e.stopPropagation();
@@ -5071,7 +5071,7 @@ async function openConnectionForm(existing=null,first=false){
   const rotation=existing?Number(existing.id.slice(6)):null;
   if(existing&&(!founderPilot||!Number.isSafeInteger(rotation)||rotation<=0||existing.id!=='mtapi:'+rotation||!linkedChoices().some(a=>a.id===existing.id&&a.connectionStatus===existing.connectionStatus)))return;
   if(!canonicalEntry()||!workspaceAccepted||!acceptedToken||storedToken()!==acceptedToken){showSignInRequired();return;}
-  const replace=existing?.connectionStatus==='active';
+  const replace=['active','paused'].includes(existing?.connectionStatus);
   const token=acceptedToken,epoch=++entryEpoch;
   openDialog(replace?'Replace API key':existing?'Reconnect Match-Trader':'Add account','<p class="small muted" role="status">Checking available providers…</p>');
   try{
@@ -5090,7 +5090,7 @@ async function openConnectionForm(existing=null,first=false){
       '<form class="pillarform" id="connectAccountForm"><div class="tokenHead"><label for="linkToken">'+(replace?'Replacement API token':'Read-only API token')+'</label>'+
       '</div>'+
       '<input id="linkToken" type="password" name="token" autocapitalize="off" spellcheck="false" placeholder="Paste your Match-Trader key" autocomplete="off" required maxlength="4096">'+
-      (replace?'<p class="tokenHelp">This replaces the encrypted key for this login. Sync only reads data. Select Account and Portfolio only. Keep Trading off. Existing watches may stop. Live protection requires a separate review.</p>'+
+      (replace?(existing.connectionStatus==='paused'?'<p class="tokenHelp">Sync will stay paused after replacement.</p>':'')+'<p class="tokenHelp">This replaces the encrypted key for this login. Sync only reads data. Select Account and Portfolio only. Keep Trading off. Existing watches may stop. Live protection requires a separate review.</p>'+
         '<label class="gpConsent"><input type="checkbox" name="confirmReplacement" required autocomplete="off"><span>Replace the saved key for this login</span></label>':
       '<p class="tokenHelp">Select Account and Portfolio only. Keep Trading off. We cannot check key permissions. TaliTrade stores the key encrypted on the server and continues reading account data after you close this tab.</p>')+
       '<button class="btn primary" type="submit">'+(existing?'Replace token':'Connect account')+'</button><p id="connectNotice" class="small muted" role="status"></p>'+
@@ -5267,8 +5267,8 @@ async function submitConnection(e,existing){
   const rotation=existing?Number(existing.id.slice(6)):null;
   if(connectionBusy||!canonicalEntry()||!workspaceAccepted||!acceptedToken||storedToken()!==acceptedToken)return;
   const token=acceptedToken,epoch=entryEpoch,field=form.elements.token,notice=$('#connectNotice');
-  const replace=existing?.connectionStatus==='active';
-  if(replace&&(!form.elements.confirmReplacement?.checked||!linkedChoices().some(a=>a.id===existing.id&&a.connectionStatus==='active')))return;
+  const replace=['active','paused'].includes(existing?.connectionStatus);
+  if(replace&&(!form.elements.confirmReplacement?.checked||!linkedChoices().some(a=>a.id===existing.id&&a.connectionStatus===existing.connectionStatus)))return;
   let body;try{body=TaliRevisionEntry.connectionPayload(field.value)}catch(_){notice.textContent='Enter a valid read-only API token.';return;}
   field.value='';connectionBusy=true;for(const el of form.elements)el.disabled=true;notice.textContent='Verifying connection…';
   try{
@@ -5292,14 +5292,14 @@ async function submitConnection(e,existing){
     }
     const response=await entryRequest('/connectors/matchtrader-api/connections'+(existing?'/'+rotation+'/rotate':''),{token,method:'POST',body,timeout:30000,guard});
     if(!guard())return;
-    if(existing&&(response?.ok!==true||response.connection?.id!==rotation||response.connection.status!=='active'))throw Error();
+    if(existing&&(response?.ok!==true||response.connection?.id!==rotation||response.connection.status!==(existing.connectionStatus==='paused'?'paused':'active')))throw Error();
     const result=existing?{id:existing.id,active:response.connection.status==='active'}:TaliRevisionEntry.connectionResult(response);
     if(storedToken()!==token)return;
     if(replace){
       if(!guard())return;
       protection?.clear();
       select(existing.id,'accounts');
-      openDialog('API key replaced','<p>'+esc(existing.firm)+' · #'+esc(existing.number)+'</p><p>Your account history and setup are unchanged. Wait for a fresh sync before reviewing protection.</p>'+btn('Open Guardian Pro','data-guardian-pro','primary')+btn('Done','data-close','link'));
+      openDialog('API key replaced','<p>'+esc(existing.firm)+' · #'+esc(existing.number)+'</p><p>Your account history and setup are unchanged. '+(result.active?'Wait for a fresh sync before reviewing protection.':'Sync remains paused.')+'</p>'+(result.active?btn('Open Guardian Pro','data-guardian-pro','primary'):'')+btn('Done','data-close','link'));
       return;
     }
     if(epoch===entryEpoch){closeDialog();page='accounts';switchContext(result.id);render();$('#announce').textContent=result.active?'Connection accepted. Waiting for first successful sync.':'Connection saved but not active. Review its status.';}
