@@ -181,6 +181,14 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 **#371 backend corrections at `8dbf7be8`.** 181 local checks passed including all 52 independent cases. Session and pairing cutover requires explicit approval because it would sign users out and require extension re-pairing. Historical ownership resolution, independent re-review and compatible Telegram browser flow remain outstanding. Activation HOLD. No frontend, provider, production or live execution changes.
 
+### 2026-12-30 · Combined key replacement acceptance
+
+**HOLD for asynchronous replacement.** #375 at `54366cb0` includes #365 at `47c86347`. The cards response does not advertise async rotation and the operation status URL returned 404. [QA-only draft #377](https://github.com/herauralite/trading-platform/pull/377) at `ae4ef003` is a characterization of the synchronous fallback. Do not merge it.
+
+[Three synthetic cases reproduced](https://github.com/herauralite/trading-platform/actions/runs/52885343835/job/163723963916) on a disposable PostgreSQL 18 database with real FastAPI routes via ASGI and a scripted read-only broker. Chromium desktop confirmed a normal swap (200, new credential). WebKit mobile rejected another login (409, previous credential). Delaying the successful response by 32 seconds in WebKit left the new credential stored while the UI said “Connection not confirmed”. All three submitted once and refused another owner. The green test asserts this known mismatch. The fixture uses a relaxed synthetic rate budget and does not establish capacity or live readiness.
+
+Claude owns the asynchronous backend. Once available, replace the missing-capability assertions with 202 and matching status checks, then repeat delayed delivery, lost acknowledgments, close/reopen, restart, owner isolation and final stored-state verification before acceptance. Keep live execution off. No production access or deployment.
+
 ### 2026-12-30 · Desktop and mobile replacement QA
 
 **Synthetic browser PASS for #375 at `54366cb0` against #365 at `47c86347`.** [QA-only draft #376](https://github.com/herauralite/trading-platform/pull/376) at `5d2df062` ran with intercepted responses and synthetic accounts. [Browser job and screenshot hashes](https://github.com/herauralite/trading-platform/actions/runs/52883588636/job/163718002406). Keep the QA branch unmerged.
