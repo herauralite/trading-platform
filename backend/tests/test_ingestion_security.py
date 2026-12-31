@@ -174,7 +174,7 @@ def heartbeat(account=ALICE_ACCT, **extra):
 
 def trade(account=ALICE_ACCT, **extra):
     return {"accountId": account, "accountSize": 10000, "symbol": "US30", "direction": "buy", "pnl": 25,
-            "closedAt": "2026-04-16T10:00:00Z", "source": "scraper", **extra}
+            "closedAt": "2026-04-16T10:00:00Z", "closeOccurrence": 0, "source": "scraper", **extra}
 
 
 WRITE_ROUTES = [
