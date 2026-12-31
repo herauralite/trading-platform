@@ -1,12 +1,12 @@
 # TaliTrade — Product roadmap and release objectives
 
 **Canonical shared plan for the owner, Claude Code, ChatGPT Work, Codex, and other engineering sessions.**
-Latest release checkpoint 2026-12-22 Pacific. The December 4 snapshot is historical. This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
+Latest planning checkpoint 2026-12-31 Pacific. The December 4 snapshot is historical. This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
 
 **Release decision: NO-GO for production Discipline and public launch. GO for scoped stabilization and isolated local QA.**
 **Public launch target: January 1, 2027.** It is a target, not permission to bypass a release gate.
 
-**December 21 decision.** Keep the private pilot at its existing scope. Hold public access, live Guardian Pro actions, real payments and production Discipline. The January 1 read-only cohort is conditional on the [December 28 checklist](docs/qa-evidence/2026-12-21-launch.md). Monitor the deployed baseline while engineering resolves release blockers in drafts. This checkpoint takes precedence over older status entries.
+**December 31 decision proposal.** Keep the existing pilot at current scope. Prepare an announcement only, without a signup link, pending founder review. Hold enrollment, payments, production Discipline and live Guardian actions. The [January 1 decision sheet](docs/qa-evidence/2027-01-01-launch.md) supersedes older launch guidance.
 
 ## 1. Mission and product direction
 
@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-31 Pacific · Founding access and consent rehearsal
+
+Codex · [January 1 plan](docs/qa-evidence/2027-01-01-launch.md) · reviewed main `2ebc901dd44654357899b2a0dd798850a1ea0a4e`. Drafts only. No member contact, production access, frontend changes, provider requests or execution activation.
+
+- [#380](https://github.com/herauralite/trading-platform/pull/380) `cdc64885` · [PostgreSQL integration](https://github.com/herauralite/trading-platform/actions/runs/53035008632) passed 1,359 with private bot database and Python 3.13 TLS skips. Synthetic owner, member and control sessions exercised grant, revocation, denied checkout and both execution gates. The roster controls complimentary Pro, not login. Keep the single Discipline owner. The pilot list limits new API connections only when global connection access is off.
+- [#381](https://github.com/herauralite/trading-platform/pull/381) `55da51d3` · [isolated PostgreSQL rehearsal](https://github.com/herauralite/trading-platform/actions/runs/53035450737) passed the synthetic signup test and 17 selected regressions with one private bot database skip. Proposed patch removes username logging and preserves Telegram opt-out through duplicate and concurrent signups. Applied only in CI. Backend integration, independent review, full patched regression and actual delivery remain open.
+- Public CTA leads to the app. No verified gated enrollment journey. Hold invitations pending named sign-off, access isolation, statement and reset comparison, credential retirement evidence, legal and support readiness, recovery and authorized release verification. Claude owns #372–374 re-review separately. No extension or draft execution work included in this plan.
+
 ### 2026-12-29 Pacific, evening · Monitoring priority corrected, #372 to #374 reviewed
 
 **HOLD.** Claude draft [#365](https://github.com/herauralite/trading-platform/pull/365) at `3f5bfac77b71ca1d282fe039161ac77049e598f2`, based on #364 at `715b0529`. Needs a non-Claude review. This replaces the state of #365 in the entry below.
@@ -183,7 +191,7 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 ### 2026-12-31 Pacific · FundingPips corrections and January 1 scope
 
-**Synthetic PASS. Public launch and real-data cutover remain HOLD.** See [January 1 decisions and proposed waitlist copy](docs/qa-evidence/2027-01-01-launch.md). No merges, rollout, production inspection, broker traffic, real messages or activation. Revision 2.1 unchanged.
+**Historical synthetic checkpoint superseded by the fourth review. Public launch and real-data cutover remain HOLD.** See [January 1 founding decision and announcement copy](docs/qa-evidence/2027-01-01-launch.md). No merges, rollout, production inspection, broker traffic, real messages or activation. Revision 2.1 unchanged.
 
 - #373 `780282b0` treats any failed balance sum as unsafe regardless of history gap type. All 18 third-round model probes passed. This checks alert eligibility, not live delivery. Offsetting omissions can still evade a balance check.
 - #372 `0c89a84a` persists a shared first-observed UTC reference under the account lock, filters internal receipt state, and checks the legacy import contract after ownership. Extension estimates are not the provider's confirmed daily limits. The migration requires independently sourced closes and isolates unresolved logins. Held histories remain in place and must be excluded from use. SQL cannot authenticate either evidence file.
