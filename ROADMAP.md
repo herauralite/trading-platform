@@ -181,6 +181,14 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 **#371 backend corrections at `8dbf7be8`.** 181 local checks passed including all 52 independent cases. Session and pairing cutover requires explicit approval because it would sign users out and require extension re-pairing. Historical ownership resolution, independent re-review and compatible Telegram browser flow remain outstanding. Activation HOLD. No frontend, provider, production or live execution changes.
 
+### 2026-12-30 Pacific · Asynchronous key replacement retest
+
+**Synthetic PASS for active accounts.** [QA-only #378](https://github.com/herauralite/trading-platform/pull/378) at `9b402a00` combines #365 `c638c460` with the exact two #375 files at `54366cb0`. [Seven checks passed](https://github.com/herauralite/trading-platform/actions/runs/52912752092/job/163813867686) with Chromium desktop, WebKit mobile, FastAPI via ASGI, disposable PostgreSQL 18 and a scripted read-only broker. Six browser submissions returned 202 in 62–65 ms inside the test harness. A 32-second delay before verification, lost acknowledgment and dialog reopen all ended in confirmed success. Another login was refused. Pausing during verification cancelled the swap. Stored keys agreed with the UI. A second owner could neither submit nor read the operation. This supersedes the #377 timeout finding for this combination only.
+
+**Paused-account gap.** A paused login is absent from the Add account picker. Direct replacement through the API preserves paused state. No frontend changes in QA. The test asserts this limitation. Resolve it before claiming support through the UI. The fixture uses relaxed request limits. No independent restart, real provider, capacity or live trading acceptance here. No merges or deployments authorized.
+
+**FundingPips stays HOLD.** Claude's second review reports #373 A2 (an incomplete net result can mask an unexplained loss), #374 R1/R2 (equal balances or stale panels during switching), R3 (history moves during scanning), R5 (repeated warnings). Rebase the extension on corrected #372 and verify mixed-version history and schema migration before rollout. These findings are from the supplied review, outside the #378 test run.
+
 ### 2026-12-30 · Combined key replacement acceptance
 
 **HOLD for asynchronous replacement.** #375 at `54366cb0` includes #365 at `47c86347`. The cards response does not advertise async rotation and the operation status URL returned 404. [QA-only draft #377](https://github.com/herauralite/trading-platform/pull/377) at `ae4ef003` is a characterization of the synchronous fallback. Do not merge it.
