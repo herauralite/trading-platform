@@ -460,6 +460,55 @@ async def send_event(uid, key):
         await cards.send(bot,client,uid,notice)
 
 
+async def coverage_notice(bot, uid, cid, generation, report, sample, w):
+    """Only notify the verified daily pilot. Claim each transition before I/O."""
+    if (not running(uid) or not config.firm_reset_enabled(cid, uid)
+            or report.get("connection_id") != cid or report.get("setup") != "saved"
+            or sample is None):
+        return
+    row, = [r for r in report["rows"] if r["id"] == "daily_loss"]
+    paused = (not w and row.get("measurement_issue") == "balance_mismatch"
+              and row.get("alert_eligible") is False)
+    if not paused and not (w and w.source == "verified" and w.equity_at == sample):
+        return
+    prefix = f"daily-coverage:{cid}:{generation}:"
+    key = prefix + ("paused" if paused else "resumed")
+    async with bot.engine.begin() as conn:
+        args = dict(uid=uid, cid=cid, gen=generation, sample=sample,
+                    key=key, previous=prefix + ("resumed" if paused else "paused"))
+        login = await conn.scalar(text(f"""
+            SELECT c.external_login FROM mtapi_connections c
+            JOIN mtapi_account_summary s ON s.connection_id=c.id
+            WHERE c.id=:cid AND c.user_id=:uid AND c.generation=:gen
+              AND c.status='active' AND c.disconnected_at IS NULL
+              AND s.fetched_at=:sample AND {SUBSCRIBED}
+            FOR UPDATE OF c"""), args)
+        now = await conn.scalar(text("SELECT clock_timestamp()"))
+        if (not login or not sample <= now < sample + timedelta(seconds=60)
+                or (w and now >= w.expires) or not running(uid)
+                or not config.firm_reset_enabled(cid, uid)
+                or not await subscribed(conn, uid, cid)):
+            return
+        previous = await conn.scalar(text("""
+            DELETE FROM telegram_alert_receipts
+            WHERE user_id=:uid AND event_key=:previous RETURNING 1"""), args)
+        if not previous and not paused:
+            return
+        claimed = await conn.scalar(text("""
+            INSERT INTO telegram_alert_receipts(user_id,event_key)
+            VALUES (:uid,:key) ON CONFLICT DO NOTHING RETURNING 1"""), args)
+        if not claimed:
+            return
+    notice = cards.Notice(
+        "coverage_pause" if paused else "coverage_resume",
+        "Opening balance unverified" if paused else "Daily reference verified",
+        "Daily loss · " + masked(login),
+        "Daily warnings paused. Check your firm dashboard. No orders blocked."
+        if paused else "Daily warnings resumed. Check your firm dashboard. No orders blocked.")
+    async with httpx.AsyncClient(timeout=5) as client:
+        await cards.send(bot, client, uid, notice)
+
+
 async def check():
     from app.services import community_bot as bot
     scope=cohort()
@@ -480,10 +529,11 @@ async def check():
         if not running(uid):
             continue
         try:
-            advisory = None
+            advisory = sample = None
 
             async def inspect_snapshot(conn, facts, report):
-                nonlocal advisory
+                nonlocal advisory, sample
+                sample = facts.summary_at
                 candidate = await daily_watch(conn, uid, cid, report, facts.now, facts)
                 if candidate and candidate.source == "advisory":
                     advisory = candidate
@@ -497,6 +547,7 @@ async def check():
                 w=advisory
             if w and w.level:
                 await dispatch(bot,uid,cid,generation,w,report["currency"])
+            await coverage_notice(bot, uid, cid, generation, report, sample, w)
         except Exception as exc:
             log.warning("Account alert unavailable (%s)",type(exc).__name__)
 
