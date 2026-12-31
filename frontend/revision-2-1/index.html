@@ -5080,6 +5080,7 @@ async function openConnectionForm(existing=null,first=false){
     if(first&&(!Array.isArray(data.connections)||data.connections.length||accounts.length||archivedAccounts.length||!confirmedEmpty)){
       closeDialog();workspaceRetryAt=0;void refreshWorkspace();return;
     }
+    if(existing&&pendingReplacement(data,rotation))return showReplacement(existing,rotation,pendingReplacement(data,rotation),token,epoch);
     if(existing&&!data.connections?.some(x=>x.card?.id===rotation&&x.card.account_key===existing.id&&x.card.status===existing.connectionStatus)){openDialog('Reconnect','<p>Account status changed. Refresh and check Accounts.</p>');return}
     if(!existing&&!TaliRevisionEntry.canConnect(data.service)){openDialog('Add account','<p class="small muted">New Match-Trader connections are unavailable for this session. Existing accounts are unaffected.</p>');return;}
     openDialog(replace?'Replace API key':existing?'Reconnect Match-Trader':'Add account',(founderPilot?stepHeader(1,existing?existing.firm+' · '+existing.number:'Link your account',!!existing):'')+
@@ -5201,6 +5202,65 @@ function embedLinkSteps(form,reconnect){
   const script=document.createElement('script');
   script.src='/landing/scenes.js';script.onload=ready;guide.append(script);
 }
+// The server owns the handoff. Closing this view only stops status reads.
+function pendingReplacement(data,id){
+  return data.connections?.find(x=>x.card?.id===id&&x.card.account_key==='mtapi:'+id)?.pending_rotation_id;
+}
+function showReplacement(existing,id,job,token,epoch){
+  if(typeof job!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(job)){
+    openDialog('Check account status','<p>Replacement status unavailable. Refresh Accounts before trying again.</p>');
+    return;
+  }
+  openDialog('Checking replacement key','<section class="verifiedCard"><h3>'+esc(existing.firm)+' · '+esc(existing.number)+'</h3>'+
+    '<p id="rotationStatus" role="status">Verification can take about two minutes. You can close this window while it runs.</p></section>'+
+    '<button type="button" class="btn primary" id="rotationCheck" hidden>Check status</button>'+btn('Close','data-close','link'));
+  const status=$('#rotationStatus'),check=$('#rotationCheck');
+  const guard=()=>status.isConnected&&epoch===entryEpoch&&workspaceAccepted&&acceptedToken===token&&storedToken()===token&&canonicalEntry();
+  const path='/connectors/matchtrader-api/connections/'+id+'/rotations/'+job;
+  async function inspect(){
+    check.hidden=true;
+    const until=Date.now()+150000;
+    for(let attempt=0;guard()&&Date.now()<until&&attempt<32;attempt++){
+      let result;
+      try{result=await entryRequest(path,{token,guard,timeout:8000})}
+      catch(err){
+        if(!guard())return;
+        if(err.status===401){rejectSession(token);return}
+        if(err.status===403||err.status===410||(err.status===404&&attempt>=2))break;
+      }
+      if(!guard())return;
+      if(result!==undefined){
+        if(result?.connection_id!==id||result.rotation_id!==job)break;
+        if(result.status==='succeeded'){
+          const state=result.connection?.status;
+          if(result.connection?.id!==id||!['active','paused'].includes(state))break;
+          protection?.clear();
+          openDialog('API key replaced','<p>'+esc(existing.firm)+' · '+esc(existing.number)+'</p><p>'+
+            (state==='paused'?'Sync remains paused.':'Wait for a fresh sync before reviewing protection.')+'</p>'+btn('Done','data-close','link'));
+          workspaceRetryAt=0;void refreshWorkspace();return;
+        }
+        const reasons=new Map([
+          ['deferred','Verification was deferred. Try again later.'],
+          ['cancelled','Replacement was cancelled. Check the account status.'],
+          ['failed','Verification failed. Check the login and read permissions.']
+        ]);
+        if(reasons.has(result.status)){
+          status.textContent=reasons.get(result.status);
+          $('#dialogTitle').textContent='Key not replaced';
+          workspaceRetryAt=0;void refreshWorkspace();return;
+        }
+        if(result.status!=='pending')break;
+      }
+      status.textContent=result?'Verification is still running. You can close this window.':'Waiting for an update. Your key will not be resubmitted.';
+      await new Promise(resolve=>setTimeout(resolve,attempt===0?2000:5000));
+    }
+    if(!guard())return;
+    status.textContent='Replacement not confirmed. Check status before submitting another key.';
+    check.hidden=false;
+  }
+  check.onclick=()=>{if(!check.hidden&&guard())void inspect()};
+  void inspect();
+}
 async function submitConnection(e,existing){
   e.preventDefault();
   const form=e.currentTarget;
@@ -5217,6 +5277,19 @@ async function submitConnection(e,existing){
     if(existing&&!gate.connections?.some(x=>x.card?.id===rotation&&x.card.account_key===existing.id&&x.card.status===existing.connectionStatus)){notice.textContent='Account status changed. Refresh before reconnecting.';return}
     if(!existing&&!TaliRevisionEntry.canConnect(gate.service)){notice.textContent='New connections are unavailable.';return;}
     const guard=()=>epoch===entryEpoch&&form.isConnected&&workspaceAccepted&&acceptedToken===token&&storedToken()===token;
+    if(existing&&gate.service?.async_rotation===true&&guard()){
+      const pending=pendingReplacement(gate,rotation);
+      if(pending)return showReplacement(existing,rotation,pending,token,epoch);
+      const job=crypto.randomUUID();
+      try{
+        await entryRequest('/connectors/matchtrader-api/connections/'+rotation+'/rotate',{token,method:'POST',body:{...body,rotation_id:job},timeout:10000,guard});
+      }catch(err){
+        // A lost acknowledgement is ambiguous. Only the matching status resource can confirm success.
+        if(err.status>=400&&err.status<500&&err.status!==408)throw err;
+      }finally{body=null}
+      if(guard())showReplacement(existing,rotation,job,token,epoch);
+      return;
+    }
     const response=await entryRequest('/connectors/matchtrader-api/connections'+(existing?'/'+rotation+'/rotate':''),{token,method:'POST',body,timeout:30000,guard});
     if(!guard())return;
     if(existing&&(response?.ok!==true||response.connection?.id!==rotation||response.connection.status!=='active'))throw Error();
