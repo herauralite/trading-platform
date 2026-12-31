@@ -322,12 +322,12 @@ four minutes, no stop changes, charts, imports, faults and other clients at rand
 
 | | `3f5bfac7` | Now | With restarts, `3f5bfac7` | With restarts, now |
 |---|---|---|---|---|
-| Replaced / no room / provider fault | 0 / 219 / 0 | 74 / 82 / 8 | 0 / 219 / 0 | 78 / 80 / 9 |
-| Refused position polls | 4 | 4 | 60 | 64 |
-| Longest gap between polls | 6.5 s | 6.5 s | 10.2 s | 13.9 s |
-| Refused equity, orders, trades, ledgers | 4 | 24 | 38 | 103 |
-| Oldest ledgers | 32.9 s | 36.5 s | 37.0 s | 58.7 s |
-| Polls | 19,020 | 18,919 | 19,011 | 18,819 |
+| Replaced / no room / provider fault | 0 / 219 / 0 | 72 / 83 / 8 | 0 / 219 / 0 | 72 / 83 / 11 |
+| Refused position polls | 4 | 4 | 63 | 66 |
+| Longest gap between polls | 6.5 s | 6.5 s | 10.2 s | 10.5 s |
+| Refused equity, orders, trades, ledgers | 4 | 25 | 38 | 97 |
+| Oldest ledgers | 32.9 s | 39.8 s | 37.0 s | 58.7 s |
+| Polls | 19,020 | 18,849 | 19,004 | 18,813 |
 | Busiest minute, all / positions | 30 / 14 | 30 / 14 | 30 / 14 | 30 / 14 |
 
 Refusals and ages count accounts without injected faults. A refused read is asked for again at the next poll.
@@ -335,7 +335,8 @@ On an account with nothing else going on all 60 modelled starts succeeded, in 39
 trade and 61 without, never more than 62.
 
 - The poll gap during a replacement is 4.8 seconds instead of 4.4, until a minute after its position read.
-- A worker that crashes during a replacement finds one read less. That can add about four seconds to the gap.
+- A worker that crashes during a replacement finds one read less. That can add about four seconds to the gap: an
+  earlier run of the same model reached 13.9 seconds.
 - With charts, imports and other clients busy, about half the attempts have to be repeated.
 - The browser waits for the answer. Whether every proxy on the way allows 90 seconds has not been checked. If one
   gives up, the replacement still finishes or not on its own, and the page may report a failure that was none.
