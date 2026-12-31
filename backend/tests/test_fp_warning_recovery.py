@@ -70,3 +70,21 @@ def test_equal_same_second_closes_remain_distinct_on_replay(ctx):
             assert res.status_code == 200 and res.json()["persisted"]
         assert len(await ctx.q("SELECT id FROM trades")) == 2
     run(ctx, scenario)
+
+
+def test_unreadable_poll_does_not_rearm_a_warning(ctx):
+    async def scenario():
+        token = await ctx.pair(ALICE)
+        warning = dict(type="daily_loss", level="critical", message="Daily loss")
+        for level in ("critical", None, "critical", "danger", "critical", "clear", "critical"):
+            await asyncio.sleep(.01)
+            if level is None:
+                data = beat(balance=None, equity=None, alerts=[])
+            elif level == "clear":
+                data = beat(dailyLoss={"used": 0}, alerts=[])
+            else:
+                data = beat(alerts=[dict(warning, level=level)])
+            assert (await send(ctx, token, data))[0] == 200
+            main.account_data_store.clear()
+        assert len(ctx.telegram) == 3
+    run(ctx, scenario)

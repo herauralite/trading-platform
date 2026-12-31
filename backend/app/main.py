@@ -3537,11 +3537,32 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
                 heartbeat_view = {**data.model_dump(), "positionsReconciled": reconcile}
                 # Only the server can assign an episode. Keep the receipt key stable
                 # across concurrent tabs, worker restarts and transient failures.
-                prior = {a.get("type"): a for a in prev.get("alerts") or []}
+                # An unreadable poll is not a recovery. Persist only episode IDs,
+                # never replay old warning bodies. Each level has its own receipt.
+                episodes = dict(prev.get("_warningEpisodes") or {})
+                for old in prev.get("alerts") or []:
+                    if old.get("episode"):
+                        episodes.setdefault(old.get("type"), old["episode"])
+                active_types = set()
                 for warning in heartbeat_view["alerts"] or []:
-                    old = prior.get(warning.get("type"), {})
-                    warning["episode"] = (old.get("episode") if old.get("level") == warning.get("level")
-                                          else received.isoformat())
+                    kind = warning.get("type")
+                    active_types.add(kind)
+                    warning["episode"] = episodes.setdefault(kind, received.isoformat())
+                for kind in list(episodes):
+                    if kind in active_types:
+                        continue
+                    observed_risk = {
+                        "daily_loss": (data.dailyLoss or {}).get("used"),
+                        "overall_loss": (data.overallLoss or {}).get("used"),
+                        "risk_per_trade_idea": (data.riskPerTradeIdea or {}).get("combined"),
+                    }
+                    if kind not in observed_risk or (
+                        data.balance is not None and data.equity is not None and
+                        (observed_risk[kind] is not None or
+                         (kind == "risk_per_trade_idea" and reconcile and not keys))
+                    ):
+                        episodes.pop(kind)
+                heartbeat_view["_warningEpisodes"] = episodes
                 prior_time = observed_time(prev.get("timestamp"))
                 prior_receipt = observed_time(prev.get("received_at"))
                 discarded = prev.get("discardedFutureTimestamp")
