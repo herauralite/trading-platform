@@ -611,17 +611,42 @@ def test_the_key_and_the_result_are_one_commit(held, monkeypatch, moment, status
     run_db(c, scenario)
 
 
-def test_a_swap_without_its_operation_is_rolled_back(held, monkeypatch):
+@pytest.mark.parametrize("why", ["it never was", "its lease ran out and nobody noticed", "somebody else runs it", "it was cancelled", "it failed"])
+def test_a_swap_without_its_operation_is_rolled_back(held, monkeypatch, why):
     c = held
 
     async def scenario():
         cid = await monitored(c, monkeypatch)
+        rotation = new_id()
+        if why != "it never was":
+            assert await rotations._publish(c.db, await c.store.get_connection(cid), rotation, "somebody else" if "somebody" in why else "me")
+            change = {"its": "lease_expires_at=clock_timestamp()", "it was": "status='cancelled'", "it failed": "status='failed'"}
+            for start, sql in change.items():
+                if why.startswith(start):
+                    async with c.db.begin() as conn:
+                        await conn.execute(text(f"UPDATE mtapi_key_rotations SET {sql}"))
         before = await q(c, "SELECT * FROM mtapi_connections"), await q(c, "SELECT * FROM mtapi_credentials")
         with pytest.raises(RotationFenced):
             await c.store.rotate_credential(cid, expected_owner=ALICE, expected_generation=1, encrypt=lambda _: "v1.x.y", key_version=lambda _: "v1",
                                             token_hint="...", capabilities={}, account_created_ms=1_600_000_000_000,
-                                            rotation=rotations.Rotation(lambda: c.db, cid, new_id(), "nobody"))
+                                            rotation=rotations.Rotation(lambda: c.db, cid, rotation, "me"))
         assert (await q(c, "SELECT * FROM mtapi_connections"), await q(c, "SELECT * FROM mtapi_credentials")) == before
+
+    run_db(c, scenario)
+
+
+def test_a_connection_that_changed_since_it_was_looked_at_starts_nothing(held, monkeypatch):
+    c = held
+
+    async def scenario():
+        cid = await monitored(c, monkeypatch)
+        seen = await c.store.get_connection(cid)
+        await c.http.post(f"{P}/{cid}/pause", headers=auth(ALICE))
+        with pytest.raises(rotations.Gone):
+            await rotations._publish(c.db, seen, new_id(), "me")
+        await started(c, cid, LEDGERS)
+        assert set(await rotations.pending(c.db, ALICE)) == {cid} and await rotations.pending(c.db, BOB) == {}
+        await rotations.stop()
 
     run_db(c, scenario)
 

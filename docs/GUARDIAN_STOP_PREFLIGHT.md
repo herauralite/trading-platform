@@ -310,7 +310,7 @@ side check costs 0.4 seconds a poll and depends on nothing the new key does.
 
 | If | Then |
 |---|---|
-| No safe moment within 90 seconds, or a pass holds the account for another 25 | 503, the current key stays |
+| No safe moment within 90 seconds, or a pass holds the account for another 25 | 503 or `deferred`, the current key stays |
 | Paused, disconnected or changed meanwhile | 409. Neither waits for the replacement, and both win |
 | The current key is rejected meanwhile | The new one no longer has to wait for its polls and takes over |
 | The connection was paused before | It gets the new key and **stays paused** |
@@ -338,11 +338,36 @@ trade and 61 without, never more than 62.
 - A worker that crashes during a replacement finds one read less. That can add about four seconds to the gap: an
   earlier run of the same model reached 13.9 seconds.
 - With charts, imports and other clients busy, about half the attempts have to be repeated.
-- The browser waits for the answer. Whether every proxy on the way allows 90 seconds has not been checked. If one
-  gives up, the replacement still finishes or not on its own, and the page may report a failure that was none.
 - Warnings with buttons sent before the swap no longer accept a tap, and paper or live stop sessions need a new
   start. Both are tied to the generation on purpose.
 - `python -m tests.stress_shared_stop 40 15 calm` runs this with stop changes, without restarts.
+
+### The browser does not have to wait
+
+The page of #375 gives up after 30 seconds and a replacement takes 39 to 61 on a quiet account. So the client can choose
+an id and look for the result later. `rotations.py` runs the work, `mtapi_key_rotations` says how it is going.
+
+| Request | Answer |
+|---|---|
+| `POST .../rotate` with `{token, rotation_id}`, a version 4 UUID | 202 at once. The same id again starts nothing, also when it is over |
+| `GET .../rotations/{rotation_id}` | `pending`, `succeeded` with the connection, `deferred`, `failed` or `cancelled`. Never cached. 404 for anybody else |
+| `GET .../connections?view=cards` | `service.async_rotation`, and `pending_rotation_id` beside the card |
+| `POST .../rotate` with `{token}` only | The result itself, as before. It runs the same way and goes on if the page is closed |
+| Any second replacement of the same connection | 423, unless its id is the one under way |
+| Unusable id or token, or more than 16 replacements in one process | 422, 429. Nothing starts |
+
+- **The new key is an argument of one task.** It is not in the table, a queue, a log or an error. So nobody can take over
+  from a process that died: that replacement is `deferred` and the current key stays.
+- **The swap and the word `succeeded` are one commit.** Whoever pauses, resumes or disconnects writes `cancelled` in the
+  same transaction. A key that is rejected meanwhile cancels nothing.
+- **A runner renews a lease of 45 seconds.** An expired one is never renewed, and the swap needs a living one. A reader
+  that finds it expired waits for a swap that is committing right now. So once somebody heard `deferred`, nothing changes.
+- A normal restart says `deferred` at once. A killed process does after at most 45 seconds.
+- Work ends after 140 seconds whatever happens. The page looks for 150. Results are kept for a day.
+
+**Rollout.** The table is created at startup and nothing else changes in the database. An older process ignores
+`rotation_id` and answers when it is done, and it does not know of a replacement in a newer one. The generation still lets
+only one of them swap. The page asks only after it has seen `async_rotation`. Going back is safe: the table is left unused.
 
 ## Forecast and position priority
 
