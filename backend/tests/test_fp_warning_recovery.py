@@ -88,3 +88,18 @@ def test_unreadable_poll_does_not_rearm_a_warning(ctx):
             main.account_data_store.clear()
         assert len(ctx.telegram) == 3
     run(ctx, scenario)
+
+
+def test_tabs_share_daily_reference_and_recover_once(ctx):
+    async def scenario():
+        key = await ctx.pair(ALICE)
+        for value in [100000, 95200, 95200, None, 95200, 100000, 95200]:
+            status, reply = await send(ctx, key, beat(balance=value, equity=value, dailyLoss={
+                "used": 0, "limit": 5000, "basis": "first_observed_utc"}))
+            assert status == 200 and reply["dailyBasis"]["balance"] == 100000
+            main.account_data_store.clear()
+        assert len(ctx.telegram) == 2
+        account = (await view(ctx, ALICE))["accounts"][A]
+        assert account["dailyLoss"]["used"] == 4800
+        assert "_dailyBasis" not in account and "_warningEpisodes" not in account
+    run(ctx, scenario)

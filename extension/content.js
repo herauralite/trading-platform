@@ -282,6 +282,11 @@ function accountPanel(id) {
       if (!/\bBalance\b/i.test(text) || !/\bEquity\b/i.test(text) || !/Open Positions/i.test(text)) continue;
       const label = text.match(/(?:^|\n)\s*(?:account(?:[ \t]+id)?|demo|live)[\s:#]*(\d{7})\s*(?:\n|$)/i);
       if (label?.[1] === id || el.getAttribute('data-account-id') === id) return el;
+      // A separate header can identify a single otherwise unlabelled panel.
+      const header = document.querySelector?.('header')?.innerText || '';
+      if (!label && !el.getAttribute('data-account-id') &&
+          header.split(/\r?\n/).some(line => /^(?:account|demo|live)[\s:#]+(\d{7})$/i.exec(line.trim())?.[1] === id) &&
+          (document.body.innerText.match(/^\s*Balance\b/gim) || []).length === 1) return el;
       break;
     }
   }
@@ -555,19 +560,22 @@ async function pollOnce(config) {
   const panel = accountPanel(config.accountId);
   const switching = previous && previous.id !== config.accountId;
   let data = extractData(config, panel);
-  // After switching, insist on a newly rendered account-bound panel.
-  // Quarantine the first sample unless it matches the new account's
-  // reported starting size. Matching balances alone never prove a switch.
+  // Panel nodes may be reused. Repetition alone cannot validate a different
+  // login when readings still fit the previous account better.
   const candidate = state.candidatePanel;
-  const repeat = candidate?.id === config.accountId && candidate.panel === panel;
-  const fresh = panel && panel !== previous?.panel && !previous?.panel?.isConnected;
+  const repeat = candidate?.id === config.accountId && candidate.size === config.accountSize &&
+    candidate.balance === data.balance && candidate.panel === panel;
   const complete = data.balance != null && data.equity != null &&
     data.openPositionCount === data.positions.length;
-  const ambiguous = data.balance === previous?.balance && config.accountSize !== previous?.size;
-  const settled = switching && fresh && complete && !ambiguous &&
-    (repeat || (data.balance === config.accountSize && data.balance !== previous.balance));
-  if ((switching && !settled) || (previous?.bound && !panel)) {
-    state.candidatePanel = fresh && complete && !ambiguous ? {id:config.accountId,panel} : null;
+  const size = config.accountSize;
+  const crossed = previous?.size && size && previous.size !== size;
+  const wrongSize = crossed && (!switching ||
+    Math.abs(data.balance - previous.balance) <= Math.abs(data.balance - size));
+  const ambiguous = data.balance === previous?.balance && size !== previous?.size;
+  const eligible = switching && panel && complete && !wrongSize && !ambiguous && size;
+  const settled = eligible && (repeat || (data.balance === size && data.balance !== previous.balance));
+  if (wrongSize || (switching && !settled) || (previous?.bound && !panel)) {
+    state.candidatePanel = eligible ? {id:config.accountId, size, balance:data.balance, panel} : null;
     // Header moved ahead of the account panel. No closes, baseline, or alerts.
     state.unsettled = config.accountId;
     state.scrapeConfig = null;
@@ -577,19 +585,17 @@ async function pollOnce(config) {
     state.candidatePanel = null;
     state.lastPanel = {id:config.accountId, balance:data.balance, size:config.accountSize, panel,
       bound:Boolean(switching || previous?.bound)};
+    if (state.openingBalanceAccountId !== config.accountId || state.openingBalanceDate !== observedAt.slice(0,10)) state.openingBalance = null;
     detectTradeEvents(data, config);
   }
 
-  // Opening balance — captured once per calendar day per account.
-  // This is the correct daily loss basis: how far balance has dropped today.
-  const todayStr      = new Date().toISOString().slice(0, 10);
-  const dayChanged    = state.openingBalanceDate !== todayStr;
-  const acctChanged   = state.openingBalanceAccountId !== config.accountId;
-  if (data.balance != null && (dayChanged || acctChanged || state.openingBalance == null)) {
-    state.openingBalance          = data.balance;
-    state.openingBalanceDate      = todayStr;
+  // Ask for the server's shared first observation. A new tab has no
+  // local authority to reset a daily loss to zero after a reload.
+  const todayStr = observedAt.slice(0, 10);
+  if (!state.unsettled && data.balance != null && state.openingBalance == null) {
+    state.openingBalanceDate = todayStr;
     state.openingBalanceAccountId = config.accountId;
-    console.log(`TaliTrade: Opening balance $${data.balance} set for ${config.accountId} on ${todayStr}`);
+    if (data.balance === config.accountSize) state.openingBalance = data.balance;
   }
 
   const alerts  = state.unsettled ? [] : checkRules(data, config);
@@ -625,6 +631,7 @@ async function pollOnce(config) {
       limit:       risk.limit, pct: Math.round(risk.pct * 100), applicable: true,
     } : (config.accountType && !config.isMaster ? { applicable: false } : null),
     dailyLoss: {
+      basis: 'first_observed_utc',
       used:      dailyUsed,
       remaining: dailyUsed != null && config.limits.dailyLoss > 0 ? config.limits.dailyLoss - dailyUsed : null,
       limit:     config.limits.dailyLoss,
@@ -661,6 +668,12 @@ async function pollOnce(config) {
       return;
     }
     const ack = await res.json().catch(() => ({}));
+    if (ack.stateAccepted && ack.account === config.accountId &&
+        ack.dailyBasis?.day === todayStr && Number.isFinite(ack.dailyBasis.balance) && !state.unsettled) {
+      state.openingBalance = ack.dailyBasis.balance;
+      state.openingBalanceAccountId = config.accountId;
+      state.openingBalanceDate = todayStr;
+    }
     if (!telegramUserId || !ack.telegramLinked) {
       console.warn(`TaliTrade: Telegram not linked for account ${config.accountId}; heartbeat sent without telegramUserId`);
     }

@@ -510,3 +510,24 @@ test('a close on the old account during a switch cannot set the new opening bala
   assert.deepEqual(x.payloads.map(p=>p.balance),[100000,null,50000])
   assert.equal(x.payloads[2].dailyLoss.used,0)
 })
+
+test('stale 100K readings never become the new 50K login by repetition', async () => {
+  const x = loadExtension(async()=>ok())
+  const page = (id, size, b) => '2-Step Phase 1 '+size+'K\nAccount '+id+'\nBalance '+b+'\nEquity '+b+'\nOpen Positions 0'
+  x.useAccountPage(page(1000001,100,100000))
+  await x.poll()
+  x.useAccountPage(page(1000001,50,50000))
+  await x.poll()
+  x.useAccountPage(page(1000002,50,99400))
+  for(let n=0;n<6;n++) await x.poll()
+  x.useAccountPage(page(1000002,50,48750))
+  await x.poll()
+  await x.poll()
+  for(const p of x.payloads.slice(1,-1)) {
+    assert.equal(p.balance,null)
+    assert.equal(p.closedTrades.length,0)
+    assert.equal(p.alerts.length,0)
+  }
+  assert.equal(x.payloads.at(-1).balance,48750)
+  assert.equal(x.payloads.at(-1).dailyLoss.used,null)
+})

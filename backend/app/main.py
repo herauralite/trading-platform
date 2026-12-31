@@ -3468,6 +3468,34 @@ def scraped_position_keys(rows, active):
     return keys, identifiable
 
 
+def shared_daily_estimate(data, prev, received):
+    """One first-observed UTC balance per owned connection. Caller holds lifecycle lock."""
+    day = received.date().isoformat()
+    ref = prev.get("_dailyBasis") or {}
+    if ref.get("day") != day:
+        ref = {}
+    daily = data.dailyLoss or {}
+    if daily.get("basis") != "first_observed_utc":
+        return data, ref
+    balance, limit = data.balance, daily.get("limit")
+    valid = balance is not None and math.isfinite(balance) and data.equity is not None and math.isfinite(data.equity)
+    if not ref and valid:
+        ref = {"day": day, "balance": balance}
+    used = max(0.0, ref["balance"] - balance) if valid else None
+    if type(limit) not in (float, int) or not 0 < limit <= 1e12:
+        limit = None
+    alerts = [a for a in data.alerts if a.get("type") != "daily_loss"]
+    ratio = used / limit if used is not None and limit else None
+    if ratio is not None and ratio >= .5:
+        level = "critical" if ratio >= .9 else "danger" if ratio >= .8 else "warn"
+        alerts.append({"type": "daily_loss", "level": level,
+                       "message": f"DAILY LOSS · {level.upper()}\nEstimated ${used:,.2f} of ${limit:,.2f}"})
+    measurement = dict(basis="first_observed_utc", used=used, limit=limit,
+                       remaining=limit-used if ratio is not None else None,
+                       pct=round(ratio*100) if ratio is not None else None)
+    return data.model_copy(update={"alerts": alerts, "dailyLoss": measurement}), ref
+
+
 @app.post("/extension/data")
 async def receive_extension_data(data: ExtensionData, principal: Principal = Depends(ingest_auth.require_ingest_principal)):
     account_id  = str(data.accountId or "").strip() or "unknown"
@@ -3498,6 +3526,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
                 """), {"uid": tg_uid, "key": compute_account_key("fundingpips_extension", tg_uid, account_id),
                        "receipt": received.isoformat(), "warning": warning})
             if current:
+                data, daily_basis = shared_daily_estimate(data, prev, received)
                 connector_account_payload = {"user_id": tg_uid, "connector_type": "fundingpips_extension", "broker_name": "fundingpips", "external_account_id": account_id, "display_label": data.accountLabel, "account_type": data.accountType, "account_size": data.accountSize, "account_size_source": data.accountSizeSource, "metadata": {"source": "legacy_extension", "latest_account_size_source": data.accountSizeSource, "latest_account_type_source": data.accountTypeSource}}
                 normalized_account = await upsert_trading_account(connector_account_payload, conn=conn)
                 contradictory = (data.hasPositions is False and (data.openPositionCount not in (None, 0) or data.positions)) or (
@@ -3563,6 +3592,7 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
                     ):
                         episodes.pop(kind)
                 heartbeat_view["_warningEpisodes"] = episodes
+                heartbeat_view["_dailyBasis"] = daily_basis
                 prior_time = observed_time(prev.get("timestamp"))
                 prior_receipt = observed_time(prev.get("received_at"))
                 discarded = prev.get("discardedFutureTimestamp")
@@ -3663,6 +3693,8 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
                       "closedTradesDelivered": delivered_closes,
                       "closedTradesDisabled": 0 if telegram_configured else len(data.closedTrades),
                       "rejected_closed_trades": rejected_closes}
+    if current and daily_basis and (data.dailyLoss or {}).get("basis") == "first_observed_utc":
+        acknowledgment["dailyBasis"] = daily_basis
     if undelivered_closes:
         return JSONResponse(status_code=503, content={**acknowledgment, "detail": "Telegram delivery failed; resend to retry", "retryable": True,
                                                       "undelivered_closed_trades": undelivered_closes,
@@ -3678,12 +3710,19 @@ async def log_trade(trade: TradeData, principal: Principal = Depends(ingest_auth
     payload = trade.dict()
     # 1.2 sent local-time scraper rows without an occurrence. After UTC
     # cutover even a single old tab could recreate the pre-migration key.
-    if trade.source == "scraper" and "closeOccurrence" not in trade.model_fields_set:
+    if ("closeOccurrence" not in trade.model_fields_set and
+            ("source" not in trade.model_fields_set or trade.source != "realtime")):
         raise HTTPException(409, "Update the FundingPips extension before importing history")
     if trade.closeOccurrence and (trade.source != "scraper" or not observed_time(trade.closedAt) or not trade.symbol or not trade.direction):
         raise HTTPException(422, "An occurrence needs a dated scraper trade")
     payload["accountId"] = await ingest_auth.authorize_account_write(principal.user_id, payload.get("accountId"))
-    persisted = await ingest_trade({"user_id": principal.user_id, "connector_type": "fundingpips_extension", "external_account_id": payload.get("accountId"), "account_type": payload.get("accountType"), "account_size": payload.get("accountSize"), "account_size_source": payload.get("accountSizeSource"), "symbol": payload.get("symbol"), "side": payload.get("direction"), "size": payload.get("volume"), "entry_price": payload.get("openPrice"), "exit_price": payload.get("closePrice"), "close_time": payload.get("closedAt"), "close_occurrence": trade.closeOccurrence, "pnl": payload.get("pnl"), "balance_after": payload.get("balanceAfter"), "equity_after": payload.get("equityAfter"), "daily_loss_used": payload.get("dailyLossUsed"), "daily_loss_limit": payload.get("dailyLossLimit"), "overall_loss_used": payload.get("overallLossUsed"), "overall_loss_limit": payload.get("overallLossLimit"), "source": payload.get("source") if payload.get("source") in ALLOWED_EXTENSION_TRADE_SOURCES else "scraper", "source_metadata": {"legacy_route": "/extension/trade"}})
+    from sqlalchemy.exc import DBAPIError
+    try:
+        persisted = await ingest_trade({"user_id": principal.user_id, "connector_type": "fundingpips_extension", "external_account_id": payload.get("accountId"), "account_type": payload.get("accountType"), "account_size": payload.get("accountSize"), "account_size_source": payload.get("accountSizeSource"), "symbol": payload.get("symbol"), "side": payload.get("direction"), "size": payload.get("volume"), "entry_price": payload.get("openPrice"), "exit_price": payload.get("closePrice"), "close_time": payload.get("closedAt"), "close_occurrence": trade.closeOccurrence, "pnl": payload.get("pnl"), "balance_after": payload.get("balanceAfter"), "equity_after": payload.get("equityAfter"), "daily_loss_used": payload.get("dailyLossUsed"), "daily_loss_limit": payload.get("dailyLossLimit"), "overall_loss_used": payload.get("overallLossUsed"), "overall_loss_limit": payload.get("overallLossLimit"), "source": payload.get("source") if payload.get("source") in ALLOWED_EXTENSION_TRADE_SOURCES else "scraper", "source_metadata": {"legacy_route": "/extension/trade"}})
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "PT409":
+            raise HTTPException(409, "History awaiting reconciliation") from None
+        raise
     return {"status": "ok", "persisted": persisted}
 
 
@@ -3734,7 +3773,7 @@ async def extension_status(principal: Principal = Depends(ingest_auth.require_in
         acct = account_data_store.get(aid)
         if not acct or acct.get("_owner") != principal.user_id:
             continue
-        entry = {k: v for k, v in acct.items() if k not in ("_owner", "discardedFutureTimestamp")}
+        entry = {k: v for k, v in acct.items() if k not in ("_owner", "discardedFutureTimestamp", "_warningEpisodes", "_dailyBasis")}
         age = account_age_seconds(acct)
         entry["freshness"] = {"accepted_observation_at": acct.get("timestamp"),
                               "accepted_received_at": acct.get("last_updated"),
