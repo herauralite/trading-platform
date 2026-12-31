@@ -81,13 +81,21 @@ function loadExtension(respond, options = {}) {
       sandbox.grid = {querySelectorAll: () => [row]}
       return vm.runInContext('getClosedPositionsRoot = () => grid; state.scrapeConfig = {accountSize:100000}; scrapeClosedPositionRows()', sandbox)
     },
-    useAccountPage: (text, header) => {
+    disabledSelector: (label) => {
+      sandbox.document.querySelectorAll = sel => label && sel.includes('disabled') ? [{innerText:label}] : []
+    },
+    useAccountPage: (text, header, owner=null) => {
       if (header) sandbox.document.querySelector = selector => selector === 'header' ? {innerText:header} : null
       sandbox.document.body.innerText = text
-      const panel = {innerText:text,getAttribute:()=>null}
+      const panel = {innerText:text,getAttribute:k=>k==='data-account-id'?owner:null}
       sandbox.document.createTreeWalker = () => {
         let next = {nodeValue:text,parentElement:panel}
         return {nextNode:()=>{const item=next;next=null;return item}}
+      }
+      if (options.liveRules) {
+        sandbox.realRules = realRules
+        sandbox.realEvents = realEvents
+        vm.runInContext('checkRules = realRules; detectTradeEvents = realEvents', sandbox)
       }
       sandbox.realDetect = realDetect
       sandbox.realExtract = realExtract
@@ -551,4 +559,55 @@ test('a loading account cannot publish the previous history or first balance', a
   x.useAccountPage('Loading account\n'+page(1000002))
   await x.poll()
   assert.equal(x.payloads.length,1)
+})
+
+function onePosition(login,balance,symbol) {
+  return '2-Step Phase 1 100K\nAccount '+login+'\nBalance '+balance+'\nEquity '+balance+'\nOpen Positions 1\n'+symbol+'\nBuy\n1\n42000\n0'
+}
+
+test('figures ahead of the login never charge the departing account', async () => {
+  const x=loadExtension(async()=>ok(),{liveRules:true})
+  x.useAccountPage(onePosition(1000001,100000,'US30'))
+  await x.poll()
+  x.useAccountPage(onePosition(1000001,94000,'XAUUSD'))
+  for(let n=0;n<6;n++) await x.poll()
+  for(const p of x.payloads.slice(1)){
+    assert.equal(p.balance,null)
+    assert.deepEqual(p.alerts,[])
+    assert.deepEqual(p.closedTrades,[])
+  }
+  x.useAccountPage(onePosition(1000002,94000,'XAUUSD'))
+  await x.poll()
+  await x.poll()
+  const last=x.payloads.at(-1)
+  assert.equal(last.accountId,'1000002')
+  assert.equal(last.balance,94000)
+  assert.deepEqual(last.closedTrades,[])
+  assert.deepEqual(last.alerts.map(a=>a.type),['overall_loss'])
+})
+
+test('disabled login and stale portfolio cannot set a basis on the next account',async()=>{
+  const x=loadExtension(async()=>ok(),{liveRules:true})
+  x.useAccountPage(onePosition(1000001,106000,'US30'))
+  await x.poll()
+  x.disabledSelector('DEMO 1000002')
+  x.useAccountPage(onePosition(1000002,106000,'US30'))
+  await x.poll()
+  assert.equal(x.payloads.length,1)
+  x.disabledSelector(null)
+  await x.poll()
+  await x.poll()
+  assert.equal(x.payloads.at(-1).balance,null)
+  x.useAccountPage(onePosition(1000002,100000,'XAUUSD'))
+  await x.poll()
+  assert.equal(x.payloads.at(-1).dailyLoss.used,0)
+})
+
+test('an explicitly account-bound full turnover can still report a close',async()=>{
+  const x=loadExtension(async()=>ok(),{liveRules:true})
+  for(const [b,s] of [[100000,'US30'],[99600,'XAUUSD']]){
+    x.useAccountPage(onePosition(1000001,b,s),null,'1000001')
+    await x.poll()
+  }
+  assert.deepEqual(x.sent(),[[],['US30']])
 })
