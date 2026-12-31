@@ -347,3 +347,17 @@ def test_two_errors_that_cancel_out(ctx, monkeypatch):      # noqa: F811
         rec, rows, wrong = await judged(j, w, fills=w.fills[1:], entries=w.entries[:1])
         print("gain and withdrawal of 500 both missing:", rec["status"], "| drawdown", rows["overall_drawdown"]["used"], rows["overall_drawdown"]["status"], "| true", w.drawdown)
     model(ctx, monkeypatch, scenario)
+
+
+def test_unpriced_older_fill_cannot_hide_a_missing_loss(ctx, monkeypatch):
+    async def scenario(j):
+        at = j.reset + timedelta(hours=1)
+        w = World(random.Random(1), j.now, j.reset, fills=0)
+        w.entries = [w.entries[0]]
+        w.fills = [Fill(n, n, at, D(v), D(0), D(0), D(v)) for n, v in (("a", "-3000"), ("b", "-2500"))]
+        w.fills.append(Fill("o", "o", at - timedelta(days=6), D(5), D(0), D(0), D(5)))
+        rec, rows, wrong = await judged(j, w, [w.fills[0], replace(w.fills[-1], net=None)])
+        assert rec["status"] == "incomplete" and rec["adds_up"] is False
+        assert rows["daily_loss"]["status"] == "unconfirmed"
+        assert not rows["daily_loss"]["alert_eligible"] and not wrong
+    model(ctx, monkeypatch, scenario)

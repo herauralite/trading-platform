@@ -886,7 +886,13 @@ def build(f: Facts, tz_name: str) -> dict:
     out["reconciliation"] = reconcile(f, cash_of(f, D((p.get("size") or {}).get("amount"))))
     if out["reconciliation"].get("fee_entries"):
         out["definitions"] = {**DEFINITIONS, "fee_entries": FEE_DEFINITION}
-    if out["reconciliation"]["status"] == "mismatch":
+    rec = out["reconciliation"]
+    # An unpriced trade can explain part of a difference but cannot prove
+    # the remainder. Keep the diagnostic incomplete and withhold confirmation.
+    unsafe_balance = rec["status"] == "mismatch" or (
+        rec["adds_up"] is False and "trades_without_result" in rec["gaps"]
+    )
+    if unsafe_balance:
         out["daily_pnl"].update(status="partial", coverage="gaps")
     if not f.setup_enabled:
         return out
@@ -903,7 +909,7 @@ def build(f: Facts, tz_name: str) -> dict:
             key = "daily_loss_higher"
         # Explicit on every row: only a verified, fresh daily reference can ever feed an alert.
         r.setdefault("alert_eligible", False)
-        if out["reconciliation"]["status"] == "mismatch" and (
+        if unsafe_balance and (
             r["id"] in ("daily_loss", "overall_drawdown") or r.get("kind") == "target"
         ) and r.get("status") not in ("unavailable", "unconfirmed") and not r.get("measurement_issue"):
             unconfirm(r, "Imported history does not match the broker balance. Check missing or duplicate entries.")
