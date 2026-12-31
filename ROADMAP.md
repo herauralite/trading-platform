@@ -181,6 +181,14 @@ Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
 **#371 backend corrections at `8dbf7be8`.** 181 local checks passed including all 52 independent cases. Session and pairing cutover requires explicit approval because it would sign users out and require extension re-pairing. Historical ownership resolution, independent re-review and compatible Telegram browser flow remain outstanding. Activation HOLD. No frontend, provider, production or live execution changes.
 
+### 2026-12-30 · Desktop and mobile replacement QA
+
+**Synthetic browser PASS for #375 at `54366cb0` against #365 at `47c86347`.** [QA-only draft #376](https://github.com/herauralite/trading-platform/pull/376) at `5d2df062` ran with intercepted responses and synthetic accounts. [Browser job and screenshot hashes](https://github.com/herauralite/trading-platform/actions/runs/52883588636/job/163718002406). Keep the QA branch unmerged.
+
+- Chromium and WebKit each tested 1440×900, 820×1180, 390×844 and 320×700. Home, Accounts and the replacement form matched the base screenshot bytes in all 24 comparisons. The new waiting and success dialogs fit at all eight browser/size combinations. No horizontal overflow detected.
+- All 24 replacement runs passed. Eight normal flows plus 16 phone cases covered lost acknowledgment, reopen, wrong account followed by manual recheck, paused success, status outage, deferral, cancellation and failure. Each submitted once. No synthetic key was found in the DOM or browser storage after completion.
+- This covers the simulated contract and emulated viewports only. Real backend integration, physical device keyboards and production acceptance remain unverified. No execution, merge or deployment authorized.
+
 ### 2026-12-30 · Revision 2.1 key replacement
 
 [Frontend draft #375](https://github.com/herauralite/trading-platform/pull/375) at `54366cb0` builds on #365 at `47c86347`. Fourteen synthetic Node scenarios passed with mocked requests and timers. Claude owns the asynchronous backend on #365 and an independent re-review of #372–374. See the [contract and verification handoff](docs/qa-evidence/2026-12-30-async-rotation.md). Keep the drafts separate. Integrated acceptance is pending. No live actions or production changes authorized.
