@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [raw, realtime, settled, regression16]
+        suite: [refresh, settled, raw, regression16]
     services:
       postgres:
         image: postgres:${{ matrix.suite == 'regression16' && '16' || '18' }}
@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 9398248bc4306b3d287cb716ec7a9fac232d7ece
+          ref: 53c5f729bbd5db03053c4a526799ab97ee3dd165
           path: candidate
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -54,6 +54,9 @@ jobs:
           case "$SUITE" in
             realtime) REAL_TIME=660 python -m pytest -vs --tb=short "$file" -k 'open_C2' ;;
             raw) python -m pytest -vs --tb=short "$file" -k 'not open_C2' ;;
+            refresh)
+              cp ../../qa/daily/refresh.py tests/refresh.py
+              python -m pytest -vs --tb=short -p tests.refresh "$file" -k 'not open_C2 and not five_real_processes' ;;
             settled)
               cp ../../qa/daily/settled.py tests/settled.py
               python -m pytest -vs --tb=short -p tests.settled "$file" -k 'not open_C2 and not five_real_processes' ;;
