@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 import httpx
+from httpx import ConnectError, ConnectTimeout, PoolTimeout
 from sqlalchemy import text
 
 from app.services import guardian_cards as cards, tris_guardian as tris
@@ -583,7 +584,7 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w):
             state.pop("busy", None)
             await _finish(bot,uid,key,_coverage_key(prefix,state))
         raise
-    except (bot.TelegramApiError, httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+    except (bot.TelegramApiError, ConnectError, ConnectTimeout, PoolTimeout) as exc:
         retry = not isinstance(exc, bot.TelegramApiError) or exc.error_code in (400,429,500,502,503,504)
         if retry and state["attempt"] < 3:
             state.pop("unknown", None)
