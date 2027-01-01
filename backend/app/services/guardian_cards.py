@@ -12,6 +12,8 @@ from PIL import Image, ImageDraw, ImageFont
 log = logging.getLogger(__name__)
 # Color, label, directive, default action, notification icon
 STYLES = {
+    "coverage_pause": ("#ffb347", "DAILY WARNINGS", "WARNINGS PAUSED", "Check your firm dashboard.", "⏸"),
+    "coverage_resume": ("#66c9ff", "DAILY WARNINGS", "WARNINGS RESUMED", "Daily tracking is back.", "🔔"),
     "stop": ("#ff554c", "RAPID RE-ENTRY", "STOP TRADING", "Step away. No new entries.", "🛑"),
     "loss": ("#ffad44", "LOSS RECORDED", "TAKE A BREAK", "Pause for 30 minutes.", "⏸"),
     "near": ("#ffb347", "DAILY LOSS", "SLOW DOWN", "Check your remaining room.", "⚠️"),
@@ -100,7 +102,7 @@ def render(notice):
         d.rounded_rectangle((858,207,982,235),radius=7,fill="white")
     else:
         d.ellipse((825,126,1015,316),fill=tint(.20),outline=accent,width=7)
-        if notice.kind=="loss":
+        if notice.kind in ("loss", "coverage_pause"):
             for a in (883,932):
                 d.rounded_rectangle((a,177,a+25,265),radius=6,fill=accent)
         elif notice.kind in ("near","risk"):
