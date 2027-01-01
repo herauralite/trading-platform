@@ -76,7 +76,7 @@ test('landing share metadata points at an actual 1200×630 PNG before any JavaSc
   assert.ok(meta('og:description').length > 20)
   const image = new URL(meta('og:image'))
   assert.equal(image.origin, 'https://www.talitrade.com')
-  assert.equal(image.pathname, '/og-image-frame06.png')
+  assert.equal(image.pathname, '/og-image-frame06-clean.png')
   assert.equal(image.search, '', 'the versioned image has a distinct static URL')
   assert.equal(meta('og:image:type'), 'image/png')
   assert.equal(meta('og:image:width'), '1200')
@@ -90,5 +90,5 @@ test('landing share metadata points at an actual 1200×630 PNG before any JavaSc
   assert.equal(png.readUInt32BE(20), 630)
   assert.ok(png.length < 1024 * 1024, 'preview is under 1 MiB')
   assert.equal(createHash('sha256').update(png).digest('hex'),
-    'aa32d6d48beb894f629c54d8657d90446c8a168c42b9effa969a2ea221fddd42', 'founder-approved Frame 06 bytes are unchanged')
+    '5a64d5834db71795aee2c63a4a1032bc76959b16217022f4e44bc389b97ea532', 'founder-approved clean Frame 06 bytes are unchanged')
 })
