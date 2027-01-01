@@ -388,8 +388,10 @@ function drawMotion(ctx,width,height,index,phase,strength,compact,direction){
   const tail=head-direction*(compact?45:80),lo=Math.max(left,Math.min(head,tail)),hi=Math.min(right,Math.max(head,tail));
   if(hi>lo){
    const g=ctx.createLinearGradient(lo,0,hi,0);
-   g.addColorStop(0,direction>0?'#b6a5e900':'#b6a5e930');
-   g.addColorStop(1,direction>0?'#b6a5e930':'#b6a5e900');
+   // Fade both edges, with the brightest point toward scroll direction.
+   g.addColorStop(0,'#b6a5e900');
+   g.addColorStop(direction>0?.72:.28,'#b6a5e91c');
+   g.addColorStop(1,'#b6a5e900');
    ctx.fillStyle=g;ctx.fillRect(lo,top,hi-lo,bottom-top);
   }
  }

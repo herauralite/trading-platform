@@ -125,3 +125,23 @@ test('Intelligence chart shares deterministic OHLC visuals and aligned annotatio
  }
  assert.deepEqual(capture(1,false).bodies.map(b=>b.color),capture(1,true).bodies.map(b=>b.color));
 });
+
+test('Intelligence scroll accent has soft edges in both directions',()=>{
+ const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),path=require('node:path');
+ const sandbox={};vm.createContext(sandbox);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/landing/scenes.js'),'utf8'),sandbox);
+ for(const compact of [false,true])for(const direction of [-1,1]){
+  const stops=[],bounds=[];
+  const c={globalAlpha:1,save(){},restore(){},translate(){},scale(){},
+   createLinearGradient(){return{addColorStop:(offset,color)=>stops.push([offset,color])}},
+   fillRect(...rect){bounds.push(rect)}
+  };
+  sandbox.TaliStory.drawMotion(c,compact?420:800,compact?475:610,4,.5,1,compact,direction);
+  assert.equal(stops.length,3);
+  assert.deepEqual(stops[0],[0,'#b6a5e900']);assert.deepEqual(stops[2],[1,'#b6a5e900']);
+  assert.equal(stops[1][0],direction>0?.72:.28);
+  assert.equal(bounds.length,1);
+  assert.ok(bounds[0][0]>=(compact?22:76));
+  assert.ok(bounds[0][0]+bounds[0][2]<=(compact?354:696));
+ }
+});
