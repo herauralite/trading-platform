@@ -1,6 +1,7 @@
 """P0 security regression tests: ingestion, extension and journal routes must be
 authenticated and scoped to accounts the caller owns."""
 import asyncio
+from datetime import datetime, timezone
 import os
 
 import httpx
@@ -51,16 +52,18 @@ def world(monkeypatch):
                 raise AccountOwnershipError("owned by someone else")
             existing.add(user_id)
 
-    async def upsert(payload):
+    from contextlib import nullcontext
+    monkeypatch.setattr(main_mod, "heartbeat_transaction", lambda *_: nullcontext((None, {}, [])))
+    async def upsert(payload, **kwargs):
         claim(payload.get("user_id"), payload.get("external_account_id"))
         w["writes"].append(("account", payload.get("user_id"), payload.get("external_account_id")))
         return {"id": 7, "external_account_id": payload.get("external_account_id"), "user_id": payload.get("user_id")}
 
-    async def snapshot(payload):
+    async def snapshot(payload, **kwargs):
         w["writes"].append(("snapshot", payload.get("user_id"), payload.get("external_account_id")))
         return True
 
-    async def position(payload):
+    async def position(payload, **kwargs):
         w["writes"].append(("position", payload.get("user_id"), payload.get("external_account_id")))
         return "US30|buy|na"
 
@@ -74,7 +77,7 @@ def world(monkeypatch):
     async def trade(payload):
         key = (payload.get("external_account_id"), payload.get("symbol"), payload.get("side"), str(payload.get("close_time")), payload.get("pnl"))
         duplicate = any(wr[0] == "trade" and wr[3] == key for wr in w["writes"])
-        if not duplicate:  # mirrors the UNIQUE(account_id, symbol, direction, closed_at, pnl) upsert
+        if not duplicate:  # mirrors the UNIQUE(account_id, symbol, direction, closed_at, pnl, close_occurrence) upsert
             w["writes"].append(("trade", payload.get("user_id"), payload.get("external_account_id"), key, payload.get("source")))
         return True
 
@@ -134,6 +137,12 @@ def world(monkeypatch):
         return {"account_id": acct_id, "eligible": False, "balance": acct.get("balance")}
 
     monkeypatch.setattr(main_mod, "send_telegram", tg)
+    from app.services import community_bot
+
+    async def deliver(uid, key, message, **kwargs):
+        await tg(message, chat_id=uid)
+        return True
+    monkeypatch.setattr(community_bot, "deliver", deliver)
 
     async def persist_hb(**kwargs):
         w["writes"].append(("heartbeat", kwargs["user_id"], kwargs["trading_account_id"]))
@@ -159,13 +168,13 @@ def call(method, path, *, headers=None, json=None, content=None):
 
 
 def heartbeat(account=ALICE_ACCT, **extra):
-    return {"accountId": account, "accountType": "2_step_master", "accountSize": 10000, "balance": 10100, "equity": 10090,
+    return {"accountId": account, "timestamp": datetime.now(timezone.utc).isoformat(), "accountType": "2_step_master", "accountSize": 10000, "balance": 10100, "equity": 10090,
             "positions": [{"symbol": "US30", "side": "buy"}], "hasPositions": True, "alerts": [], "closedTrades": [], **extra}
 
 
 def trade(account=ALICE_ACCT, **extra):
     return {"accountId": account, "accountSize": 10000, "symbol": "US30", "direction": "buy", "pnl": 25,
-            "closedAt": "2026-04-16T10:00:00Z", "source": "scraper", **extra}
+            "closedAt": "2026-04-16T10:00:00Z", "closeOccurrence": 0, "source": "scraper", **extra}
 
 
 WRITE_ROUTES = [
@@ -388,7 +397,7 @@ def test_trade_upsert_keeps_its_database_dedupe_and_owner_guard():
     import inspect
     from app.services import connector_ingest as ci
 
-    assert "ON CONFLICT (account_id, symbol, direction, closed_at, pnl)" in inspect.getsource(ci.ingest_trade)
+    assert "ON CONFLICT (account_id, symbol, direction, closed_at, pnl, close_occurrence)" in inspect.getsource(ci.ingest_trade)
     upsert_sql = inspect.getsource(ci._upsert_trading_account_row)
     assert "user_id = COALESCE(trading_accounts.user_id, EXCLUDED.user_id)" in upsert_sql  # owner never overwritten
     assert "AccountOwnershipError" in upsert_sql
