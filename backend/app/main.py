@@ -107,6 +107,8 @@ from app.core import config_check
 from app.core import auth_rate_limit
 from app.core import telegram_webapp_auth
 from app.core.auth_session import (
+    INVITES,
+    invitation_version,
     DEFAULT_SESSION_TTL_SECONDS,
     create_session_token,
     decode_session_token,
@@ -1874,6 +1876,7 @@ async def telegram_login(data: TelegramAuthData):
     if not is_valid:
         logger.warning("Telegram login rejected: reason=%s", reason)
         return JSONResponse(status_code=401, content={"detail": "Invalid Telegram auth data", "reason": reason, "hint": "Check bot username, bot token, and BotFather login domain for www.talitrade.com"})
+    invitation_version(str(data.id))
     # A signed widget login is single-use across workers. Keep its receipt separate
     # from Mini App launches and store no raw Telegram fields.
     digest = hashlib.sha256(b"tali-widget-auth\0" + data.hash.encode()).hexdigest()
@@ -1899,6 +1902,7 @@ async def telegram_login_webapp(data: TelegramWebAppAuthData):
         if not discipline_routes.is_single_founder(launch.user_id):
             return JSONResponse(status_code=403, headers=no_store,
                                 content={"reason": "webapp_unavailable"})
+        invitation_version(str(launch.user_id))
         if not await telegram_webapp_auth.claim_once(launch):
             raise telegram_webapp_auth.InitDataRejected("replayed")
     except telegram_webapp_auth.InitDataRejected as exc:
@@ -1919,6 +1923,9 @@ async def telegram_login_webapp(data: TelegramWebAppAuthData):
 
 @app.post("/auth/telegram/oidc", dependencies=[Depends(auth_rate_limit.per_address(auth_rate_limit.AUTH_LOGIN))])
 async def telegram_login_oidc(data: TelegramOidcAuthData):
+    # Legacy OIDC subjects are not verified Telegram IDs.
+    if INVITES in os.environ:
+        raise HTTPException(status_code=403, detail="Workspace access unavailable")
     if not telegram_oidc_enabled():
         return JSONResponse(status_code=400, content={"detail": "Telegram OIDC not enabled", "reason": "oidc_not_enabled"})
     try:

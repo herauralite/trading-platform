@@ -1,0 +1,8 @@
+# Core web session admission · HOLD
+
+This candidate adds an optional restriction on Telegram workspace sessions. It grants no new privileges. No environment was configured. Never commit actual rosters.
+
+1. Before admitting someone, verify the invitation and record adult US residency confirmation, identity, accepted Terms version and timestamp in a restricted register. The server checks membership only. Keep supporting material minimal.
+2. In isolation, supply TALITRADE_CORE_INVITATIONS as comma-separated Telegram numeric ID and grant version pairs such as `11:1,22:1` (synthetic). Use positive integers. Present but blank or malformed denies everyone. **Unset retains existing access and does not enforce invitations.** Keep OIDC off. This mode refuses that login path and retains the separate Mini App founder restriction.
+3. Test a permitted and excluded synthetic user. Recheck every instance after a change. Removal applies to subsequent bearer validation on updated instances. Increment the individual's version on every re-invitation and never reuse it. Drain old processes and streams. Missing configuration on even one instance, rolling overlap, or reverting to older code can reopen access. Block ingress before rollback and wait out old sessions. Do not remove the variable as a kill switch.
+4. This does not revoke extension tokens, bot access, background sync or already-open streams. Handle those separately before declaring offboarding complete. Test these paths independently and keep member release on hold until every enabled channel is accounted for. Public pages and waitlist remain separate. No automatic acceptance capture or age verification is claimed.
