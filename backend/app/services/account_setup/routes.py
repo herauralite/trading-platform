@@ -54,6 +54,8 @@ async def read_profile(connection_id: int, response: Response, principal: Princi
     _private(response)
     if not is_single_founder(principal.user_id):
         out["detected"].pop("platform_host", None)
+        if config.program_member(principal.user_id):
+            out["program_access"] = True
     return out
 
 
@@ -67,7 +69,8 @@ async def save_profile(connection_id: int, body: schemas.SaveBody, response: Res
         raise HTTPException(status_code=422, detail={"message": "These answers could not be saved.",
                                                      "fields": sorted({".".join(str(p) for p in e["loc"]) for e in exc.errors()})}) from None
     lower = profile.firmRules and profile.firmRules.overallRef == "lower"
-    if (profile.trial or profile.preset or profile.programChoice or lower) and not is_single_founder(principal.user_id):
+    if ((profile.trial or profile.preset or profile.programChoice or lower)
+            and not is_single_founder(principal.user_id) and not config.program_member(principal.user_id)):
         raise HTTPException(422, "Unsupported account rules")
     if lower and profile.firmRules.overallMode != "static":
         raise HTTPException(422, "Both observations require a fixed floor")

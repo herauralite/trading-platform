@@ -4309,8 +4309,8 @@ async function beginProfile(key,linked,reconnected=false,chosen='',fillLimits=fa
     return;
   }
   const profile=record.profile&&typeof record.profile==='object'?record.profile:null;
-  const ctx={key,path,card,detected:record.detected,profile,version:record.version,currentFlow,token,lead};
-  if(!ownerAccess&&(profile?.type==='trial'||profile?.preset||profile?.programChoice||profile?.firmRules?.overallRef==='lower'||profile?.draft?.ref==='lower'||profile?.draft?.program||profile?.draft?.model)){
+  const ctx={key,path,card,programAccess:ownerAccess||record.program_access===true,detected:record.detected,profile,version:record.version,currentFlow,token,lead};
+  if(!ctx.programAccess&&(profile?.type==='trial'||profile?.preset||profile?.programChoice||profile?.firmRules?.overallRef==='lower'||profile?.draft?.ref==='lower'||profile?.draft?.program||profile?.draft?.model)){
     done('These rules need the original account permissions to edit. Your saved settings are unchanged.');return;
   }
   if(profile?.type==='trial'){openTrial(ctx);return;}
@@ -4642,7 +4642,7 @@ function runSetupFlow(ctx,{edit=false}={}){
       if(pr.daily.length>1&&v.stage&&v.stage!=='funded')h+='<fieldset><legend>Daily loss limit you chose at checkout</legend><div class="chips">'+pr.daily.map(d=>chip('data-variant="daily_'+d+'"',d+'%',v.variant==='daily_'+d)).join('')+'</div></fieldset>';
       h+='<p class="presetSource small muted"><a href="'+esc(pr.source)+'" target="_blank" rel="noopener noreferrer">FundingPips rules ↗</a> · checked '+esc(new Date(fp.checked+'T12:00:00Z').toLocaleDateString('en-US',{day:'numeric',month:'short',year:'numeric'}))+'.</p>';
     }
-    if(!ownerAccess)h='<p class="small muted">Enter the rules shown in your firm’s dashboard.</p>';
+    if(!ctx.programAccess)h='<p class="small muted">Enter the rules shown in your firm’s dashboard.</p>';
     if(!pr&&!program&&!waitingForModel()){
       const choices=(label,key,items)=>'<fieldset><legend>'+label+'</legend><div class="chips">'+
         items.map(([n,t])=>chip('data-pick="'+key+'" data-answer="'+n+'"',t,v[key]===n)).join('')+'</div></fieldset>';
@@ -4700,7 +4700,7 @@ function runSetupFlow(ctx,{edit=false}={}){
   function setValues(next){for(const k of S.fields)if(k in next)input(k).value=next[k]??'';}
   function suggestClock(){
     const v=collect(),clock=firmClock(v,ctx);
-    if(!ownerAccess)return;
+    if(!ctx.programAccess)return;
     const firm=firmFromBroker(card.broker_name);
     if(card.status!=='active'||!card.masked_login||card.masked_login!==ctx.detected?.masked_login||
        card.currency!=='USD'||ctx.detected.currency!==card.currency||firm!==firmFromBroker(ctx.detected.broker))return;
@@ -4754,7 +4754,7 @@ function runSetupFlow(ctx,{edit=false}={}){
   const initial=S.values(ctx.profile,card.currency);
   // Suggest the firm from the broker's reported name or host. Shown as a suggestion the trader can change.
   const suggestion=S.firmSuggestion(card,ctx.detected),hinted=suggestion.firm;
-  if(!ownerAccess)Object.assign(initial,{firm:'',program:'',variant:''});
+  if(!ctx.programAccess)Object.assign(initial,{firm:'',program:'',variant:''});
   else if(!initial.firm&&hinted&&!ctx.profile)initial.firm=hinted;
   const draftCustom=ctx.profile?.status==='in_progress'&&ctx.profile.draft?.customRules===true;
   let customSize=false;
@@ -4774,7 +4774,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     if(step===1)showClock();
     const dynamic=value('firm')==='e8'&&value('program').startsWith('e8One');
     if(dynamic){input('mode').value='';input('ref').value=''}
-    input('ref').querySelector('[value="lower"]').disabled=!ownerAccess||value('mode')!=='static';
+    input('ref').querySelector('[value="lower"]').disabled=!ctx.programAccess||value('mode')!=='static';
     panels.forEach((panel,j)=>{
       panel.hidden=j!==step;
       for(const el of panel.querySelectorAll('label > input,label > select')){
@@ -5005,7 +5005,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     const confirm=flow.elements.namedItem('confirmRules');
     if(!confirm?.checked){error.textContent=S.unverified(v).length?'Confirm that these percentages match your firm’s rules.':'Confirm that these limits and the reset basis match your firm’s rules.';confirm?.focus();return}
     let profile;try{profile=S.profile(v,card.currency,ctx.profile)}catch{error.textContent='Some details are missing. Use Edit to complete them.';return}
-    if(!ownerAccess&&(profile.preset||profile.programChoice||profile.firmRules?.overallRef==='lower')){
+    if(!ctx.programAccess&&(profile.preset||profile.programChoice||profile.firmRules?.overallRef==='lower')){
       error.textContent='This option is unavailable. Review your manual rules.';return;
     }
     if(ctx.profile?.programChoice&&!profile.programChoice&&!profile.preset){
