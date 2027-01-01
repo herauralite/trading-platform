@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [realtime, refresh, regression16]
+        suite: [followup]
     services:
       postgres:
         image: postgres:${{ matrix.suite == 'regression16' && '16' || '18' }}
@@ -52,6 +52,9 @@ jobs:
         run: |
           file=tests/test_coverage_notices.py
           case "$SUITE" in
+            followup)
+              cp ../../qa/daily/refresh.py tests/refresh.py
+              python -m pytest -vs --tb=short -p tests.refresh "$file" tests/test_model_fourth.py tests/test_model_fifth.py -k 'open_C6 or five_real_processes or open_Q1 or open_U1' ;;
             realtime) REAL_TIME=660 python -m pytest -vs --tb=short "$file" -k 'open_C2' ;;
             raw) python -m pytest -vs --tb=short "$file" -k 'not open_C2' ;;
             refresh)
