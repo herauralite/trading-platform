@@ -164,6 +164,18 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2027-01-01 Pacific · Founding-member policies and session access · HOLD
+
+Codex · Owner confirmed invited US adults 18+ only. No launch, merge, roster, configuration, production, payment, Pro or execution change. #397 `284916e1` and QA #399 `42fb3ce4` remain unchanged. Review the following stack separately above #401. Earlier independent review does not cover it.
+
+- [#402](https://github.com/herauralite/trading-platform/pull/402) `19119808` reduces identity, account, P&L and exception detail in selected logs and rejects absent or mismatched OIDC nonces. This does not establish server-side nonce binding or resolve all identity concerns. Keep OIDC disabled. Audit remaining logs and service retention independently.
+- [#403](https://github.com/herauralite/trading-platform/pull/403) `4d24278b` adds linked draft Terms and Privacy pages, plus a publication and incident checklist in `docs/qa-evidence/core-policy-publication.md`. Static checks passed for links, section targets, eligibility, tracking exclusions and warnings. No effective date or policy approval. Confirm the operator, publishable contact, free beta terms, actual retention and transfers, request handling, counsel review, acceptance record and version before release.
+- [#404](https://github.com/herauralite/trading-platform/pull/404) `fd80e569` adds optional Telegram session admission. A local isolated replay checked 100 synthetic identities, each removed and re-invited at a new version against all 100 previous sessions. All 20,000 validations matched expectations. This is a decoder test, not end-to-end offboarding. Unset configuration preserves previous access. A configured empty or malformed roster denies all. Check every instance, drain active streams and separately revoke extension, sync and bot access. No automatic age, residency or assent verification.
+
+Hosted checks passed 4/4, 5/5 and 4/4 respectively. PostgreSQL tests passed [1,481](https://github.com/herauralite/trading-platform/actions/runs/53209313293), [1,481](https://github.com/herauralite/trading-platform/actions/runs/53210663960) and [1,497](https://github.com/herauralite/trading-platform/actions/runs/53209968310), with two skips each. Counts overlap. The first #403 head twice failed an immediate cached-history assertion after a card detached. The last commit changes tests only, retaining the assertion with a bounded wait for independent expiry. [Built policy checks](https://github.com/herauralite/trading-platform/actions/runs/53210663966) passed navigation and overflow in intercepted Chromium and WebKit at 1280, 820, 390 and 320 px. #404 is based on the earlier #403 head before that test-only edit. No combined sign-off.
+
+Owner and operations still need a monitored support path, an isolated deletion and restore rehearsal covering post-backup changes, historical credential evidence and the acceptance items below. Require separate review of changes and re-test the exact approved tree. CI does not authorize deployment or invitations.
+
 ### 2027-01-01 Pacific · Core acceptance outside the review branches · HOLD
 
 Codex · #397 `284916e1` and #399 `42fb3ce4` remain frozen for independent re-review. [QA #400](https://github.com/herauralite/trading-platform/actions/runs/53207357287) `7f460388` adds only isolated checks to #397. Never merge QA branches.
