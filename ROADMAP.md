@@ -164,6 +164,19 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2027-01-01 Pacific · Core acceptance outside the review branches · HOLD
+
+Codex · #397 `284916e1` and #399 `42fb3ce4` remain frozen for independent re-review. [QA #400](https://github.com/herauralite/trading-platform/actions/runs/53207357287) `7f460388` adds only isolated checks to #397. Never merge QA branches.
+
+- PostgreSQL 18 / Python 3.13 passed the two previously skipped cases in separate fixtures, including private bot report isolation and strict TLS rejection, plus 33 Telegram authentication checks.
+- Intercepted daily dispatch passed with two synthetic accounts and an outsider. Checked simultaneous claims, pool reconnection, defaults, opt-out, re-enrollment, roster removal, mismatched reset pairs and no personal or advisory fallback. This starts with synthetic decisions. It does not establish real thresholds or delivery.
+- WebKit passed the #399 member fixture at 1440, 820 and 390 pixels including a failed Review check, journal, revocation, switch, recovery and logout. Session and account fixtures remain synthetic. Physical phones and live authentication are open.
+- A logical backup of two synthetic journals restored into another disposable database. Previous code at `818709f7` denied member access and preserved both rows. The candidate read back both private answers at revision 1. This does not test provider rollback, backup age, physical restore or concurrent post-backup writes.
+
+[Draft #401](https://github.com/herauralite/trading-platform/actions/runs/53207561477) `081accc3` adapts the #381 consent rehearsal on top of #397. A repeated signup on #397 could silently undo /stop. Only an initial explicit boolean opt-in without an existing bot preference can subscribe in #401. The test covers concurrent signup and /stop, later explicit /alerts, and username privacy. All four checks green, 1,472 passed and two skipped on PG16. This change is absent from #397. Require separate review, re-pin and test the final tree before launch.
+
+Release checks still open include independent review, candidate selection, real sign-in and account reconciliation, daily reset and phone delivery, physical devices, dated historical credential evidence, operational recovery and approval. Source audit found Privacy and support links but no Terms route. #231 needs owner decisions on operator, age and territory, post-closure retention, liability, jurisdiction and contact details. Do not publish placeholders. Keep #396 separate. No Pro, execution, payment or production changes.
+
 ### 2027-01-01 Pacific · Core member fixes · Isolated pass, release HOLD
 
 Codex updated [#397](https://github.com/herauralite/trading-platform/pull/397) `284916e171e6c516457bec522d0e2ab48c48391c` directly after independent review of c606876f. The earlier component PRs remain historical inputs. Do not merge them in addition to the candidate. All five checks passed. [PostgreSQL 16](https://github.com/herauralite/trading-platform/actions/runs/53204987231) passed 1,471, skipping the private bot DB and Python 3.13 TLS cases. The Telegram test creates signed input at test time.
