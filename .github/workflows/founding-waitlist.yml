@@ -1,0 +1,40 @@
+name: Isolated founding waitlist rehearsal
+on:
+  pull_request:
+    paths: ['qa/founding/**', '.github/workflows/founding-waitlist.yml']
+permissions:
+  contents: read
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r backend/requirements.txt pytest pytest-asyncio aiosqlite
+      - name: Apply only to disposable checkout and exercise synthetic signups
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost/test_db
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/talitrade_test
+          SECRET_KEY: synthetic-ci-only
+          TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED: 'false'
+          TALITRADE_GUARDIAN_PRO_HALT: 'true'
+        run: |
+          git apply --check qa/founding/consent.patch
+          git apply qa/founding/consent.patch
+          cp qa/founding/test_founding_waitlist.py backend/tests/
+          cd backend
+          python -m pytest -q -rs --tb=short tests/test_founding_waitlist.py
+          python -m pytest -q -rs --tb=short -k 'community_bot or waitlist or leaderboard or bot_mobile or telegram_alert'
