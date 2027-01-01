@@ -493,7 +493,16 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w, *, statu
             or report.get("features", {}).get("firm_reset") is not True):
         return
     row = next((r for r in report["rows"] if r["id"] == "daily_loss"), None)
-    if not row or row.get("counted_from") != "sod_higher":
+    if not row:
+        return
+    # A missing reset exits daily_loss_row before counted_from is set.
+    # The saved rule still identifies the pilot. It can justify a pause
+    # only, never a recovery or a monetary warning.
+    missing_reset = row.get("measurement_issue") == "reset_missing"
+    if missing_reset:
+        if w is not None or (row.get("entered") or {}).get("base") != "sod_higher":
+            return
+    elif row.get("counted_from") != "sod_higher":
         return
     if w and (w.source != "verified" or w.equity_at != sample):
         return

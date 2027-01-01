@@ -203,6 +203,26 @@ def test_coverage_transition_claims(ctx, monkeypatch):
         await scan(True)
         assert len(sent)==5 and sent[-1][1]=="coverage_resume"
 
+        # Losing the reset removes the derived basis from the progress row.
+        row = report["rows"][0]
+        row.update(counted_from=None, measurement_issue="reset_missing", entered={"base":"sod_balance"})
+        await scan()
+        await refresh()
+        await scan()
+        assert len(sent)==5
+        row["entered"]["base"]="sod_higher"
+        await scan()
+        await refresh()
+        await scan()
+        await scan()
+        assert len(sent)==6 and sent[-1][1]=="coverage_pause"
+        await scan(True)
+        assert len(sent)==6
+        row.update(counted_from="sod_higher", measurement_issue=None)
+        await scan(True)
+        await scan(True)
+        assert len(sent)==7 and sent[-1][1]=="coverage_resume"
+
     async def rotate(ctx,cid):
         async with ctx.db.begin() as db:
             return await db.scalar(text("UPDATE mtapi_connections SET generation=generation+1 WHERE id=:id RETURNING generation"), {"id":cid})
