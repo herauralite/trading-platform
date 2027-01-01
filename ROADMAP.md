@@ -164,6 +164,16 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2027-01-01 Pacific · Combined core acceptance · Release HOLD
+
+Codex · [#397](https://github.com/herauralite/trading-platform/pull/397) `c606876fe2310c30894733d5169941e8f958ed5a` combines main `818709f7` with #373 `278492b7`, #390 `a90917ed` and #393 `5b7facd0`. Verified 21 source blobs plus seven account setup changes in the shared Review workspace. Five hosted workflows passed. [PostgreSQL 16](https://github.com/herauralite/trading-platform/actions/runs/53147406023) passed 1,469 with the private bot database and Python 3.13 TLS checks skipped.
+
+[QA #398](https://github.com/herauralite/trading-platform/actions/runs/53147750633) `6b4c56f2` passed 24 checks including real Review routes on disposable PostgreSQL 18, synthetic sessions, stubbed profile storage and account snapshots. Chromium at 1440, 820 and 390 pixels covered both permissions independently, founder denial, saved routine and journal, revocation, account switching, offline recovery and sign-out. First rehearsal missed the third synthetic user row. The follow-up updated QA only. [Notice replay](https://github.com/herauralite/trading-platform/actions/runs/53147750635) passed 17 checks including refused keys, repeated /alerts and simulated connection and 502 failures for 10, 30 and 90 seconds.
+
+All six final QA workflows passed. Separate PG16 replay passed 1,465 with six skips including four pooler cases covered in candidate CI. [Earlier 697-second replay](https://github.com/herauralite/trading-platform/actions/runs/53147535510/job/164579083033) failed one collection-time Telegram fixture at test_telegram_webapp_auth.py:228. It received HTTP 401 stale instead of 401 identity. The 590-second rerun passed unchanged. Track the timing sensitivity separately.
+
+Independent review pending. Standard Telegram alerts still accept one ID or global rollout. Never widen to all for a named cohort. Verify actual sign-in, link and reconciliation, reset and delivery before activation. Keep #396 separate until real ownership evidence and coverage are verified. No deployment, production changes, Pro implementation changes or execution activation.
+
 ### 2027-01-01 Pacific · Member and notification rehearsal · Launch HOLD
 
 Codex · [#395](https://github.com/herauralite/trading-platform/actions/runs/53140030881) `47ec089c` combined #393 `5b7facd0` with #373 `278492b7` by overlaying the changed backend files in isolated CI. PostgreSQL 18 passed 1,454, skipping four pooler tests, the private bot database and the Python 3.13 TLS case. Selected independent probes replayed by the author passed 17/17. Includes refused credentials, clearing the reset, repeated /alerts and intercepted 502 and connection outages lasting 10, 30 and 90 seconds. No actual delivery or independent approval. Earlier QA failures included a test fixture inheriting the emergency halt and a real missing-reset notice omission. Separate jobs now isolate the fixture, and #373 checks the saved daily basis for pauses only.
