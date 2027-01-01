@@ -26,5 +26,5 @@ jobs:
         run: npm ci && npm run build && node revision-2-1/rehearse-cutover.mjs
       - run: |
           pip install playwright==1.51.0
-          python -m playwright install --with-deps chromium
+          google-chrome --version
           python qa/member/browser.py

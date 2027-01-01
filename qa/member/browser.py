@@ -77,8 +77,14 @@ def run(browser,w,h):
         def click(sel):
             el=p.locator(sel+':visible').first
             el.tap() if mobile else el.click()
+        def until(expression,arg=None):
+            for _ in range(90):
+                if p.evaluate(expression,arg):
+                    return
+                p.wait_for_timeout(100)
+            raise AssertionError((expression,p.locator("body").inner_text()[:260]))
         def ready():
-            p.wait_for_function("workspaceAccepted && !workspaceBusy && accounts.length===2 && !ownerAccess")
+            until("workspaceAccepted && !workspaceBusy && accounts.length===2 && !ownerAccess")
         def check(name):
             p.wait_for_timeout(300)
             assert p.locator('#main').inner_text().strip(),name
@@ -91,7 +97,7 @@ def run(browser,w,h):
             assert not p.locator('[data-page=discipline]:visible').count()
             for name in ['accounts','trade','learn','home']:
                 click('[data-page="'+name+'"]')
-                p.wait_for_function("expected=>page===expected",arg=name)
+                until("expected=>page===expected",arg=name)
                 check(name)
             click('[data-open=switch]')
             new=p.locator('[data-select][aria-pressed=false]:visible').first
@@ -102,22 +108,25 @@ def run(browser,w,h):
             assert p.evaluate("current().balance")==10000*int(key.split(':')[-1])
             check("switch")
             click('[data-page=guardian]')
-            p.wait_for_function("page==='guardian'")
+            until("page==='guardian'")
             check("Risk Center")
-            p.wait_for_function("current().freshness==='fresh'")
+            until("current().freshness==='fresh'")
             generation=state["snapshots"]
             context.set_offline(True)
-            p.wait_for_function("current().freshness==='delayed'")
+            until("current().freshness==='delayed'")
             context.set_offline(False)
             ready()
-            p.wait_for_function("current().freshness==='fresh'")
+            until("current().freshness==='fresh'")
             assert state["snapshots"]>generation and p.evaluate("current().id")==key
             click('[data-open=profile]')
             click('[data-sign-out]')
-            p.wait_for_function("!workspaceAccepted && accounts.length===0 && !storedToken()")
+            until("!workspaceAccepted && accounts.length===0 && !storedToken()")
             assert "TEST-" not in p.locator('body').inner_text()
             assert not errors,errors
             print(w,"PASS ordinary member, switch, recovery, sign-out")
+        except Exception:
+            print(p.locator('body').inner_text()[:290],flush=True)
+            raise
         finally:
             print(w,"errors",errors,"state",state,flush=True)
             context.close()
@@ -126,7 +135,7 @@ if __name__=="__main__":
     import traceback
     failures=0
     with sync_playwright() as pw:
-        browser=pw.chromium.launch(args=["--host-resolver-rules=MAP * ~NOTFOUND","--disable-background-networking"])
+        browser=pw.chromium.launch(channel="chrome",args=["--host-resolver-rules=MAP * ~NOTFOUND","--disable-background-networking"])
         for w,h in [(1440,900),(390,844)]:
             try:
                 run(browser,w,h)
