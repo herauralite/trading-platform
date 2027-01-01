@@ -16,3 +16,11 @@ def second_read(monkeypatch, request):
         return result + await original(self,max(1,times-1))
 
     monkeypatch.setattr(telegram,"scan",refreshed)
+    # These two tests call the alert loop directly instead of using scan.
+    if request.node.name in ("test_five_real_processes","test_open_C6_the_process_ends_between_the_claim_and_the_send"):
+        bad = request.module.bad
+        async def twice(j):
+            await bad(j)
+            await request.module.limits.check()
+            return await bad(j)
+        monkeypatch.setattr(request.module,"bad",twice)
