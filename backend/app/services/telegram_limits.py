@@ -472,8 +472,17 @@ def _lasting_gap(state, observed, sample, trades, ledger, grace):
     data outage. Re-reading the same snapshot is not another sync.
     """
     since = state.setdefault("since", observed)
-    return (all(t and since < t.timestamp() <= observed for t in (sample, trades, ledger))
-            or observed - since >= grace)
+    # A timestamp can already prove a long outage when a worker restarts.
+    # Missing timestamps have no age, so those still need the local grace.
+    readings = (sample, trades, ledger)
+    if observed - since >= grace or any(t and observed - t.timestamp() >= grace for t in readings):
+        return True
+    # A new trade may have closed just as history caught up. The first
+    # aligned disagreement starts confirmation, never finishes it.
+    if not all(t and t.timestamp() <= observed for t in readings) or min(trades, ledger) < sample:
+        return False
+    aligned = state.setdefault("aligned", observed)
+    return all(t.timestamp() > aligned for t in readings)
 
 
 async def coverage_notice(bot, uid, cid, generation, report, sample, w):
@@ -526,6 +535,7 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w):
         state["seen"] = observed
         if not paused:
             state.pop("since", None)
+            state.pop("aligned", None)
         ready = not paused or _lasting_gap(state, observed, sample, trades, ledger, max(300, 2*interval+60))
         send = False
         if paused == state.get("told", False):
@@ -589,7 +599,10 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w):
         if retry and state["attempt"] < 3:
             state.pop("unknown", None)
             state.pop("busy", None)
-            state["retry"] = datetime.now(timezone.utc).timestamp() + max(
+            # Compare deadlines on the same database clock on every worker.
+            async with bot.engine.connect() as conn:
+                refused = await conn.scalar(text("SELECT clock_timestamp()"))
+            state["retry"] = refused.timestamp() + max(
                 2**state["attempt"], getattr(exc,"retry_after",None) or 0)
             await _finish(bot,uid,key,_coverage_key(prefix,state))
         raise

@@ -152,3 +152,18 @@ def test_outage_grace():
     assert not limits._lasting_gap(state,t,start,start,start,300)
     assert not limits._lasting_gap(state,t+299,None,start,start,300)
     assert limits._lasting_gap(state,t+300,None,start,start,300)
+
+    for stale in range(3):
+        stamps = [start]*3
+        stamps[stale] = start - timedelta(minutes=20)
+        assert limits._lasting_gap({},t,*stamps,300)
+    assert not limits._lasting_gap({},t,None,None,None,300)
+
+    # History catches up between closes. The next trade can still be
+    # missing from the new balance or from the history, in either order.
+    ts = lambda n: start + timedelta(seconds=n)
+    state = {}
+    assert not limits._lasting_gap(state,t+60,ts(59),start,start,300)
+    assert not limits._lasting_gap(state,t+125,ts(119),ts(123),ts(124),300)
+    assert not limits._lasting_gap(state,t+245,ts(244),ts(239),ts(240),300)
+    assert limits._lasting_gap(state,t+247,ts(244),ts(245),ts(246),300)
