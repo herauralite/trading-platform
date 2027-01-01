@@ -1,6 +1,7 @@
 """Account-only notices. No trading, bot registration or market subscription changes."""
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import re
@@ -460,53 +461,142 @@ async def send_event(uid, key):
         await cards.send(bot,client,uid,notice)
 
 
+def _coverage_key(prefix, state):
+    return prefix + json.dumps(state, sort_keys=True, separators=(",", ":"))
+
+
+def _lasting_gap(state, observed, sample, trades, ledger, grace):
+    """One scan cannot distinguish a loss of coverage from a normal close.
+    Require a subsequent balance and both history reads, or a sustained
+    data outage. Re-reading the same snapshot is not another sync.
+    """
+    since = state.setdefault("since", observed)
+    return (all(t and since < t.timestamp() <= observed for t in (sample, trades, ledger))
+            or observed - since >= grace)
+
+
 async def coverage_notice(bot, uid, cid, generation, report, sample, w):
-    """Only notify the verified daily pilot. Claim each transition before I/O."""
     if (not running(uid) or not config.firm_reset_enabled(cid, uid)
             or report.get("connection_id") != cid or report.get("setup") != "saved"
-            or sample is None):
+            or report.get("features", {}).get("firm_reset") is not True):
         return
-    row, = [r for r in report["rows"] if r["id"] == "daily_loss"]
-    paused = (not w and row.get("measurement_issue") == "balance_mismatch"
-              and row.get("alert_eligible") is False)
-    if not paused and not (w and w.source == "verified" and w.equity_at == sample):
+    row = next((r for r in report["rows"] if r["id"] == "daily_loss"), None)
+    if not row or row.get("counted_from") != "sod_higher":
         return
-    prefix = f"risk:coverage:{cid}:{generation}:"
-    key = prefix + ("paused" if paused else "resumed")
+    if w and (w.source != "verified" or w.equity_at != sample):
+        return
+    seen, trades, ledger, interval = report["_coverage_clock"]
+    observed = seen.timestamp()
+    paused = w is None
+    # One bounded record per subscription and connection. Generation still
+    # fences every claim, but rotating a credential is not a new subscription.
+    prefix = f"risk:coverage:v2:{cid}:"
+    args = dict(uid=uid, cid=cid, gen=generation, pattern=prefix+"%")
     async with bot.engine.begin() as conn:
-        args = dict(uid=uid, cid=cid, gen=generation, sample=sample,
-                    key=key, previous=prefix + ("resumed" if paused else "paused"))
         login = await conn.scalar(text(f"""
             SELECT c.external_login FROM mtapi_connections c
-            JOIN mtapi_account_summary s ON s.connection_id=c.id
             WHERE c.id=:cid AND c.user_id=:uid AND c.generation=:gen
               AND c.status='active' AND c.disconnected_at IS NULL
-              AND s.fetched_at=:sample AND {SUBSCRIBED}
-            FOR UPDATE OF c"""), args)
+              AND {SUBSCRIBED} FOR UPDATE OF c"""), args)
+        if not login or not await subscribed(conn, uid, cid):
+            return
         now = await conn.scalar(text("SELECT clock_timestamp()"))
-        if (not login or not sample <= now < sample + timedelta(seconds=60)
+        if (not seen <= now < seen + timedelta(seconds=60)
                 or (w and now >= w.expires) or not running(uid)
-                or not config.firm_reset_enabled(cid, uid)
-                or not await subscribed(conn, uid, cid)):
+                or not config.firm_reset_enabled(cid, uid)):
             return
-        previous = await conn.scalar(text("""
-            DELETE FROM telegram_alert_receipts
-            WHERE user_id=:uid AND event_key=:previous RETURNING 1"""), args)
-        if not previous and not paused:
+        current = (await conn.execute(text("""
+            SELECT (SELECT fetched_at FROM mtapi_account_summary WHERE connection_id=:cid),
+                   (SELECT last_success_at FROM mtapi_sync_state WHERE connection_id=:cid AND resource='closed_positions'),
+                   (SELECT last_success_at FROM mtapi_sync_state WHERE connection_id=:cid AND resource='ledgers')
+        """), args)).one()
+        if tuple(current) != (sample, trades, ledger):
             return
-        claimed = await conn.scalar(text("""
-            INSERT INTO telegram_alert_receipts(user_id,event_key)
-            VALUES (:uid,:key) ON CONFLICT DO NOTHING RETURNING 1"""), args)
-        if not claimed:
+        old = await conn.scalar(text("""SELECT event_key FROM telegram_alert_receipts
+            WHERE user_id=:uid AND event_key LIKE :pattern FOR UPDATE"""), args)
+        state = json.loads(old[len(prefix):]) if old else {}
+        preference = await conn.scalar(text("""SELECT event_key FROM telegram_alert_receipts
+            WHERE user_id=:uid AND event_key LIKE 'alert-pref-order:%'"""), args)
+        if state.get("preference") != preference:
+            state = {"preference":preference}
+        stamp = now.timestamp()
+        if observed < state.get("seen", 0) or stamp < state.get("busy", 0):
             return
+        state["seen"] = observed
+        if not paused:
+            state.pop("since", None)
+        ready = not paused or _lasting_gap(state, observed, sample, trades, ledger, max(300, 2*interval+60))
+        send = False
+        if paused == state.get("told", False):
+            for field in ("retry", "busy", "unknown", "attempt"):
+                state.pop(field, None)
+        elif ready and not state.get("unknown") and stamp >= state.get("retry", 0):
+            state["busy"] = stamp + 45
+            state["attempt"] = state.get("attempt", 0) + 1
+            send = True
+        key = _coverage_key(prefix, state)
+        if old:
+            await conn.execute(text("""DELETE FROM telegram_alert_receipts
+                WHERE user_id=:uid AND event_key=:old"""), dict(uid=uid, old=old))
+        await conn.execute(text("""INSERT INTO telegram_alert_receipts(user_id,event_key)
+            VALUES (:uid,:key)"""),dict(uid=uid,key=key))
+        if not send:
+            return
+
     notice = cards.Notice(
         "coverage_pause" if paused else "coverage_resume",
-        "Opening balance unverified" if paused else "Daily reference verified",
+        "Daily limit unverified" if paused else "Daily reference verified",
         "Daily loss · " + masked(login),
-        f"{sample:%H:%M UTC} · Daily warnings paused. Check your firm dashboard. No orders blocked."
-        if paused else f"{sample:%H:%M UTC} · Daily warnings resumed. Check your firm dashboard. No orders blocked.")
-    async with httpx.AsyncClient(timeout=5) as client:
-        await cards.send(bot, client, uid, notice)
+        f"{seen:%H:%M UTC} · Daily warnings paused. Check your firm dashboard. No orders blocked."
+        if paused else f"{seen:%H:%M UTC} · Daily warnings resumed. Check your firm dashboard. No orders blocked.")
+
+    # A dead worker before HTTP can be replaced after its lease. Once a
+    # request may have left, persist uncertainty before allowing network I/O.
+    started = False
+
+    async def before_send(request):
+        nonlocal started, key
+        if started:
+            return
+        state["unknown"] = True
+        claimed = _coverage_key(prefix, state)
+        async with bot.engine.begin() as conn:
+            ok = await conn.scalar(text(f"""UPDATE telegram_alert_receipts r SET event_key=:claimed
+                FROM mtapi_connections c WHERE r.user_id=:uid AND r.event_key=:key
+                AND c.id=:cid AND c.user_id=r.user_id AND c.generation=:gen
+                AND c.status='active' AND c.disconnected_at IS NULL AND {SUBSCRIBED}
+                AND clock_timestamp()<to_timestamp(:until) RETURNING 1"""),
+                dict(args,key=key,claimed=claimed,until=state["busy"]))
+            if not ok or not running(uid) or not config.firm_reset_enabled(cid, uid):
+                raise RuntimeError("Coverage claim expired")
+        started, key = True, claimed
+
+    try:
+        async with httpx.AsyncClient(timeout=5, event_hooks={"request":[before_send]}) as client:
+            result = await cards.send(bot, client, uid, notice)
+        if (not isinstance(result, dict) or not result.get("message_id")
+                or not isinstance(result.get("chat"), dict) or result["chat"].get("type") != "private"
+                or str(result["chat"].get("id")) != uid):
+            raise ValueError("Unexpected Telegram acknowledgement")
+    except asyncio.CancelledError:
+        if not started:
+            state.pop("busy", None)
+            await _finish(bot,uid,key,_coverage_key(prefix,state))
+        raise
+    except (bot.TelegramApiError, httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+        retry = not isinstance(exc, bot.TelegramApiError) or exc.error_code in (400,429,500,502,503,504)
+        if retry and state["attempt"] < 3:
+            state.pop("unknown", None)
+            state.pop("busy", None)
+            state["retry"] = datetime.now(timezone.utc).timestamp() + max(
+                2**state["attempt"], getattr(exc,"retry_after",None) or 0)
+            await _finish(bot,uid,key,_coverage_key(prefix,state))
+        raise
+    else:
+        clean = dict(seen=observed, told=paused, preference=preference)
+        if paused:
+            clean["since"] = state["since"]
+        await _finish(bot,uid,key,_coverage_key(prefix,clean))
 
 
 async def check():
@@ -534,6 +624,7 @@ async def check():
             async def inspect_snapshot(conn, facts, report):
                 nonlocal advisory, sample
                 sample = facts.summary_at
+                report["_coverage_clock"] = (facts.now, facts.closed.synced_at, facts.ledgers.synced_at, facts.history_interval)
                 candidate = await daily_watch(conn, uid, cid, report, facts.now, facts)
                 if candidate and candidate.source == "advisory":
                     advisory = candidate
@@ -546,7 +637,10 @@ async def check():
             if not w and advisory and advisory.equity_at <= now < advisory.expires:
                 w=advisory
             if w and w.level:
-                await dispatch(bot,uid,cid,generation,w,report["currency"])
+                try:
+                    await dispatch(bot,uid,cid,generation,w,report["currency"])
+                except Exception as exc:
+                    log.warning("Money alert unavailable (%s)", type(exc).__name__)
             await coverage_notice(bot, uid, cid, generation, report, sample, w)
         except Exception as exc:
             log.warning("Account alert unavailable (%s)",type(exc).__name__)

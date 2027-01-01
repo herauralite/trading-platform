@@ -102,7 +102,7 @@ def render(notice):
         d.rounded_rectangle((858,207,982,235),radius=7,fill="white")
     else:
         d.ellipse((825,126,1015,316),fill=tint(.20),outline=accent,width=7)
-        if notice.kind=="loss":
+        if notice.kind in ("loss", "coverage_pause"):
             for a in (883,932):
                 d.rounded_rectangle((a,177,a+25,265),radius=6,fill=accent)
         elif notice.kind in ("near","risk"):
