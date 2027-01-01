@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-31 Pacific · Personal Review for regular members · Draft only
+
+Codex · [#393](https://github.com/herauralite/trading-platform/pull/393) `b9beb312` on `e8ea5f59` separates personal Review from founder access. `TALITRADE_REVIEW_USER_IDS` defaults to empty and takes explicit numeric IDs only. Leave the single-owner Discipline setting intact. Existing independent Discipline grants still apply. No production configuration, Pro or execution change.
+
+[Isolated #394](https://github.com/herauralite/trading-platform/actions/runs/53095246547) `2cfa7b3d` · 12 passed in Chrome and PostgreSQL 18 QA including the two viewport rehearsal. Synthetic sessions and broker snapshots, actual Review and lesson routes. Saved Prepare, Plan, Learn and Reflect, restored journal after reload, revoked during an edit and denied founder access at 1440×900 and emulated 390×844. Separate route tests covered isolation, retries and account ownership. Keep the QA branch unmerged. Independent review, real sign-in, physical devices, rollout approval and remaining launch gates are outstanding.
+
+#373 `4a417551` remains on hold after independent review. Recheck key refusal, delivery through an outage and repeated /alerts. No customer messages or release approval.
+
 ### 2026-12-31 Pacific · Full core experience for ordinary members · HOLD
 
 Codex · [Member rehearsal #389](https://github.com/herauralite/trading-platform/actions/runs/53092785382) `1d859e50` on main `6e837f9f` · built Revision 2.1 in Chrome at 1440×900 and an emulated 390×844. Both passed Home, Accounts, Activity, Learn and Risk Center navigation, no document overflow on checked screens, selection of a second account with a different balance, disconnected to fresh recovery without reload, sign-out and clearing the session. The test starts with a synthetic session and intercepted responses. The separate [PostgreSQL run](https://github.com/herauralite/trading-platform/actions/runs/53092785275) passed 1,359 with two skips. It includes #386's independent connector admission and removal test.
