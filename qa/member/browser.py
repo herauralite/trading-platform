@@ -108,6 +108,8 @@ def run(browser,w,h,uid,call):
             click('[data-page=discipline]')
             until("page==='discipline' && !!lessonState")
             check("Review")
+            assert p.evaluate("reviewAccess && !ownerAccess && !privateEntry")
+            assert call("GET","/discipline/founder-access",None).status_code==404
             assert p.locator('#journal').is_visible()
             assert p.evaluate("!routineState.reflect && !routineState.prepare")
             def save(kind, choices):
