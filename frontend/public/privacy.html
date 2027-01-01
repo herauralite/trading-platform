@@ -1,34 +1,58 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Privacy and account data | TaliTrade</title>
-  <meta name="description" content="How TaliTrade uses your Telegram ID and connected trading account data, and how to disconnect an account or ask for removal.">
-  <link rel="canonical" href="https://www.talitrade.com/privacy">
-  <meta name="robots" content="index, follow">
-  <meta name="theme-color" content="#070b10">
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="shortcut icon" href="/favicon.svg">
-  <style>
-    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0a1016; color: #eaf2f8; }
-    main { max-width: 42rem; margin: 3rem auto; padding: 0 1.25rem; line-height: 1.65; }
-    a { color: #57c5ff; }
-    h2 { margin-top: 2rem; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy | TaliTrade</title>
+<meta name="description" content="How TaliTrade handles Telegram identity, trading records, journal entries and alerts, and how to disconnect or ask for deletion.">
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://www.talitrade.com/privacy">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+:root{color-scheme:dark;background:#101c29;color:#e7f3ff;font:17px/1.6 system-ui,sans-serif}
+body{margin:auto;max-width:47rem;padding:0 clamp(1rem,5vw,3rem);overflow-wrap:anywhere}
+a{color:#8ad9ff;text-underline-offset:.2em}a:focus-visible{outline:3px solid #ffd499;outline-offset:4px}
+header,footer,nav{display:flex;flex-wrap:wrap;gap:.65rem 1.3rem;padding:1.2rem 0}
+header,footer,section{border-bottom:1px solid #334657}header a:first-child{font-weight:750;margin-right:auto}
+main{padding:1.6rem 0}h1,h2{line-height:1.18;letter-spacing:-.025em}h1{font-size:clamp(2rem,6vw,3rem);margin:.5rem 0 1rem}
+h2{font-size:1.36rem}section{padding:1rem 0;scroll-margin-top:1rem}
+aside{background:#192e43;padding:1.2rem;border-radius:1rem;border-left:4px solid #61c7fa}
+aside p{margin:.4rem 0}li+li{margin-top:.7rem}.status{font-size:.88rem;color:#ffd499}footer{margin-bottom:2rem}
+</style>
 </head>
 <body>
-  <main>
-    <a href="/">TaliTrade home</a>
-    <h1>Privacy and account data</h1>
-    <h2>Telegram sign-in and alerts</h2>
-    <p>We use your Telegram ID to sign you in, link your accounts, and deliver alerts. To turn off private bot updates, send <code>/stop</code> to the TaliTrade bot.</p>
-    <h2>Connected trading accounts</h2>
-    <p>When you connect an account, TaliTrade imports account information and trade history to show your activity and challenge progress. Match-Trader connections use a read-only API token, stored encrypted on the server so TaliTrade can continue syncing. TaliTrade does not need permission to open, modify, or close trades.</p>
-    <h2>Disconnect an account</h2>
-    <p>Disconnect the account in TaliTrade to stop syncing. Revoke the token in Match-Trader or through your broker if you want to invalidate it with the provider. Turning off alerts does not disconnect your accounts.</p>
-    <h2>Questions or removal requests</h2>
-    <p>Email <a href="mailto:support@talitrade.com">support@talitrade.com</a> with questions about your data or to request removal. Keep your passwords and API tokens out of the email.</p>
-  </main>
+<header><a href="/">TaliTrade</a><a href="/app">Dashboard</a><a href="/terms">Terms</a></header>
+<main id="top">
+<div class="status">Review draft · Version 1.0 · Not in effect</div>
+<h1>Privacy Policy</h1>
+<aside><strong>Privacy and account data</strong>
+<p>The founding-member beta is for invited US residents aged 18 or older. This policy also describes what happens if you visit the site or join the waitlist.</p>
+<p>To stop private bot alerts, send <code>/stop</code>. To stop account sync, disconnect the account. To request deletion, <a href="#choices">contact support</a>.</p></aside>
+<nav aria-label="On this page"><a href="#data">Data we use</a><a href="#sharing">Who receives it</a><a href="#retention">Retention</a><a href="#choices">Your choices</a></nav>
+<section id="data"><h2>What we collect and why</h2>
+<ul>
+<li><strong>Visits and sign-in.</strong> Your browser and Telegram provide technical request data, Telegram ID, sign-in proof and available profile details such as your name, username and photo. We use these to authenticate you, keep accounts separate, prevent replay and show your profile. A waitlist entry may include your Telegram username or ID and alert preference.</li>
+<li><strong>Trading connections.</strong> We use provider and account identifiers, account type, currency and permissions to connect the account. The server stores your Match-Trader read-only token encrypted for background sync. We also store connection status, sync times and a token hint. Do not send us a trading password.</li>
+<li><strong>Financial records.</strong> Providers supply balances, equity, positions, pending orders, fills, timestamps, fees, deposits, withdrawals and other ledger data. Imported records can include original provider responses. We combine these with rules you select to show history, performance, reset times, estimates and warnings. A supported browser connector may send information read from the trading page when you enable it.</li>
+<li><strong>Review and Learn.</strong> We use your plans, routine choices, journal entries, account references, time zone, lesson activity and scores to save your progress. Practice rankings can display rank and score publicly. Avoid putting sensitive personal details in free text.</li>
+<li><strong>Alerts and support.</strong> We use chat identifiers, preferences, delivery records, issue reports and your correspondence to deliver messages, avoid repeats, honor opt-outs and investigate problems.</li>
+<li><strong>Storage and logs.</strong> Your browser stores session and interface settings locally. Hosting and application logs may include IP addresses, device or browser information, request paths, identifiers, errors and timestamps. These help us secure the service and diagnose failures. Sign out on shared devices.</li>
+</ul></section>
+<section id="sharing"><h2>Who receives information</h2>
+<p>Telegram handles sign-in and bot messages. Notifications can include account details, prices or financial amounts and may appear on your device’s lock screen. Review your notification settings. Linked platforms receive authenticated requests for the accounts you connect.</p>
+<p>Railway hosts the backend and database. Vercel serves the site and Cloudflare provides network services. Depending on the page, your browser may also request profile images, fonts or icons from third parties such as Telegram or Google. Those requests can expose your network and browser details to the recipient.</p>
+<p>People providing support or maintaining TaliTrade may need access to investigate a request or incident. We may disclose information to respond to lawful requests or protect the service and its users. Providers may process data outside your state or country.</p></section>
+<section id="retention"><h2>How long information stays</h2>
+<p>While an account is linked, background sync can continue after you close the browser. Disconnecting Match-Trader removes its stored token from the active credential store and stops that connection’s sync. Imported history, saved rules, journal entries and other records can remain. A disconnect does not close your TaliTrade account.</p>
+<p>We keep records needed to provide your account, honor preferences, resolve issues and meet applicable obligations. Some information may remain in operational logs or backups after removal from the active system. Copies in Telegram and at your provider are subject to their own policies.</p></section>
+<section id="choices"><h2>Control your data</h2>
+<ul>
+<li><strong>Messages.</strong> Send <code>/stop</code> to turn off private bot updates. Use <code>/alerts</code> to request them again. Eligibility still applies. Muting a chat or signing out does not disconnect a trading account.</li>
+<li><strong>Account access.</strong> Disconnect in TaliTrade and revoke the token with its issuer to invalidate it there. Clear site data to remove local browser information. These steps do not erase server history.</li>
+<li><strong>Access, correction or deletion.</strong> Email <a href="mailto:support@talitrade.com">support@talitrade.com</a> with the request type. You may also ask about a copy of your data, account closure or review of a decision. We may need to verify control of the account before acting. Available rights depend on where you live. Never include passwords, API tokens, login codes or full trading statements.</li>
+</ul>
+<p>If a person under 18 has joined the beta, contact support so we can investigate. We will date updates to this policy and notify affected members of material changes. See the <a href="/terms">Terms of Service</a> for participation rules.</p></section>
+</main>
+<footer><a href="#top">Back to top</a><a href="mailto:support@talitrade.com">support@talitrade.com</a></footer>
 </body>
 </html>

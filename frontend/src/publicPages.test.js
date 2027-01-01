@@ -92,3 +92,22 @@ test('landing share metadata points at an actual 1200×630 PNG before any JavaSc
   assert.equal(createHash('sha256').update(png).digest('hex'),
     '5a64d5834db71795aee2c63a4a1032bc76959b16217022f4e44bc389b97ea532', 'founder-approved clean Frame 06 bytes are unchanged')
 })
+
+test('core beta policies are cross-linked and use no external scripts or tracking', () => {
+  for (const slug of ['terms','privacy']) {
+    const html = read(slug+'.html')
+    assert.ok(html.includes('href="https://www.talitrade.com/'+slug+'"'))
+    assert.ok(html.includes('href="/'+(slug==='terms'?'privacy':'terms')+'"'))
+    assert.ok(html.includes('mailto:support@talitrade.com'))
+    assert.match(html,/invited US residents aged 18 or older/i)
+    assert.doesNotMatch(html,/<(?:script|iframe|img|form)\b|@import|\[Fill in/i)
+    for(const [,id] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(html.includes('id="'+id+'"'))
+  }
+  const workspace=fs.readFileSync(new URL('../revision-2-1/index.html',import.meta.url),'utf8')
+  for(const page of [read('landing.html'),read('404.html'),read('app.html'),workspace]){
+    for(const path of ['/terms','/privacy']) assert.ok(page.includes('href="'+path+'"'))
+  }
+  assert.match(read('privacy.html'),/Imported history/)
+  assert.match(read('privacy.html'),/\/stop/)
+  assert.match(read('terms.html'),/does not place trades/)
+})
