@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [chrome0, chrome1, chrome2, chrome3, webkit0, webkit1, webkit2, webkit3, webkit4, webkit5, webkit6, webkit7]
+        suite: [chrome-owned, webkit-owned, chrome0, chrome1, chrome2, chrome3, webkit0, webkit1, webkit2, webkit3, webkit4, webkit5, webkit6, webkit7]
     services:
       postgres:
         image: postgres:${{ matrix.suite == 'migration16' && '16' || '18' }}
@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ad6746c2d455237c6d4e895702ea0993253a1fd7
+          ref: feea9122a2d704be03146a41032fa6b30a637567
           path: source374
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -75,6 +75,8 @@ jobs:
           suite = os.environ['SUITE']
           if suite.startswith('webkit'):
               os.environ['ENGINE']='webkit'
+          if suite.endswith('-owned'):
+              raise SystemExit(pytest.main(["-v","--tb=short","-rs","tests/test_owned_turnover.py"]))
           class Partition:
               def pytest_collection_modifyitems(self, items):
                   if len(items) != 156:
