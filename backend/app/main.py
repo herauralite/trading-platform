@@ -1708,20 +1708,36 @@ async def join_waitlist(data: WaitlistJoin):
         """), {"u": username})
         result = await conn.execute(text("SELECT (SELECT COUNT(*) FROM waitlist) + (SELECT COUNT(*) FROM verified_waitlist)"))
         count = result.scalar()
-    logger.info(f"Waitlist join: @{username} — total {count}")
+    logger.info("Waitlist request processed")
     return {"ok": True, "count": int(count)}
 
 class VerifiedWaitlistJoin(BaseModel):
-    alerts: bool = False
+    alerts: bool = Field(default=False, strict=True)
 
 
 @app.post("/waitlist/verified")
 async def join_verified_waitlist(data: VerifiedWaitlistJoin, uid: str = Depends(get_required_telegram_user_id)):
     from app.core.database import engine
     async with engine.begin() as conn:
-        await conn.execute(text("INSERT INTO verified_waitlist(telegram_user_id) VALUES (:u) ON CONFLICT DO NOTHING"), {"u":uid})
-        if data.alerts:
-            await conn.execute(text("INSERT INTO telegram_alert_preferences(user_id) VALUES (:u) ON CONFLICT DO NOTHING"), {"u":uid})
+        joined = await conn.scalar(text("""
+            INSERT INTO verified_waitlist(telegram_user_id) VALUES (:u)
+            ON CONFLICT DO NOTHING RETURNING 1
+        """), {"u": uid})
+        if joined and data.alerts:
+            # Serialize with community_bot.subscribe. A previous bot preference
+            # takes priority even if the signup request arrived late.
+            await conn.execute(text("""
+                INSERT INTO telegram_alert_receipts(user_id,event_key)
+                VALUES (:u,'alert-pref-lock')
+                ON CONFLICT (user_id,event_key) DO UPDATE SET event_key=excluded.event_key
+            """), {"u": uid})
+            await conn.execute(text("""
+                INSERT INTO telegram_alert_preferences(user_id)
+                SELECT :u WHERE NOT EXISTS (
+                    SELECT 1 FROM telegram_alert_receipts
+                    WHERE user_id=:u AND (event_key LIKE 'alert-pref-order:%' OR event_key='account-muted')
+                ) ON CONFLICT DO NOTHING
+            """), {"u": uid})
     return {"ok": True}
 
 
