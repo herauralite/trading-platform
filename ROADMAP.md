@@ -6,7 +6,7 @@ Latest planning checkpoint 2026-12-31 Pacific. The December 4 snapshot is histor
 **Release decision: NO-GO for production Discipline and public launch. GO for scoped stabilization and isolated local QA.**
 **Public launch target: January 1, 2027.** It is a target, not permission to bypass a release gate.
 
-**December 31 decision proposal.** Keep the existing pilot at current scope. Prepare an announcement only, without a signup link, pending founder review. Hold enrollment, payments, production Discipline and live Guardian actions. The [January 1 decision sheet](docs/qa-evidence/2027-01-01-launch.md) supersedes older launch guidance.
+**Founder direction · December 31 Pacific.** Launch means ordinary members can use the complete core product. An announcement or a one-person rehearsal does not meet this milestone. Defer Pro and broker execution. Preserve Revision 2.1. Keep enrollment, payment, production Discipline and release changes on hold until the [January 1 readiness checks](docs/qa-evidence/2027-01-01-launch.md) pass and the founder approves the exact candidate.
 
 ## 1. Mission and product direction
 
@@ -163,6 +163,16 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
+
+### 2026-12-31 Pacific · Full core experience for ordinary members · HOLD
+
+Codex · [Member rehearsal #389](https://github.com/herauralite/trading-platform/actions/runs/53092785382) `1d859e50` on main `6e837f9f` · built Revision 2.1 in Chrome at 1440×900 and an emulated 390×844. Both passed Home, Accounts, Activity, Learn and Risk Center navigation, no document overflow on checked screens, selection of a second account with a different balance, disconnected to fresh recovery without reload, sign-out and clearing the session. The test starts with a synthetic session and intercepted responses. The separate [PostgreSQL run](https://github.com/herauralite/trading-platform/actions/runs/53092785275) passed 1,359 with two skips. It includes #386's independent connector admission and removal test.
+
+[Program setup draft #390](https://github.com/herauralite/trading-platform/pull/390) `a90917ed` separates optional account-program access from founder access. `TALITRADE_ACCOUNT_PROGRAM_USER_IDS` defaults off. Invalid entries including a wildcard disable the list. Profile reads for named users return the option and continue hiding the platform host. Writes recheck authorization and retain existing profile validation. No rollout or activation approved. [Browser rehearsal #391](https://github.com/herauralite/trading-platform/actions/runs/53093133410) `1d4fc1c4` checked hidden, visible and hidden again when reopening setup on desktop and emulated mobile. Founder access remained false. Access states in that browser test are synthetic. All five checks passed on #390 including [1,369 backend tests](https://github.com/herauralite/trading-platform/actions/runs/53093079706) with two skips (private bot database and Python 3.13 TLS). The route test checked a removal before saving against a test store.
+
+These checks do not validate actual Telegram sign-in, provider credentials or figures, full setup persistence on a real account, physical devices or message delivery. Main advanced to `e8ea5f59` through social preview #388 after the test branches were created. Freeze and verify one combined candidate before release.
+
+Member Review, daily routine and journal require separate access from the founder. Confirm personal progress, firm rules, ledger reconciliation, opt-in alerts and account deletion for ordinary accounts. Keep #373 under independent review and #374 held for ownership evidence. No founder grant expansion, Pro activation, execution, publication or production changes.
 
 ### 2026-12-31 Pacific · FundingPips ownership and founding admission · HOLD
 
