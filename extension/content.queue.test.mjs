@@ -48,11 +48,13 @@ function loadExtension(respond, options = {}) {
   const realRules = vm.runInContext('checkRules', sandbox)
   const realRisk = vm.runInContext('calcTradeRisk', sandbox)
   const realEvents = vm.runInContext('detectTradeEvents', sandbox)
+  sandbox.realPanel = vm.runInContext("accountPanel", sandbox)
   const realDetect = vm.runInContext('detectAccountConfig', sandbox)
   const realExtract = vm.runInContext('extractData', sandbox)
   vm.runInContext(`
     detectAccountConfig = () => ({ accountId: 'FP-1000001', accountType: '2_step_phase1', accountSize: 100000,
       accountLabel: 'FP 100K', isMaster: false, trailingOverall: false, limits: { dailyLoss: 5000, overallLoss: 10000 } });
+    accountPanel = id => ({innerText:document.body.innerText, getAttribute:k => k==='data-account-id'?id:null});
     extractData = () => ({ balance: 100250, equity: 100180, profit: -70, hasPositions: false, openPositionCount: 0, positions: [] });
     detectTradeEvents = () => {};
     checkRules = () => [];
@@ -103,7 +105,7 @@ function loadExtension(respond, options = {}) {
       }
       sandbox.realDetect = realDetect
       sandbox.realExtract = realExtract
-      vm.runInContext('detectAccountConfig = realDetect; extractData = realExtract', sandbox)
+      vm.runInContext('accountPanel = realPanel; detectAccountConfig = realDetect; extractData = realExtract', sandbox)
     },
     usePage: (text) => {
       sandbox.document.body.innerText = text
@@ -378,7 +380,7 @@ test('independent tabs stamp from their own clocks even when polled in a known o
 
 test('observed demo account and grouped amounts retain cents without consuming the next line', async () => {
   const ext = loadExtension(async () => ok())
-  ext.useAccountPage('DEMO 7654321\nBalance $9,893.74\nEquity\n9,883.24\nProfit -10.50\n12345')
+  ext.useAccountPage('DEMO 7654321\nBalance $9,893.74\nEquity\n9,883.24\nProfit -10.50\n12345',null,'7654321')
   await ext.poll()
   const p = ext.payloads[0]
   assert.deepEqual([p.accountId,p.balance,p.equity,p.profit], ['7654321',9893.74,9883.24,-10.5])
@@ -437,7 +439,7 @@ test('changed header alone cannot transfer the previous account panel', async ()
   const x = loadExtension(async () => ok())
   const page = (id, balance) => 'Account '+id+'\nBalance '+balance+'\nEquity '+balance+'\nOpen Positions 0'
   for (const body of [page(1000001,100000),page(1000002,100000),'50K\n'+page(1000002,50000)]) {
-    x.useAccountPage(body)
+    x.useAccountPage(body,null,body.startsWith('50K')?'1000002':body.includes('1000001')?'1000001':null)
     await x.poll()
   }
   assert.deepEqual(x.payloads.map(x=>x.balance),[100000,null,50000])
@@ -468,7 +470,8 @@ for (const shift of [false,true]) test('overlapping scans preserve identical clo
   const viewport = {clientHeight:120, scrollHeight:740*40, scrollTop:0}
   const posted = []
   let previous = -1, lag = 0
-  const grid = {querySelectorAll() {
+  const grid = {querySelectorAll(selector) {
+    if (selector==="[data-account-id]") return []
     const start = Math.floor(viewport.scrollTop/40)
     if(shift && start>4)viewport.scrollHeight=741*40
     if (previous !== start) { previous=start; lag=3 }
@@ -486,6 +489,7 @@ for (const shift of [false,true]) test('overlapping scans preserve identical clo
   await vm.runInContext(`
     detectAccountConfig=()=>({accountId:'1000001', accountSize:100000, limits:{}})
     resolveClosedPositionsScrollTarget=()=>viewport
+    grid.getAttribute=k=>k==="data-account-id"?"1000001":null
     getClosedPositionsRoot=()=>grid
     waitForClosedPositionsReadiness=async()=>({closedTab:{click(){}}})
     taliApi=async(op,payload)=>{posted.push(payload);return {ok:true,json:async()=>({persisted:true})}}
@@ -504,12 +508,13 @@ test('a continuing critical loss is sent again so the server can retry a failed 
   for (let i=0;i<3;i++) assert.equal(x.rules(snapshot,config)[0].level,'critical')
 })
 
-test('equal sized fresh accounts settle even when balances match', async () => {
+test('equal balances require independent ownership before accepting the second account', async () => {
   const x=loadExtension(async()=>ok())
   for (const id of [1000001,1000002]) {
-    x.useAccountPage('2-Step Master 100K\nAccount '+id+'\nBalance 100000\nEquity 100000\nOpen Positions 0')
+    x.useAccountPage('2-Step Master 100K\nAccount '+id+'\nBalance 100000\nEquity 100000\nOpen Positions 0',null,id===1000001?String(id):null)
     await x.poll()
   }
+  x.useAccountPage('2-Step Master 100K\nAccount 1000002\nBalance 100000\nEquity 100000\nOpen Positions 0',null,'1000002')
   await x.poll()
   assert.deepEqual(x.payloads.map(p=>p.balance),[100000,null,100000])
 })
@@ -517,7 +522,7 @@ test('equal sized fresh accounts settle even when balances match', async () => {
 test('a close on the old account during a switch cannot set the new opening balance', async () => {
   const x=loadExtension(async()=>ok())
   for(const [id,size,balance] of [[1000001,100,100000],[1000002,50,99400],[1000002,50,50000]]) {
-    x.useAccountPage('2-Step Phase 1 '+size+'K\nAccount '+id+'\nBalance '+balance+'\nEquity '+balance+'\nOpen Positions 0')
+    x.useAccountPage('2-Step Phase 1 '+size+'K\nAccount '+id+'\nBalance '+balance+'\nEquity '+balance+'\nOpen Positions 0',null,balance===99400?null:String(id))
     await x.poll()
   }
   assert.deepEqual(x.payloads.map(p=>p.balance),[100000,null,50000])
@@ -527,7 +532,7 @@ test('a close on the old account during a switch cannot set the new opening bala
 test('stale 100K readings never become the new 50K login by repetition', async () => {
   const x = loadExtension(async()=>ok())
   const page = (id, size, b) => '2-Step Phase 1 '+size+'K\nAccount '+id+'\nBalance '+b+'\nEquity '+b+'\nOpen Positions 0'
-  x.useAccountPage(page(1000001,100,100000))
+  x.useAccountPage(page(1000001,100,100000),null,'1000001')
   await x.poll()
   x.useAccountPage(page(1000001,50,50000))
   await x.poll()
@@ -535,6 +540,7 @@ test('stale 100K readings never become the new 50K login by repetition', async (
   for(let n=0;n<6;n++) await x.poll()
   x.useAccountPage(page(1000002,50,48750))
   await x.poll()
+  x.useAccountPage(page(1000002,50,48750),null,'1000002')
   await x.poll()
   for(const p of x.payloads.slice(1,-1)) {
     assert.equal(p.balance,null)
@@ -545,11 +551,11 @@ test('stale 100K readings never become the new 50K login by repetition', async (
   assert.equal(x.payloads.at(-1).dailyLoss.used,null)
 })
 
-test('a separate header with collapsed whitespace can identify one panel', async () => {
+test('collapsed header with a matching panel owner can switch', async () => {
   const x = loadExtension(async()=>ok())
   for (const [id,size] of [[1000001,100],[1000002,50]]) {
     const header = '2-Step Phase 1 '+size+'K Account '+id
-    x.useAccountPage(header+'\nBalance '+size+'000\nEquity '+size+'000\nOpen Positions 0',header)
+    x.useAccountPage(header+'\nBalance '+size+'000\nEquity '+size+'000\nOpen Positions 0',header,String(id))
     await x.poll()
   }
   assert.deepEqual(x.payloads.map(p=>p.balance), [100000,50000])
@@ -558,7 +564,7 @@ test('a separate header with collapsed whitespace can identify one panel', async
 test('a loading account cannot publish the previous history or first balance', async () => {
   const x=loadExtension(async()=>ok())
   const page=id=>'2-Step Master 100K\nAccount '+id+'\nBalance 97000\nEquity 97000\nOpen Positions 0'
-  x.useAccountPage(page(1000001))
+  x.useAccountPage(page(1000001),null,'1000001')
   await x.poll()
   x.useAccountPage('Loading account\n'+page(1000002))
   await x.poll()
@@ -571,7 +577,7 @@ function onePosition(login,balance,symbol) {
 
 test('figures ahead of the login never charge the departing account', async () => {
   const x=loadExtension(async()=>ok(),{liveRules:true})
-  x.useAccountPage(onePosition(1000001,100000,'US30'))
+  x.useAccountPage(onePosition(1000001,100000,'US30'),null,'1000001')
   await x.poll()
   x.useAccountPage(onePosition(1000001,94000,'XAUUSD'))
   for(let n=0;n<6;n++) await x.poll()
@@ -580,7 +586,7 @@ test('figures ahead of the login never charge the departing account', async () =
     assert.deepEqual(p.alerts,[])
     assert.deepEqual(p.closedTrades,[])
   }
-  x.useAccountPage(onePosition(1000002,94000,'XAUUSD'))
+  x.useAccountPage(onePosition(1000002,94000,'XAUUSD'),null,'1000002')
   await x.poll()
   await x.poll()
   const last=x.payloads.at(-1)
@@ -592,7 +598,7 @@ test('figures ahead of the login never charge the departing account', async () =
 
 test('disabled login and stale portfolio cannot set a basis on the next account',async()=>{
   const x=loadExtension(async()=>ok(),{liveRules:true})
-  x.useAccountPage(onePosition(1000001,106000,'US30'))
+  x.useAccountPage(onePosition(1000001,106000,'US30'),null,'1000001')
   await x.poll()
   x.disabledSelector('DEMO 1000002')
   x.useAccountPage(onePosition(1000002,106000,'US30'))
@@ -602,7 +608,7 @@ test('disabled login and stale portfolio cannot set a basis on the next account'
   await x.poll()
   await x.poll()
   assert.equal(x.payloads.at(-1).balance,null)
-  x.useAccountPage(onePosition(1000002,100000,'XAUUSD'))
+  x.useAccountPage(onePosition(1000002,100000,'XAUUSD'),null,'1000002')
   await x.poll()
   assert.equal(x.payloads.at(-1).dailyLoss.used,0)
 })
@@ -646,7 +652,7 @@ test('never assign the combined change across an unobserved turnover to the old 
 
 test('unrelated disabled buttons leave the financial panel readable',async()=>{
   const x=loadExtension(async()=>ok())
-  x.useAccountPage(onePosition(1000001,100000,'US30'))
+  x.useAccountPage(onePosition(1000001,100000,'US30'),null,'1000001')
   for(const label of ['Account settings','Demo','Live chat']){
     x.disabledSelector(label)
     await x.poll()
@@ -658,9 +664,9 @@ test('scaled balances are not matched to the nearest account size',async()=>{
   for (const [from,to,value] of [[10,5,10500],[100,50,76000]]) {
     const x=loadExtension(async()=>ok())
     const page=(size,id,b)=>'2-Step Master '+size+'K\nAccount '+id+'\nBalance '+b+'\nEquity '+b+'\nOpen Positions 0'
-    x.useAccountPage(page(from,1000001,from*1000))
+    x.useAccountPage(page(from,1000001,from*1000),null,'1000001')
     await x.poll()
-    x.useAccountPage(page(to,1000002,value))
+    x.useAccountPage(page(to,1000002,value),null,'1000002')
     await x.poll()
     await x.poll()
     assert.equal(x.payloads.at(-1).balance,value)
@@ -690,9 +696,9 @@ test('enclosing ownership permits a reversal, isolated child markers never prove
 
 test('a missing size is not a pending program change',async()=>{
   const x=loadExtension(async()=>ok())
-  x.useAccountPage(onePosition(1000001,100000,'US30'))
+  x.useAccountPage(onePosition(1000001,100000,'US30'),null,'1000001')
   await x.poll()
-  x.useAccountPage(onePosition(1000002,48000,'XAUUSD').replace('2-Step Phase 1 100K','2-Step Master'))
+  x.useAccountPage(onePosition(1000002,48000,'XAUUSD').replace('2-Step Phase 1 100K','2-Step Master'),null,'1000002')
   await x.poll()
   await x.poll()
   assert.equal(x.payloads.at(-1).balance,48000)
@@ -734,7 +740,7 @@ for (const variant of ['reversal','new instrument','two into one']) {
     const page = (b,s)=>onePosition(1000001,b,s).replace('Open Positions','Profit 0\nOpen Positions')
     let initial = page(100000,'US30')
     if (variant==='two into one') initial=initial.replace('Positions 1','Positions 2')+'\nNAS100\nBuy\n1\n42000\n0'
-    x.useAccountPage(initial)
+    x.useAccountPage(initial,null,'1000001')
     await x.poll()
     x.useAccountPage(variant==='reversal'?page(94800,'US30').replace('Buy','Sell'):page(94800,'XAUUSD'))
     await x.poll()
@@ -782,7 +788,7 @@ test('independent mark changes do not stall a turnover or import page P&L',async
     Object.assign(b.positions[0],{open_price:'42000.000',volume:'1.00',profit:'-1.30'})
   })
   const x=loadExtension(async()=>ok(),{liveRules:true,worker})
-  x.useAccountPage(onePosition(1000001,100000,'US30'))
+  x.useAccountPage(onePosition(1000001,100000,'US30'),null,'1000001')
   await x.poll()
   for (const value of [12,13,14]) {
     x.useAccountPage(onePosition(1000001,94800,'XAUUSD').replace('Equity 94800','Equity 1\nProfit -94799').replace(/0$/,String(value)))
@@ -809,7 +815,7 @@ for(const flat of [true,false]) test('independent evidence restores a copied boo
   const x=loadExtension(async()=>ok(),{liveRules:true,worker})
   for(const id of [1000001,1000002,1000002]) {
     const page=onePosition(id,94800,'XAUUSD')
-    x.useAccountPage(flat?page.split('Open Positions')[0]+'Open Positions 0':page)
+    x.useAccountPage(flat?page.split('Open Positions')[0]+'Open Positions 0':page,null,id===1000001?String(id):null)
     await x.poll()
   }
   assert.deepEqual(x.payloads.map(p=>p.balance),[94800,null,94800])
@@ -856,4 +862,73 @@ test('tab hold clears only for an accepted heartbeat for the same account',async
   ack.account='1000001'
   await heartbeat(93000)
   assert.deepEqual(badges,[[7,'HOLD'],[7,'']])
+})
+
+for(const flat of [true,false]) for(const headerFirst of [true,false]) {
+  test('no cross-account loss on repeated split panel flat='+flat+' headerFirst='+headerFirst,async()=>{
+    const worker=turnoverWorker(b=>{
+      if(!b.summary)return
+      b.summary.balance=b.summary.equity='100000'
+      if(flat)b.positions=[]
+    })
+    const x=loadExtension(async()=>ok(),{liveRules:true,worker})
+    const show=(id,balance)=>{
+      const page=onePosition(id,balance,'XAUUSD')
+      x.useAccountPage(flat?page.split('Open Positions')[0]+'Open Positions 0':page)
+    }
+    show(1000001,100000)
+    await x.poll()
+    await x.poll()
+    assert.equal(x.payloads.at(-1).balance,100000)
+    show(headerFirst?1000002:1000001,94500)
+    for(let n=0;n<5;n++){
+      await x.poll()
+      const p=x.payloads.at(-1)
+      assert.equal(p.balance,null)
+      assert.deepEqual(p.alerts,[])
+      assert.deepEqual(p.closedTrades,[])
+    }
+  })
+}
+
+for(const flat of [true,false]) test('cold start waits for matched account data, flat='+flat,async()=>{
+  let match=false
+  const worker=turnoverWorker(b=>{
+    if (b.summary) {
+      if (!match) b.summary.balance='100000'
+      if (flat) b.positions=[]
+    }
+  })
+  const x=loadExtension(async()=>ok(),{liveRules:true,worker})
+  const page=onePosition(1000001,94800,'XAUUSD')
+  x.useAccountPage(flat?page.split('Open Positions')[0]+'Open Positions 0':page)
+  for(let n=0;n<4;n++){
+    await x.poll()
+    const p=x.payloads.at(-1)
+    assert.equal(p.balance,null)
+    assert.deepEqual(p.closedTrades,[])
+    assert.deepEqual(p.alerts,[])
+  }
+  match=true
+  await x.poll()
+  assert.equal(x.payloads.at(-1).balance,94800)
+  match=false
+  await x.poll()
+  assert.equal(x.payloads.at(-1).balance,null)
+})
+
+for(const id of [null,'1000002']) test('closed grid must independently prove ownership: '+id,async()=>{
+  const ctx=vm.createContext({id,document:{querySelector:()=>null},chrome:{},window:{},console,setTimeout:fn=>fn()})
+  vm.runInContext(SOURCE.split('// ─── Boot')[0],ctx)
+  const reads=await vm.runInContext(`
+    const config={accountId:'1000001'}
+    detectAccountConfig=()=>config
+    const grid={getAttribute:()=>id}
+    getClosedPositionsRoot=()=>grid
+    waitForClosedPositionsReadiness=async()=>({closedTab:{click(){}}})
+    let count=0
+    scrapeClosedPositionRows=()=>{count++;return []}
+    scrapeAndSyncHistory(config).then(()=>count)
+  `,ctx)
+  assert.equal(reads,0)
 })

@@ -633,34 +633,14 @@ async function pollOnce(config) {
   const book = bookKey(data.positions);
   const sample = JSON.stringify([config.accountId, size, config.accountType, data.balance, data.openPositionCount, book]);
   const repeat = state.candidatePanel === sample;
-  const changedSize = previous && previous.size !== size;
-  const unchanged = previous && previous.balance === data.balance && previous.book === book;
-  const missing = !panel && !!document.createTreeWalker;
-  // A label-only snapshot cannot distinguish a turnover from a future
-  // login's figures. Never replay a balance delta across an ownership gap.
-  const changed = previous && !switching && previous.balance !== data.balance;
-  const sides = data.positions.map(p => JSON.stringify([p.symbol,p.direction]));
-  const turnover = previous?.count && sides.length &&
-    !sides.some(side => previous.sides.includes(side));
-  const repeatedOwner = switching && unchanged && (changedSize || previous.count || data.balance !== size);
-  // Size is a rule input, never a proxy for account identity. If the
-  // program label moved first, quarantine the first conflicting reading
-  // under the new login until the financial panel itself catches up.
-  if (changedSize && !switching && !bound && changed) state.splitSize = size;
-  if (switching && changedSize && !bound && size != null && state.splitSize === size &&
-      state.splitReading == null && data.balance !== size) state.splitReading = data.balance;
-  const inconsistent = switching && changedSize &&
-    (previous.balance === data.balance || state.splitReading === data.balance);
-  const transition = switching && (repeatedOwner || inconsistent ||
-    (!repeat && (data.balance !== size || unchanged)));
-  // A repeated ambiguous book is never proof of ownership. After API
-  // recovery keep checking until a marked panel takes over.
-  const disputed = !bound && ((!switching && turnover) || repeatedOwner || inconsistent ||
-    previous?.bound || previous?.apiVerified);
+  const missing = !panel;
+  // A selector and a financial subtree can belong to different accounts,
+  // including on first paint. Repetition schedules a fresh check only.
+  const disputed = !!panel && !bound;
   let verified = false;
-  if (disputed && panel && data.hasPositions != null && Number.isFinite(data.balance)) {
+  if (disputed && data.hasPositions != null && Number.isFinite(data.balance)) {
     if (state.turnover?.key !== sample || state.turnover.since > Date.now()) state.turnover = {key:sample, since:Date.now()};
-    if (repeat || previous?.apiVerified && !switching && !changedSize && unchanged) {
+    if (repeat || previous?.apiVerified && !switching && previous.balance === data.balance && previous.book === book && previous.size === size) {
       try {
         const result = await taliApi('confirmTurnover', {accountId:config.accountId,
           since:state.turnover.since, balance:data.balance, positions:data.positions});
@@ -684,8 +664,7 @@ async function pollOnce(config) {
       } catch { /* No independent evidence. Keep coverage paused. */ }
     }
   } else state.turnover = null;
-  const uncertain = !verified && !bound && (disputed || transition ||
-    ((changed || changedSize) && !switching && !repeat));
+  const uncertain = disputed && !verified;
   if (version !== identityVersion) return;
   if (missing || uncertain || (switching && (data.balance == null || data.equity == null))) {
     if (!state.observationGap) console.warn('TaliTrade: monitoring paused until account ownership is clear');
@@ -701,10 +680,9 @@ async function pollOnce(config) {
       state.lastPositions = [];
       state.observationGap = false;
     }
-    state.splitSize = state.splitReading = null;
     state.unsettled = null;
     state.candidatePanel = null;
-    state.lastPanel = {book, sides, id:config.accountId, balance:data.balance, size, count:data.openPositionCount, bound, apiVerified:verified};
+    state.lastPanel = {book, id:config.accountId, balance:data.balance, size, bound, apiVerified:verified};
     if (state.openingBalanceAccountId !== config.accountId || state.openingBalanceDate !== observedAt.slice(0,10)) state.openingBalance = null;
     detectTradeEvents(data, config);
   }
@@ -1046,7 +1024,10 @@ async function scrapeAndSyncHistory(config) {
 }
 
 async function readHistory(config) {
+  // A matching open book proves nothing about a separately rendered closed list.
+  let historyRoot = null;
   const stillSelected = () => !state.unsettled &&
+    (!historyRoot || (getClosedPositionsRoot() === historyRoot && panelOwner(historyRoot) === config.accountId)) &&
     (!state.lastPanel?.bound || panelOwner(accountPanel(config.accountId)) === config.accountId) && state.scrapeConfig === config &&
     detectAccountConfig().accountId === config.accountId &&
     (!state.lastPanel || state.lastPanel.id === config.accountId);
@@ -1064,6 +1045,9 @@ async function readHistory(config) {
   if (!stillSelected()) return;
   closedTab.click();
   await new Promise(r => setTimeout(r, 500)); // allow lazy table mount after tab switch
+
+  historyRoot = getClosedPositionsRoot();
+  if (!historyRoot || !stillSelected()) return;
 
   // First run: set filter to Last 365 days for full history backfill.
   // All subsequent runs keep whatever filter is set (usually Last 24h is fine
@@ -1109,6 +1093,7 @@ async function readHistory(config) {
   for (let page = 0; ; page++) {
     if (!stillSelected() || page >= 5000) return;
     await new Promise(r => setTimeout(r, 500));
+    if (!stillSelected()) return;
     let batch = scrapeClosedPositionRows();
     for (let retry = 0; retry < 12 && (!batch.length || batch.incomplete); retry++) {
       await new Promise(r => setTimeout(r, 150));
