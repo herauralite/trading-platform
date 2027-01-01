@@ -164,6 +164,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2027-01-01 Pacific · Independent core review · HOLD
+
+Claude independently confirmed the #397 `c606876f` tree and reported 220/228 synthetic journey checks across Chromium and WebKitGTK. All eight failures involved unsaved Review answers disappearing on a single background 503 (#393 `5b7facd0`). Codex checked the supplied probe and source. Preserve drafts on temporary failure without granting new access. Retest explicit revocation, expiration and user changes separately. Generate time-sensitive Telegram test input at test execution.
+
+#390 `a90917ed` and #373 `278492b7` passed engineering review. A group alert rollout still needs named recipients and per-connection reset eligibility. A 90-second hang can lose a pause even though outright connection failures passed. Test first /alerts during an existing pause and HTML 502 recovery. #396 `e240d534` stays experimental. No coverage on unmarked pages without API evidence, and an early marker can misattribute figures. Real sign-in, linking, reconciliation, reset, phone delivery, device testing and the remaining release gates are open. No activation or release approval.
+
 ### 2027-01-01 Pacific · Combined core acceptance · Release HOLD
 
 Codex · [#397](https://github.com/herauralite/trading-platform/pull/397) `c606876fe2310c30894733d5169941e8f958ed5a` combines main `818709f7` with #373 `278492b7`, #390 `a90917ed` and #393 `5b7facd0`. Verified 21 source blobs plus seven account setup changes in the shared Review workspace. Five hosted workflows passed. [PostgreSQL 16](https://github.com/herauralite/trading-platform/actions/runs/53147406023) passed 1,469 with the private bot database and Python 3.13 TLS checks skipped.
