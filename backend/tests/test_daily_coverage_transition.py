@@ -18,6 +18,7 @@ def test_coverage_transition_claims(ctx, monkeypatch):
         cid = (await connect(ctx)).json()["connection"]["id"]
         await rounds(ctx)
         monkeypatch.setattr(bot, "engine", ctx.db)
+        actual_running = limits.running
         monkeypatch.setattr(limits, "running", lambda uid: True)
         monkeypatch.setenv(config.FIRM_RESET_PILOT_VAR, f"{cid}:{ALICE}")
         await bot.setup()
@@ -245,7 +246,7 @@ def test_coverage_transition_claims(ctx, monkeypatch):
         # A named daily member gets no account event rollout or implicit pilot.
         monkeypatch.setattr(limits,"cohort",lambda: "")
         monkeypatch.setenv(limits.DAILY_MEMBERS, f"{ALICE},{BOB}")
-        monkeypatch.setattr(limits, "running", lambda uid: str(uid) in limits.daily_members())
+        monkeypatch.setattr(limits, "running", actual_running)
         async with ctx.db.begin() as db:
             await db.execute(text("UPDATE mtapi_connections SET status='needs_reauth' WHERE id=:id"),{"id":cid})
         monkeypatch.setenv(config.FIRM_RESET_PILOT_VAR, f"{cid}:{BOB}")
