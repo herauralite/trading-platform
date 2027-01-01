@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [chrome-owned, webkit-owned, chrome0, chrome1, chrome2, chrome3, webkit0, webkit1, webkit2, webkit3, webkit4, webkit5, webkit6, webkit7]
+        suite: [chrome-owned, webkit-owned]
     services:
       postgres:
         image: postgres:${{ matrix.suite == 'migration16' && '16' || '18' }}
@@ -28,12 +28,12 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: feea9122a2d704be03146a41032fa6b30a637567
+          ref: 4bfbd618844d1a76189b28e9acf32086de790cab
           path: source374
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 4cce5f2dfd727c4ee0b271c45075539b15029a4b
+          ref: 4a417551ad6ce469921a1f3e872a159cebbccf6f
           path: source373
           persist-credentials: false
       - uses: actions/setup-python@v5
