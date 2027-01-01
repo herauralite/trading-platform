@@ -87,6 +87,8 @@ async def _higher_account(ctx, monkeypatch, *, held: bool):
     monkeypatch.setattr(reference, "MIN_SECONDS_BETWEEN", 0)
     acct = ctx.broker.accounts[TOKEN_A]
     acct["account"]["createTime"] = int(time.time() * 1000) - 5 * 86_400_000
+    acct["ledgers"] = [{"id": "F", "type": "DEPOSIT", "amount": 50000, "timestamp": acct["account"]["createTime"] + 1000}]
+    acct["closed"] = []
     acct["summary"].update(balance=50000, equity=50900 if held else 50000, profit=900 if held else 0)
     acct["positions"] = [position("held", openTime=int(time.time() * 1000) - 3 * 86_400_000, profit=900.0)] if held else []
     cid = (await connect(ctx)).json()["connection"]["id"]
@@ -198,6 +200,8 @@ def test_pilot_boundaries_default_off_second_account_other_user_and_disable(ctx,
             a["account"]["createTime"] = created
             a["summary"].update(balance=50000, equity=50000, profit=0)
             a["positions"] = []
+            a["ledgers"] = [{"id": "F", "type": "DEPOSIT", "amount": 50000, "timestamp": created + 1000}]
+            a["closed"] = []
         pilot = (await connect(ctx)).json()["connection"]["id"]                                   # the owner's pilot account
         second = (await connect(ctx, token=TOKEN_B)).json()["connection"]["id"]                   # the owner's other account, same login
         bob = (await connect(ctx, user=BOB, token=TOKEN_C)).json()["connection"]["id"]       # a different user

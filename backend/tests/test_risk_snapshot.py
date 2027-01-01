@@ -416,7 +416,7 @@ async def test_worker_reads_advisory_in_progress_transaction(monkeypatch):
     monkeypatch.setattr(alerts.config,"worker_enabled",lambda: True)
     conn = bot.engine.connect.return_value.__aenter__.return_value
     rows = MagicMock()
-    rows.all.return_value = [(17,"123",2)]
+    rows.all.return_value = [(17,"123",2,"active")]
     conn.execute = AsyncMock(side_effect=[rows, await db(0).execute()])
     conn.scalar = AsyncMock(return_value=NOW)
     f = advisory_facts()
@@ -431,3 +431,14 @@ async def test_worker_reads_advisory_in_progress_transaction(monkeypatch):
     assert dispatch.await_args.args[4].source == "advisory"
     assert dispatch.await_args.args[4].level == 2
     conn.execution_options.assert_awaited_once_with(isolation_level="REPEATABLE READ")
+
+    # A refused credential must bypass even an otherwise eligible amount.
+    rows.all.return_value = [(17,"123",2,"needs_reauth")]
+    conn.execute = AsyncMock(side_effect=[rows])
+    notice = AsyncMock()
+    monkeypatch.setattr(alerts,"coverage_notice",notice)
+    await alerts.check()
+    dispatch.assert_awaited_once()
+    notice.assert_awaited_once()
+    assert notice.await_args.kwargs == {"status":"needs_reauth"}
+    assert notice.await_args.args[-1] is None
