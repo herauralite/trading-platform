@@ -164,6 +164,14 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2027-01-01 Pacific · Core member fixes · Isolated pass, release HOLD
+
+Codex updated [#397](https://github.com/herauralite/trading-platform/pull/397) `284916e171e6c516457bec522d0e2ab48c48391c` directly after independent review of c606876f. The earlier component PRs remain historical inputs. Do not merge them in addition to the candidate. All five checks passed. [PostgreSQL 16](https://github.com/herauralite/trading-platform/actions/runs/53204987231) passed 1,471, skipping the private bot DB and Python 3.13 TLS cases. The Telegram test creates signed input at test time.
+
+[QA #399](https://github.com/herauralite/trading-platform/pull/399) `42fb3ce4dc21fca72fac3a4d4fdb07de3f41922d` adds tests only. Six workflows passed. [Member rehearsal](https://github.com/herauralite/trading-platform/actions/runs/53205069473) passed 24 checks with synthetic identities, intercepted accounts and Chromium at 1440/820/390. A 503 kept the unsaved reflection, and explicit removal still cleared Review. [PostgreSQL 18](https://github.com/herauralite/trading-platform/actions/runs/53205069401) passed 1,467, skipping the same two plus four pooler checks covered on PG16. Selected external notice probes passed 35 controls and nine timed failures. 502, connection failure and simulated read timeouts lasted 10, 30 and 90 seconds. Observation extended to at least 115 seconds. One unclear pause can replay after 95 seconds instead of 60. Short failures may therefore take longer to recover. A lost reply can duplicate a pause, two unclear attempts can still lose it. No real delivery tested.
+
+Default off. TALITRADE_DAILY_ALERT_USER_IDS accepts comma-separated exact numeric IDs, no wildcard. Keep the legacy account rollout separate. Membership alone grants neither consent nor an estimate pilot. Each connection still needs an owner-bound TALITRADE_FIRM_RESET_PILOT pair, active subscription, matching program and verified evidence for a monetary warning. No automatic first-day coverage. No settings changed. Discard drafts to abandon. Require independent re-review, real onboarding, device and reset checks, delivery, credential and rollback evidence before launch. Keep #396, Pro and execution outside this release.
+
 ### 2027-01-01 Pacific · Independent core review · HOLD
 
 Claude independently confirmed the #397 `c606876f` tree and reported 220/228 synthetic journey checks across Chromium and WebKitGTK. All eight failures involved unsaved Review answers disappearing on a single background 503 (#393 `5b7facd0`). Codex checked the supplied probe and source. Preserve drafts on temporary failure without granting new access. Retest explicit revocation, expiration and user changes separately. Generate time-sensitive Telegram test input at test execution.
