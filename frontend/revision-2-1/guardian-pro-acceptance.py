@@ -99,6 +99,13 @@ def check(browser, width, founder):
                 "cache-control": "no-store",
             })
 
+        # This fixture has no member Review grant. Allow only its eligibility
+        # check. Any routine data request by the uninvited user still fails.
+        if not founder and path == "/discipline/review-access":
+            if request.method == "OPTIONS":
+                return reply({})
+            assert request.method == "GET" and request.headers.get("authorization") == "Bearer " + SESSION
+            return reply({}, 404)
         if not founder and path.startswith("/discipline/") and path != "/discipline/founder-access":
             errors.append(f"Non-founder requested private route {path}")
             return reply({}, 403)
@@ -113,6 +120,10 @@ def check(browser, width, founder):
             return reply({"ok":True,"access_token":SESSION})
         if request.headers.get("authorization") != "Bearer " + SESSION:
             return reply({}, 401)
+        if founder and path == "/discipline/today" and request.method == "GET":
+            return reply(dict(enabled=True, date="2026-12-31", timezone="UTC",
+                              activities=dict(prepare=None, plan=None, learn=None, reflect=None),
+                              consistency=dict(history=[])))
         if path == "/discipline/founder-access":
             return reply({"allowed": True}) if founder else reply({}, 404)
         if path == "/guardian-pro/7":
