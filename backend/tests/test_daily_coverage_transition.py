@@ -1,5 +1,7 @@
 """Daily coverage transitions with a disposable account and intercepted Telegram."""
 import asyncio
+import json
+import pytest
 from datetime import timedelta
 from decimal import Decimal
 
@@ -19,6 +21,7 @@ def test_coverage_transition_claims(ctx, monkeypatch):
         monkeypatch.setattr(limits, "running", lambda uid: True)
         monkeypatch.setenv(config.FIRM_RESET_PILOT_VAR, f"{cid}:{ALICE}")
         await bot.setup()
+        real_send = limits.cards.send
         sent = []
 
         async def send(_, client, uid, notice):
@@ -83,6 +86,56 @@ def test_coverage_transition_claims(ctx, monkeypatch):
         await bot.subscribe(ALICE,True,message_id=910)
         await scan(True)
         assert len(sent)==3
+
+
+        # Drive the real request hook, including a refused pause, a retry and
+        # a lost reply. No client in this section has a network transport.
+        from types import SimpleNamespace
+        import httpx
+        client = httpx.AsyncClient
+        attempts = []
+        plan = [429, 200, 200, "ambiguous"]
+
+        def answer(request):
+            assert request.url.host == "api.telegram.org"
+            attempts.append(request.method)
+            code = plan.pop(0)
+            if code == "ambiguous":
+                raise httpx.ReadTimeout("lost response")
+            if code == 429:
+                return httpx.Response(429,json={"ok":False,"error_code":429,"parameters":{"retry_after":30}})
+            return httpx.Response(200,json={"ok":True,"result":{"message_id":1,"chat":{"type":"private","id":int(ALICE)}}})
+
+        monkeypatch.setenv("TELEGRAM_BOT_TOKEN","000:synthetic")
+        monkeypatch.setattr(limits,"httpx", SimpleNamespace(
+            AsyncClient=lambda **kw:client(transport=httpx.MockTransport(answer),**kw),
+            ConnectTimeout=httpx.ConnectTimeout, ConnectError=httpx.ConnectError, PoolTimeout=httpx.PoolTimeout))
+        monkeypatch.setattr(limits.cards,"send",real_send)
+        await scan()
+        await refresh()
+        with pytest.raises(bot.TelegramApiError):
+            await scan()
+        await scan()
+        assert len(attempts)==1
+        async with ctx.db.begin() as conn:
+            # Only the test deadline moves. Never sleep or contact Telegram.
+            key = await conn.scalar(text("SELECT event_key FROM telegram_alert_receipts WHERE user_id=:u AND event_key LIKE 'risk:coverage:v2:%'"),{"u":ALICE})
+            prefix = f"risk:coverage:v2:{cid}:"
+            receipt = json.loads(key[len(prefix):])
+            assert receipt["retry"] - receipt["seen"] >= 30
+            receipt["retry"] = 0
+            await conn.execute(text("UPDATE telegram_alert_receipts SET event_key=:new WHERE user_id=:u AND event_key=:old"),
+                               {"new":limits._coverage_key(prefix,receipt),"old":key,"u":ALICE})
+        await scan()
+        await scan(True)
+        assert len(attempts)==3
+        await scan()
+        await refresh()
+        with pytest.raises(httpx.ReadTimeout):
+            await scan()
+        await scan()
+        await scan(True)
+        assert len(attempts)==4
 
     async def rotate(ctx,cid):
         async with ctx.db.begin() as db:
