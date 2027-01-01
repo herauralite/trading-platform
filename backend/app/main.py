@@ -275,6 +275,8 @@ def _coerce_telegram_profile_from_claims(claims: dict[str, Any]) -> dict[str, An
 def verify_telegram_oidc_id_token(id_token: str, nonce: str | None = None) -> dict[str, Any]:
     if not telegram_oidc_enabled():
         raise ValueError("oidc_not_enabled")
+    if not isinstance(nonce, str) or not nonce.strip():
+        raise ValueError("oidc_nonce_mismatch")
     try:
         jwks_client = PyJWKClient(TELEGRAM_OIDC_JWKS_URL)
         signing_key = jwks_client.get_signing_key_from_jwt(id_token)
@@ -287,9 +289,9 @@ def verify_telegram_oidc_id_token(id_token: str, nonce: str | None = None) -> di
             options={"require": ["exp", "iat", "iss", "aud", "sub"]},
         )
     except Exception as exc:
-        logger.warning("Telegram OIDC verification failed: %s", exc)
+        logger.warning("Telegram OIDC verification failed: %s", type(exc).__name__)
         raise ValueError("oidc_invalid_token") from exc
-    if nonce and claims.get("nonce") and claims.get("nonce") != nonce:
+    if claims.get("nonce") != nonce:
         raise ValueError("oidc_nonce_mismatch")
     return claims
 
@@ -1783,7 +1785,7 @@ async def save_demo_score(data: DemoScore, session_user_id: str = Depends(get_re
         """), {"uid": str(session_user_id).strip(), "pnl": data.pnl})
     if not saved.rowcount:
         return JSONResponse(status_code=404, content={"detail": "Sign in again to save a score"})
-    logger.info("Demo score saved: user=%s pnl=%s", str(session_user_id).strip(), data.pnl)
+    logger.info("Demo score saved")
     return {"ok": True}
 
 @app.get("/demo/leaderboard")
@@ -1841,7 +1843,7 @@ async def telegram_auth_config(request: Request):
         )
         return JSONResponse(status_code=200, content=payload, headers={"X-Tali-Auth-Mode": mode, "X-Tali-Config-Version": "2026-04-17"})
     except Exception as exc:
-        logger.exception("Telegram config request failed: %s", exc.__class__.__name__)
+        logger.error("Telegram config request failed: %s", type(exc).__name__)
         return JSONResponse(status_code=500, content={"detail": "telegram_config_unavailable"}, headers={"X-Tali-Auth-Mode": mode, "X-Tali-Config-Version": "2026-04-17"})
 
 
@@ -1984,14 +1986,14 @@ async def create_extension_token(principal: Principal = Depends(ingest_auth.requ
     """Mint a revocable, ingest-only credential for the browser extension. The token is shown once."""
     await auth_rate_limit.check_user(principal.user_id, auth_rate_limit.EXTENSION_TOKEN)
     minted = await ingest_auth.mint_extension_token(principal.user_id)
-    logger.info("Extension token issued user=%s", principal.user_id)
+    logger.info("Extension token issued")
     return {"ok": True, "token": minted["token"], "token_type": "extension_ingest", "expires_at": minted["expires_at"]}
 
 
 @app.delete("/auth/extension-token")
 async def revoke_extension_token(principal: Principal = Depends(ingest_auth.require_session_principal)):
     revoked = await ingest_auth.revoke_extension_tokens(principal.user_id)
-    logger.info("Extension tokens revoked user=%s count=%s", principal.user_id, revoked)
+    logger.info("Extension tokens revoked count=%s", revoked)
     return {"ok": True, "revoked": revoked}
 
 
@@ -2025,7 +2027,7 @@ async def link_account(
     else:
         await db_link_account(resolved_uid, account_id, account_type, account_size, label, broker)
     accounts = await db_get_user_accounts(resolved_uid)
-    logger.info("Account linked via /auth/link-account user=%s account=%s", resolved_uid, account_id)
+    logger.info("Account linked via /auth/link-account")
     return {"ok": True, "accounts": accounts}
 
 
@@ -2494,7 +2496,7 @@ async def ingest_tradingview_webhook_event(webhook_token: str, request: Request)
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    logger.exception(f"Unhandled exception: {exc}")
+    logger.error("Unhandled exception type=%s", type(exc).__name__)
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
@@ -2585,9 +2587,9 @@ async def daily_summary_scheduler():
                                     # Claimed first: another instance (or a restart within the window) must not resend.
                                     await send_daily_summary(today_key, chat_id=uid, tg_uid=uid)
                             except Exception as e:
-                                logger.error(f"Daily summary for {uid}: {e}")
+                                logger.error("Daily summary failed (%s)", type(e).__name__)
         except Exception as e:
-            logger.error(f"Daily summary scheduler: {e}")
+            logger.error("Daily summary scheduler (%s)", type(e).__name__)
         await asyncio.sleep(60)
 
 
@@ -2678,7 +2680,7 @@ async def send_daily_summary(summary_date: str, chat_id: str = None, tg_uid: str
         f"{'─'*28}\n<b>Risk Tomorrow</b>\n{daily_line}\n"
         f"{overall_line}\n\n"
         f"{bal_line}{'─'*28}\n{format_payout_status(ev, short=True)}\n\nSee you tomorrow 🎯", chat_id=chat_id)
-    logger.info(f"Daily summary sent: {summary_date} | P&L: {total_pnl:.2f}")
+    logger.info("Daily summary sent")
 
 
 weekend_alerted: set = set()
@@ -2705,7 +2707,7 @@ async def weekend_scheduler():
                             "Check your instrument’s trading hours and your account’s weekend holding rules.",
                             "Session reminder")
         except Exception as e:
-            logger.error(f"Weekend scheduler: {e}")
+            logger.error("Weekend scheduler (%s)", type(e).__name__)
         await asyncio.sleep(60)
 
 
@@ -2739,7 +2741,7 @@ async def fetch_news_calendar() -> list:
                 logger.info(f"News calendar: {len(news_cache)} events fetched")
                 return news_cache
     except Exception as e:
-        logger.error(f"News fetch error: {e}")
+        logger.error("News fetch error (%s)", type(e).__name__)
     return news_cache
 
 def parse_event_time(event: dict):
@@ -2780,7 +2782,7 @@ async def news_scheduler():
                     news_alerted.add(key30)
                     await send_news_alert(event, et, round(mins))
         except Exception as e:
-            logger.error(f"News scheduler: {e}")
+            logger.error("News scheduler (%s)", type(e).__name__)
         await asyncio.sleep(60)
 
 async def send_news_alert(event: dict, event_time: datetime, minutes: int):
@@ -3235,7 +3237,7 @@ async def send_weekly_summary(chat_id: str = None, tg_uid: str = None):
     ev = await evaluate_payout_eligibility(acct_id, acct)
     icon = "🟢" if total_pnl > 0 else ("🔴" if total_pnl < 0 else "⚪")
     await send_telegram(f"{icon} <b>Weekly Report</b>\n<i>{account_header}</i>\n<i>{week_start} → {date.today().isoformat()}</i>\n{'─'*28}\n\n📊 <b>Performance</b>\n  Net P&L: <b>{'+'if total_pnl>=0 else ''}{total_pnl:.2f}</b>\n  Trades: {len(trades)}  (W:{len(wins)} L:{len(losses)})\n  Win Rate: {win_rate}%  |  PF: {pf}\n  Trading Days: {trading_days}\n\n🏆 Best Symbol:  {best_sym}  ({'+' if sym_pnl[best_sym]>=0 else ''}{sym_pnl[best_sym]:.2f})\n📉 Worst Symbol: {worst_sym}  ({'+' if sym_pnl[worst_sym]>=0 else ''}{sym_pnl[worst_sym]:.2f})\n\n{'─'*28}\n{format_payout_status(ev, short=True)}", chat_id=chat_id)
-    logger.info(f"Weekly summary sent: {acct_id} | P&L: {total_pnl:.2f}")
+    logger.info("Weekly summary sent")
 
 
 # ─── Extension endpoints ──────────────────────────────────────────────────────
@@ -3332,10 +3334,10 @@ async def receive_extension_data(data: ExtensionData, principal: Principal = Dep
         try:
             await db_link_account(telegram_user_id=tg_uid, account_id=account_id, account_type=data.accountType, account_size=data.accountSize, label=data.accountLabel)
         except Exception as e:
-            logger.warning(f"Auto-link account failed: {e}")
+            logger.warning("Auto-link account failed (%s)", type(e).__name__)
 
     if not tg_uid:
-        logger.info("Extension heartbeat without telegramUserId account=%s", account_id)
+        logger.info("Extension heartbeat without telegramUserId")
 
     import re
     from app.services import guardian_cards, telegram_limits
