@@ -1,7 +1,7 @@
 # TaliTrade — Product roadmap and release objectives
 
 **Canonical shared plan for the owner, Claude Code, ChatGPT Work, Codex, and other engineering sessions.**
-Latest planning checkpoint 2026-12-31 Pacific. The December 4 snapshot is historical. This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
+Latest planning checkpoint 2027-01-01 Pacific. The December 4 snapshot is historical. This is a living document, not a guarantee that the snapshot is still current. Verify current GitHub refs, CI and deployment evidence before acting.
 
 **Release decision: NO-GO for production Discipline and public launch. GO for scoped stabilization and isolated local QA.**
 **Public launch target: January 1, 2027.** It is a target, not permission to bypass a release gate.
@@ -163,6 +163,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 ## 6. Progress log
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
+
+### 2027-01-01 Pacific · Member and notification rehearsal · Launch HOLD
+
+Codex · [#395](https://github.com/herauralite/trading-platform/actions/runs/53140030881) `47ec089c` combined #393 `5b7facd0` with #373 `278492b7` by overlaying the changed backend files in isolated CI. PostgreSQL 18 passed 1,454, skipping four pooler tests, the private bot database and the Python 3.13 TLS case. Selected independent probes replayed by the author passed 17/17. Includes refused credentials, clearing the reset, repeated /alerts and intercepted 502 and connection outages lasting 10, 30 and 90 seconds. No actual delivery or independent approval. Earlier QA failures included a test fixture inheriting the emergency halt and a real missing-reset notice omission. Separate jobs now isolate the fixture, and #373 checks the saved daily basis for pauses only.
+
+[Ownership experiment #396](https://github.com/herauralite/trading-platform/actions/runs/53139042688) `e240d534` on unchanged #374 `4bfbd618` · Chrome withheld four disputed readings and resumed with an explicit account marker. All eight new tests failed on the parent and passed here. Revised fixtures 77/77, original unchanged tests 47/69. Unmarked panels require fresh matching stored API evidence. Closed history requires its own enclosing marker. Unsupported pages may stay paused indefinitely. Hold both candidates pending real redacted panel and history evidence, independent browser replay, coverage assessment and release approval. #395 is evidence only. No activation, production changes or trading.
 
 ### 2026-12-31 Pacific · Personal Review for regular members · Draft only
 
