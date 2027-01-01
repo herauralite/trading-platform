@@ -184,6 +184,9 @@ def test_member_workspace(monkeypatch):
     async def scenario():
         loop=asyncio.get_running_loop()
         admin,db,schema=await _schema(_pg_url())
+        async with db.begin() as conn:
+            from sqlalchemy import text
+            await conn.execute(text("CREATE TABLE mtapi_closed_positions(connection_id int)"))
         monkeypatch.setattr(database,"engine",db)
         try:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test") as http:
