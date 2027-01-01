@@ -120,6 +120,10 @@ def check(browser, width, founder):
             return reply({"ok":True,"access_token":SESSION})
         if request.headers.get("authorization") != "Bearer " + SESSION:
             return reply({}, 401)
+        if founder and path == "/discipline/today" and request.method == "GET":
+            return reply(dict(enabled=True, date="2026-12-31", timezone="UTC",
+                              activities=dict(prepare=None, plan=None, learn=None, reflect=None),
+                              consistency=dict(history=[])))
         if path == "/discipline/founder-access":
             return reply({"allowed": True}) if founder else reply({}, 404)
         if path == "/guardian-pro/7":
