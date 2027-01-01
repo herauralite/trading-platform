@@ -58,3 +58,70 @@ function run(hz,width=1440,height=900,density=1){
 for(const hz of [30,60,120])for(const [w,h,d] of [[1440,900,1],[768,1024,2],[430,932,2]])run(hz,w,h,d);
 
 });
+
+
+test('Intelligence chart shares deterministic OHLC visuals and aligned annotations across layouts',()=>{
+ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+ const dir=path.join(__dirname,'../public/landing');
+ const sandbox={};vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(dir,'scenes.js'),'utf8'),sandbox);
+ const candleColors=['#45c99a','#f08086'];
+ function capture(p,compact){
+  const bodies=[],volumes=[],labels=[],rings=[],wicks=[],stack=[];
+  const gradient={addColorStop(){}};
+  let point,segment;
+  const ctx={globalAlpha:1,fillStyle:'',strokeStyle:'',
+   save(){stack.push([this.globalAlpha,this.fillStyle,this.strokeStyle])},
+   restore(){[this.globalAlpha,this.fillStyle,this.strokeStyle]=stack.pop()},
+   beginPath(){point=null;segment=[]},moveTo(x,y){segment.push({x,y})},lineTo(x,y){segment.push({x,y})},closePath(){},roundRect(){},bezierCurveTo(){},translate(){},scale(){},
+   createRadialGradient:()=>gradient,createLinearGradient:()=>gradient,fill(){},
+   arc(x,y,r){point={x,y,r}},
+   stroke(){if(this.globalAlpha<=0)return;if(point)rings.push({...point,color:this.strokeStyle});if(['#67d8af','#f5a1a5'].includes(this.strokeStyle))wicks.push(segment)},
+   strokeRect(){},
+   fillRect(x,y,w,h){
+    if(this.globalAlpha<=0)return;
+    if(candleColors.includes(this.fillStyle))bodies.push({x,y,w,h,color:this.fillStyle});
+    if(candleColors.some(color=>color+'46'===this.fillStyle))volumes.push({x,y,w,h,color:this.fillStyle});
+   },
+   fillText(text,x,y){if(this.globalAlpha>0)labels.push({text,x,y})}
+  };
+  sandbox.TaliStory.draw(ctx,compact?420:800,compact?475:610,4,p,1,compact);
+  return {bodies,volumes,labels,rings,wicks};
+ }
+ for(const compact of [false,true]){
+  const end=capture(1,compact),start=capture(0,compact);
+  assert.equal(start.bodies.length,0);
+  assert.equal(end.bodies.length,32);assert.equal(end.volumes.length,32);assert.equal(end.wicks.length,32);
+  assert.equal(end.labels.filter(l=>/^42,\d{3}$/.test(l.text)).length,5);
+  assert.equal(end.labels.find(l=>l.text==='Illustrative trading session').text,'Illustrative trading session');
+  assert.ok(end.labels.some(l=>l.text==='A question, not a diagnosis.'));
+  let previous=0;
+  for(let i=0;i<=100;i++){
+   const frame=capture(i/100,compact);
+   assert.ok(frame.bodies.length>=previous,'candles must reveal monotonically');
+   previous=frame.bodies.length;
+   for(const [index,label] of [[16,'Loss'],[23,'Next entry']]){
+    const l=frame.labels.find(l=>l.text===label);
+    if(l)assert.ok(frame.bodies.length>index,'marker cannot precede its candle');
+   }
+  }
+  for(let i=0;i<end.bodies.length;i++){
+   const b=end.bodies[i],v=end.volumes[i];
+   assert.ok(b.h>0&&v.h>0);
+   assert.equal(v.x,b.x);assert.equal(v.w,b.w);
+   assert.equal(v.color,b.color+'46');
+   const [high,low]=end.wicks[i];assert.equal(high.x,b.x+b.w/2);assert.equal(low.x,high.x);
+   assert.ok(high.y<b.y&&low.y>b.y+b.h,'wick spans the candle body');
+   if(i)assert.ok(b.x>end.bodies[i-1].x+end.bodies[i-1].w);
+  }
+  for(const [index,label,color] of [[16,'Loss','#f28b8b'],[23,'Next entry','#b6a5e9']]){
+   const b=end.bodies[index],x=b.x+b.w/2;
+   assert.equal(end.labels.find(l=>l.text===label).x,x);
+   assert.ok(end.rings.some(r=>r.x===x&&r.color===color&&r.y>=b.y&&r.y<=b.y+b.h));
+  }
+  assert.deepEqual(capture(.42,compact),capture(.42,compact),'seek is deterministic');
+  const image=fs.readFileSync(path.join(dir,compact?'mobile-4.png':'scene-4.png'));
+  assert.equal(image.readUInt32BE(16),compact?420:800);
+  assert.equal(image.readUInt32BE(20),compact?475:610);
+ }
+ assert.deepEqual(capture(1,false).bodies.map(b=>b.color),capture(1,true).bodies.map(b=>b.color));
+});

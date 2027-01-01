@@ -200,18 +200,75 @@ function sceneDiscipline(c,p){
   txt(c,n.sub,n.lx,n.ly+24,13,C.muted,500,n.align);
  });
 }
+// One deterministic, fictional OHLC sequence for both Intelligence layouts.
+// OHLC stays fixed while scrolling; only the reveal fraction changes.
+const INTEL_CLOSES=[42155,42196,42173,42224,42290,42268,42321,42308,42355,42336,42389,42372,42320,42282,42219,42160,42102,42139,42085,42115,42082,42143,42190,42165,42206,42241,42212,42265,42302,42283,42317,42294];
+const INTEL_CANDLES=INTEL_CLOSES.map((close,i)=>{
+ const open=i?INTEL_CLOSES[i-1]+[1,-3,2,0,-2,3][i%6]:42142;
+ const high=Math.max(open,close)+[14,23,9,17,12,26,8][i%7];
+ const low=Math.min(open,close)-[12,8,20,11,24,9][i%6];
+ const volume=Math.abs(close-open)*.74+[16,23,12,25,18,34,10][i%7];
+ return {open,high,low,close,volume};
+});
+const INTEL_LOSS=16,INTEL_ENTRY=23;
+const INTEL_MAX_VOLUME=Math.max(...INTEL_CANDLES.map(d=>d.volume));
+const INTEL_TICKS=[42400,42300,42200,42100,42000].map(price=>({price,label:price.toLocaleString('en-US')}));
+const INTEL_PLOT={
+ wide:{left:76,right:696,top:143,priceBottom:299,bottom:333,axis:752,body:10,labelY:351},
+ compact:{left:22,right:354,top:79,priceBottom:208,bottom:241,axis:398,body:6,labelY:276}
+};
+function intelligenceChart(c,p,compact){
+ const g=compact?INTEL_PLOT.compact:INTEL_PLOT.wide;
+ const q=fade(p,.02,.67),n=INTEL_CANDLES.length,step=(g.right-g.left)/n;
+ const xx=i=>g.left+(i+.5)*step;
+ const yy=price=>g.top+(42440-price)*(g.priceBottom-g.top)/440;
+ // Keep the atmosphere; use a very light, structured price/volume lattice.
+ for(const {price,label} of INTEL_TICKS){
+  const y=yy(price);
+  line(c,[[g.left,y],[g.right,y]],'#52677b41',.75);
+  txt(c,label,g.axis,y,12,C.muted,500,'right');
+ }
+ for(let i=0;i<=n;i+=8){
+  const x=g.left+i*step;
+  line(c,[[x,g.top],[x,g.bottom]],'#52677b2e',.75);
+ }
+ line(c,[[g.left,g.priceBottom],[g.right,g.priceBottom]],'#52677b61',.75);
+ line(c,[[g.left,g.bottom],[g.right,g.bottom]],'#52677b61',.75);
+ INTEL_CANDLES.forEach((d,i)=>{
+  const f=ease(q*n-i);if(f<=0)return;
+  const x=xx(i),openY=yy(d.open),closeY=openY+(yy(d.close)-openY)*f;
+  const top=Math.min(openY,closeY),height=Math.max(1.1,Math.abs(closeY-openY));
+  const bullish=d.close>=d.open,color=bullish?'#45c99a':'#f08086';
+  const wick=bullish?'#67d8af':'#f5a1a5';
+  const highY=openY+(yy(d.high)-openY)*f,lowY=openY+(yy(d.low)-openY)*f;
+  withOpacity(c,Math.min(1,f*3),()=>{
+   // Square, crisp bodies over thin wicks; brighter rim gives definition without glow.
+   line(c,[[x,highY],[x,lowY]],wick,compact?.85:1.15);
+   c.fillStyle=color;c.fillRect(x-g.body/2,top,g.body,height);
+   c.strokeStyle=bullish?'#80ddb9':'#f6b3b6';c.lineWidth=.55;
+   c.strokeRect(x-g.body/2+.28,top+.28,g.body-.56,Math.max(.54,height-.56));
+   const vh=(g.bottom-g.priceBottom-5)*d.volume/INTEL_MAX_VOLUME*f;
+   c.fillStyle=color+'46';c.fillRect(x-g.body/2,g.bottom-vh,g.body,vh);
+  });
+ });
+ return {g,q,n,xx,yy};
+}
+function intelligenceMarker(c,chart,index,label,color,compact){
+ const {g,q,n,xx,yy}=chart,d=INTEL_CANDLES[index];
+ const x=xx(index),y=yy(d.close),r=compact?10:13;
+ withOpacity(c,fade(q,(index+1)/n,Math.min(1,(index+3)/n)),()=>{
+  circle(c,x,y,r,null,color,compact?1.2:1.6);
+  line(c,[[x,y+r],[x,g.labelY-16]],color+'8e',.9);
+  txt(c,label,x,g.labelY,compact?13:14,color,650,'center');
+ });
+ return x;
+}
 function sceneIntelligence(c,p){
  backdrop(c,C.purple);
- const q=fade(p,.02,.67),reveal=fade(p,.48,.95);
- const points=[241,230,239,213,198,211,190,184,199,224,253,270,260,275,255,238,251,236,220,232,207,219,202,210];
- const start=83,end=715,step=(end-start)/(points.length-1),height=190;
- for(let i=0;i<4;i++)line(c,[[76,143+i*height/3],[725,143+i*height/3]],'#34445288',1);
  txt(c,'Illustrative trading session',77,103,16,C.muted,550);
- points.forEach((v,i)=>{if(i>points.length*q)return;const xx=start+i*step,prev=points[Math.max(0,i-1)],color=v<=prev?C.green:C.red,low=Math.max(v,prev)+6+(i%3)*4,high=Math.min(v,prev)-6-(i%4)*3;
-  line(c,[[xx,high],[xx,low]],color+'ac',1.5);round(c,xx-5,Math.min(v,prev),10,Math.max(3,Math.abs(prev-v)),2,color+'c7')});
- const x1=start+11*step,x2=start+16*step;
- withOpacity(c,fade(p,.32,.64),()=>{circle(c,x1,270,17,null,C.red,1.5);line(c,[[x1,289],[x1,335]],C.red+'8e',1);txt(c,'Loss',x1,351,14,C.red,600,'center')});
- withOpacity(c,fade(p,.48,.75),()=>{circle(c,x2,251,18,null,C.purple,1.8);line(c,[[x2,270],[x2,335]],C.purple+'a0',1);txt(c,'Next entry',x2,351,14,C.purple,600,'center')});
+ const chart=intelligenceChart(c,p,false),reveal=fade(p,.48,.95);
+ const x1=intelligenceMarker(c,chart,INTEL_LOSS,'Loss',C.red,false);
+ const x2=intelligenceMarker(c,chart,INTEL_ENTRY,'Next entry',C.purple,false);
  withOpacity(c,reveal,()=>{
   curve(c,x1,371,383,417,35,C.purple+'9a',1.6);curve(c,x2,371,417,417,35,C.purple+'9a',1.6);
   ambient(c,400,470,180,C.purple);
@@ -265,13 +322,12 @@ function mobileDiscipline(c,p){
  txt(c,'Observation days count too.',210,443,15,C.muted,550,'center');
 }
 function mobileIntelligence(c,p){
- ambient(c,210,240,216,C.purple,420,475);const q=fade(p,.02,.67),r=fade(p,.48,.95),values=[153,140,151,120,110,124,102,127,162,181,170,185,175,150,163,146,131,144,122,134],start=30,step=19;
+ ambient(c,210,240,216,C.purple,420,475);
  txt(c,'Illustrative trading session',24,49,15,C.muted,550);
- [79,133,187,241].forEach(y=>line(c,[[22,y],[398,y]],C.line+'99'));
- values.forEach((v,i)=>{if(i>values.length*q)return;const xx=start+i*step,prev=values[Math.max(i-1,0)],color=v<=prev?C.green:C.red;line(c,[[xx,Math.min(prev,v)-8],[xx,Math.max(prev,v)+7]],color,1.2);round(c,xx-4,Math.min(v,prev),8,Math.max(3,Math.abs(prev-v)),2,color+'b8')});
- withOpacity(c,fade(p,.32,.64),()=>{const xx=start+9*step;circle(c,xx,181,14,null,C.red,1.5);line(c,[[xx,197],[xx,261]],C.red+'88');txt(c,'Loss',xx-4,276,13,C.red,650,'center')});
- withOpacity(c,fade(p,.48,.75),()=>{const xx=start+13*step;circle(c,xx,150,14,null,C.purple,1.5);line(c,[[xx,166],[xx,261]],C.purple+'88');txt(c,'Next entry',xx+14,276,13,C.purple,650,'center')});
- withOpacity(c,r,()=>{line(c,[[201,295],[210,315],[291,295]],C.purple+'79',1.5);round(c,22,326,376,111,16,'#232e3d',C.purple+'85');txt(c,'CONTEXTUAL REFLECTION',39,350,12,C.purple,650);txt(c,'What changed before',39,380,20,C.text,650);txt(c,'the next entry?',39,404,20,C.text,650);txt(c,'A question, not a diagnosis.',39,424,12,C.muted)});
+ const chart=intelligenceChart(c,p,true),r=fade(p,.48,.95);
+ const x1=intelligenceMarker(c,chart,INTEL_LOSS,'Loss',C.red,true);
+ const x2=intelligenceMarker(c,chart,INTEL_ENTRY,'Next entry',C.purple,true);
+ withOpacity(c,r,()=>{line(c,[[x1,295],[210,315],[x2,295]],C.purple+'79',1.5);round(c,22,326,376,111,16,'#232e3d',C.purple+'85');txt(c,'CONTEXTUAL REFLECTION',39,350,12,C.purple,650);txt(c,'What changed before',39,380,20,C.text,650);txt(c,'the next entry?',39,404,20,C.text,650);txt(c,'A question, not a diagnosis.',39,424,12,C.muted)});
 }
 const mobile=[mobileConnect,mobileSync,mobileGuardian,mobileDiscipline,mobileIntelligence];
 const list=[sceneConnect,sceneSync,sceneGuardian,sceneDiscipline,sceneIntelligence];
@@ -326,7 +382,7 @@ function drawMotion(ctx,width,height,index,phase,strength,compact,direction){
   ring(compact?210:400,compact?232:280,compact?130:191,C.gold,1.14,-1.35);
  }else{
   // A soft scanning light on the chart lattice, never a trade marker.
-  const left=compact?22:76,right=compact?398:725,top=compact?79:143,bottom=compact?241:333;
+  const {left,right,top,bottom}=compact?INTEL_PLOT.compact:INTEL_PLOT.wide;
   const travel=(phase*.72%1+1)%1,head=left+(right-left)*travel;
   ctx.globalAlpha*=Math.sin(Math.PI*travel);
   const tail=head-direction*(compact?45:80),lo=Math.max(left,Math.min(head,tail)),hi=Math.min(right,Math.max(head,tail));
@@ -341,3 +397,4 @@ function drawMotion(ctx,width,height,index,phase,strength,compact,direction){
 }
 root.TaliStory={draw,drawMotion,colors:C,clamp,ease};
 })(typeof window!=='undefined'?window:globalThis);
+
