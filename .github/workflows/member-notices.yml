@@ -1,0 +1,65 @@
+name: Isolated member and coverage checks
+on:
+  pull_request:
+    paths: ['qa/daily/**', '.github/workflows/member-notices.yml']
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [regression18, hangs, controls, outage502, connection]
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d talitrade_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 21a826629333b5ff9e127754a2af5e89f2c0bc1e
+          path: probes
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          cd backend
+          pip install -r requirements.txt pytest pytest-asyncio aiosqlite
+      - working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost/test_db
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/talitrade_test
+          TALITRADE_ORDER_EXECUTION: disabled
+          SECRET_KEY: ci-only-not-a-secret
+          TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED: 'false'
+          LEGACY_CONTENT_JS: ../qa/fp/legacy.js
+          MODEL_CASES: '150'
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -eu
+          if [ "$SUITE" = regression18 ]; then
+            python -m pytest -q -rs
+            exit 0
+          fi
+          export TALITRADE_GUARDIAN_PRO_HALT=true
+          cp ../probes/qa/fp/test_*.py tests/
+          cp ../probes/qa/round5/test_*.py tests/
+          cp ../probes/qa/daily/test_coverage_notices.py ../qa/daily/test_notice_second.py tests/
+          case "$SUITE" in
+            hangs) SLOW_TESTS=1 python -m pytest -sv tests/test_notice_second.py -k 'away_for_a_moment and hangs' ;;
+            controls) python -m pytest -v tests/test_notice_second.py -k 'not away_for_a_moment' ;;
+            outage502) SLOW_TESTS=1 python -m pytest -v tests/test_notice_second.py -k 'away_for_a_moment and 502' ;;
+            connection) SLOW_TESTS=1 python -m pytest -v tests/test_notice_second.py -k 'away_for_a_moment and connection' ;;
+          esac
