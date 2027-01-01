@@ -15,7 +15,7 @@ SESSION = "chromium-fixture-session"
 def stamp():
     return datetime.now(timezone.utc).isoformat()
 def card(i):
-    return dict(id=i, account_key=f"mtapi:{i}", masked_login=f"TEST-{i}", broker_name="Fixture", currency="USD", status="active")
+    return dict(id=i, account_key=f"mtapi:{i}", masked_login=f"TEST-{i}", broker_name="FundingPips", currency="USD", status="active")
 def snapshot(i):
     t=stamp()
     fresh=dict(status="fresh",is_stale=False,last_success_at=t,last_error=None)
@@ -53,7 +53,7 @@ def run(browser,w,h,uid,call):
                 return reply({})
             if req.headers.get("authorization")!="Bearer "+SESSION or state["expired"]:
                 return reply({},401)
-            if path.startswith("/discipline/") or path=="/challenges/companion":
+            if path.startswith("/account-setup/connections/") or path.startswith("/discipline/") or path=="/challenges/companion":
                 result=call(req.method,req.url[len(API):],req.post_data)
                 if result.status_code>=400 and not path.endswith("access"):
                     print(req.method,path,result.status_code,flush=True)
@@ -101,10 +101,26 @@ def run(browser,w,h,uid,call):
             p.goto(SITE+'/app')
             ready()
             check("Home")
+            def check_program(granted):
+                os.environ["TALITRADE_ACCOUNT_PROGRAM_USER_IDS"]=uid if granted else ""
+                click('[data-page=accounts]')
+                until("page==='accounts'")
+                click('[data-profile-id="mtapi:7"]')
+                until("!!document.querySelector('#linkRules #quickRules')")
+                assert p.locator('#quickRules [data-firm="fundingpips"]').is_visible() == granted
+                assert p.evaluate("!ownerAccess && !privateEntry")
+                print(w,"program picker",granted,flush=True)
+                p.keyboard.press("Escape")
+                until("document.querySelector('#overlay').hidden")
+            check_program(False)
+            check_program(True)
             os.environ['TALITRADE_REVIEW_USER_IDS']=uid
             p.reload()
             ready()
             until("reviewAccess && routineState && !ownerAccess")
+            check_program(True)
+            check_program(False)
+            assert p.evaluate("reviewAccess && !ownerAccess")
             click('[data-page=discipline]')
             until("page==='discipline' && !!lessonState")
             check("Review")
@@ -180,6 +196,15 @@ def test_member_workspace(monkeypatch):
     from app.core.auth_session import create_session_token
     from app.main import app
     from app.services import discipline
+    from app.services.account_setup import config, routes
+    class Profile:
+        async def read(self,cid,uid):
+            if cid not in (7,8) or uid not in ("101","202","404"):
+                raise routes.NotFound()
+            return dict(connection_id=cid,version=0,profile=None,detected=dict(broker="FundingPips",currency="USD",masked_login=f"TEST-{cid}"))
+    monkeypatch.setattr(routes,"get_store",Profile)
+    monkeypatch.setattr(config,"enabled",lambda:True)
+    monkeypatch.setenv("TALITRADE_ACCOUNT_PROGRAM_USER_IDS","")
     monkeypatch.setenv(discipline.ENV_FLAG,"303")
     monkeypatch.setenv("TALITRADE_REVIEW_USER_IDS","")
 
@@ -188,6 +213,7 @@ def test_member_workspace(monkeypatch):
         admin,db,schema=await _schema(_pg_url())
         async with db.begin() as conn:
             from sqlalchemy import text
+            await conn.execute(text("INSERT INTO users VALUES ('404')"))
             await conn.execute(text("CREATE TABLE mtapi_closed_positions(connection_id int)"))
         monkeypatch.setattr(database,"engine",db)
         try:
