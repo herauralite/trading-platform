@@ -85,4 +85,5 @@ footer{border-top:1px solid var(--line);display:grid;grid-template-columns:1.8fr
    stops at the end of that track. Clip paint without creating a scrollport. */
 .film .journey{display:grid;grid-template-columns:minmax(0,1fr);overflow:clip}
 .film .story-stage,.film .chapters{grid-area:1/1}
-.film .chapter:last-child{min-height:calc(1.52 * var(--stage-h))}
+/* The illustrative trading replay needs a longer, reversible scroll timeline. */
+.film .chapter:last-child{min-height:calc(3.80 * var(--stage-h))}

@@ -200,29 +200,79 @@ function sceneDiscipline(c,p){
   txt(c,n.sub,n.lx,n.ly+24,13,C.muted,500,n.align);
  });
 }
-// One deterministic, fictional OHLC sequence for both Intelligence layouts.
-// OHLC stays fixed while scrolling; only the reveal fraction changes.
-const INTEL_CLOSES=[42155,42196,42173,42224,42290,42268,42321,42308,42355,42336,42389,42372,42320,42282,42219,42160,42102,42139,42085,42115,42082,42143,42190,42165,42206,42241,42212,42265,42302,42283,42317,42294];
-const INTEL_CANDLES=INTEL_CLOSES.map((close,i)=>{
- const open=i?INTEL_CLOSES[i-1]+[1,-3,2,0,-2,3][i%6]:42142;
- const high=Math.max(open,close)+[14,23,9,17,12,26,8][i%7];
- const low=Math.min(open,close)-[12,8,20,11,24,9][i%6];
- const volume=Math.abs(close-open)*.74+[16,23,12,25,18,34,10][i%7];
- return {open,high,low,close,volume};
-});
-const INTEL_LOSS=16,INTEL_ENTRY=23;
+// One fictional session, shared by both layouts. Every developing candle uses
+// a deterministic intrabar price path, not a scaled copy of its final shape.
+const INTEL_CANDLES=[
+ [42142,42165,42128,42155,18],[42155,42186,42145,42175,24],
+ [42175,42225,42168,42212,36],[42212,42226,42192,42206,16],
+ [42206,42257,42199,42242,34],[42242,42286,42233,42272,32],
+ [42272,42332,42266,42321,46],[42321,42334,42292,42305,24],
+ [42305,42316,42261,42270,31],[42270,42278,42215,42232,37],
+ [42232,42264,42223,42255,22],[42255,42294,42247,42283,34],
+ [42283,42316,42275,42301,27],[42301,42312,42264,42276,29],
+ [42276,42285,42229,42238,41],[42238,42243,42206,42212,34],
+ [42212,42225,42158,42175,65],[42175,42191,42130,42143,48],
+ [42143,42179,42138,42167,32],[42167,42211,42158,42198,35],
+ [42198,42237,42188,42225,28],[42225,42281,42220,42272,43],
+ [42272,42301,42263,42288,38],[42288,42294,42252,42263,26],
+ [42263,42313,42257,42302,42],[42302,42330,42290,42323,26],
+ [42323,42335,42298,42309,23],[42309,42356,42303,42345,31],
+ [42345,42359,42324,42333,22],[42333,42372,42329,42362,33],
+ [42362,42369,42330,42342,23],[42342,42384,42336,42370,32]
+].map(([open,high,low,close,volume])=>({open,high,low,close,volume}));
+const INTEL_HISTORY=8;
+const INTEL_FIRST={entry:11,stop:42205,exit:16};
+const INTEL_NEXT={entry:24,stop:42245};
 const INTEL_MAX_VOLUME=Math.max(...INTEL_CANDLES.map(d=>d.volume));
 const INTEL_TICKS=[42400,42300,42200,42100,42000].map(price=>({price,label:price.toLocaleString('en-US')}));
 const INTEL_PLOT={
- wide:{left:76,right:696,top:143,priceBottom:299,bottom:333,axis:752,body:10,labelY:351},
- compact:{left:22,right:354,top:79,priceBottom:208,bottom:241,axis:398,body:6,labelY:276}
+ wide:{left:76,right:696,top:143,priceBottom:299,bottom:333,axis:752,body:10,labelY:357,lhs:305,rhs:565},
+ compact:{left:22,right:354,top:79,priceBottom:208,bottom:241,axis:398,body:6,labelY:270,lhs:109,rhs:310}
 };
+// Each forming bar follows four price beats with small reversals. Its shape,
+// colour, wick extremes, and accumulating volume follow only the visible path.
+function intelCandleAt(d,f){
+ f=clamp(f);
+ if(f===1)return d;
+ if(f===0)return {...d,high:d.open,low:d.open,close:d.open,volume:0};
+ const green=d.close>=d.open;
+ const nodes=green?[d.open,d.low,d.high,(d.high+d.close)/2,d.close]
+                  :[d.open,d.high,d.low,(d.low+d.close)/2,d.close];
+ const times=[0,.23,.62,.81,1];
+ let i=0;while(i<3&&f>times[i+1])i++;
+ const t=ease((f-times[i])/(times[i+1]-times[i]));
+ const close=nodes[i]+(nodes[i+1]-nodes[i])*t;
+ const visited=nodes.slice(0,i+1).concat(close);
+ return {open:d.open,high:Math.max(...visited),low:Math.min(...visited),close,volume:d.volume*f};
+}
+function intelDashed(c,x1,x2,y,color,w=1){
+ for(let x=x1;x<x2;x+=7)line(c,[[x,y],[Math.min(x+4,x2),y]],color,w);
+}
+function intelPosition(c,chart,trade,stopped){
+ const {g,cursor,xx,yy}=chart;
+ if(cursor<trade.entry+1)return;
+ const entry=INTEL_CANDLES[trade.entry].close,x=xx(trade.entry);
+ const end=stopped?xx(trade.exit):xx(Math.min(INTEL_CANDLES.length-1,cursor-1));
+ const entryY=yy(entry),stopY=yy(trade.stop);
+ if(end>x){
+  c.fillStyle='#f28b8b17';c.fillRect(x,entryY,end-x,stopY-entryY);
+  line(c,[[x,entryY],[end,entryY]],C.green+'b5',1.2);
+  intelDashed(c,x,end,stopY,C.red+'b0',1.1);
+ }
+}
 function intelligenceChart(c,p,compact){
  const g=compact?INTEL_PLOT.compact:INTEL_PLOT.wide;
- const q=fade(p,.02,.67),n=INTEL_CANDLES.length,step=(g.right-g.left)/n;
+ // Historical context is already present. A linear playhead gives every
+ // subsequent candle equal scroll distance; the extended chapter provides
+ // about one tenth of a viewport per forming candle, instead of a burst.
+ const n=INTEL_CANDLES.length,cursor=INTEL_HISTORY+(n-INTEL_HISTORY)*clamp((p-.02)/.86);
+ const step=(g.right-g.left)/n;
  const xx=i=>g.left+(i+.5)*step;
  const yy=price=>g.top+(42440-price)*(g.priceBottom-g.top)/440;
- // Keep the atmosphere; use a very light, structured price/volume lattice.
+ const forms=INTEL_CANDLES.map((d,i)=>intelCandleAt(d,clamp(cursor-i)));
+ const stopHit=cursor>INTEL_FIRST.exit&&forms[INTEL_FIRST.exit].low<=INTEL_FIRST.stop;
+ const chart={g,cursor,n,xx,yy,forms,stopHit};
+ // A quiet price/volume lattice and a simple legend for position levels.
  for(const {price,label} of INTEL_TICKS){
   const y=yy(price);
   line(c,[[g.left,y],[g.right,y]],'#52677b41',.75);
@@ -234,43 +284,66 @@ function intelligenceChart(c,p,compact){
  }
  line(c,[[g.left,g.priceBottom],[g.right,g.priceBottom]],'#52677b61',.75);
  line(c,[[g.left,g.bottom],[g.right,g.bottom]],'#52677b61',.75);
- INTEL_CANDLES.forEach((d,i)=>{
-  const f=ease(q*n-i);if(f<=0)return;
-  const x=xx(i),openY=yy(d.open),closeY=openY+(yy(d.close)-openY)*f;
+ const ly=g.top-13,legend=g.right-114;
+ line(c,[[legend,ly],[legend+15,ly]],C.green+'b5',1.2);
+ txt(c,'Entry',legend+20,ly,compact?10:12,C.muted,500);
+ intelDashed(c,legend+58,legend+73,ly,C.red+'b0',1.1);
+ txt(c,'Stop',legend+78,ly,compact?10:12,C.muted,500);
+ intelPosition(c,chart,INTEL_FIRST,stopHit);
+ intelPosition(c,chart,INTEL_NEXT,false);
+ forms.forEach((d,i)=>{
+  const f=clamp(cursor-i);if(f<=0)return;
+  const x=xx(i),openY=yy(d.open),closeY=yy(d.close);
   const top=Math.min(openY,closeY),height=Math.max(1.1,Math.abs(closeY-openY));
   const bullish=d.close>=d.open,color=bullish?'#45c99a':'#f08086';
   const wick=bullish?'#67d8af':'#f5a1a5';
-  const highY=openY+(yy(d.high)-openY)*f,lowY=openY+(yy(d.low)-openY)*f;
-  withOpacity(c,Math.min(1,f*3),()=>{
-   // Square, crisp bodies over thin wicks; brighter rim gives definition without glow.
-   line(c,[[x,highY],[x,lowY]],wick,compact?.85:1.15);
+  withOpacity(c,Math.min(1,f*4),()=>{
+   line(c,[[x,yy(d.high)],[x,yy(d.low)]],wick,compact?.85:1.15);
    c.fillStyle=color;c.fillRect(x-g.body/2,top,g.body,height);
    c.strokeStyle=bullish?'#80ddb9':'#f6b3b6';c.lineWidth=.55;
    c.strokeRect(x-g.body/2+.28,top+.28,g.body-.56,Math.max(.54,height-.56));
-   const vh=(g.bottom-g.priceBottom-5)*d.volume/INTEL_MAX_VOLUME*f;
+   const vh=(g.bottom-g.priceBottom-5)*d.volume/INTEL_MAX_VOLUME;
    c.fillStyle=color+'46';c.fillRect(x-g.body/2,g.bottom-vh,g.body,vh);
   });
  });
- return {g,q,n,xx,yy};
+ if(cursor>=INTEL_FIRST.entry+1){
+  // First long is entered only after the rebound candle closes.
+  const x=xx(INTEL_FIRST.entry),y=yy(INTEL_CANDLES[INTEL_FIRST.entry].close);
+  circle(c,x,y,compact?3.1:4,C.green);
+ }
+ return chart;
 }
-function intelligenceMarker(c,chart,index,label,color,compact){
- const {g,q,n,xx,yy}=chart,d=INTEL_CANDLES[index];
- const x=xx(index),y=yy(d.close),r=compact?10:13;
- withOpacity(c,fade(q,(index+1)/n,Math.min(1,(index+3)/n)),()=>{
-  circle(c,x,y,r,null,color,compact?1.2:1.6);
-  line(c,[[x,y+r],[x,g.labelY-16]],color+'8e',.9);
-  txt(c,label,x,g.labelY,compact?13:14,color,650,'center');
- });
- return x;
+function intelTradeAnnotations(c,chart,compact){
+ const {g,cursor,xx,yy,forms,stopHit}=chart;
+ const x1=xx(INTEL_FIRST.exit),y1=yy(INTEL_FIRST.stop);
+ const x2=xx(INTEL_NEXT.entry),y2=yy(INTEL_CANDLES[INTEL_NEXT.entry].close);
+ const risk=INTEL_CANDLES[INTEL_FIRST.entry].close-INTEL_FIRST.stop;
+ const label=(x,y,lx,color,title,detail,a)=>{
+  withOpacity(c,a,()=>{
+   const r=compact?7:10;
+   circle(c,x,y,r,null,color,compact?1.3:1.6);
+   circle(c,x,y,compact?2.2:2.8,color);
+   line(c,[[x,y+r],[x,g.bottom+5],[lx,g.labelY-13]],color+'8e',.9);
+   txt(c,title,lx,g.labelY,compact?12:14,color,650,'center');
+   txt(c,detail,lx,g.labelY+(compact?15:17),compact?10.5:12,C.muted,500,'center');
+  });
+ };
+ // Stop is marked at its actual touched level, never retrospectively at the
+ // candle close; the second entry waits for reclaim, retest and confirmation.
+ if(stopHit)label(x1,y1,g.lhs,C.red,'Stopped · −'+risk+' pts','42,283 → 42,205',
+  clamp((INTEL_FIRST.stop-forms[INTEL_FIRST.exit].low+.4)/5));
+ else if(cursor>=INTEL_FIRST.entry+1)label(xx(INTEL_FIRST.entry),yy(INTEL_CANDLES[INTEL_FIRST.entry].close),g.lhs,C.green,'Long opened','42,283 · stop 42,205',fade(cursor,INTEL_FIRST.entry+1,INTEL_FIRST.entry+1.7));
+ if(cursor>=INTEL_NEXT.entry+1)label(x2,y2,g.rhs,C.purple,'Re-entry · retest held','42,302 · stop 42,245',
+  fade(cursor,INTEL_NEXT.entry+1,INTEL_NEXT.entry+1.7));
+ return {x1:g.lhs,x2:g.rhs};
 }
 function sceneIntelligence(c,p){
  backdrop(c,C.purple);
  txt(c,'Illustrative trading session',77,103,16,C.muted,550);
- const chart=intelligenceChart(c,p,false),reveal=fade(p,.48,.95);
- const x1=intelligenceMarker(c,chart,INTEL_LOSS,'Loss',C.red,false);
- const x2=intelligenceMarker(c,chart,INTEL_ENTRY,'Next entry',C.purple,false);
+ const chart=intelligenceChart(c,p,false),reveal=fade(p,.76,.98);
+ const {x1,x2}=intelTradeAnnotations(c,chart,false);
  withOpacity(c,reveal,()=>{
-  curve(c,x1,371,383,417,35,C.purple+'9a',1.6);curve(c,x2,371,417,417,35,C.purple+'9a',1.6);
+  curve(c,x1,387,383,417,35,C.purple+'9a',1.6);curve(c,x2,387,417,417,35,C.purple+'9a',1.6);
   ambient(c,400,470,180,C.purple);
   round(c,104,422,592,114,18,'#232e3d',C.purple+'85');diamond(c,139,452,12,C.purple);txt(c,'CONTEXTUAL REFLECTION',162,451,12,C.purple,650);
   txt(c,'What changed before the next entry?',139,490,24,C.text,600);
@@ -324,10 +397,9 @@ function mobileDiscipline(c,p){
 function mobileIntelligence(c,p){
  ambient(c,210,240,216,C.purple,420,475);
  txt(c,'Illustrative trading session',24,49,15,C.muted,550);
- const chart=intelligenceChart(c,p,true),r=fade(p,.48,.95);
- const x1=intelligenceMarker(c,chart,INTEL_LOSS,'Loss',C.red,true);
- const x2=intelligenceMarker(c,chart,INTEL_ENTRY,'Next entry',C.purple,true);
- withOpacity(c,r,()=>{line(c,[[x1,295],[210,315],[x2,295]],C.purple+'79',1.5);round(c,22,326,376,111,16,'#232e3d',C.purple+'85');txt(c,'CONTEXTUAL REFLECTION',39,350,12,C.purple,650);txt(c,'What changed before',39,380,20,C.text,650);txt(c,'the next entry?',39,404,20,C.text,650);txt(c,'A question, not a diagnosis.',39,424,12,C.muted)});
+ const chart=intelligenceChart(c,p,true),r=fade(p,.76,.98);
+ const {x1,x2}=intelTradeAnnotations(c,chart,true);
+ withOpacity(c,r,()=>{line(c,[[x1,297],[210,317],[x2,297]],C.purple+'79',1.5);round(c,22,326,376,111,16,'#232e3d',C.purple+'85');txt(c,'CONTEXTUAL REFLECTION',39,350,12,C.purple,650);txt(c,'What changed before',39,380,20,C.text,650);txt(c,'the next entry?',39,404,20,C.text,650);txt(c,'A question, not a diagnosis.',39,424,12,C.muted)});
 }
 const mobile=[mobileConnect,mobileSync,mobileGuardian,mobileDiscipline,mobileIntelligence];
 const list=[sceneConnect,sceneSync,sceneGuardian,sceneDiscipline,sceneIntelligence];
