@@ -1,0 +1,69 @@
+name: Isolated member and coverage checks
+on:
+  pull_request:
+    paths: ['qa/daily/**', '.github/workflows/member-notices.yml']
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [combined, outage502, connection]
+    services:
+      postgres:
+        image: postgres:${{ matrix.suite == 'regression16' && '16' || '18' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d talitrade_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0ad2e6e749b9dd8017c73d1b075d4191bbc5f597
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 21a826629333b5ff9e127754a2af5e89f2c0bc1e
+          path: probes
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          cd backend
+          cp ../candidate/backend/app/services/{telegram_limits,guardian_cards}.py app/services/
+          cp ../candidate/backend/app/services/matchtrader_api/{progress,read_models}.py app/services/matchtrader_api/
+          cp ../candidate/backend/tests/test_{balance_evidence_model,daily_coverage_transition,firm_reset_reference_db,firm_reset_reference_unit,ledger_fee_rows_unit,ledger_reconciliation_unit,opening_credit_snapshot_unit,overview_progress_db,overview_progress_unit,risk_snapshot}.py tests/
+          pip install -r requirements.txt pytest pytest-asyncio aiosqlite
+      - working-directory: backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost/test_db
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+          TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED: 'false'
+          TALITRADE_GUARDIAN_PRO_HALT: 'true'
+          LEGACY_CONTENT_JS: ../qa/fp/legacy.js
+          MODEL_CASES: '150'
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -eu
+          if [ "$SUITE" = combined ]; then
+            python -m pytest -q -rs
+          fi
+          cp ../probes/qa/{fp,round5}/test_*.py tests/
+          cp ../probes/qa/daily/test_coverage_notices.py ../qa/daily/test_notice_second.py tests/
+          case "$SUITE" in
+            combined) python -m pytest -v tests/test_notice_second.py -k 'not away_for_a_moment' ;;
+            outage502) SLOW_TESTS=1 python -m pytest -v tests/test_notice_second.py -k 'away_for_a_moment and 502' ;;
+            connection) SLOW_TESTS=1 python -m pytest -v tests/test_notice_second.py -k 'away_for_a_moment and connection' ;;
+          esac
