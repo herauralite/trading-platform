@@ -1,0 +1,89 @@
+name: Core release isolation and restore
+on:
+  pull_request:
+    paths: ['qa/gates/**', '.github/workflows/core-gates.yml']
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [bot-tls, recovery, audience, webkit]
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d talitrade_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SECRET_KEY: ci-only-not-a-secret
+      DATABASE_URL: postgresql+asyncpg://test:test@localhost/test_db
+      TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/talitrade_test
+      TALITRADE_ORDER_EXECUTION: disabled
+      TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED: 'false'
+      TALITRADE_GUARDIAN_PRO_HALT: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -r backend/requirements.txt pytest pytest-asyncio aiosqlite
+      - name: Exercise private bot report and strict TLS using disposable services
+        if: matrix.check == 'bot-tls'
+        working-directory: backend
+        run: |
+          docker exec ${{ job.services.postgres.id }} createdb -U postgres bot_commands_test
+          TALITRADE_TEST_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/bot_commands_test python -m pytest -v tests/test_bot_mobile.py::test_real_account_reports tests/test_database_tls.py::test_railway_profile_with_strict_x509_reproduces_production_code_92 tests/test_telegram_webapp_auth.py
+      - name: Check named daily dispatch and removal
+        if: matrix.check == 'audience'
+        working-directory: backend
+        run: |
+          cp ../qa/gates/audience.py tests/test_gate_audience.py
+          python -m pytest -sv --tb=short tests/test_gate_audience.py
+      - uses: actions/checkout@v4
+        if: matrix.check == 'recovery'
+        with:
+          ref: 818709f75f5b87172590ba95d1f5ceef315402d0
+          path: baseline
+          persist-credentials: false
+      - name: Restore member data, run previous code, return to candidate
+        if: matrix.check == 'recovery'
+        run: |
+          set -eu
+          pg=${{ job.services.postgres.id }}
+          PYTHONPATH=backend python qa/gates/recovery.py seed
+          docker exec "$pg" pg_dump -U postgres -Fc talitrade_test > "$RUNNER_TEMP/seed.dump"
+          docker exec "$pg" createdb -U postgres restore_test
+          docker exec -i "$pg" pg_restore -U postgres --exit-on-error -d restore_test < "$RUNNER_TEMP/seed.dump"
+          rm "$RUNNER_TEMP/seed.dump"
+          PYTHONPATH=baseline/backend python qa/gates/recovery.py rollback
+          PYTHONPATH=backend python qa/gates/recovery.py verify
+      - uses: actions/checkout@v4
+        if: matrix.check == 'webkit'
+        with:
+          ref: 42fb3ce4dc21fca72fac3a4d4fdb07de3f41922d
+          path: fixture
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: matrix.check == 'webkit'
+        with:
+          node-version: '24'
+      - name: WebKit synthetic member journeys
+        if: matrix.check == 'webkit'
+        run: |
+          (cd frontend && npm ci && npm run build && node revision-2-1/rehearse-cutover.mjs)
+          pip install playwright==1.51.0
+          python -m playwright install --with-deps webkit
+          sed -e 's/browser=pw.chromium.launch(.*/browser=pw.webkit.launch()/' fixture/qa/member/browser.py > backend/tests/test_gate_browser.py
+          grep -q 'browser=pw.webkit.launch()' backend/tests/test_gate_browser.py
+          cd backend
+          python -m pytest -sv --tb=short tests/test_gate_browser.py
