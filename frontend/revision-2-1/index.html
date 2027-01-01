@@ -5288,9 +5288,19 @@ async function refreshWorkspace(){
     const grant=privateEntry?{owner:true,review:true}:request(FOUNDER_GATE).then(
       data=>({owner:data?.allowed===true,review:data?.allowed===true}),
       async error=>{
-        if(error.status!==404)return {owner:false,review:false};
-        const member=await request(MEMBER_REVIEW_GATE).catch(()=>null);
-        return {owner:false,review:member?.review===true};
+        if(error.status===401)throw error;
+        // A transient check cannot grant access or erase this session's draft.
+        // Never retain founder privileges on a failed check.
+        const unavailable=e=>workspaceAccepted&&reviewAccess&&!ownerAccess&&
+          (e.status==null||e.status===408||e.status===429||e.status>=500);
+        if(error.status!==404)return {owner:false,review:unavailable(error)};
+        try{
+          const member=await request(MEMBER_REVIEW_GATE);
+          return {owner:false,review:member?.review===true};
+        }catch(e){
+          if(e.status===401)throw e;
+          return {owner:false,review:unavailable(e)};
+        }
       });
     const [next,{owner,review}]=await Promise.all([workspace,grant]);
     if(mine!==workspaceGeneration)return;

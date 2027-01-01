@@ -103,6 +103,8 @@ def test_coverage_transition_claims(ctx, monkeypatch):
             code = plan.pop(0)
             if code == "ambiguous":
                 raise httpx.ReadTimeout("lost response")
+            if code == 502:
+                return httpx.Response(502,text="<html>Bad gateway</html>")
             if code == 429:
                 return httpx.Response(429,json={"ok":False,"error_code":429,"parameters":{"retry_after":30}})
             return httpx.Response(200,json={"ok":True,"result":{"message_id":1,"chat":{"type":"private","id":int(ALICE)}}})
@@ -146,7 +148,7 @@ def test_coverage_transition_claims(ctx, monkeypatch):
                 key = await db.scalar(text("SELECT event_key FROM telegram_alert_receipts WHERE user_id=:u AND event_key LIKE 'risk:coverage:v2:%'"), {"u":ALICE})
                 data = json.loads(key[len(prefix):])
                 if data.get("unknown") and not data.get("replayed"):
-                    assert data["uncertain_until"] >= data["seen"]+60
+                    assert data["uncertain_until"] >= data["seen"]+95
                 data.update(busy=0, retry=0, uncertain_until=1)
                 await db.execute(text("UPDATE telegram_alert_receipts SET event_key=:new WHERE user_id=:u AND event_key=:old"),
                                  {"new":limits._coverage_key(prefix,data),"old":key,"u":ALICE})
@@ -172,6 +174,23 @@ def test_coverage_transition_claims(ctx, monkeypatch):
         await scan()
         await scan(True)
         assert not plan and len(attempts)==12
+
+        # Uncertain pause, gateway refusal of replay, successful retry.
+        plan.extend(["ambiguous",502,200,502,200])
+        await scan()
+        await refresh()
+        with pytest.raises(httpx.ReadTimeout):
+            await scan()
+        await expire()
+        with pytest.raises(bot.TelegramApiError):
+            await scan()
+        assert (await expire())["replayed"]
+        await scan()
+        with pytest.raises(bot.TelegramApiError):
+            await scan(True)
+        await expire()
+        await scan(True)
+        assert not plan and len(attempts)==17
 
         # A refused credential must join the pause scan even with fresh figures.
         async with ctx.db.begin() as db:
@@ -222,6 +241,22 @@ def test_coverage_transition_claims(ctx, monkeypatch):
         await scan(True)
         await scan(True)
         assert len(sent)==7 and sent[-1][1]=="coverage_resume"
+
+        # A named daily member gets no account event rollout or implicit pilot.
+        monkeypatch.setattr(limits,"cohort",lambda: "")
+        monkeypatch.setenv(limits.DAILY_MEMBERS, f"{ALICE},{BOB}")
+        monkeypatch.setattr(limits, "running", lambda uid: str(uid) in limits.daily_members())
+        async with ctx.db.begin() as db:
+            await db.execute(text("UPDATE mtapi_connections SET status='needs_reauth' WHERE id=:id"),{"id":cid})
+        monkeypatch.setenv(config.FIRM_RESET_PILOT_VAR, f"{cid}:{BOB}")
+        await limits.check()
+        assert len(sent)==7
+        monkeypatch.setenv(config.FIRM_RESET_PILOT_VAR, f"{cid}:{ALICE}")
+        await limits.check()
+        assert len(sent)==8 and sent[-1][:2]==(ALICE,"coverage_pause")
+        monkeypatch.setenv(limits.DAILY_MEMBERS, BOB)
+        await limits.check()
+        assert len(sent)==8
 
     async def rotate(ctx,cid):
         async with ctx.db.begin() as db:

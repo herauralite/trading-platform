@@ -189,8 +189,25 @@ def watch(report, cid, now):
         return None
 
 
+DAILY_MEMBERS = "TALITRADE_DAILY_ALERT_USER_IDS"
+
+
+def daily_members():
+    """Independent of account events, personal floors and estimate pilots."""
+    value = os.getenv(DAILY_MEMBERS, "").strip()
+    if not value:
+        return set()
+    ids = {part.strip() for part in value.split(",")}
+    if not all(re.fullmatch(r"[1-9][0-9]{1,18}", item) for item in ids):
+        if not getattr(daily_members, "_warned", False):
+            log.warning("Invalid daily member roster; named access disabled")
+            daily_members._warned = True
+        return set()
+    return ids
+
+
 def running(uid):
-    return bool(released(uid) and config.worker_enabled() and setup.enabled()
+    return bool((released(uid) or str(uid) in daily_members()) and config.worker_enabled() and setup.enabled()
                 and os.getenv("TELEGRAM_BOT_TOKEN","").strip())
 
 
@@ -282,6 +299,8 @@ async def _coverage(conn,uid,cid,report,now,facts=None):
     w=await daily_watch(conn,uid,cid,report,now,facts)
     if not w or (w.source=="verified" and not config.firm_reset_enabled(cid,uid)):
         return {"state":"waiting"}
+    if not released(uid) and str(uid) in daily_members() and w.source != "verified":
+        return {"state":"waiting"}
     state=await _last(conn,uid,w.prefix(cid))
     if state and state[1]!="sent":
         return {"state":"waiting"}
@@ -306,6 +325,8 @@ async def _finish(bot,uid,key,outcome):
 
 async def dispatch(bot, uid, cid, generation, w, currency):
     if not w or not w.level or not running(uid):
+        return False
+    if str(uid) in daily_members() and not released(uid) and w.source != "verified":
         return False
     if w.source=="advisory" and cohort()!=str(uid):
         return False
@@ -541,7 +562,15 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w, *, statu
         subscription = await conn.scalar(text("""SELECT extract(epoch FROM enabled_since)::text
             FROM telegram_alert_preferences WHERE user_id=:uid"""), args)
         if state.get("subscription") != subscription:
+            # A default subscriber's first explicit opt-in can keep a confirmed
+            # pause. Never inherit an in-flight request or another explicit epoch.
+            was_default = (subscription is not None and state.get("subscription") is None
+                           and state.get("told") is True and not state.get("unknown"))
             state = {"subscription":subscription}
+            if was_default and await conn.scalar(text("""SELECT 1 FROM telegram_alert_receipts
+                    WHERE user_id=:uid AND event_key='account-default:' || CAST(:cid AS text)"""),
+                    dict(uid=uid,cid=str(cid))):
+                state["told"] = True
         stamp = now.timestamp()
         if observed < state.get("seen", 0) or stamp < state.get("busy", 0):
             return
@@ -591,7 +620,8 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w, *, statu
         if started:
             return
         state["unknown"] = True
-        state["uncertain_until"] = stamp + 60
+        # Keep one ambiguous pause replay, beyond a 90-second outage.
+        state["uncertain_until"] = stamp + 95
         claimed = _coverage_key(prefix, state)
         async with bot.engine.begin() as conn:
             ok = await conn.scalar(text(f"""UPDATE telegram_alert_receipts r SET event_key=:claimed
@@ -619,8 +649,11 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w, *, statu
             await _finish(bot,uid,key,_coverage_key(prefix,state))
         raise
     except (bot.TelegramApiError, ConnectError, ConnectTimeout, PoolTimeout) as exc:
-        retry = not isinstance(exc, bot.TelegramApiError) or exc.error_code in (400,401,403,429,500,502,503,504)
-        if retry and not state.get("replayed"):
+        retry = not isinstance(exc, bot.TelegramApiError) or (
+            exc.error_code in (400,401,403,429,500,502,503,504)
+            or (exc.error_code is None and exc.status_code in (502,503,504)))
+        # A refused retry consumes no additional ambiguous delivery.
+        if retry:
             state.pop("unknown", None)
             state.pop("busy", None)
             # Compare deadlines on the same database clock on every worker.
@@ -640,21 +673,26 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w, *, statu
 async def check():
     from app.services import community_bot as bot
     scope=cohort()
-    if not scope or not config.worker_enabled() or not os.getenv("TELEGRAM_BOT_TOKEN","").strip():
+    members = daily_members()
+    if not (scope or members) or not config.worker_enabled() or not os.getenv("TELEGRAM_BOT_TOKEN","").strip():
         return
     try:
-        await bot.account_pass(losses_only=True)
+        if scope:
+            await bot.account_pass(losses_only=True)
     except Exception as exc:
         log.warning("Loss notices unavailable (%s)",type(exc).__name__)
     if not setup.enabled():
         return
     async with bot.engine.connect() as conn:
         rows=(await conn.execute(text(f"""SELECT c.id,c.user_id,c.generation,c.status FROM mtapi_connections c
-            WHERE c.status IN ('active','needs_reauth') AND c.disconnected_at IS NULL AND (:scope='all' OR c.user_id=:scope)
-            AND {SUBSCRIBED} ORDER BY c.id"""),{"scope":scope})).all()
+            WHERE c.status IN ('active','needs_reauth') AND c.disconnected_at IS NULL AND
+              (:scope='all' OR c.user_id=:scope OR c.user_id=ANY(CAST(:members AS text[])))
+            AND {SUBSCRIBED} ORDER BY c.id"""),{"scope":scope,"members":sorted(members)})).all()
     reader=ReadModels(lambda:bot.engine)
     for cid,uid,generation,status in rows:
         if not running(uid):
+            continue
+        if uid in members and not released(uid) and not config.firm_reset_enabled(cid, uid):
             continue
         try:
             advisory = sample = None

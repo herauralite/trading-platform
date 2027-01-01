@@ -216,14 +216,14 @@ def test_endpoint_rejects_replay(route):
     assert len(route) == 1
 
 
-@pytest.mark.parametrize("data,code", [
-    (make_init_data(token=OTHER_BOT_TOKEN), "webapp_signature"),
-    (make_init_data(auth_date=int(time.time()) - 7200), "webapp_stale"),
-    (make_init_data(user={"id": USER_A, "is_bot": True}), "webapp_identity"),
-    ("not=init&data=", "webapp_malformed"),
+@pytest.mark.parametrize("make_data,code", [
+    (lambda: make_init_data(token=OTHER_BOT_TOKEN), "webapp_signature"),
+    (lambda: make_init_data(auth_date=int(time.time()) - 7200), "webapp_stale"),
+    (lambda: make_init_data(user={"id": USER_A, "is_bot": True}), "webapp_identity"),
+    (lambda: "not=init&data=", "webapp_malformed"),
 ])
-def test_endpoint_rejections_issue_no_session(route, data, code):
-    res = post({"init_data": data})
+def test_endpoint_rejections_issue_no_session(route, make_data, code):
+    res = post({"init_data": make_data()})
     assert res.status_code == 401
     assert res.json() == {"detail": "Telegram Mini App sign-in was not accepted", "reason": code}
     assert "access_token" not in res.text
