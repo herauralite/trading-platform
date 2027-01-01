@@ -166,7 +166,71 @@ function taliBuildRequest(op, payload) {
   return null;
 }
 
+// No broker refresh. Compare the signed-in user's stored read model in
+// the worker. Neither the connection list nor any snapshot leaves here.
+function taliMatchesTurnover(sample, snapshot, id) {
+  const {connection, summary, positions, freshness} = snapshot;
+  if (connection?.id !== id || connection.status !== 'active' || connection.currency !== 'USD' ||
+      !Array.isArray(positions) || positions.length !== sample.positions.length) return false;
+  const now = Date.now(), server = Date.parse(snapshot.server_time);
+  if (!(Math.abs(server - now) <= 5000)) return false;
+  for (const key of ['summary','positions']) {
+    const item = freshness?.[key];
+    if (item?.status !== 'fresh' || item.last_error) return false;
+    for (const timestamp of [item.last_success_at, item.last_attempt_at,
+        ...(key === 'summary' ? [summary?.fetched_at] : [])]) {
+      const time = Date.parse(timestamp);
+      if (!(time >= sample.since && time <= server && server - time <= 35000)) return false;
+    }
+  }
+  const equal = (value, number) => Number.isFinite(number) && typeof value === 'string' &&
+    /^-?\d+(?:\.\d+)?$/.test(value) && String(number) === value;
+  if (!['balance','equity','profit'].every(key => equal(summary[key], sample[key]))) return false;
+  const remaining = positions.slice();
+  return sample.positions.every(row => {
+    const i = remaining.findIndex(p => p.symbol === row.symbol &&
+      p.side?.toUpperCase() === row.direction.toUpperCase() &&
+      equal(p.volume,row.volume) && equal(p.open_price,row.openPrice) && equal(p.profit,row.profit));
+    if (i < 0) return false;
+    remaining.splice(i,1);
+    return true;
+  });
+}
+
+async function taliConfirmTurnover(sample) {
+  const verdict = confirmed => ({ok:true, status:200, body:{confirmed}});
+  if (!/^\d{7}$/.test(sample?.accountId) || !Number.isSafeInteger(sample.since) ||
+      sample.since > Date.now() || !Array.isArray(sample.positions) ||
+      !sample.positions.length || sample.positions.length > 100) return verdict(false);
+  const credential = await taliStoredCredential('session');
+  if (!credential) return verdict(false);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  const read = async suffix => {
+    const res = await fetch(TALI_API_BASE + '/connectors/matchtrader-api/connections' + suffix, {
+      method:'GET', headers:{Authorization:'Bearer ' + credential}, credentials:'omit',
+      redirect:'error', cache:'no-store', signal:controller.signal,
+    });
+    if (!res.ok) throw new Error('unavailable');
+    return res.json();
+  };
+  try {
+    const matches = (await read('')).connections.filter(c => c.login === sample.accountId &&
+      c.platform_host === 'mtr-platform.fundingpips.com' && c.status === 'active');
+    if (matches.length !== 1 || !Number.isSafeInteger(matches[0].id) || matches[0].id <= 0) return verdict(false);
+    const id = matches[0].id;
+    const snapshot = await read('/' + id + '/snapshot');
+    return verdict(taliMatchesTurnover(sample,snapshot,id) &&
+      await taliStoredCredential('session') === credential && !controller.signal.aborted);
+  } catch {
+    return verdict(false);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function taliRelay(message) {
+  if (message.op === 'confirmTurnover') return taliConfirmTurnover(message.payload);
   const request = taliBuildRequest(message.op, message.payload);
   if (!request) return { ok: false, status: 0, error: 'rejected_request' };
   const credential = await taliStoredCredential(request.credential);

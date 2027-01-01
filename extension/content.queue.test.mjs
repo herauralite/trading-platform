@@ -24,10 +24,12 @@ function loadExtension(respond, options = {}) {
         onChanged: { addListener() {} },
       },
       runtime: {
+        id: options.worker ? 'extension' : undefined,
         // The service-worker relay (background.js). Replies have the relay's shape: {ok, status, body}
         // or {ok: false, status: 0, error} for network failures and a missing sign-in.
         sendMessage: async (msg) => {
           assert.equal(msg.type, 'TALI_API')
+          if (msg.op === 'confirmTurnover') return options.worker(msg)
           if (msg.op !== 'data') return { ok: true, status: 200, body: {} }
           const payload = JSON.parse(JSON.stringify(msg.payload))   // extension messaging serializes, like this
           dataRequests.push(payload)
@@ -695,5 +697,78 @@ test('a missing size is not a pending program change',async()=>{
   await x.poll()
   assert.equal(x.payloads.at(-1).balance,48000)
   assert.equal(x.payloads.at(-1).accountSize,null)
+  assert.deepEqual(x.payloads.at(-1).closedTrades,[])
+})
+
+const WORKER = fs.readFileSync(new URL('./background.js', import.meta.url),'utf8')
+function turnoverWorker(edit = () => {}) {
+  const calls = []
+  const listeners = {addListener(){}}
+  const context = {URL, URLSearchParams, AbortController, setTimeout, clearTimeout, Date,
+    chrome:{runtime:{onInstalled:listeners,onMessageExternal:listeners,onMessage:listeners},
+      storage:{local:{get:async()=>({tali_session_token:'stub'})}}},
+    fetch:async(url,init)=>{
+      calls.push([url,init])
+      const now = new Date().toISOString()
+      const state = {status:'fresh',last_success_at:now,last_attempt_at:now}
+      const body = url.endsWith('/snapshot') ? {
+        connection:{id:23,status:'active',currency:'USD'},server_time:now,
+        summary:{balance:'94800',equity:'94800',profit:'0',fetched_at:now},
+        freshness:{positions:{...state},summary:{...state}},
+        positions:[{symbol:'XAUUSD',side:'BUY',open_price:'42000',volume:'1',profit:'0'}]
+      } : {connections:[{id:23,login:'1000001',status:'active',platform_host:'mtr-platform.fundingpips.com'}]}
+      edit(body)
+      return {ok:true,json:async()=>body}
+    }}
+  vm.createContext(context)
+  vm.runInContext(WORKER,context)
+  return Object.assign(vm.runInContext('taliRelay',context),{calls})
+}
+
+for (const variant of ['reversal','new instrument','two into one']) {
+  test('independent snapshot restores daily warning without guessing a close: '+variant,async()=>{
+    const worker = turnoverWorker(b=>{
+      if (b.positions && variant==='reversal') Object.assign(b.positions[0],{side:'SELL',symbol:'US30'})
+    })
+    const x=loadExtension(async()=>ok(),{liveRules:true,worker})
+    const page = (b,s)=>onePosition(1000001,b,s).replace('Open Positions','Profit 0\nOpen Positions')
+    let initial = page(100000,'US30')
+    if (variant==='two into one') initial=initial.replace('Positions 1','Positions 2')+'\nNAS100\nBuy\n1\n42000\n0'
+    x.useAccountPage(initial)
+    await x.poll()
+    x.useAccountPage(variant==='reversal'?page(94800,'US30').replace('Buy','Sell'):page(94800,'XAUUSD'))
+    await x.poll()
+    assert.equal(x.payloads.at(-1).balance,null)
+    await x.poll()
+    assert.deepEqual(worker.calls.map(([url,o])=>[url.split('/connections')[1],o.method,o.redirect,o.credentials]),
+      [['','GET','error','omit'],['/23/snapshot','GET','error','omit']])
+    const last=x.payloads.at(-1)
+    assert.equal(last.balance,94800)
+    assert.ok(last.alerts.some(a=>a.type==='daily_loss'))
+    assert.deepEqual(last.closedTrades,[])
+  })
+}
+
+for (const [name,change] of Object.entries({
+  login:b=>b.connections[0].login='2000001', host:b=>b.connections[0].platform_host='other.example',
+  ambiguous:b=>b.connections.push(b.connections[0]), inactive:b=>b.connection.status='paused',
+  stale:b=>b.freshness.positions.status='stale', old:b=>b.summary.fetched_at='2000-01-01',
+  future:b=>b.freshness.summary.last_success_at='2099-01-01', mismatch:b=>b.summary.balance='100000',
+  partial:b=>b.positions.push(b.positions[0]), price:b=>b.positions[0].open_price='41999',
+  side:b=>b.positions[0].side='SELL', error:()=>{throw Error('offline')},
+  switched:(b,x)=>x.useAccountPage(onePosition(1000002,94800,'XAUUSD')),
+})) test('no turnover authorization on '+name,async()=>{
+  const worker=turnoverWorker(b=>{
+    if (!!b.connections===['login','host','ambiguous'].includes(name)) change(b,x)
+  })
+  const x=loadExtension(async()=>ok(),{liveRules:true,worker})
+  x.useAccountPage(onePosition(1000001,100000,'US30'))
+  await x.poll()
+  x.useAccountPage(onePosition(1000001,94800,'XAUUSD').replace('Open Positions','Profit 0\nOpen Positions'))
+  await x.poll()
+  await x.poll()
+  assert.ok(worker.calls.length)
+  assert.equal(x.payloads.at(-1).balance,null)
+  assert.deepEqual(x.payloads.at(-1).alerts,[])
   assert.deepEqual(x.payloads.at(-1).closedTrades,[])
 })

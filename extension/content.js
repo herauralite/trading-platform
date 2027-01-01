@@ -583,7 +583,7 @@ async function poll() {
   if (pollInFlight) return;
   const config = detectAccountConfig();
   if (!config.accountId) {
-    state.candidatePanel = state.scrapeConfig = null;
+    state.turnover = state.candidatePanel = state.scrapeConfig = null;
     state.unsettled = Boolean(state.lastPanel || changingAccount());
     if (state.unsettled) state.observationGap = true;
     return;
@@ -641,7 +641,27 @@ async function pollOnce(config) {
     (previous.balance === data.balance || state.splitReading === data.balance);
   const transition = switching && (repeatedOwner || inconsistent ||
     (!repeat && (data.balance !== size || unchanged)));
-  const uncertain = !bound && (previous?.bound || transition ||
+  // Text alone cannot authorize a reversal. Only let a matching, independently
+  // sampled API snapshot bridge this gap. Never infer a close across it.
+  let verified = false;
+  if (!bound && !previous?.bound && !switching && !changedSize && turnover &&
+      panel && data.hasPositions === true && [data.balance,data.equity,data.profit].every(Number.isFinite)) {
+    const key = JSON.stringify([config.accountId, size, data.balance, book]);
+    if (state.turnover?.key !== key) state.turnover = {key, since:Date.now()};
+    if (repeat && chrome.runtime.id) {
+      const text = panel.innerText;
+      try {
+        const result = await taliApi('confirmTurnover', {accountId:config.accountId, since:state.turnover.since,
+          balance:data.balance, equity:data.equity, profit:data.profit, positions:data.positions});
+        const again = detectAccountConfig();
+        verified = result?.ok && (await result.json()).confirmed === true &&
+          again.accountId === config.accountId && again.accountSize === size &&
+          again.accountType === config.accountType && accountPanel(config.accountId) === panel &&
+          panel.innerText === text && panelOwner(panel) === null;
+      } catch { /* No independent evidence. Keep coverage paused. */ }
+    }
+  } else state.turnover = null;
+  const uncertain = !verified && !bound && (previous?.bound || transition ||
     (!switching && turnover) || ((changed || changedSize) && !switching && !repeat));
   if (missing || uncertain || (switching && (data.balance == null || data.equity == null))) {
     if (!state.observationGap) console.warn('TaliTrade: monitoring paused until account ownership is clear');
@@ -651,7 +671,7 @@ async function pollOnce(config) {
     state.observationGap = true;
     data = {balance:null, equity:null, profit:null, openPositionCount:null, hasPositions:null, positions:[]};
   } else {
-    if (state.observationGap) {
+    if (state.observationGap || verified) {
       state.lastBalance = null;
       state.openTrades = {};
       state.lastPositions = [];
