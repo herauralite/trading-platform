@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [refresh, settled, raw, regression16]
+        suite: [followup]
     services:
       postgres:
         image: postgres:${{ matrix.suite == 'regression16' && '16' || '18' }}
@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 53c5f729bbd5db03053c4a526799ab97ee3dd165
+          ref: afed1c6d3da0d471b3f7bfd47e5cb362af823c8a
           path: candidate
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -52,13 +52,31 @@ jobs:
         run: |
           file=tests/test_coverage_notices.py
           case "$SUITE" in
+            followup)
+              cp ../../qa/daily/refresh.py tests/refresh.py
+              python - <<'PY'
+          from pathlib import Path
+          file = Path("tests/test_coverage_notices.py")
+          original = file.read_text()
+          after = '        await (await start("sends", 3)).wait()'
+          assert original.count(after) == 1
+          file.write_text(original.replace(after, after + '''
+                  assert killed == 9
+                  assert (await t.sql("SELECT count(*) FROM probe_sent"))[0][0] == 3
+                  await asyncio.sleep(46)
+                  await good(j)
+                  await (await start("sends", 3)).wait()
+                  assert (await t.sql("SELECT count(*) FROM probe_sent WHERE k='coverage_resume'"))[0][0] == 2
+                  assert (await t.sql("SELECT count(*) FROM probe_sent"))[0][0] == 4'''))
+          PY
+              python -m pytest -vs --tb=short -p tests.refresh "$file" tests/test_model_fourth.py tests/test_model_fifth.py -k 'open_C6 or five_real_processes or open_Q1 or open_U1' ;;
             realtime) REAL_TIME=660 python -m pytest -vs --tb=short "$file" -k 'open_C2' ;;
             raw) python -m pytest -vs --tb=short "$file" -k 'not open_C2' ;;
             refresh)
               cp ../../qa/daily/refresh.py tests/refresh.py
-              python -m pytest -vs --tb=short -p tests.refresh "$file" -k 'not open_C2 and not five_real_processes' ;;
+              python -m pytest -vs --tb=short -p tests.refresh "$file" -k 'not open_C2' ;;
             settled)
               cp ../../qa/daily/settled.py tests/settled.py
               python -m pytest -vs --tb=short -p tests.settled "$file" -k 'not open_C2 and not five_real_processes' ;;
-            regression16) python -m pytest -v --tb=short tests/test_daily_coverage_transition.py tests/test_model_fifth.py tests/test_model_fourth.py ;;
+            regression16) python -m pytest -v --tb=short tests/test_daily_coverage_transition.py tests/test_model_fifth.py tests/test_model_fourth.py tests/test_reset_alert.py ;;
           esac
