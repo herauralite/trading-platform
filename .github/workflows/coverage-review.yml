@@ -1,0 +1,64 @@
+name: Isolated coverage delivery review
+on:
+  pull_request:
+    paths: ['qa/daily/**', '.github/workflows/coverage-review.yml']
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [refresh, settled, raw, regression16]
+    services:
+      postgres:
+        image: postgres:${{ matrix.suite == 'regression16' && '16' || '18' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d talitrade_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 53c5f729bbd5db03053c4a526799ab97ee3dd165
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          cp qa/fp/test_*.py candidate/backend/tests/
+          cp qa/round5/test_*.py candidate/backend/tests/
+          cp qa/daily/test_coverage_notices.py candidate/backend/tests/
+          pip install -r candidate/backend/requirements.txt pytest pytest-asyncio aiosqlite
+      - working-directory: candidate/backend
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost/test_db
+          TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/talitrade_test
+          SECRET_KEY: ci-only-not-a-secret
+          TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED: 'false'
+          TALITRADE_GUARDIAN_PRO_HALT: 'true'
+          LEGACY_CONTENT_JS: ../qa/fp/legacy.js
+          MODEL_CASES: '150'
+          SUITE: ${{ matrix.suite }}
+        run: |
+          file=tests/test_coverage_notices.py
+          case "$SUITE" in
+            realtime) REAL_TIME=660 python -m pytest -vs --tb=short "$file" -k 'open_C2' ;;
+            raw) python -m pytest -vs --tb=short "$file" -k 'not open_C2' ;;
+            refresh)
+              cp ../../qa/daily/refresh.py tests/refresh.py
+              python -m pytest -vs --tb=short -p tests.refresh "$file" -k 'not open_C2 and not five_real_processes' ;;
+            settled)
+              cp ../../qa/daily/settled.py tests/settled.py
+              python -m pytest -vs --tb=short -p tests.settled "$file" -k 'not open_C2 and not five_real_processes' ;;
+            regression16) python -m pytest -v --tb=short tests/test_daily_coverage_transition.py tests/test_model_fifth.py tests/test_model_fourth.py ;;
+          esac

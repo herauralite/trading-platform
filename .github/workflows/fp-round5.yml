@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [accounting, migration16, migration18, chrome0, chrome1, chrome2, chrome3, webkit0, webkit1, webkit2, webkit3, webkit4, webkit5, webkit6, webkit7]
+        suite: [chrome-owned, webkit-owned, chrome0, chrome1, chrome2, chrome3, webkit0, webkit1, webkit2, webkit3, webkit4, webkit5, webkit6, webkit7]
     services:
       postgres:
         image: postgres:${{ matrix.suite == 'migration16' && '16' || '18' }}
@@ -28,12 +28,12 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 9a5b07b5108ce2122aebefb0310edd637824418f
+          ref: feea9122a2d704be03146a41032fa6b30a637567
           path: source374
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 1e86dccb096c24b1ab833cc361de829da2268d07
+          ref: 4cce5f2dfd727c4ee0b271c45075539b15029a4b
           path: source373
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -46,7 +46,7 @@ jobs:
           cp qa/fp/test_*.py backend/tests/
           cp qa/round5/test_*.py backend/tests/
           pip install -r backend/requirements.txt pytest pytest-asyncio aiosqlite playwright==1.51.0
-      - if: startsWith(matrix.suite, 'chrome')
+      - if: startsWith(matrix.suite, 'chrome') || startsWith(matrix.suite, 'migration')
         run: python -m playwright install --with-deps chromium
       - if: startsWith(matrix.suite, 'webkit')
         run: |
@@ -65,6 +65,9 @@ jobs:
           SUITE: ${{ matrix.suite }}
         run: |
           case "$SUITE" in
+            classified)
+              python ../qa/round5/classify.py
+              python -m pytest -v --tb=short -rs tests/test_daily_coverage_transition.py tests/test_model_fifth.py tests/test_model_fourth.py tests/test_reset_alert.py ;;
             accounting) python -m pytest -v --tb=short -rs tests/test_daily_coverage_transition.py tests/test_model_fifth.py tests/test_model_fourth.py tests/test_reset_alert.py ;;
             migration*) python -m pytest -v --tb=short -rs tests/test_fp_migration_fifth.py ;;
             *) xvfb-run -a python - <<'PYTEST'
@@ -72,6 +75,8 @@ jobs:
           suite = os.environ['SUITE']
           if suite.startswith('webkit'):
               os.environ['ENGINE']='webkit'
+          if suite.endswith('-owned'):
+              raise SystemExit(pytest.main(["-v","--tb=short","-rs","tests/test_owned_turnover.py"]))
           class Partition:
               def pytest_collection_modifyitems(self, items):
                   if len(items) != 156:
