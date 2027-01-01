@@ -164,6 +164,12 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-31 Pacific · FundingPips turnover recovery on draft #374
+
+Codex · `feea9122` adds a read-only check against existing account snapshots. [#382 synthetic replay](https://github.com/herauralite/trading-platform/actions/runs/53074345731) at `fca17bb8` passed the three additional cases in both Chromium and WebKitGTK. The extension worker used mocked authenticated reads. The 61 local checks include three recoveries that fail on the previous head. No production, broker, deployment or execution changes.
+
+**HOLD.** The original unmarked-page probes still have failures. Without matching evidence a real loss may remain unreported. Never treat elapsed time, repeated text or account size as proof. Before release verify actual panel ownership, platform identity, timing and monetary precision on authorized data. Confirm a reversal, change of instrument and two positions replaced by one, including mismatched-account controls. #373 `4cce5f2d` remains separate for independent review.
+
 ### 2026-12-31 Pacific · Daily coverage and FundingPips ownership follow-up
 
 Codex · [evidence and release restrictions](docs/qa-evidence/2027-01-01-launch.md). #373 `4cce5f2d` implements subscriber pause and recovery notices. All four standard workflows passed. Q1 passed. Original financial probes count new coverage cards as money alerts, 54 failures. A separate version with explicit coverage assertions passed 82/82. Independent review still needed.
