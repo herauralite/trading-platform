@@ -113,6 +113,8 @@ def test_coverage_transition_claims(ctx, monkeypatch):
         monkeypatch.setattr(limits.cards,"send",real_send)
         await scan()
         await refresh()
+        async with ctx.db.connect() as db:
+            before_send = await db.scalar(text("SELECT clock_timestamp()"))
         with pytest.raises(bot.TelegramApiError):
             await scan()
         await scan()
@@ -122,7 +124,8 @@ def test_coverage_transition_claims(ctx, monkeypatch):
             key = await conn.scalar(text("SELECT event_key FROM telegram_alert_receipts WHERE user_id=:u AND event_key LIKE 'risk:coverage:v2:%'"),{"u":ALICE})
             prefix = f"risk:coverage:v2:{cid}:"
             receipt = json.loads(key[len(prefix):])
-            assert receipt["retry"] - receipt["seen"] >= 30
+            # Another scan advances seen while the original retry deadline stays fixed.
+            assert receipt["retry"] - before_send.timestamp() >= 30
             receipt["retry"] = 0
             await conn.execute(text("UPDATE telegram_alert_receipts SET event_key=:new WHERE user_id=:u AND event_key=:old"),
                                {"new":limits._coverage_key(prefix,receipt),"old":key,"u":ALICE})
