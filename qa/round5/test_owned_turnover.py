@@ -7,7 +7,8 @@ from tests import test_fp_fifth as fifth
 from tests.test_fp_fourth import base, ctx, pytestmark  # noqa: F401
 
 @pytest.mark.parametrize("turn", ["stop and reverse", "into another symbol", "two into one"])
-def test_owned_turnover(ctx, monkeypatch, turn):
+@pytest.mark.parametrize("ticks", [False, True])
+def test_owned_turnover(ctx, monkeypatch, turn, ticks):
     worker = Path("../source374/extension/background.js").read_text()
     symbol, price = ("US30","41990.5") if turn == "stop and reverse" else ("XAUUSD","42000.5")
     stub = """
@@ -35,5 +36,7 @@ def test_owned_turnover(ctx, monkeypatch, turn):
   chrome.runtime.sendMessage = m => m.op === 'confirmTurnover' ? verify(m) : old(m);
 })();
 """
+    if ticks:
+        stub = stub.replace("equity:'94800',profit:'0'", "equity:'94790.25',profit:'-9.75'").replace("profit:'-12.5'", "profit:'-9.75'")
     monkeypatch.setattr(base, "STUB", base.STUB + stub.replace("SYMBOL",json.dumps(symbol)).replace("PRICE",json.dumps(price)).replace("WORKER",worker))
     fifth.test_open_X1_a_true_turnover_keeps_being_watched(ctx, turn)
