@@ -21,7 +21,7 @@ function loadExtension(respond, options = {}) {
     chrome: {
       storage: {
         local: { get: options.storageGet ?? (async () => ({ tali_telegram_uid: '5550001' })) },   // no tokens: those live in the worker
-        onChanged: { addListener() {} },
+        onChanged: { addListener(fn) { options.listen?.(fn) } },
       },
       runtime: {
         id: options.worker ? 'extension' : undefined,
@@ -771,4 +771,89 @@ for (const [name,change] of Object.entries({
   assert.equal(x.payloads.at(-1).balance,null)
   assert.deepEqual(x.payloads.at(-1).alerts,[])
   assert.deepEqual(x.payloads.at(-1).closedTrades,[])
+})
+
+test('independent mark changes do not stall a turnover or import page P&L',async()=>{
+  let healthy=true
+  const worker=turnoverWorker(b=>{
+    if (!b.summary) return
+    if (!healthy) throw Error('disconnected')
+    Object.assign(b.summary,{balance:'94800.00',profit:'-1.30',equity:'94798.70'})
+    Object.assign(b.positions[0],{open_price:'42000.000',volume:'1.00',profit:'-1.30'})
+  })
+  const x=loadExtension(async()=>ok(),{liveRules:true,worker})
+  x.useAccountPage(onePosition(1000001,100000,'US30'))
+  await x.poll()
+  for (const value of [12,13,14]) {
+    x.useAccountPage(onePosition(1000001,94800,'XAUUSD').replace('Equity 94800','Equity 1\nProfit -94799').replace(/0$/,String(value)))
+    await x.poll()
+  }
+  const last=x.payloads.at(-1)
+  assert.equal(last.balance,94800)
+  assert.equal(last.equity,94798.7)
+  assert.equal(last.positions[0].profit,-1.3)
+  assert.equal(last.profit,-1.3)
+  assert.ok(last.alerts.some(a=>a.type==='daily_loss'))
+  assert.deepEqual(last.closedTrades,[])
+  healthy=false
+  await x.poll()
+  assert.equal(x.payloads.at(-1).balance,null)
+  assert.deepEqual(x.payloads.at(-1).alerts,[])
+})
+
+for(const flat of [true,false]) test('independent evidence restores a copied book, flat='+flat,async()=>{
+  const worker=turnoverWorker(b=>{
+    if (b.connections) b.connections[0].login='1000002'
+    else if (flat) b.positions=[]
+  })
+  const x=loadExtension(async()=>ok(),{liveRules:true,worker})
+  for(const id of [1000001,1000002,1000002]) {
+    const page=onePosition(id,94800,'XAUUSD')
+    x.useAccountPage(flat?page.split('Open Positions')[0]+'Open Positions 0':page)
+    await x.poll()
+  }
+  assert.deepEqual(x.payloads.map(p=>p.balance),[94800,null,94800])
+  assert.equal(x.payloads.at(-1).accountId,'1000002')
+  assert.deepEqual(x.payloads.at(-1).closedTrades,[])
+})
+
+for (const mode of ['stale','precision','profit','credential change']) test('withhold marks on '+mode,async()=>{
+  let change
+  const worker=turnoverWorker(b=>{
+    if (!b.summary) return
+    if (mode==='stale') b.freshness.summary.is_stale=true
+    if (mode==='precision') b.summary.balance='94800.00000000000001'
+    if (mode==='profit') b.positions[0].profit=null
+    if (mode==='credential change') change({tali_session_token:{}},'local')
+  })
+  const x=loadExtension(async()=>ok(),{liveRules:true,worker,listen:fn=>{change=fn}})
+  x.useAccountPage(onePosition(1000001,100000,'US30'))
+  await x.poll()
+  x.useAccountPage(onePosition(1000001,94800,'XAUUSD'))
+  await x.poll()
+  await x.poll()
+  assert.equal(worker.calls.length,2)
+  assert.equal(x.payloads.at(-1).balance,null)
+  assert.deepEqual(x.payloads.at(-1).alerts,[])
+})
+
+test('tab hold clears only for an accepted heartbeat for the same account',async()=>{
+  const badges=[]
+  let receive,ack={}
+  const noop={addListener(){}}
+  const context={URL,URLSearchParams,AbortController,setTimeout,clearTimeout,Date,
+    chrome:{runtime:{id:'self',onInstalled:noop,onMessageExternal:noop,onMessage:{addListener(fn){receive=fn}}},
+      action:{setBadgeText:b=>badges.push([b.tabId,b.text]),setTitle(){}},
+      storage:{local:{get:async()=>({tali_session_token:'stub'})}}},
+    fetch:async()=>({ok:true,status:200,json:async()=>ack})}
+  vm.runInNewContext(WORKER,context)
+  const heartbeat=balance=>new Promise(resolve=>receive({type:'TALI_API',op:'data',
+    payload:{balance,equity:balance,accountId:'1000001'}},
+    {tab:{id:7},id:'self',url:'https://mtr-platform.fundingpips.com/trade'},resolve))
+  await heartbeat(null)
+  ack={stateAccepted:true,account:'1000002'}
+  await heartbeat(93000)
+  ack.account='1000001'
+  await heartbeat(93000)
+  assert.deepEqual(badges,[[7,'HOLD'],[7,'']])
 })

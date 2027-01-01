@@ -89,10 +89,20 @@ async function taliApi(op, payload) {
   return { ok: !!reply.ok, status: reply.status, json: async () => (reply.body == null ? {} : reply.body) };
 }
 
+let identityVersion = 0;
 if (chrome?.storage?.onChanged) {
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== 'local') return;
 
+    if (changes.tali_session_token || changes.tali_ingest_token || changes[TALI_STORAGE_KEY]) {
+      identityVersion++;
+      state.turnover = state.candidatePanel = state.scrapeConfig = null;
+      state.observationGap = true;
+      state.openingBalance = null;
+      state.recentLosses = [];
+      state.lossHistoryByAccount?.clear();
+      state.pendingNotifications = [];
+    }
     if (changes[TALI_STORAGE_KEY]) {
       const nextUid = normalizeTelegramUserId(changes[TALI_STORAGE_KEY].newValue);
       const prevUid = normalizeTelegramUserId(changes[TALI_STORAGE_KEY].oldValue);
@@ -597,6 +607,7 @@ async function poll() {
 }
 
 async function pollOnce(config) {
+  const version = identityVersion;
   const previous = state.lastPanel;
   if (previous && previous.id !== config.accountId && document.body.isConnected) {
     // Let separately rendered selector and panel settle, then re-read both.
@@ -617,8 +628,9 @@ async function pollOnce(config) {
   let data = extractData(config, panel);
   const bound = panelOwner(panel) === config.accountId;
   const size = config.accountSize;
-  const book = JSON.stringify(data.positions.map(p =>
+  const bookKey = rows => JSON.stringify(rows.map(p =>
     JSON.stringify([p.symbol,p.direction,p.openPrice,p.volume])).sort());
+  const book = bookKey(data.positions);
   const sample = JSON.stringify([config.accountId, size, config.accountType, data.balance, data.openPositionCount, book]);
   const repeat = state.candidatePanel === sample;
   const changedSize = previous && previous.size !== size;
@@ -641,28 +653,40 @@ async function pollOnce(config) {
     (previous.balance === data.balance || state.splitReading === data.balance);
   const transition = switching && (repeatedOwner || inconsistent ||
     (!repeat && (data.balance !== size || unchanged)));
-  // Text alone cannot authorize a reversal. Only let a matching, independently
-  // sampled API snapshot bridge this gap. Never infer a close across it.
+  // A repeated ambiguous book is never proof of ownership. After API
+  // recovery keep checking until a marked panel takes over.
+  const disputed = !bound && ((!switching && turnover) || repeatedOwner || inconsistent ||
+    previous?.bound || previous?.apiVerified);
   let verified = false;
-  if (!bound && !previous?.bound && !switching && !changedSize && turnover &&
-      panel && data.hasPositions === true && [data.balance,data.equity,data.profit].every(Number.isFinite)) {
-    const key = JSON.stringify([config.accountId, size, data.balance, book]);
-    if (state.turnover?.key !== key) state.turnover = {key, since:Date.now()};
-    if (repeat && chrome.runtime.id) {
-      const text = panel.innerText;
+  if (disputed && panel && data.hasPositions != null && Number.isFinite(data.balance)) {
+    if (state.turnover?.key !== sample || state.turnover.since > Date.now()) state.turnover = {key:sample, since:Date.now()};
+    if (repeat || previous?.apiVerified && !switching && !changedSize && unchanged) {
       try {
-        const result = await taliApi('confirmTurnover', {accountId:config.accountId, since:state.turnover.since,
-          balance:data.balance, equity:data.equity, profit:data.profit, positions:data.positions});
+        const result = await taliApi('confirmTurnover', {accountId:config.accountId,
+          since:state.turnover.since, balance:data.balance, positions:data.positions});
+        const proof = result?.ok && await result.json();
+        const marks = proof?.observed;
         const again = detectAccountConfig();
-        verified = result?.ok && (await result.json()).confirmed === true &&
+        const latest = extractData(again,panel);
+        verified = proof?.confirmed === true && Array.isArray(marks?.marks) &&
+          marks.marks.length === data.positions.length &&
+          [marks.equity,marks.profit,...marks.marks].every(Number.isFinite) &&
           again.accountId === config.accountId && again.accountSize === size &&
           again.accountType === config.accountType && accountPanel(config.accountId) === panel &&
-          panel.innerText === text && panelOwner(panel) === null;
+          panelOwner(panel) === null && latest.balance === data.balance &&
+          latest.hasPositions === data.hasPositions && bookKey(latest.positions) === book;
+        if (verified) {
+          // Use the matched account's readings, never the unowned page's P&L.
+          data.equity = marks.equity;
+          data.profit = marks.profit;
+          data.positions.forEach((p,i) => { p.profit = marks.marks[i]; });
+        }
       } catch { /* No independent evidence. Keep coverage paused. */ }
     }
   } else state.turnover = null;
-  const uncertain = !verified && !bound && (previous?.bound || transition ||
-    (!switching && turnover) || ((changed || changedSize) && !switching && !repeat));
+  const uncertain = !verified && !bound && (disputed || transition ||
+    ((changed || changedSize) && !switching && !repeat));
+  if (version !== identityVersion) return;
   if (missing || uncertain || (switching && (data.balance == null || data.equity == null))) {
     if (!state.observationGap) console.warn('TaliTrade: monitoring paused until account ownership is clear');
     state.candidatePanel = panel ? sample : null;
@@ -680,7 +704,7 @@ async function pollOnce(config) {
     state.splitSize = state.splitReading = null;
     state.unsettled = null;
     state.candidatePanel = null;
-    state.lastPanel = {book, sides, id:config.accountId, balance:data.balance, size, count:data.openPositionCount, bound};
+    state.lastPanel = {book, sides, id:config.accountId, balance:data.balance, size, count:data.openPositionCount, bound, apiVerified:verified};
     if (state.openingBalanceAccountId !== config.accountId || state.openingBalanceDate !== observedAt.slice(0,10)) state.openingBalance = null;
     detectTradeEvents(data, config);
   }
@@ -706,6 +730,7 @@ async function pollOnce(config) {
 
   const telegramUserId = await getTelegramUserId();
 
+  if (version !== identityVersion) return;
   const payload = {
     profit:           data.profit,
     balance:          data.balance,
@@ -749,7 +774,7 @@ async function pollOnce(config) {
   // Auto-link account to Telegram user (no-op if already done this session or not logged in)
   if (!state.unsettled) ensureAccountLinked(config.accountId, config.accountType, config.accountSize, config.accountLabel);
 
-  console.log(`TaliTrade [${config.accountId}] ${config.accountType} ${config.accountSize==null?'size unknown':config.accountSize/1000+'K'}:`, {
+  if (!verified) console.log(`TaliTrade [${config.accountId}] ${config.accountType} ${config.accountSize==null?'size unknown':config.accountSize/1000+'K'}:`, {
     balance: data.balance, equity: data.equity, profit: data.profit,
     daily:   dailyUsed   != null ? `$${dailyUsed.toFixed(2)}/$${config.limits.dailyLoss}` : 'N/A',
     overall: overallUsed != null ? `$${overallUsed.toFixed(2)}/$${config.limits.overallLoss}` : 'N/A',
@@ -764,6 +789,7 @@ async function pollOnce(config) {
       return;
     }
     const ack = await res.json().catch(() => ({}));
+    if (version !== identityVersion) return;
     if (ack.stateAccepted && ack.account === config.accountId &&
         ack.dailyBasis?.day === todayStr && Number.isFinite(ack.dailyBasis.balance) && !state.unsettled) {
       state.openingBalance = ack.dailyBasis.balance;
