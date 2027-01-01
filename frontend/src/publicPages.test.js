@@ -59,3 +59,32 @@ test('homepage forwards only Telegram fragments to the fixed same-origin entry',
   assert.deepEqual(open('#tgWebAppPlatform=ios'), ['/app#tgWebAppPlatform=ios'])
   assert.deepEqual(open('#tgWebAppData=a&tgWebAppData=b'), ['/app#tgWebAppData=a&tgWebAppData=b'])
 })
+
+test('landing share metadata points at an actual 1200×630 PNG before any JavaScript is needed', () => {
+  const head = read('landing.html').match(/<head>([\s\S]*?)<\/head>/i)[1]
+  const meta = (key, attribute = 'property') => {
+    const pattern = new RegExp('<meta ' + attribute + '="' + key + '" content="([^\"]+)"\\s*\\/?>', 'g')
+    const matches = [...head.matchAll(pattern)]
+    assert.equal(matches.length, 1, key + ' is defined exactly once in static HTML')
+    return matches[0][1]
+  }
+  assert.equal(meta('og:type'), 'website')
+  assert.equal(meta('og:site_name'), 'TaliTrade')
+  assert.equal(meta('og:url'), 'https://www.talitrade.com/')
+  assert.match(meta('og:title'), /TaliTrade/)
+  assert.ok(meta('og:description').length > 20)
+  const image = new URL(meta('og:image'))
+  assert.equal(image.origin, 'https://www.talitrade.com')
+  assert.equal(image.pathname, '/og-image.png')
+  assert.equal(meta('og:image:type'), 'image/png')
+  assert.equal(meta('og:image:width'), '1200')
+  assert.equal(meta('og:image:height'), '630')
+  assert.ok(meta('og:image:alt').length > 20)
+  assert.equal(meta('twitter:card', 'name'), 'summary_large_image')
+  assert.equal(meta('twitter:image', 'name'), image.href)
+  const png = fs.readFileSync(new URL('../public' + image.pathname, import.meta.url))
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+  assert.equal(png.readUInt32BE(16), 1200)
+  assert.equal(png.readUInt32BE(20), 630)
+  assert.ok(png.length < 1024 * 1024, 'preview is under 1 MiB')
+})
