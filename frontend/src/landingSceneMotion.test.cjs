@@ -67,10 +67,12 @@ for(const hz of [30,60,120])for(const [w,h,d] of [[1440,900,1],[768,1024,2],[430
 test('Intelligence chart shares deterministic OHLC visuals and aligned annotations across layouts',()=>{
  const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
  const dir=path.join(__dirname,'../public/landing');
- const sandbox={};vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(dir,'scenes.js'),'utf8'),sandbox);
+ const sandbox={};vm.createContext(sandbox);
+ const fixtureSource=fs.readFileSync(path.join(dir,'scenes.js'),'utf8').replace('root.TaliStory={','root.intelFixture={data:INTEL_CANDLES,trades:[INTEL_FIRST,INTEL_NEXT]};\nroot.TaliStory={');
+ vm.runInContext(fixtureSource,sandbox);
  const candleColors=['#45c99a','#f08086'];
  function capture(p,compact){
-  const bodies=[],volumes=[],labels=[],rings=[],wicks=[],risks=[],stack=[];
+  const bodies=[],volumes=[],labels=[],rings=[],wicks=[],risks=[],rewards=[],stack=[];
   const gradient={addColorStop(){}};
   let point,segment;
   const ctx={globalAlpha:1,fillStyle:'',strokeStyle:'',
@@ -85,18 +87,19 @@ test('Intelligence chart shares deterministic OHLC visuals and aligned annotatio
     if(this.globalAlpha<=0)return;
     if(candleColors.includes(this.fillStyle))bodies.push({x,y,w,h,color:this.fillStyle});
     if(this.fillStyle==='#f28b8b17')risks.push({x,y,w,h});
+    if(this.fillStyle==='#45c99a19')rewards.push({x,y,w,h});
     if(candleColors.some(color=>color+'46'===this.fillStyle))volumes.push({x,y,w,h,color:this.fillStyle});
    },
    fillText(text,x,y){if(this.globalAlpha>0)labels.push({text,x,y})}
   };
   sandbox.TaliStory.draw(ctx,compact?420:800,compact?475:610,4,p,1,compact);
-  return {bodies,volumes,labels,rings,wicks,risks};
+  return {bodies,volumes,labels,rings,wicks,risks,rewards};
  }
  for(const compact of [false,true]){
   const end=capture(1,compact),start=capture(0,compact);
   assert.equal(start.bodies.length,8,'historical bars provide context before live-style replay');
   assert.equal(end.bodies.length,32);assert.equal(end.volumes.length,32);assert.equal(end.wicks.length,32);
-  assert.equal(end.labels.filter(l=>/^42,\d{3}$/.test(l.text)).length,5);
+  assert.equal(end.labels.filter(l=>/^42,\d{3}$/.test(l.text)).length,6);
   assert.equal(end.labels.find(l=>l.text==='Illustrative trading session').text,'Illustrative trading session');
   assert.ok(end.labels.some(l=>l.text==='A question, not a diagnosis.'));
   let previous=0;
@@ -106,6 +109,7 @@ test('Intelligence chart shares deterministic OHLC visuals and aligned annotatio
    previous=frame.bodies.length;
    if(frame.labels.some(l=>l.text==='Stopped · −78 pts'))assert.ok(frame.bodies.length>16,'stop cannot appear ahead of its price touch');
    if(frame.labels.some(l=>l.text==='Re-entry · retest held'))assert.ok(frame.bodies.length>24,'re-entry cannot precede its confirmed candle');
+   if(frame.labels.some(l=>l.text==='TP hit · +130 pts'))assert.ok(frame.bodies.length>29,'TP cannot appear ahead of its price touch');
   }
   for(let i=0;i<end.bodies.length;i++){
    const b=end.bodies[i],v=end.volumes[i];
@@ -132,11 +136,20 @@ test('Intelligence chart shares deterministic OHLC visuals and aligned annotatio
   assert.ok(!capture(cursorToP(24.8),compact).labels.some(l=>l.text==='Re-entry · retest held'));
   assert.ok(capture(cursorToP(25.6),compact).labels.some(l=>l.text==='Re-entry · retest held'));
   assert.ok(end.labels.some(l=>l.text==='42,283 → 42,205'));
-  assert.ok(end.labels.some(l=>l.text==='42,302 · stop 42,245'));
+  assert.ok(end.labels.some(l=>l.text==='TP 42,403 · missed'));
+  assert.ok(end.labels.some(l=>l.text==='Re-entry 42,302 → 42,432'));
+  assert.ok(end.labels.some(l=>l.text==='TP hit · +130 pts'));
+  assert.ok(capture(cursorToP(25.6),compact).labels.some(l=>l.text==='SL 42,245 · TP 42,432'));
+  const preTarget=capture(cursorToP(29.20),compact),afterTarget=capture(cursorToP(29.70),compact);
+  assert.ok(preTarget.labels.some(l=>l.text==='Re-entry · retest held'));
+  assert.ok(!preTarget.labels.some(l=>l.text==='TP hit · +130 pts'));
+  assert.ok(afterTarget.labels.some(l=>l.text==='TP hit · +130 pts'));
+  assert.ok(!afterTarget.labels.some(l=>l.text==='Re-entry · retest held'));
   assert.equal(end.risks.length,2,'first stop and later independent trade show separate risk regions');
+  assert.equal(end.rewards.length,2,'both entries show independent reward regions');
   const tick=price=>end.labels.find(l=>l.text===price.toLocaleString('en-US')).y;
   const yAt=price=>tick(42400)+(42400-price)*(tick(42300)-tick(42400))/100;
-  for(const [index,price,color] of [[16,42205,'#f28b8b'],[24,42302,'#b6a5e9']]){
+  for(const [index,price,color] of [[16,42205,'#f28b8b'],[29,42432,'#4dcd8a']]){
    const b=end.bodies[index],x=b.x+b.w/2;
    assert.ok(end.rings.some(r=>r.x===x&&r.color===color&&Math.abs(r.y-yAt(price))<1e-7),'marker follows the actual price and bar');
   }
@@ -144,12 +157,26 @@ test('Intelligence chart shares deterministic OHLC visuals and aligned annotatio
   assert.ok(Math.abs(end.risks[0].y+end.risks[0].h-yAt(42205))<1e-7);
   assert.ok(Math.abs(end.risks[1].y-yAt(42302))<1e-7);
   assert.ok(Math.abs(end.risks[1].y+end.risks[1].h-yAt(42245))<1e-7);
+  for(const [i,entry,target,exit] of [[0,42283,42403,16],[1,42302,42432,29]]){
+   assert.ok(Math.abs(end.rewards[i].y-yAt(target))<1e-7);
+   assert.ok(Math.abs(end.rewards[i].y+end.rewards[i].h-yAt(entry))<1e-7);
+   const b=end.bodies[exit];assert.ok(Math.abs(end.rewards[i].x+end.rewards[i].w-(b.x+b.w/2))<1e-7,'position stops extending when closed');
+  }
   assert.deepEqual(capture(.42,compact),capture(.42,compact),'seek is deterministic');
   const image=fs.readFileSync(path.join(dir,compact?'mobile-4.png':'scene-4.png'));
   assert.equal(image.readUInt32BE(16),compact?420:800);
   assert.equal(image.readUInt32BE(20),compact?475:610);
  }
  assert.deepEqual(capture(1,false).bodies.map(b=>b.color),capture(1,true).bodies.map(b=>b.color));
+ const {data,trades}=sandbox.intelFixture;
+ for(const trade of trades){
+  const beforehand=data.slice(trade.entry+1,trade.exit);
+  assert.ok(beforehand.every(d=>d.low>trade.stop&&d.high<trade.target),'no earlier SL or TP touch');
+  assert.ok(trade.outcome==='stop'?data[trade.exit].low<=trade.stop&&data[trade.exit].high<trade.target:data[trade.exit].high>=trade.target&&data[trade.exit].low>trade.stop);
+ }
+ assert.ok(data[6].high-data[0].low>300,'context has a substantial upswing');
+ assert.ok(data[6].high-data[17].low>300,'market structure has a substantial selloff');
+ assert.ok(data[29].high-data[17].low>400,'recovery has a substantial rally to target');
 });
 
 test('Intelligence scroll accent has soft edges in both directions',()=>{
