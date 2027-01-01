@@ -73,6 +73,7 @@ def test_coverage_transition_claims(ctx, monkeypatch):
         await scan()
         gen = await rotate(ctx, cid)
         await scan()
+        await bot.subscribe(ALICE,True,message_id=908)
         await scan(True)
         await scan(True)
         await scan()
@@ -139,6 +140,68 @@ def test_coverage_transition_claims(ctx, monkeypatch):
         await scan()
         await scan(True)
         assert len(attempts)==4
+
+        async def expire():
+            async with ctx.db.begin() as db:
+                key = await db.scalar(text("SELECT event_key FROM telegram_alert_receipts WHERE user_id=:u AND event_key LIKE 'risk:coverage:v2:%'"), {"u":ALICE})
+                data = json.loads(key[len(prefix):])
+                if data.get("unknown") and not data.get("replayed"):
+                    assert data["uncertain_until"] >= data["seen"]+60
+                data.update(busy=0, retry=0, uncertain_until=1)
+                await db.execute(text("UPDATE telegram_alert_receipts SET event_key=:new WHERE user_id=:u AND event_key=:old"),
+                                 {"new":limits._coverage_key(prefix,data),"old":key,"u":ALICE})
+                return data
+
+        receipt = await expire()
+        assert receipt["unknown"]
+        plan.extend(["ambiguous"])
+        with pytest.raises(httpx.ReadTimeout):
+            await scan()
+        assert (await expire())["replayed"]
+        await scan()
+        assert len(attempts)==5
+        await scan(True)
+        await scan()
+        await refresh()
+        plan.extend([429]*5+[200,200])
+        for _ in range(5):
+            with pytest.raises(bot.TelegramApiError):
+                await scan()
+            await scan()
+            await expire()
+        await scan()
+        await scan(True)
+        assert not plan and len(attempts)==12
+
+        # A refused credential must join the pause scan even with fresh figures.
+        async with ctx.db.begin() as db:
+            await db.execute(text("UPDATE mtapi_connections SET status='needs_reauth' WHERE id=:id"),{"id":cid})
+        monkeypatch.setattr(limits.cards, "send", send)
+        monkeypatch.setattr(limits, "cohort", lambda: ALICE)
+        monkeypatch.setattr(config, "worker_enabled", lambda: True)
+        monkeypatch.setattr(limits.setup, "enabled", lambda: True)
+        async def snapshot(self, connection_id, uid, **kw):
+            async with ctx.db.connect() as db:
+                at, closed, ledger, seen = (await db.execute(text("""
+                  SELECT fetched_at,
+                    (SELECT last_success_at FROM mtapi_sync_state WHERE connection_id=:id AND resource='closed_positions'),
+                    (SELECT last_success_at FROM mtapi_sync_state WHERE connection_id=:id AND resource='ledgers'),
+                    clock_timestamp() FROM mtapi_account_summary WHERE connection_id=:id"""), {"id":cid})).one()
+                facts=SimpleNamespace(summary_at=at,now=seen,closed=SimpleNamespace(synced_at=closed),
+                                      ledgers=SimpleNamespace(synced_at=ledger),history_interval=120)
+                await kw["on_snapshot"](db,facts,report)
+                return report
+        async def noop(**kwargs):
+            pass
+        monkeypatch.setattr(bot, "account_pass", noop)
+        monkeypatch.setattr(limits.ReadModels, "read_owned_progress", snapshot)
+        await limits.check()
+        await limits.check()
+        assert len(sent)==4 and sent[-1][1]=="coverage_pause"
+        async with ctx.db.begin() as db:
+            await db.execute(text("UPDATE mtapi_connections SET status='active' WHERE id=:id"),{"id":cid})
+        await scan(True)
+        assert len(sent)==5 and sent[-1][1]=="coverage_resume"
 
     async def rotate(ctx,cid):
         async with ctx.db.begin() as db:
