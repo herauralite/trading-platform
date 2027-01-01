@@ -60,7 +60,8 @@ jobs:
           if [ "$SUITE" = combined ]; then
             python -m pytest -q -rs
           fi
-          cp ../probes/qa/{fp,round5}/test_*.py tests/
+          cp ../probes/qa/fp/test_*.py tests/
+          cp ../probes/qa/round5/test_*.py tests/
           cp ../probes/qa/daily/test_coverage_notices.py ../qa/daily/test_notice_second.py tests/
           case "$SUITE" in
             combined) python -m pytest -v tests/test_notice_second.py -k 'not away_for_a_moment' ;;
