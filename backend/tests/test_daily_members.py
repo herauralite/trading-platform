@@ -20,3 +20,13 @@ def test_named_daily_only(monkeypatch):
     assert not limits.released("456")
     monkeypatch.delenv(limits.DAILY_MEMBERS)
     assert not limits.running("123")
+
+
+def test_named_members_do_not_grant_reset_eligibility(monkeypatch):
+    monkeypatch.setenv(limits.DAILY_MEMBERS, "123,456")
+    monkeypatch.setenv(limits.config.FIRM_RESET_PILOT_VAR, "7:123,8:456")
+    assert limits.config.firm_reset_enabled(7, "123")
+    assert limits.config.firm_reset_enabled(8, "456")
+    assert not limits.config.firm_reset_enabled(7, "456")
+    assert not limits.config.firm_reset_enabled(8, "123")
+    assert not limits.config.firm_reset_enabled(9, "456")

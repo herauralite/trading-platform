@@ -11,10 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [hangs, controls, outage502, connection]
+        suite: [regression18, hangs, controls, outage502, connection]
     services:
       postgres:
-        image: postgres:${{ matrix.suite == 'regression16' && '16' || '18' }}
+        image: postgres:18
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: talitrade_test
@@ -49,6 +49,10 @@ jobs:
           SUITE: ${{ matrix.suite }}
         run: |
           set -eu
+          if [ "$SUITE" = regression18 ]; then
+            python -m pytest -q -rs
+            exit 0
+          fi
           export TALITRADE_GUARDIAN_PRO_HALT=true
           cp ../probes/qa/fp/test_*.py tests/
           cp ../probes/qa/round5/test_*.py tests/
