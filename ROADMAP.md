@@ -164,6 +164,15 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2026-12-31 Pacific · #373 daily warning notices · HOLD for independent review
+
+Codex · Draft #373 `4a417551`, runtime identical to `afed1c6d`. Daily coverage notices now wait for two aligned observations with new balance, closed history and ledger data. A prolonged outage can qualify after the greater of five minutes or twice the history interval plus one minute. An already old timestamp counts. Applies to active subscribed firm-reset higher-of-opening pilots. No change to the immediate withholding of unverified monetary alerts. Recovery requires an accepted private pause. Telegram acceptance does not prove device delivery.
+
+- [#384 original close probes](https://github.com/herauralite/trading-platform/actions/runs/53082429527/job/164375095054) passed 3/3. Default worker, 660 seconds, five synthetic closes and zero notices. The first debounce still produced two, the prior draft eight.
+- [Refresh controls](https://github.com/herauralite/trading-platform/actions/runs/53082429527/job/164375094810) passed 52/55. Two expect retries after ambiguous read timeouts. Duplicates are possible if the reply alone was lost, so these remain suppressed. The third counted after an extra setup scan sent the notice. [Corrected follow-up](https://github.com/herauralite/trading-platform/actions/runs/53083327956/job/164377940923) passed 6/6 including five workers, a hard kill followed by lease expiry, cancellation, U1 twice and Q1. U1/Q1 now explicitly require only a coverage card after fresh confirmation. Original immediate expectations still fail. The old 82/82 classification was a changed requirement.
+- The final test-only change measures the 429 deadline from the original attempt. The earlier PostgreSQL 16 QA run had that assertion failure plus three immediate-message expectations. No claim of a green unchanged independent suite. Synthetic data and intercepted Telegram only. No deployment, live execution, real account or #374 changes. Review delivery under ambiguous replies and the grace period before private acceptance.
+- All four standard workflows passed on the final SHA. [PostgreSQL integration](https://github.com/herauralite/trading-platform/actions/runs/53083364188) passed 1,447 tests with two skipped.
+
 ### 2026-12-31 Pacific · FundingPips turnover recovery on draft #374
 
 Codex · `feea9122` adds a read-only check against existing account snapshots. [#382 synthetic replay](https://github.com/herauralite/trading-platform/actions/runs/53074345731) at `fca17bb8` passed the three additional cases in both Chromium and WebKitGTK. The extension worker used mocked authenticated reads. The 61 local checks include three recoveries that fail on the previous head. No production, broker, deployment or execution changes.
