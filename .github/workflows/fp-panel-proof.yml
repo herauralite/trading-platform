@@ -1,0 +1,29 @@
+name: Isolated FundingPips ownership
+on:
+  pull_request:
+    paths: ['extension/**', 'qa/ownership/**', '.github/workflows/fp-panel-proof.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 4bfbd618844d1a76189b28e9acf32086de790cab
+          path: reference
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright==1.51.0
+      - working-directory: extension
+        run: |
+          node --test content.queue.test.mjs
+          mkdir original
+          cp ../reference/extension/content.js original/
+          python ../qa/ownership/check.py
