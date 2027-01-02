@@ -1,0 +1,42 @@
+name: Core recovery after member removal
+on:
+  pull_request:
+    paths: ['qa/recovery/offboard.py', '.github/workflows/offboard.yml']
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: talitrade_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d talitrade_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SECRET_KEY: ci-only-not-a-secret
+      DATABASE_URL: postgresql+asyncpg://test:test@localhost/test_db
+      TALITRADE_TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/talitrade_test
+      TALITRADE_ORDER_EXECUTION: disabled
+      TALITRADE_GUARDIAN_PRO_EXECUTION_ENABLED: 'false'
+      TALITRADE_GUARDIAN_PRO_HALT: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -r backend/requirements.txt pytest pytest-asyncio aiosqlite
+      - name: Rehearse stale restore and replay without outbound delivery
+        working-directory: backend
+        env:
+          FIXTURE_PG: ${{ job.services.postgres.id }}
+        run: |
+          cp ../qa/recovery/offboard.py tests/test_recover_offboard.py
+          python -m pytest -sv --tb=short tests/test_recover_offboard.py
