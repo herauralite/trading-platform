@@ -91,6 +91,14 @@ Vercel production READY on the main SHA above at baseline; Railway API and Postg
 - Obtain all mandatory security/operational evidence including historical Neon revocation, resolve critical/high release blockers, prove rollback, confirm support/incident ownership and owner approval.
 - Public launch target January 1, 2027; move date if evidence is insufficient. Do not confuse deployment with public release.
 
+### Milestone D parallel workstream — Growth discovery (2027-01-02)
+
+- Founder requested customer acquisition, recurring revenue and brand recognition. Prepare an evidence-led, consent-based discovery and education workstream in parallel with stabilization; it does not change any release gate or the Guardian → Discipline → Intelligence sequence.
+- Focus first on the prop-firm audience; validate pain points, acquisition channels, onboarding friction and willingness to pay. Track only aggregate, non-identifying discovery and funnel metrics, labeled as observed versus hypothetical. Preserve existing complimentary founding-member commitments.
+- Prepare accurate draft content and a measurement plan using verified capabilities; distinguish monitoring from execution, unsupported coverage and experimental features. Retain truthful eligibility and release status. Do not direct new users into an unreleased workspace or activate member alerts, Pro, live execution, enrollment or payments.
+- Before expanding the funnel, reconcile the public landing copy with the owner-approved admission and launch policy. Any production edits, external outreach/publishing, spending, subscription offer or new data collection require separate approval and applicable verification. No launch approval is conveyed by this workstream.
+- Growth evidence should inform subsequent owner decisions on positioning, channels and sustainable monetization. Keep operational details, customer data and private campaign strategy out of this public repository; coordinate with existing release and roadmap owners rather than modifying their branches.
+
 ### Milestone E — Intelligence and post-1.0 growth (future)
 - Only after Phase 1 acceptance and separate product approval, explore journal/analytics-based learning, personalized feedback, richer connector coverage and sustainable growth.
 - No autonomous trading, unapproved financial integrations, unsupported risk predictions, or promises of profitability. Proposals are not authorization to implement.
