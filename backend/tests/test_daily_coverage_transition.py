@@ -161,8 +161,14 @@ def test_coverage_transition_claims(ctx, monkeypatch):
         with pytest.raises(httpx.ReadTimeout):
             await scan()
         assert (await expire())["replayed"]
+        for i in (2,3,4):
+            plan.append("ambiguous")
+            with pytest.raises(httpx.ReadTimeout):
+                await scan()
+            await scan()
+            assert (await expire())["replayed"] == i
         await scan()
-        assert len(attempts)==5
+        assert len(attempts)==8
         await scan(True)
         await scan()
         await refresh()
@@ -174,7 +180,7 @@ def test_coverage_transition_claims(ctx, monkeypatch):
             await expire()
         await scan()
         await scan(True)
-        assert not plan and len(attempts)==12
+        assert not plan and len(attempts)==15
 
         # Uncertain pause, gateway refusal of replay, successful retry.
         plan.extend(["ambiguous",502,200,502,200])
@@ -185,13 +191,13 @@ def test_coverage_transition_claims(ctx, monkeypatch):
         await expire()
         with pytest.raises(bot.TelegramApiError):
             await scan()
-        assert (await expire())["replayed"]
+        assert (await expire())["pending_replay"]
         await scan()
         with pytest.raises(bot.TelegramApiError):
             await scan(True)
         await expire()
         await scan(True)
-        assert not plan and len(attempts)==17
+        assert not plan and len(attempts)==20
 
         # A refused credential must join the pause scan even with fresh figures.
         async with ctx.db.begin() as db:

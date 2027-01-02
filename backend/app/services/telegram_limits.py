@@ -483,6 +483,12 @@ async def send_event(uid, key):
         await cards.send(bot,client,uid,notice)
 
 
+# Bound possible duplicate pause deliveries. A refusal consumes no ambiguous
+# delivery. Old receipts with replayed=True have already used one extra send.
+PAUSE_RETRIES = 4
+PAUSE_DELAY = 95
+
+
 def _coverage_key(prefix, state):
     return prefix + json.dumps(state, sort_keys=True, separators=(",", ":"))
 
@@ -581,16 +587,16 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w, *, statu
         ready = not paused or status == "needs_reauth" or _lasting_gap(state, observed, sample, trades, ledger, max(300, 2*interval+60))
         send = False
         if paused == state.get("told", False):
-            for field in ("retry", "busy", "unknown", "attempt", "uncertain_until", "replayed"):
+            for field in ("retry", "busy", "unknown", "attempt", "uncertain_until", "replayed", "pending_replay"):
                 state.pop(field, None)
         elif ready and stamp >= state.get("retry", 0):
             if state.get("unknown"):
-                # Only one extra request for a pause with a lost reply.
+                # Retry only a still-current pause after ambiguous delivery.
                 # Never replay a resume or an old ambiguous receipt without a deadline.
-                if (not paused or state.get("replayed") or not state.get("uncertain_until")
+                if (not paused or int(state.get("replayed", 0)) >= PAUSE_RETRIES or not state.get("uncertain_until")
                         or stamp < state["uncertain_until"]):
                     return
-                state["replayed"] = True
+                state["pending_replay"] = True
                 state.pop("unknown", None)
             state["busy"] = stamp + 45
             state["attempt"] = state.get("attempt", 0) + 1
@@ -619,9 +625,10 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w, *, statu
         nonlocal started, key
         if started:
             return
+        if state.pop("pending_replay", False):
+            state["replayed"] = int(state.get("replayed", 0)) + 1
         state["unknown"] = True
-        # Keep one ambiguous pause replay, beyond a 90-second outage.
-        state["uncertain_until"] = stamp + 95
+        state["uncertain_until"] = stamp + PAUSE_DELAY
         claimed = _coverage_key(prefix, state)
         async with bot.engine.begin() as conn:
             ok = await conn.scalar(text(f"""UPDATE telegram_alert_receipts r SET event_key=:claimed
@@ -654,6 +661,9 @@ async def coverage_notice(bot, uid, cid, generation, report, sample, w, *, statu
             or (exc.error_code is None and exc.status_code in (502,503,504)))
         # A refused retry consumes no additional ambiguous delivery.
         if retry:
+            if state.get("replayed"):
+                state["replayed"] -= 1
+                state["pending_replay"] = True
             state.pop("unknown", None)
             state.pop("busy", None)
             # Compare deadlines on the same database clock on every worker.
