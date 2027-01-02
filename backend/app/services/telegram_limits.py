@@ -213,6 +213,8 @@ def running(uid):
 
 async def daily_watch(conn, uid, cid, report, now, facts):
     """Prefer existing verified/personal watches. Never consume client display values."""
+    if report.get("evaluation_hold") or getattr(facts, "evaluation_hold", None):
+        return None
     w = watch(report, cid, now)
     if (w or facts is None or cohort() != str(uid) or not released(uid)
             or report.get("connection_id") != cid or report.get("currency") != "USD"

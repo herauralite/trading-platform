@@ -500,3 +500,19 @@ test('one published clock survives the earlier daily estimate expiry',()=>{
    assert.match(ctx.resetClocks(expired),/22:00 UTC/)
  }
 })
+
+test('FundingPips holds override otherwise fresh amounts, clocks and notifications',()=>{
+ const view={connection_id:7,currency:'USD',server_time:stamp,clocks:[{label:'Reset',at:new Date(now+3600000).toISOString()}],daily:'200',overall:'999'}
+ for(const evaluation_hold of ['not_passed','review','weekend']){
+   const a=D.fromApi(card,{...profile,type:'evaluation'},{...snap,risk_snapshot:{...view,evaluation_hold},
+     account_alerts:{state:'advisory',expires:new Date(now+10000).toISOString()}},closed,now)
+   assert.equal(a.riskSnapshot.clocks.length,0)
+   assert.equal(a.riskSnapshot.daily,null)
+   assert.equal(a.riskSnapshot.overall,evaluation_hold==='weekend'?999:null)
+   assert.equal(a.rules[0].remaining,null)
+   assert.match(a.rules[0].note,/FundingPips/)
+   assert.equal(a.alertCoverage,'waiting')
+   assert.equal(a.limitAlerts,false)
+   assert.equal(a.closed.length,1)
+ }
+})

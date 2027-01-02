@@ -198,7 +198,11 @@ async def snapshot(conn, cid, f):
     windows = {} if no_daily else clocks(f, key, rules)
     out = {"connection_id": cid, "server_time": p.iso(f.now), "currency": f.currency,
            "clocks": list(windows.values()), "daily": None, "overall": None}
-    if key == "fundingpips" and windows:
+    if f.evaluation_hold:
+        out.update(evaluation_hold=f.evaluation_hold, clocks=[])
+        if f.evaluation_hold != "weekend":
+            return out
+    elif key == "fundingpips" and windows:
         out["clocks"] = display_clock(f)
         out["clock_uncertain"] = not out["clocks"]
         out["multiple_windows"] = len(windows) > 1
@@ -226,7 +230,7 @@ async def snapshot(conn, cid, f):
         out["overall"] = static_remaining(f, rules, size, standard, cash)
         if out["overall"] is not None and cash.ambiguous_opening:
             out["reconciled_start"] = True
-    if out.get("clock_uncertain"):
+    if f.evaluation_hold or out.get("clock_uncertain"):
         return out
     term = rules.get("dailyLoss") or {}
     base = term.get("base") or {"fundingpips": "sod_higher", "e8": "starting", "pipster": "sod_equity"}.get(key)
