@@ -164,6 +164,17 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2027-01-01 Pacific · Invited core release candidate · Synthetic PASS, launch HOLD
+
+Codex · Review [#408](https://github.com/herauralite/trading-platform/pull/408) `0889d53d0a87b74e25ab3eb4251d203c0c9a9fef` against main `818709f7`. Consolidates #401 including #397 and changes from #402–406. Do not merge components separately. Keep #407 and #409 QA only. No merge, production, live provider, payment, Pro or execution changes.
+
+- All five checks green on each head. [#408 integration](https://github.com/herauralite/trading-platform/actions/runs/53228214222) passed 1,515 with two skips. [#407](https://github.com/herauralite/trading-platform/actions/runs/53228071404) `6c442e70` passed 1,516 with two skips. Git trees matched after accounting for its extra test. Corrected a fixture that omitted program access before saving. Covered synthetic account isolation, loss of reset evidence and invitation removal.
+- [#409](https://github.com/herauralite/trading-platform/actions/runs/53229500498) `57765d84` separately passed the private bot and strict TLS cases with 33 other authentication checks, intercepted audience dispatch, WebKit journeys and a PostgreSQL 18 logical restore through rollback and return with two synthetic journals. This does not certify hosted recovery.
+- #405 caps ambiguous pause delivery at five attempts. Virtual outage replay reproduced missed pauses at 100, 120, 180 and 300 seconds on #401 and recovered on #405. Duplicate cards remain possible. The legacy default subscriber returning after /stop can miss another pause. The shared bot edit was excluded after automatic review rejection.
+- #406 removes the legacy 20:00 assumption for named FundingPips members. Only separately attested matching two-step Pro evaluation rollovers can support the winter picker. No real evidence configured. Require independent review of the proposed expiry, exact-account observations across a real reset and phone delivery before activating warnings. Do not infer readiness for other programs or seasons.
+
+Still required before release: independent review of the final candidate, real account and sign-in reconciliation, physical phones, operational recovery and credential evidence, access and offboarding checks, owner publication gates and explicit approval. Prior #401 verdict covers only that earlier tree. No invitations or release authorized.
+
 ### 2027-01-01 Pacific · Founder decisions and independent core review · HOLD
 
 - The founder confirmed free initial membership for invited US adults 18+. LLC formation is pending. No operator identity or legal address was assumed. The support mailbox is inactive. Hold publication and invitations until the operator, legal review, data handling, tested support channel and other release gates are resolved.
