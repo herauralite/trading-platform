@@ -1,7 +1,6 @@
 """QA only. Disposable member session, picker, pilot and broker-history checks."""
 from copy import deepcopy
 
-from sqlalchemy import text
 
 from app.services import telegram_limits as limits
 from app.services.matchtrader_api import progress as pg
@@ -14,10 +13,13 @@ def test_core_invite_picker_and_alert(ctx, monkeypatch):
     monkeypatch.setenv("TALITRADE_MT_API_INITIAL_BACKFILL_DAYS", "7")
     monkeypatch.setenv("TALITRADE_CORE_INVITATIONS", f"{ALICE}:1,{BOB}:1")
     monkeypatch.setenv(limits.DAILY_MEMBERS, ALICE)
+    monkeypatch.setenv("TALITRADE_ACCOUNT_PROGRAM_USER_IDS", ALICE)
+    ctx.broker.accounts[support.TOKEN_A]["details"]["brokerName"]="FundingPips"
     store = support.setup_store(ctx, monkeypatch)
     profile = deepcopy(support.HIGHER)
     profile["preset"] = dict(firm="fundingpips",program="2step_pro",version="2026-12-19")
-    profile["evaluation"]["phaseTarget"]["value"]="6"
+    profile.pop("done")
+    profile["evaluation"]["phaseTarget"]=dict(unit="percent",value="6")
     profile["firmRules"]["dailyLoss"]["value"]="3"
     profile["firmRules"].update(overall=dict(unit="percent",value="6",base="starting"),
                                 overallMode="static",overallRef="lower")
@@ -27,8 +29,6 @@ def test_core_invite_picker_and_alert(ctx, monkeypatch):
         await support.fresh_setup_table(ctx, store)
         cid, start, _ = await support._higher_account(ctx, monkeypatch, held=False)
         await support.rounds(ctx,5)
-        async with ctx.db.begin() as conn:
-            await conn.execute(text("UPDATE mtapi_connections SET broker_name='FundingPips' WHERE id=:id"),{"id":cid})
         url=f"{P}/{cid}/progress"
         session=auth(ALICE)
         async def daily():
