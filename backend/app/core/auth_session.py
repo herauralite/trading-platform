@@ -11,6 +11,30 @@ from fastapi import Header, HTTPException
 DEFAULT_SESSION_TTL_SECONDS = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60")) * 60
 
 
+INVITES = "TALITRADE_CORE_INVITATIONS"
+
+
+def invitation_version(user_id: str, status: int = 403) -> str | None:
+    """A private roster of telegram_id:grant_version pairs. Unset preserves existing access."""
+    raw = os.environ.get(INVITES)
+    if raw is None:
+        return None
+    grants = {}
+    for entry in raw.split(","):
+        uid, _, version = entry.strip().partition(":")
+        if uid in grants or not all(
+            1 <= len(v) <= 20 and v.isascii() and v.isdecimal() and not v.startswith("0")
+            for v in (uid, version)
+        ):
+            break
+        grants[uid] = version
+    else:
+        if str(user_id) in grants:
+            return grants[str(user_id)]
+    raise HTTPException(status_code=status, detail="Workspace access unavailable",
+                        headers={"Cache-Control": "no-store"})
+
+
 def _get_session_secret() -> bytes:
     raw_secret = str(os.getenv("SECRET_KEY") or "").strip()
     if not raw_secret:
@@ -38,6 +62,9 @@ def create_session_token(telegram_user_id: str, ttl_seconds: int = DEFAULT_SESSI
         "iat": now,
         "exp": now + max(60, int(ttl_seconds)),
     }
+    version = invitation_version(telegram_user_id)
+    if version is not None:
+        payload["invite_version"] = version
     payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode())
     signature = hmac.new(session_secret, payload_b64.encode(), hashlib.sha256).digest()
     return f"{payload_b64}.{_b64url_encode(signature)}"
@@ -69,6 +96,8 @@ def decode_session_token(token: str) -> dict[str, Any]:
         raise HTTPException(status_code=401, detail="Session token expired")
     if not payload.get("sub"):
         raise HTTPException(status_code=401, detail="Invalid session token subject")
+    if invitation_version(payload["sub"], status=401) != payload.get("invite_version"):
+        raise HTTPException(status_code=401, detail="Sign in again")
     return payload
 
 

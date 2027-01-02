@@ -154,6 +154,9 @@ async function founderSetup(status,options={}){
   }
   if(path==='/auth/me/avatar'&&options.avatar)return options.avatar(opts,reply)
   if(path==='/auth/me'&&options.photo)return reply({user:{telegram_user_id:'900000001',first_name:'Test',photo_url:options.photo},accounts:[]})
+  if(path==='/discipline/review-access')return options.reviewFault?reply({},options.reviewFault):options.member&&!options.revoked?reply({review:true}):reply({},404);
+  if(path==='/discipline/today'&&(!options.ordinary||options.member)&&!options.revoked)
+    return reply({enabled:true,date:'2026-12-31',timezone:'UTC',activities:{prepare:null,plan:null,learn:null,reflect:null},consistency:{history:[]}});
   if(path==='/discipline/founder-access')return options.ordinary||options.revoked?reply({},404):reply({allowed:true});
   if(path.endsWith('/connections')&&(opts.method||'GET')==='GET')return reply({service:{accepting_connections:true},connections:state?[{card:card()}]:[]});
   if(path==='/account-setup/profiles')return reply({profiles:options.listed?[{connection_id:7,version:1,profile:options.listed}]:[]});
@@ -1582,5 +1585,26 @@ for(const [state,label] of [
   assert.equal(w.eval('current().alertCoverage'),state)
   assert.equal(w.eval('current().limitAlerts'),state==='verified')
   assert.ok(msg().startsWith(label))
+ }finally{w.close()}
+})
+
+test('ordinary Review roster opens routines but never the owner workspace',async()=>{
+ const options={ordinary:true,member:true}
+ const {w}=await founderSetup('active',options)
+ try{
+  await until(()=>w.eval('!!routineState'))
+  assert.ok(w.eval('reviewAccess && !ownerAccess && !privateEntry'))
+  click(w,'[data-page="discipline"]')
+  await until(()=>q(w,'#journal'))
+  w.eval("routineDrafts.reflect={lesson:'unsaved'}")
+  options.reviewFault=503
+  await w.eval('refreshWorkspace()')
+  assert.ok(w.eval("reviewAccess && !ownerAccess && page==='discipline' && routineDrafts.reflect?.lesson==='unsaved'"))
+  options.reviewFault=0
+  options.revoked=true
+  await w.eval('loadReview()')
+  await until(()=>w.eval("page==='home' && !reviewAccess && !routineState"))
+  assert.equal(q(w,'#journal'),null)
+  assert.ok(w.eval('workspaceAccepted && !ownerAccess'))
  }finally{w.close()}
 })

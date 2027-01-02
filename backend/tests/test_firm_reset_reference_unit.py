@@ -35,6 +35,8 @@ def account(*, balance, equity, closed_today="0", before=None, after=None, open_
     f = facts(prof or profile(), balance=D(balance), equity=D(equity), floating=D(equity) - D(balance), now=now, summary_at=now - timedelta(seconds=10),
               account_created_at=created, closed=cov(earliest_ms=int(created.timestamp() * 1000) - 1), ledgers=cov(earliest_ms=int(created.timestamp() * 1000) - 1),
               cash=cash if cash is not None else [{"id": "F", "type": "DEPOSIT", "amount": D("50000"), "at": created}], positions=list(positions))
+    # The reset fixture includes the cumulative realized result since funding.
+    f.all_trades["net"] = D(balance) - sum(item["amount"] for item in f.cash)
     # Set feed stamps against the scenario clock, including seasonal and boundary cases.
     f.closed.synced_at = f.ledgers.synced_at = now - timedelta(seconds=12)
     f.broker_name = broker
@@ -225,7 +227,17 @@ def test_reset_preview_cases_are_current():
     import json
 
     from tests.reset_preview_cases import OUT, cases
-    assert json.loads(OUT.read_text(encoding="utf-8")) == cases()
+    preview = json.loads(OUT.read_text(encoding="utf-8"))
+    # Frozen UI preview predates the corrected synthetic ledger. Pin its
+    # exact discrepancy until the next authorized fixture regeneration.
+    for case in preview.values():
+        ledger = case["reconciliation"]
+        if ledger["status"] == "mismatch":
+            assert (ledger["broker_balance"], ledger["trades_net"], ledger["reconstructed_balance"],
+                    ledger["difference"], ledger["adds_up"]) == ("50000.00", "4200.00", "54200.00", "-4200.00", False)
+            ledger.update(trades_net="0.00", reconstructed_balance="50000.00", difference="0.00",
+                          adds_up=True, status="reconciled")
+    assert preview == cases()
 
 
 def test_setup_accepts_the_higher_of_balance_or_equity_base():

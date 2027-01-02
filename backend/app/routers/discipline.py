@@ -21,8 +21,23 @@ def _engine():
     return engine
 
 
+def _review_member(uid: str) -> bool:
+    """Only personal routines. A missing or malformed roster grants nobody access."""
+    roster = [v.strip() for v in os.getenv("TALITRADE_REVIEW_USER_IDS", "").split(",")]
+    return all(re.fullmatch(r"[1-9][0-9]{1,18}", v) for v in roster) and str(uid) in roster
+
+
+@router.get("/review-access")
+async def review_access(response: Response, principal: Principal = Depends(ingest_auth.require_session_principal)):
+    """Check the current member without creating a routine or revealing the roster."""
+    if not _review_member(principal.user_id):
+        raise HTTPException(404, "Not found", headers={"Cache-Control": "private, no-store"})
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"review": True}
+
+
 async def _allowed(principal: Principal = Depends(ingest_auth.require_session_principal)) -> str:
-    if not discipline.enabled_for(principal.user_id):
+    if not (discipline.enabled_for(principal.user_id) or _review_member(principal.user_id)):
         raise HTTPException(404, "Not found")      # rollout off for this user: indistinguishable from absent
     return principal.user_id
 

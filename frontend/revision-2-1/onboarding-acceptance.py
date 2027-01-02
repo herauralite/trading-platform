@@ -11,6 +11,26 @@ with sync_playwright() as pw:
    motion='reduce' if width<=390 else 'no-preference'
    p=browser.new_page(viewport={'width':width,'height':height},service_workers='block',reduced_motion=motion)
    p.set_default_timeout(6500)
+   # Both legal pages from the built output, with no network or production visits.
+   legal=browser.new_page(viewport={'width':width,'height':height},service_workers='block')
+   legal.set_default_timeout(4000)
+   def local_page(r):
+    for slug in ('terms','privacy'):
+     if r.request.url=='https://policy.invalid/'+slug:
+      return r.fulfill(path=ROOT/(slug+'.html'),content_type='text/html')
+    return r.abort()
+   legal.route('**/*',local_page)
+   for slug,other in [('terms','privacy'),('privacy','terms')]:
+    legal.goto('https://policy.invalid/'+slug)
+    assert legal.locator('h1').count()==1
+    assert legal.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+    for link in legal.locator('nav a[href^="#"]').all():
+     link.click()
+     assert legal.url.endswith(link.get_attribute('href'))
+    legal.locator('header a[href="/'+other+'"]').click()
+    legal.wait_for_url('https://policy.invalid/'+other)
+   legal.close()
+   print('Policy pages',engine.name,width,'OK',flush=True)
    state={'status':'needs_reauth'}
    errors=[]
    p.on('pageerror',lambda e:errors.append(str(e)))
@@ -229,6 +249,9 @@ with sync_playwright() as pw:
    assert p.evaluate('!workspaceBusy')
    p.evaluate('current().historyUntil=0; workspaceRetryAt=Date.now()+15000')
    p.locator('.refinedPerformance').wait_for(state='detached')
+   # The mobile card may already be detached. Expiry clears the cached rows on
+   # the next one-second tick. Check both independently, before retry is allowed.
+   p.wait_for_function('current().closed===null',timeout=2500)
    assert p.evaluate('current().closed===null')
    p.evaluate('async()=>{workspaceRetryAt=0;await refreshWorkspace()}')
    p.locator('.tracePad:visible').first.wait_for()
