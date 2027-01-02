@@ -164,6 +164,13 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2027-01-01 Pacific · Member removal after restore · Isolated PASS, recovery HOLD
+
+Codex · [QA #410](https://github.com/herauralite/trading-platform/pull/410) `83b7d956` above unchanged #408 `0889d53d`. Never merge QA. All five workflows passed, including [1,515 database tests with two skips](https://github.com/herauralite/trading-platform/actions/runs/53238265792) covered separately on #409.
+
+- [PostgreSQL 18 rehearsal](https://github.com/herauralite/trading-platform/actions/runs/53238265807) demonstrated a stale snapshot restores an opted-out member's Telegram subscription, previously revoked extension token and disconnected broker credential. Replaying known removals twice blocked access, sync and intercepted messages while the other synthetic member retained access.
+- [Restore checklist](docs/qa-evidence/core-restore-offboarding.md) records what to reconcile before reopening. This is a manual rehearsal with known events. An independent record of changes after the backup, hosted recovery and deletion verification remain unproven. Keep all existing approval and release gates. No production access, external sends or execution changes.
+
 ### 2027-01-01 Pacific · Invited core release candidate · Synthetic PASS, launch HOLD
 
 Codex · Review [#408](https://github.com/herauralite/trading-platform/pull/408) `0889d53d0a87b74e25ab3eb4251d203c0c9a9fef` against main `818709f7`. Consolidates #401 including #397 and changes from #402–406. Do not merge components separately. Keep #407 and #409 QA only. No merge, production, live provider, payment, Pro or execution changes.
