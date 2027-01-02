@@ -217,6 +217,7 @@ class Facts:
     dashboard_entry: dict | None = None
     member_reset: bool = False
     reviewed_reset: str | None = None
+    evaluation_hold: str | None = None
 
 
 def _trade_agg(row) -> dict:
@@ -411,6 +412,7 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
                    (SELECT t FROM run ORDER BY cum DESC, t LIMIT 1) AS peak_at FROM run"""), {**params, "cut": cut})).mappings().first()
         f.peak = {"total": D(p["total"]) or Decimal(0), "nulls": int(p["nulls"] or 0), "events": int(p["events"] or 0),
                   "max_cum": D(p["max_cum"]), "peak_at": p["peak_at"]}
+    f.evaluation_hold = await fundingpips_hold(conn, f, connection_id, user_id)
     return f
 
 
@@ -930,6 +932,14 @@ def build(f: Facts, tz_name: str) -> dict:
         out["overview"] = {"state": "no_target", "label": "E8 free trial"}
         return out
     rows, labels = rows_for(f, p)
+    if f.evaluation_hold:
+        out["evaluation_hold"] = f.evaluation_hold
+        for i, row in enumerate(rows):
+            if row["id"] == "daily_loss" or (f.evaluation_hold != "weekend" and
+                    row["id"] in ("overall_drawdown", "phase_target")):
+                safe = {k: row[k] for k in ("id", "group", "kind", "title", "source", "entered", "counted_from") if k in row}
+                safe["measurement_issue"] = f.evaluation_hold
+                rows[i] = unavailable(safe, FP_HOLDS[f.evaluation_hold])
     for r in rows:
         key = ROW_DEFINITION.get(r["id"])
         if r["id"] == "overall_drawdown":
@@ -1393,6 +1403,68 @@ def _observed_program(f: Facts) -> bool:
     p = f.profile or {}
     ev = p.get("evaluation") or {}
     return p.get("type") == "evaluation" and ev.get("phaseCount") == 2
+
+
+FP_HOLDS = {
+    "not_passed": "FundingPips marked this evaluation Not Passed. History remains available.",
+    "review": "Check the evaluation status in FundingPips. The last session may have reached a loss limit.",
+    "weekend": "Daily warnings paused. The FundingPips weekend reset is unverified. Check the firm dashboard.",
+}
+
+
+def disputed_weekend(now: datetime) -> bool:
+    # Hold the weekend and the session that opens on Sunday. Even after the
+    # countdown rolls, the opening equity for that session is not corroborated.
+    # Require both candidate calendars to have moved past Monday's reset.
+    # Both conventions place the boundary on the same UTC date in winter.
+    return any(last_reset(now, zone(z), clock)[0].weekday() in (4, 5, 6)
+               for clock, z in FUNDINGPIPS_RESET_CANDIDATES)
+
+
+async def fundingpips_hold(conn, f: Facts, cid: int, uid: str) -> str | None:
+    """Called inside the owned snapshot. A successful sync is not evidence of a live challenge."""
+    if not _fundingpips(f):
+        return None
+    # Private, operator-reviewed provider verdicts. No wildcard or client override.
+    if (type(cid) is int and cid > 0 and re.fullmatch(r"[1-9][0-9]*", str(uid))
+            and f"{cid}:{uid}" in {s.strip() for s in os.getenv("TALITRADE_FP_NOT_PASSED", "").split(",")}):
+        return "not_passed"
+    if not _observed_program(f):
+        return None
+
+    fallback = "weekend" if disputed_weekend(f.now) else None
+    profile = f.profile or {}
+    rules = profile.get("firmRules") or {}
+    daily, overall = rules.get("dailyLoss") or {}, rules.get("overall") or {}
+    size = profile.get("size") or {}
+    initial = D(size.get("amount"))
+    if (not initial or not initial.is_finite() or initial <= 0 or size.get("currency") != f.currency
+            or daily.get("unit") != "percent" or D(daily.get("value")) != 3
+            or overall.get("unit") != "percent" or D(overall.get("value")) != 6
+            or f.balance is None or f.positions != [] or not f.summary_at):
+        return fallback
+    last = f.all_trades.get("last")
+    if not last or last > f.summary_at:
+        return fallback
+    start, end = last_reset(last, zone("Europe/Athens"), "00:00")
+    if end > min(f.summary_at, f.now):
+        return fallback  # Never silence an in-session breach on the basis of a closed fill.
+    # Screen the last completed loss day, never certify failure from reconstructed P&L.
+    # An overnight winner at reset can raise the floor above the balance-only estimate.
+    row = (await conn.execute(text("""
+        SELECT SUM(net_profit) AS net, BOOL_OR(open_time < :start) AS carried,
+               BOOL_OR(net_profit IS NULL) AS incomplete
+        FROM mtapi_closed_positions
+        WHERE connection_id = :cid AND close_time >= :start AND close_time < :end
+    """), {"cid": cid, "start": start, "end": end})).mappings().one()
+    net = D(row["net"])
+    if f.balance <= initial * Decimal("0.94"):
+        return "review"
+    if net is not None and net < 0 and not row["incomplete"]:
+        limit = (f.balance - net) * Decimal("0.03")
+        if -net >= limit or (row["carried"] and -net >= NEAR_LIMIT * limit):
+            return "review"
+    return fallback
 
 
 WINTER_RECORDS = "TALITRADE_FP_WINTER_ROLLOVERS"
