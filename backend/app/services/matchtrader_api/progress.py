@@ -1412,6 +1412,15 @@ FP_HOLDS = {
 }
 
 
+def disputed_weekend(now: datetime) -> bool:
+    # Hold the weekend and the session that opens on Sunday. Even after the
+    # countdown rolls, the opening equity for that session is not corroborated.
+    # Require both candidate calendars to have moved past Monday's reset.
+    # Both conventions place the boundary on the same UTC date in winter.
+    return any(last_reset(now, zone(z), clock)[0].weekday() in (4, 5, 6)
+               for clock, z in FUNDINGPIPS_RESET_CANDIDATES)
+
+
 async def fundingpips_hold(conn, f: Facts, cid: int, uid: str) -> str | None:
     """Called inside the owned snapshot. A successful sync is not evidence of a live challenge."""
     if not _fundingpips(f):
@@ -1423,13 +1432,7 @@ async def fundingpips_hold(conn, f: Facts, cid: int, uid: str) -> str | None:
     if not _observed_program(f):
         return None
 
-    # Hold the weekend and the session that opens on Sunday. Even after the
-    # countdown rolls, the opening equity for that session is not corroborated.
-    # Require both candidate calendars to have moved past Monday's reset.
-    # Both conventions place the boundary on the same UTC date in winter.
-    weekend = any(last_reset(f.now, zone(z), clock)[0].weekday() in (4, 5, 6)
-                  for clock, z in FUNDINGPIPS_RESET_CANDIDATES)
-    fallback = "weekend" if weekend else None
+    fallback = "weekend" if disputed_weekend(f.now) else None
     profile = f.profile or {}
     rules = profile.get("firmRules") or {}
     daily, overall = rules.get("dailyLoss") or {}, rules.get("overall") or {}

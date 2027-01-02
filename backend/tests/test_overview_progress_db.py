@@ -338,6 +338,10 @@ def test_late_funding_only_supports_the_owners_static_floor_after_full_import(ct
         if start + timedelta(minutes=2) < clock < end - timedelta(minutes=2):
             with monkeypatch.context() as m:
                 m.setattr(pg, "dashboard_window", lambda f: (start, end) if f.dashboard_owner else None)
+                # The DB clock is real, but this test must exercise both policies on every day.
+                m.setattr(pg, "disputed_weekend", lambda now: True)
+                assert (await ctx.http.put(url, headers=auth(ALICE), json=body)).status_code == 409
+                m.setattr(pg, "disputed_weekend", lambda now: False)
                 bad = {**body, "threshold": "96999.99"}
                 assert (await ctx.http.put(url, headers=auth(ALICE), json=bad)).status_code == 422
                 for _ in range(2):
