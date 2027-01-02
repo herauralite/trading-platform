@@ -99,6 +99,8 @@ Vercel production READY on the main SHA above at baseline; Railway API and Postg
 - Before expanding the funnel, reconcile the public landing copy with the owner-approved admission and launch policy. Any production edits, external outreach/publishing, spending, subscription offer or new data collection require separate approval and applicable verification. No launch approval is conveyed by this workstream.
 - Growth evidence should inform subsequent owner decisions on positioning, channels and sustainable monetization. Keep operational details, customer data and private campaign strategy out of this public repository; coordinate with existing release and roadmap owners rather than modifying their branches.
 
+- 2027-01-02 checkpoint: the owner approved organic discovery at no added advertising cost and read-only baseline work. Partial audience baseline was observed and an original awareness creative plus copy was prepared for review. Remaining channel analytics and campaign publication approval are open; no content was posted, no prospects enrolled and no monetization activated. Keep private metrics and drafts outside the repository.
+
 ### Milestone E — Intelligence and post-1.0 growth (future)
 - Only after Phase 1 acceptance and separate product approval, explore journal/analytics-based learning, personalized feedback, richer connector coverage and sustainable growth.
 - No autonomous trading, unapproved financial integrations, unsupported risk predictions, or promises of profitability. Proposals are not authorization to implement.
