@@ -8,6 +8,8 @@ Latest planning checkpoint 2027-01-01 Pacific. The December 4 snapshot is histor
 
 **Founder direction · December 31 Pacific.** Launch means ordinary members can use the complete core product. An announcement or a one-person rehearsal does not meet this milestone. Defer Pro and broker execution. Preserve Revision 2.1. Keep enrollment, payment, production Discipline and release changes on hold until the [January 1 readiness checks](docs/qa-evidence/2027-01-01-launch.md) pass and the founder approves the exact candidate.
 
+**January 1 Pacific · Founder read-only checks (partial).** The existing workspace accepted a saved Telegram login. For two flat evaluations, starting size plus the sum of all displayed net fills matched balance to the cent. The recent chart matched its own date window. On a trial, equity less balance matched open net P&L in the same sync interval. A delayed view returned to fresh data on navigation. One generic test reply appeared in the private bot chat. These checks cover internal consistency only. Keep #408 on hold pending independent review and member acceptance. Provider records, observed reset rollover, automatic warning delivery and phone receipt remain unverified. No activation or trading changes.
+
 ## 1. Mission and product direction
 
 TaliTrade is a daily companion for prop-firm traders: account aggregation and monitoring, risk awareness, analytics, education and behavioral discipline. The goal is to help traders stay funded, build consistent habits and improve through reflection and evidence. We aim to become a trusted industry-standard trading companion, not to promise profits or replace a trader's judgment.
