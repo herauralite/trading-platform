@@ -164,6 +164,13 @@ Keep this document concise and current; detailed test evidence lives in the corr
 
 Newest first. Detailed evidence lives in the linked PRs and `docs/qa-evidence/`.
 
+### 2027-01-01 Pacific · Founder decisions and independent core review · HOLD
+
+- The founder confirmed free initial membership for invited US adults 18+. LLC formation is pending. No operator identity or legal address was assumed. The support mailbox is inactive. Hold publication and invitations until the operator, legal review, data handling, tested support channel and other release gates are resolved.
+- Codex updated [#403](https://github.com/herauralite/trading-platform/pull/403) `cf610df5`. Removed inactive email links from both policy drafts, landing and 404. Five focused local checks passed. All five hosted workflows passed, including [built pages](https://github.com/herauralite/trading-platform/actions/runs/53220231036) in Chromium and WebKit at 320, 390, 820 and 1280 pixels and [1,481 backend integration passes with two skips](https://github.com/herauralite/trading-platform/actions/runs/53220231082). Prior #404 head does not include this edit. Re-pin, independently review and test the actual combined candidate.
+- Claude's supplied final core re-review on #401 `081accc3` including #397 `284916e1` passed member access and signup consent in synthetic testing. #399 and #400 are evidence only. #402–404 are outside that verdict. No activation or release decision. Real sign-in, provider reconciliation, physical phones and provider recovery remain open.
+- Daily warnings remain blocked. The program picker uses midnight Athens (22:00 UTC in winter) while the candidate accepts 20:00 UTC. Do not override the picker. Require observations bracketing the actual reset and regression coverage before enabling. Also reproduce lost pauses after 95-second hangs, re-subscription during faults and first-day paused messaging. No approval to omit alerts or expand rollout. No production, Pro, execution or payment changes.
+
 ### 2027-01-01 Pacific · Founding-member policies and session access · HOLD
 
 Codex · Owner confirmed invited US adults 18+ only. No launch, merge, roster, configuration, production, payment, Pro or execution change. #397 `284916e1` and QA #399 `42fb3ce4` remain unchanged. Review the following stack separately above #401. Earlier independent review does not cover it.
