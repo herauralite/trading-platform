@@ -1,0 +1,9 @@
+# Member daily reset • activation hold
+
+No operator setting or provider call is made by this change. Do not set a member to 20:00 UTC to make alerts work. Prior countdown readings conflict. This draft isolates the named daily cohort from legacy verification. Keep all other FundingPips firm pilots out of launch acceptance. No change to the legacy estimate policy.
+
+For a matched FundingPips two-step Pro evaluation with the daily roster and existing owner/connection pilot pair, require a separate reviewed winter rollover record. TALITRADE_FP_WINTER_ROLLOVERS is a private comma-separated list of connection:owner:phase:UTC-date entries. Synthetic example only, 71:12345:1:2026-12-31. No real identifiers in Git. Never use a countdown alone or user profile as authority. A record is operator attestation, not independent proof. Without one, daily warnings for the named account remain unavailable. This draft proposes a 30-day maximum from the observed rollover and ends coverage by March 1 UTC. No summer extrapolation. Remove on any evidence change and review before renewal.
+
+Before any activation obtain authorization. Verify a linked dashboard and provider record immediately before and after 22:00 UTC. Check the same login, phase, server timestamps, actual daily opening basis and threshold transition against local samples and ledger. Require a second reviewer and retain only redacted evidence outside the repository. Reject ambiguous, conflicting or missing readings. Verify actual reset and phone delivery on one approved account separately. No invitations, configuration or deployment authorized.
+
+Tests model a verified observation. They use the saved picker shape and synthetic inputs through the financial row and alert decision. They do not exercise a real provider or send Telegram messages.

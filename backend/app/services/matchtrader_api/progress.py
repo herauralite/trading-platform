@@ -27,6 +27,7 @@ from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import os
 import re
 
 from sqlalchemy import text
@@ -214,6 +215,8 @@ class Facts:
     charge_totals: dict | None = None
     dashboard_owner: bool = False
     dashboard_entry: dict | None = None
+    member_reset: bool = False
+    reviewed_reset: str | None = None
 
 
 def _trade_agg(row) -> dict:
@@ -285,6 +288,7 @@ async def gather(conn, read_model, connection_id: int, user_id: str, *, tz: Zone
                                   {**params, "h": c["platform_host"], "l": c["external_login"]})).mappings().first()
         profile = dict(row["data"]) if row and row["data"] else None
     f.profile = profile
+    bind_member_reset(f, connection_id, user_id)
     if profile and not f.firm_reset_enabled and (profile.get("firmRules") or {}).get("overallRef") == "lower":
         from app.routers.discipline import is_single_founder
         f.dashboard_owner = is_single_founder(user_id)
@@ -1391,6 +1395,47 @@ def _observed_program(f: Facts) -> bool:
     return p.get("type") == "evaluation" and ev.get("phaseCount") == 2
 
 
+WINTER_RECORDS = "TALITRADE_FP_WINTER_ROLLOVERS"
+
+
+def bind_member_reset(f: Facts, cid: int, uid: str) -> None:
+    """Only a reviewed provider rollover can corroborate the member picker.
+    The receipt is private operator configuration, never a browser field.
+    The date is the UTC date on which the observed 22:00 boundary started.
+    """
+    f.reviewed_reset = None
+    f.member_reset = _fundingpips(f) and str(uid) in {
+        item.strip() for item in os.getenv("TALITRADE_DAILY_ALERT_USER_IDS", "").split(",")
+    }
+    if not f.member_reset or not f.firm_reset_enabled or not _observed_program(f):
+        return
+    profile = f.profile or {}
+    phase = profile["evaluation"].get("currentPhase")
+    choices = [profile[k] for k in ("programChoice", "preset") if profile.get(k)]
+    if (phase not in (1, 2) or not choices or any(
+            (x.get("firm"), x.get("program")) != ("fundingpips", "2step_pro") for x in choices)):
+        return
+    records = {}
+    for raw in os.getenv(WINTER_RECORDS, "").split(","):
+        record = re.fullmatch(r"([1-9][0-9]*):([1-9][0-9]*):([12]):(\d{4}-\d{2}-\d{2})", raw.strip())
+        if not record or record[1] in records:
+            return
+        try:
+            day = date.fromisoformat(record[4])
+        except ValueError:
+            return
+        records[record[1]] = (record[2], record[3], day)
+    owner, stage, day = records.get(str(cid), (None, None, None))
+    if owner != str(uid) or stage != str(phase):
+        return
+    start, end = last_reset(f.now, timezone.utc, "22:00")
+    if (date(2026, 12, 27) <= day <= start.date() < day + timedelta(days=30)
+            and end.date() <= date(2027, 3, 1)
+            and all(last_reset(f.now, zone(z), clock) == (start, end)
+                    for clock, z in FUNDINGPIPS_RESET_CANDIDATES)):
+        f.reviewed_reset = "22:00"
+
+
 def reset_conflict(f: Facts, fr: dict) -> str | None:
     """For a FundingPips account, why today's reset cannot be verified: "season_not_observed" while either
     the EU or US clocks are on summer time (only winter was observed), "program_not_observed" in winter for
@@ -1406,6 +1451,14 @@ def reset_conflict(f: Facts, fr: dict) -> str | None:
         return "season_not_observed"
     if not _observed_program(f):
         return "program_not_observed"
+    if f.member_reset:
+        if not f.reviewed_reset:
+            return "rollover_unconfirmed"
+        if (not zone(fr.get("dailyResetZone")) or
+                not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", fr["dailyReset"]) or
+                last_reset(cut, tz, fr["dailyReset"]) != last_reset(cut, timezone.utc, f.reviewed_reset)):
+            return "differs_from_dashboard"
+        return None
     try:
         saved = last_reset(cut, tz, fr["dailyReset"])[0]
     except (TypeError, ValueError):
@@ -1456,7 +1509,7 @@ def compute_reference(f: Facts, fr: dict, opening_balance: Decimal, cash_list: l
            "positions_open_at_reset": None if (rs["open_unknown"] or f.positions is None) else rs["open_across"],
            "reset_uncertain": reset_uncertain(f, fr), "reset_conflict": bool(reset_conflict(f, fr)),
            "reset_conflict_reason": reset_conflict(f, fr),
-           "dashboard_reset_utc": FUNDINGPIPS_DASHBOARD_RESET_UTC if _fundingpips(f) else None,
+           "dashboard_reset_utc": (f.reviewed_reset if f.member_reset else FUNDINGPIPS_DASHBOARD_RESET_UTC) if _fundingpips(f) else None,
            "schedule_source": FUNDINGPIPS_SCHEDULE_SOURCE if _fundingpips(f) else None}
     firm = rs.get("firm")
     if firm and (firm["balance"] is not None or firm["equity"] is not None):
