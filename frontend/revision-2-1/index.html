@@ -2624,7 +2624,7 @@ document.addEventListener('click',e=>{
  };
 });
 function reviewLink(a){
- return ownerAccess&&workspaceAccepted&&a?.connectionStatus==='active'
+ return reviewAccess&&workspaceAccepted&&a?.connectionStatus==='active'
   ?btn('Review trades','data-lens-id="'+esc(a.id)+'"','link'):'';
 }
 function accountGraphic(a,scope,days,chart){
@@ -2633,14 +2633,14 @@ function accountGraphic(a,scope,days,chart){
 }
 function lensData(){
  const a=current();
- if(!ownerAccess||!workspaceAccepted||!acceptedToken||storedToken()!==acceptedToken||!a||lens?.id!==a.id)return null;
+ if(!reviewAccess||!workspaceAccepted||!acceptedToken||storedToken()!==acceptedToken||!a||lens?.id!==a.id)return null;
  const result=TaliRevisionData.performanceCloses(a,lens.days);
  if(!result)return null;
  return result.ordered?TaliRevisionData.reviewCloses(a,lens.days):{all:result.all,after:[],ambiguous:true};
 }
 function lensCard(){
  const a=current();
- if(!ownerAccess||!workspaceAccepted||a?.connectionStatus!=='active')return '';
+ if(!reviewAccess||!workspaceAccepted||a?.connectionStatus!=='active')return '';
  if(!lens||lens.id!==a.id){
    const graphic=accountGraphic(a,'review',30);
    return graphic?'<section class="card reviewGraphic" aria-label="Selected account performance">'+section('Trade review',reviewLink(a))+graphic+'</section>':'';
@@ -2996,7 +2996,7 @@ function dailyView(a){
  <div class="dateLine">${dayName}</div>
  <h1>Good ${tod}, ${esc(workspaceUser.name.split(' ')[0])}.</h1>
  <p class="dawnMsg">${txt}</p>
- <div class="dawnTools">${ownerAccess?btn('Session check '+icon('arrow'),'data-check-session','primary'):btn('Activity '+icon('arrow'),'data-page="trade"','primary')}${btn('View rules','data-page="guardian"','ghost')}</div>
+ <div class="dawnTools">${reviewAccess?btn('Session check '+icon('arrow'),'data-check-session','primary'):btn('Activity '+icon('arrow'),'data-page="trade"','primary')}${btn('View rules','data-page="guardian"','ghost')}</div>
  </div>
  ${landscapeControls()}
  <div class="dawnLedger">
@@ -3043,9 +3043,9 @@ function routineDisplay(calendar){
 
 
 function sessionHome(a,attention,notice,lesson,perf,summary,calendar){
- const choices=['Performance','Trades','News',...(ownerAccess?['Routine']:[]),'Portfolio'];
+ const choices=['Performance','Trades','News',...(reviewAccess?['Routine']:[]),'Portfolio'];
  const panel=deskView==='Performance'?perf||'<section class="card span12">Performance unavailable for this account.</section>':deskView==='Trades'?activityBlock(a,true):deskView==='News'?newsPanel():deskView==='Routine'?routineDisplay(calendar):`<div class="span12 portfolioGroup">${summary}<section class="card">${section('Your accounts',btn('All accounts '+icon('arrow'),'data-page="accounts"','link'))+accountList(accounts)}</section></div>`;
- return `<div class="grid founderHome sessionHome">${notice+priority()+attention+dailyView(a)+(ownerAccess?dayRail():'')}
+ return `<div class="grid founderHome sessionHome">${notice+priority()+attention+dailyView(a)+(reviewAccess?dayRail():'')}
  <div class="span12 quickPair">${quickRules(a)}${lesson}</div>
  <section class="span12 sessionDetail"><div class="deskChoices" role="group" aria-label="Explore account">${choices.map(v=>`<button data-desk="${v}" aria-pressed="${deskView===v}">${v}</button>`).join('')}</div><div class="grid detailBody">${panel}</div></section></div>`
 }
@@ -3158,7 +3158,7 @@ function refinedHome(){
  return sessionHome(a,attention,notice,lesson,perf,summary,calendar)
 }
 function home(){
- if(founderPilot&&workspaceAccepted&&accounts.length===0&&confirmedEmpty)return '<section class="welcome card"><div class="brand">'+brandLogo+'</div>'+pill('First visit','blue')+'<h1>Welcome, '+esc(workspaceUser.name)+'</h1><p class="muted">Bring your evaluation and its rules together. Connect a read-only Match-Trader account or try a practice replay.</p>'+btn('Link my first account '+icon('arrow'),'data-open="add"','primary')+(ownerAccess?btn('Start with Review','data-page="review"'):'')+proLaunch()+btn('Explore Learn','data-page="learn"','link')+'</section>';
+ if(founderPilot&&workspaceAccepted&&accounts.length===0&&confirmedEmpty)return '<section class="welcome card"><div class="brand">'+brandLogo+'</div>'+pill('First visit','blue')+'<h1>Welcome, '+esc(workspaceUser.name)+'</h1><p class="muted">Bring your evaluation and its rules together. Connect a read-only Match-Trader account or try a practice replay.</p>'+btn('Link my first account '+icon('arrow'),'data-open="add"','primary')+(reviewAccess?btn('Start with Review','data-page="review"'):'')+proLaunch()+btn('Explore Learn','data-page="learn"','link')+'</section>';
  if(founderPilot&&workspaceAccepted&&accounts.length===0&&archivedAccounts.length)return priority()+'<section class="welcome card"><div class="brand">'+brandLogo+'</div>'+pill('All accounts archived','neutral')+'<h1>Nothing on Home</h1><p class="muted">Your '+(archivedAccounts.length===1?'archived login is':archivedAccounts.length+' archived logins are')+' hidden. Sync and monitoring settings are unchanged. Restore one to bring it back, or add another account.</p>'+archivedAccounts.map(a=>btn('Restore #'+esc(a.number)+' · '+esc(a.firm),'data-restore="'+esc(a.id)+'"')).join('')+btn('Add account '+icon('arrow'),'data-open="add"','primary')+'</section>';
  if(founderPilot&&workspaceAccepted)return refinedHome();
  return heading('Home','A clear picture of your accounts and what needs attention.',btn('Manage accounts '+icon('arrow'),'data-page="accounts"'))+`<div class="grid">${priority()}${portfolio()}${selectedOverview()}${future()}<section class="card span6">${section('Recent performance')}${homeInsight()||'<p class="small muted">Not enough usable history to summarize performance.</p>'}${btn('View performance','data-performance','link')}</section>${newsPanel()}<section class="card span12">${section('Your accounts',`<span class="small muted">${accounts.length} linked accounts</span>`)}${accountList(accounts)}</section>${guardianCard(current())}${activityBlock(current(),true)}</div>`}
@@ -3284,7 +3284,7 @@ function showPortal(body){
     <h2 id="dialogTitle" tabindex="-1">Sign in with Telegram</h2>
     <div class="portalIntro">Sign in to open your workspace and connect your trading accounts.</div>
     <div id="portalAction"></div>
-    <div class="portalPrivacy">We use your Telegram ID to sign you in, link your accounts, and deliver alerts. <a href="/privacy">Privacy</a></div>
+    <div class="portalPrivacy">We use your Telegram ID to sign you in, link your accounts, and deliver alerts. <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></div>
    </div><div class="portalFoot" aria-hidden="true">TaliTrade</div>`;
   overlay.hidden=false;$('#shell').inert=true;opener=null;
   $('#dialogTitle').focus({preventScroll:true});
@@ -3315,7 +3315,7 @@ function reset(){closeDialog();refreshWorkspace()}
 document.addEventListener('click',e=>{let b=e.target.closest('button');if($('#linkRules[aria-busy="true"]')&&(e.target===$('#overlay')||b?.hasAttribute('data-close')))return;if(!b){if(e.target===$('#overlay')&&!$('#portalAction'))closeDialog();return}let d=b.dataset;
  if('membership'in d){membership.present();return}
  if('guardianPro'in d){void (protection?protection.open():openPro());return}
- if(!ownerAccess&&b.matches('[data-page="review"],[data-page="discipline"],[data-open="discipline"],[data-journal],[data-open-journal],[data-daily-lesson],[data-check-plan],[data-lens-id]'))return;
+ if(!reviewAccess&&b.matches('[data-page="review"],[data-page="discipline"],[data-open="discipline"],[data-journal],[data-open-journal],[data-daily-lesson],[data-check-plan],[data-lens-id],[data-step],[data-check-session]'))return;
  if(ownerAccess&&workspaceAccepted&&d.switchRemove){
   const a=current();if(!a||a.id!==d.switchRemove)return;
   openDialog('Remove account?', '<h3>'+esc(a.firm)+' · '+esc(a.number)+'</h3><p>Hide this account from Home, the switcher and totals. Sync continues. Undo or restore it in Accounts. To delete the saved key, choose Disconnect in Manage accounts.</p>'+
@@ -3375,7 +3375,8 @@ const privateEntry=location.pathname==='/founder-beta'||location.pathname==='/fo
 // The app shares the founder presentation. Only the server can grant owner capabilities.
 const founderPilot=privateEntry||/^\/app(?:\/|$)/.test(location.pathname);
 let ownerAccess=false;
-const visibleNav=()=>nav.filter(([id])=>id!=='discipline'||ownerAccess);
+let reviewAccess=false;
+const visibleNav=()=>nav.filter(([id])=>id!=='discipline'||reviewAccess);
 const proDialog=$('#guardianPro'),proBody=$('#guardianProBody');
 let proController=null;
 const membership=globalThis.createMembership({
@@ -3805,7 +3806,7 @@ function interact(v){
  if(cmd==='exit'){track='path';return showStudy(true)}
  if(cmd==='chapter'){chapter=i;return showStudy(true)}
 
- if(ownerAccess&&cmd==='journal')return toJournal(course[r.i>100?r.i-100:r.i]?.journal||'What will you look for in the next practice round?')
+ if(reviewAccess&&cmd==='journal')return toJournal(course[r.i>100?r.i-100:r.i]?.journal||'What will you look for in the next practice round?')
  if(!r||track!=='round')return
  if(cmd==='advance')return advance()
  if(r.graded&&cmd!=='tip')return
@@ -3905,7 +3906,7 @@ function journey(){
  '<section class="card">'+section('Practice',pill(weak.size+' to revisit',weak.size?'gold':'neutral'))+hint(weak.size?'Missed questions come back here.':'Try a short mix of questions from the course.')+
  buttons(sig('repeat')+(savedRuns[99]?'Resume practice':weak.size?'Practice mistakes':'Quick mix'),'start:99','wide')+'</section>'+
  skillChart()+
- (ownerAccess?btn('Daily lesson','data-daily-lesson','link'):'')+hint('Practice points reset on reload or sign-out. Your daily lesson is recorded separately in Review.')+'</aside></div>'
+ (reviewAccess?btn('Daily lesson','data-daily-lesson','link'):'')+hint('Practice points reset on reload or sign-out. Your daily lesson is recorded separately in Review.')+'</aside></div>'
 }
 function pointsPill(){return '<span class="xp">'+sig('bolt')+'<b>'+xp()+' practice points</b></span>'}
 function resultScreen(){
@@ -3914,7 +3915,7 @@ function resultScreen(){
  return '<section class="card results"><div class="badgeBurst">'+sparks+'<span>'+sig(final?'cup':unit?.glyph||'spark')+'</span></div><div class="eyebrow">'+(unit?.title||'Practice mix')+'</div><h1 tabindex="-1">'+(final?(r.i===13?'Applied trading complete':'Foundations complete'):r.i>100?'Scenario complete':practice?'Practice complete':'Lesson complete')+'</h1>'+
  '<p>'+(r.miss?'You came back and solved every missed question.':r.best===r.total?'A clean round. Every answer on the first try.':'You solved every challenge.')+'</p><div class="factRow">'+[['Solved',r.total+' / '+r.total],['Best run',r.best],['XP gained','+'+r.points]].map(([k,v])=>'<div>'+hint(k)+'<strong>'+v+'</strong></div>').join('')+'</div>'+
  completionCard()+scenarioButton(r.i)+(nextSkill()>=0?buttons('Next · '+course[nextSkill()].title+icon('arrow'),'start:'+nextSkill(),'strong'):'')+
- buttons('Back to path','exit','wide')+buttons(r.i>100?'Change the numbers':'Replay','start:'+r.i,'subtle')+(ownerAccess?buttons('Take to journal','journal','subtle'):'')+'</section>'
+ buttons('Back to path','exit','wide')+buttons(r.i>100?'Change the numbers':'Replay','start:'+r.i,'subtle')+(reviewAccess?buttons('Take to journal','journal','subtle'):'')+'</section>'
 }
 
 const candles=[
@@ -4026,6 +4027,13 @@ window.matchMedia?.('(max-width:759px)').addEventListener?.('change',()=>{
 });
 
 const FOUNDER_GATE='/discipline/founder-access';
+const MEMBER_REVIEW_GATE='/discipline/review-access';
+function dropReviewAccess(){
+  reviewAccess=false;
+  clearReview();closeDialog();school.reset();lens=null;deskView='Performance';
+  journalOpen=null;journalCue='';activeRoutine='';setupDraft=null;backToCheck=false;weekBack=0;
+  if(page==='discipline'||page==='guardianReview')page='home';
+}
 
 function clearReview(){reviewEpoch++;reviewLoadSeq++;reviewConflict=false;routineState=null;lessonState=null;routine=TaliRevisionReview.project(null);routineDrafts={};reviewPending={};reviewNotice='';reviewBusy=false;}
 function adoptReview(state){if(!TaliRevisionReview.valid(state)){clearReview();return;}if(routineState&&routineState.date!==state.date){activeRoutine='';weekBack=0;journalCue='';const prior=TaliRevisionReview.previous(state),d=routineDrafts.reflect;routineDrafts=prior&&d?.date===prior.date?{'late-reflect':d}:{};reviewPending={};lessonState=null;}const prior=TaliRevisionReview.previous(state);if(routineDrafts['late-reflect']?.date!==prior?.date){delete routineDrafts['late-reflect'];delete reviewPending['late-reflect'];}routineState=state;routine=TaliRevisionReview.project(state);}
@@ -4038,9 +4046,13 @@ document.addEventListener('change',e=>{const form=e.target.closest('form[data-ro
 function reviewZone(){return Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';}
 async function reviewRequest(path,token,epoch,opts={}){
   if(epoch!==reviewEpoch||!token||token!==acceptedToken||token!==localStorage.getItem('tali_session_token_v1'))throw Object.assign(Error('Session changed'),{status:401});
-  if(!ownerAccess)throw Object.assign(Error('Review unavailable'),{status:404});
+  if(!reviewAccess)throw Object.assign(Error('Review unavailable'),{status:404});
   if(privateEntry){await verifyFounder(token);}
-  else if((await entryRequest(FOUNDER_GATE,{token})).allowed!==true)throw Object.assign(Error('Review unavailable'),{status:404});
+  else {
+    const grant=await entryRequest(ownerAccess?FOUNDER_GATE:MEMBER_REVIEW_GATE,{token})
+      .catch(error=>{if(error.status===404)error.reviewDenied=true;throw error;});
+    if((ownerAccess?grant?.allowed:grant?.review)!==true)throw Object.assign(Error('Review unavailable'),{status:404,reviewDenied:true});
+  }
   if(epoch!==reviewEpoch||token!==storedToken())throw Object.assign(Error('Session changed'),{status:401});
   const res=await fetch(API_BASE+path,{...opts,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},cache:'no-store',credentials:'omit',redirect:'error'});
   if(epoch!==reviewEpoch||token!==localStorage.getItem('tali_session_token_v1'))throw Object.assign(Error('Session changed'),{status:401});
@@ -4048,19 +4060,19 @@ async function reviewRequest(path,token,epoch,opts={}){
   const data=await res.json();if(epoch!==reviewEpoch||token!==storedToken())throw Object.assign(Error('Session changed'),{status:401});return data;
 }
 async function loadReview({lesson=false}={}){
-  if(!ownerAccess||reviewBusy||!acceptedToken||!workspaceAccepted)return;
+  if(!reviewAccess||reviewBusy||!acceptedToken||!workspaceAccepted)return;
   const epoch=reviewEpoch,token=acceptedToken,seq=++reviewLoadSeq;
   try{
     const state=await reviewRequest('/discipline/today?tz='+encodeURIComponent(reviewZone()),token,epoch);
     if(epoch!==reviewEpoch||seq!==reviewLoadSeq||reviewBusy)return;
     adoptReview(state);reviewConflict=Object.entries(routineDrafts).some(([k,d])=>k!=='learn'&&d.revision!==(TaliRevisionReview.target(state,k,d.date)?.[k==='late-reflect'?'reflect':k]?.revision??0));
-    if(lesson&&routineState){try{const response=await reviewRequest('/challenges/companion?tz='+encodeURIComponent(reviewZone()),token,epoch);if(epoch===reviewEpoch&&seq===reviewLoadSeq&&!reviewBusy)lessonState=TaliRevisionReview.lesson(routineState,response);}catch(e){if(e.status===401)throw e;lessonState=null;}}
+    if(lesson&&routineState){try{const response=await reviewRequest('/challenges/companion?tz='+encodeURIComponent(reviewZone()),token,epoch);if(epoch===reviewEpoch&&seq===reviewLoadSeq&&!reviewBusy)lessonState=TaliRevisionReview.lesson(routineState,response);}catch(e){if(e.status===401||e.status===404&&e.reviewDenied)throw e;if(epoch===reviewEpoch&&seq===reviewLoadSeq)lessonState=null;}}
     if(epoch===reviewEpoch&&seq===reviewLoadSeq&&!reviewBusy){reviewNotice=reviewConflict?'A saved entry changed elsewhere. Discard drafts and refresh before editing.':'';renderSync();}
-  }catch(e){if(epoch!==reviewEpoch||seq!==reviewLoadSeq||reviewBusy)return;if(e.status===401){rejectSession(token);return;}if(e.status===404)clearReview();else{reviewConflict=true;lessonState=null;}reviewNotice='Routine unavailable. Refresh to retry.';render(true);}
+  }catch(e){if(epoch!==reviewEpoch||seq!==reviewLoadSeq||reviewBusy)return;if(e.status===401){rejectSession(token);return;}if(e.status===404)dropReviewAccess();else{reviewConflict=true;lessonState=null;}reviewNotice='Routine unavailable. Refresh to retry.';render(true);}
 }
 document.addEventListener('submit',async e=>{
   const form=e.target.closest('form[data-routine]');if(!form)return;e.preventDefault();
-  if(reviewBusy||reviewConflict||!routineState||!acceptedToken||!workspaceAccepted)return;
+  if(!reviewAccess||reviewBusy||reviewConflict||!routineState||!acceptedToken||!workspaceAccepted)return;
   const kind=form.dataset.routine,values=collectReview(form),epoch=reviewEpoch,token=acceptedToken,date=form.dataset.date,target=TaliRevisionReview.target(routineState,kind,date);if(!target){reviewConflict=true;reviewNotice='Routine day changed. Refresh before saving.';render(true);return;}const actual=kind==='late-reflect'?'reflect':kind;draftReview(form);const draft=routineDrafts[kind];if(kind!=='learn'&&draft.revision!==(target[actual]?.revision??0)){reviewConflict=true;reviewNotice='This entry changed elsewhere. Review the latest saved entry before editing again.';render(true);return;}
   try{
     let body,path,method;
@@ -4076,12 +4088,12 @@ document.addEventListener('submit',async e=>{
       if(kind==='plan'&&backToCheck){backToCheck=false;page='home';requestAnimationFrame(()=>{if(page==='home'&&selected===setupDraft?.id)sessionCheck()})}
       if(kind==='reflect')journalOpen=null;
     }
-  }catch(err){if(epoch!==reviewEpoch)return;if(err.status===401){rejectSession(token);return;}if(err.status===404){clearReview();reviewNotice='Routine unavailable for this session.';}else if(err.status===409){delete reviewPending[kind];reviewConflict=true;reviewNotice='Your routine changed elsewhere. Refresh and review before saving again.';}else reviewNotice='Could not save. Your draft is retained; retry when ready.';}
+  }catch(err){if(epoch!==reviewEpoch)return;if(err.status===401){rejectSession(token);return;}if(err.status===404){dropReviewAccess();render(true);reviewNotice='Routine unavailable for this session.';}else if(err.status===409){delete reviewPending[kind];reviewConflict=true;reviewNotice='Your routine changed elsewhere. Refresh and review before saving again.';}else reviewNotice='Could not save. Your draft is retained; retry when ready.';}
   finally{if(epoch===reviewEpoch){reviewBusy=false;render(true);}}
 });
 
 // Unpublished candidate. Do not deploy or expose the QA harness.
-function clearWorkspace(){membership.clear();protection?.clear();closePro();ownerAccess=false;if(page==='discipline')page='home';avatarAttempt=null;journalOpen=null;setupDraft=null;backToCheck=false;deskView="Performance";reviewChoice=null;if(page==='guardianReview')page='home';openTrace=null;activeRoutine='';weekBack=0;historyPage=historyPeriod=0;symbolFilter=resultFilter='All';activityLimit=12;historyDays=30;school.reset();journalCue='';lens=null;workspaceAccepted=false;clearReview();accounts=[];archivedAccounts=[];archivedIds=new Set();accountOrder=[];prefsAvailable=false;prefsEpoch++;archiveUndo=null;selectionChain=Promise.resolve();rememberedId=null;selectionSeq++;selectionFailed=null;selected=null;workspaceUser={name:'Trader'};workspaceNews={available:false,events:[],validUntil:0};seenRisk.clear();closeDialog();render();}
+function clearWorkspace(){membership.clear();protection?.clear();closePro();ownerAccess=false;reviewAccess=false;if(page==='discipline')page='home';avatarAttempt=null;journalOpen=null;setupDraft=null;backToCheck=false;deskView="Performance";reviewChoice=null;if(page==='guardianReview')page='home';openTrace=null;activeRoutine='';weekBack=0;historyPage=historyPeriod=0;symbolFilter=resultFilter='All';activityLimit=12;historyDays=30;school.reset();journalCue='';lens=null;workspaceAccepted=false;clearReview();accounts=[];archivedAccounts=[];archivedIds=new Set();accountOrder=[];prefsAvailable=false;prefsEpoch++;archiveUndo=null;selectionChain=Promise.resolve();rememberedId=null;selectionSeq++;selectionFailed=null;selected=null;workspaceUser={name:'Trader'};workspaceNews={available:false,events:[],validUntil:0};seenRisk.clear();closeDialog();render();}
 function storedToken(){if(!canonicalEntry())return null;try{const stored=localStorage.getItem('tali_session_token_v1')||null;return telegramLaunch.recognized&&stored!==verifiedLaunchSession?null:stored}catch(_){return null}}
 function invalidateWorkspace(token,fromTelegram=false){
   clearWelcome();welcomePending=fromTelegram&&!privateEntry;
@@ -4309,8 +4321,8 @@ async function beginProfile(key,linked,reconnected=false,chosen='',fillLimits=fa
     return;
   }
   const profile=record.profile&&typeof record.profile==='object'?record.profile:null;
-  const ctx={key,path,card,detected:record.detected,profile,version:record.version,currentFlow,token,lead};
-  if(!ownerAccess&&(profile?.type==='trial'||profile?.preset||profile?.programChoice||profile?.firmRules?.overallRef==='lower'||profile?.draft?.ref==='lower'||profile?.draft?.program||profile?.draft?.model)){
+  const ctx={key,path,card,programAccess:ownerAccess||record.program_access===true,detected:record.detected,profile,version:record.version,currentFlow,token,lead};
+  if(!ctx.programAccess&&(profile?.type==='trial'||profile?.preset||profile?.programChoice||profile?.firmRules?.overallRef==='lower'||profile?.draft?.ref==='lower'||profile?.draft?.program||profile?.draft?.model)){
     done('These rules need the original account permissions to edit. Your saved settings are unchanged.');return;
   }
   if(profile?.type==='trial'){openTrial(ctx);return;}
@@ -4642,7 +4654,7 @@ function runSetupFlow(ctx,{edit=false}={}){
       if(pr.daily.length>1&&v.stage&&v.stage!=='funded')h+='<fieldset><legend>Daily loss limit you chose at checkout</legend><div class="chips">'+pr.daily.map(d=>chip('data-variant="daily_'+d+'"',d+'%',v.variant==='daily_'+d)).join('')+'</div></fieldset>';
       h+='<p class="presetSource small muted"><a href="'+esc(pr.source)+'" target="_blank" rel="noopener noreferrer">FundingPips rules ↗</a> · checked '+esc(new Date(fp.checked+'T12:00:00Z').toLocaleDateString('en-US',{day:'numeric',month:'short',year:'numeric'}))+'.</p>';
     }
-    if(!ownerAccess)h='<p class="small muted">Enter the rules shown in your firm’s dashboard.</p>';
+    if(!ctx.programAccess)h='<p class="small muted">Enter the rules shown in your firm’s dashboard.</p>';
     if(!pr&&!program&&!waitingForModel()){
       const choices=(label,key,items)=>'<fieldset><legend>'+label+'</legend><div class="chips">'+
         items.map(([n,t])=>chip('data-pick="'+key+'" data-answer="'+n+'"',t,v[key]===n)).join('')+'</div></fieldset>';
@@ -4700,7 +4712,7 @@ function runSetupFlow(ctx,{edit=false}={}){
   function setValues(next){for(const k of S.fields)if(k in next)input(k).value=next[k]??'';}
   function suggestClock(){
     const v=collect(),clock=firmClock(v,ctx);
-    if(!ownerAccess)return;
+    if(!ctx.programAccess)return;
     const firm=firmFromBroker(card.broker_name);
     if(card.status!=='active'||!card.masked_login||card.masked_login!==ctx.detected?.masked_login||
        card.currency!=='USD'||ctx.detected.currency!==card.currency||firm!==firmFromBroker(ctx.detected.broker))return;
@@ -4754,7 +4766,7 @@ function runSetupFlow(ctx,{edit=false}={}){
   const initial=S.values(ctx.profile,card.currency);
   // Suggest the firm from the broker's reported name or host. Shown as a suggestion the trader can change.
   const suggestion=S.firmSuggestion(card,ctx.detected),hinted=suggestion.firm;
-  if(!ownerAccess)Object.assign(initial,{firm:'',program:'',variant:''});
+  if(!ctx.programAccess)Object.assign(initial,{firm:'',program:'',variant:''});
   else if(!initial.firm&&hinted&&!ctx.profile)initial.firm=hinted;
   const draftCustom=ctx.profile?.status==='in_progress'&&ctx.profile.draft?.customRules===true;
   let customSize=false;
@@ -4774,7 +4786,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     if(step===1)showClock();
     const dynamic=value('firm')==='e8'&&value('program').startsWith('e8One');
     if(dynamic){input('mode').value='';input('ref').value=''}
-    input('ref').querySelector('[value="lower"]').disabled=!ownerAccess||value('mode')!=='static';
+    input('ref').querySelector('[value="lower"]').disabled=!ctx.programAccess||value('mode')!=='static';
     panels.forEach((panel,j)=>{
       panel.hidden=j!==step;
       for(const el of panel.querySelectorAll('label > input,label > select')){
@@ -5005,7 +5017,7 @@ function runSetupFlow(ctx,{edit=false}={}){
     const confirm=flow.elements.namedItem('confirmRules');
     if(!confirm?.checked){error.textContent=S.unverified(v).length?'Confirm that these percentages match your firm’s rules.':'Confirm that these limits and the reset basis match your firm’s rules.';confirm?.focus();return}
     let profile;try{profile=S.profile(v,card.currency,ctx.profile)}catch{error.textContent='Some details are missing. Use Edit to complete them.';return}
-    if(!ownerAccess&&(profile.preset||profile.programChoice||profile.firmRules?.overallRef==='lower')){
+    if(!ctx.programAccess&&(profile.preset||profile.programChoice||profile.firmRules?.overallRef==='lower')){
       error.textContent='This option is unavailable. Review your manual rules.';return;
     }
     if(ctx.profile?.programChoice&&!profile.programChoice&&!profile.preset){
@@ -5273,15 +5285,29 @@ async function refreshWorkspace(){
     const prefsAt=prefsEpoch,selectionAt=selectionSeq;
     // A missing owner grant never blocks an ordinary, authenticated workspace.
     const workspace=TaliRevisionData.readWorkspace(request,{selected});
-    const grant=privateEntry?true:request(FOUNDER_GATE).then(data=>data?.allowed===true,()=>false);
-    const [next,owner]=await Promise.all([workspace,grant]);
+    const grant=privateEntry?{owner:true,review:true}:request(FOUNDER_GATE).then(
+      data=>({owner:data?.allowed===true,review:data?.allowed===true}),
+      async error=>{
+        if(error.status===401)throw error;
+        // A transient check cannot grant access or erase this session's draft.
+        // Never retain founder privileges on a failed check.
+        const unavailable=e=>workspaceAccepted&&reviewAccess&&!ownerAccess&&
+          (e.status==null||e.status===408||e.status===429||e.status>=500);
+        if(error.status!==404)return {owner:false,review:unavailable(error)};
+        try{
+          const member=await request(MEMBER_REVIEW_GATE);
+          return {owner:false,review:member?.review===true};
+        }catch(e){
+          if(e.status===401)throw e;
+          return {owner:false,review:unavailable(e)};
+        }
+      });
+    const [next,{owner,review}]=await Promise.all([workspace,grant]);
     if(mine!==workspaceGeneration)return;
     if(storedToken()!==token){invalidateWorkspace(storedToken());return;}
-    if(ownerAccess&&!owner){
-      clearReview();closeDialog();school.reset();lens=null;deskView='Performance';
-      if(page==='discipline'||page==='guardianReview')page='home';
-    }
+    if((ownerAccess&&!owner)||(reviewAccess&&!review))dropReviewAccess();
     ownerAccess=owner;
+    reviewAccess=review;
     const initial=!workspaceAccepted;
     const welcome=initial&&welcomePending;
     welcomePending=false;
@@ -5324,7 +5350,7 @@ async function refreshWorkspace(){
       welcomeAfterLogin(first,acknowledge,hasBilling);
     });
     $('#announce').textContent=next.partial?'Some account data is unavailable.':'Account data refreshed.';
-    if(ownerAccess&&page!=='guardianReview'&&(initial||page==='discipline'||routineState)&&!reviewBusy&&$('#overlay').hidden)void loadReview({lesson:page==='discipline'});
+    if(reviewAccess&&page!=='guardianReview'&&(initial||page==='discipline'||routineState)&&!reviewBusy&&$('#overlay').hidden)void loadReview({lesson:page==='discipline'});
   }catch(e){
     if(mine!==workspaceGeneration)return;
     if(storedToken()!==token){invalidateWorkspace(storedToken());return;}
