@@ -12,7 +12,7 @@ test('unknown addresses get a branded TaliTrade 404 page that is kept out of sea
   assert.match(page, /<html lang="en">/)
   assert.match(page, /<title>Page not found \| TaliTrade<\/title>/)
   assert.match(page, /<meta name="robots" content="noindex">/)
-  for (const href of ['/', '/app', '/privacy', 'mailto:support@talitrade.com']) {
+  for (const href of ['/', '/app', '/privacy', '/terms']) {
     assert.ok(page.includes(`href="${href}"`), '404 links to ' + href)
   }
   assert.equal(/<script/i.test(page), false, 'the 404 page loads no script')
@@ -98,7 +98,8 @@ test('core beta policies are cross-linked and use no external scripts or trackin
     const html = read(slug+'.html')
     assert.ok(html.includes('href="https://www.talitrade.com/'+slug+'"'))
     assert.ok(html.includes('href="/'+(slug==='terms'?'privacy':'terms')+'"'))
-    assert.ok(html.includes('mailto:support@talitrade.com'))
+    assert.match(html,/Support email is not active/)
+    assert.match(html,/Not in effect/i)
     assert.match(html,/invited US residents aged 18 or older/i)
     assert.doesNotMatch(html,/<(?:script|iframe|img|form)\b|@import|\[Fill in/i)
     for(const [,id] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(html.includes('id="'+id+'"'))
@@ -107,6 +108,10 @@ test('core beta policies are cross-linked and use no external scripts or trackin
   for(const page of [read('landing.html'),read('404.html'),read('app.html'),workspace]){
     for(const path of ['/terms','/privacy']) assert.ok(page.includes('href="'+path+'"'))
   }
+  for(const page of ['terms.html','privacy.html','landing.html','404.html']){
+    assert.doesNotMatch(read(page),/support@talitrade\.com|mailto:/i)
+  }
+  assert.match(read('terms.html'),/no participation fee/)
   assert.match(read('privacy.html'),/Imported history/)
   assert.match(read('privacy.html'),/\/stop/)
   assert.match(read('terms.html'),/does not place trades/)
